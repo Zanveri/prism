@@ -675,6 +675,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     if (!journal || origin === "auto-refresh") return;
     if (typeof (queryClient as { invalidateQueries?: unknown }).invalidateQueries === "function") {
       void queryClient.invalidateQueries({ queryKey: ["journal", "history"] });
+      void queryClient.invalidateQueries({ queryKey: ["user-journal"] });
     }
   }
 
@@ -1867,6 +1868,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
         const { rows, truncatedCells, hasMore } = page.data;
         set({ ...current, rows: [...current.rows, ...rows], truncated: withTruncated(current.truncated, truncatedCells, current.rows.length), hasMore, pages: current.pages + 1, loadingMore: false, cancelling: false });
         warnTruncated(page.data);
+        if (rows.length > 0) refreshHistory();
         outcome = { kind: "loaded" };
         return;
       }

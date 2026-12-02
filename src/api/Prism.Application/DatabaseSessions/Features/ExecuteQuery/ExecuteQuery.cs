@@ -148,9 +148,14 @@ internal sealed class ExecuteQueryHandler(IConnectionQueries connectionQueries, 
                 var executed = outcome.Value;
                 var rows = executed.RowsAffected ?? executed.Page?.TotalRows ?? executed.Page?.Rows.Count;
                 journalRecorder!.Complete(entryId, new JournalEntryEnd(EJournalOutcome.Ok, rows));
+                if (executed.Page is { HasMore: true })
+                    ActiveQueryJournal.Track(request.SessionID, entryId);
+                else
+                    ActiveQueryJournal.Clear(request.SessionID);
             }
             else
             {
+                ActiveQueryJournal.Clear(request.SessionID);
                 var errorDto = DatabaseSessionErrors.From(outcome.Error);
                 var journalOutcome = outcome.Error.Outcome == ECancelOutcome.Canceled
                     ? EJournalOutcome.Cancelled
@@ -160,6 +165,10 @@ internal sealed class ExecuteQueryHandler(IConnectionQueries connectionQueries, 
                 var sqlState = journalOutcome == EJournalOutcome.Error ? outcome.Error.SqlState : null;
                 journalRecorder!.Complete(entryId, new JournalEntryEnd(journalOutcome, null, errorDto.Type, sqlState, errorDto.Detail));
             }
+        }
+        else
+        {
+            ActiveQueryJournal.Clear(request.SessionID);
         }
 
         return outcome.Map(executed => executed.ToDto()).MapError(DatabaseSessionErrors.From);

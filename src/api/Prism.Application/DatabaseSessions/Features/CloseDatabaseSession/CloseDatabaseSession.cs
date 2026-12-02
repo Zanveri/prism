@@ -17,6 +17,7 @@ internal sealed class CloseDatabaseSessionHandler(IDatabaseSessionService databa
 {
     public async Task<UnitResult<ApiErrorDto>> Handle(CloseDatabaseSessionCommand request, CancellationToken cancellationToken)
     {
+        ActiveQueryJournal.Clear(request.SessionID);
         var connectionID = databaseSessionService.ConnectionOf(request.SessionID);
         var closed = await databaseSessionService.CloseAsync(request.SessionID);
 
