@@ -237,6 +237,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
     loadedHint: (count: number) => `Filas 1 a ${count.toLocaleString("es")} cargadas. Las siguientes filas y el total solo se buscan cuando lo pidas.`,
     loadedHintAuto: (count: number) => `Filas 1 a ${count.toLocaleString("es")} cargadas. Las siguientes llegan al desplazarte hasta el final de la cuadrícula; el total solo cuando lo pidas.`,
     loadMore: "Cargar 200 más",
+    loadMoreOf: (count: number) => `Cargar ${count.toLocaleString("es")} más`,
     loadingMore: "Cargando…",
     count: "Contar total",
     counting: "Contando…",

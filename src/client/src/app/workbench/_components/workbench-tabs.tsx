@@ -47,6 +47,7 @@ import { DatabaseTabPanel } from "./database-tab/database-tab";
 import { SchemaTabPanel } from "./schema-tab/schema-tab";
 import { TableTabPanel } from "./table-tab/table-tab";
 import { UnsavedEditsDialog } from "./unsaved-edits-dialog";
+import { WorkbenchHome } from "./workbench-home";
 import { useScriptSaving, type SaveMode } from "./use-script-saving";
 
 const copy = workbenchCopy.tabs;
@@ -689,15 +690,13 @@ export function WorkbenchTabs() {
               return placeMenu((tab === undefined ? null : placeOf(tab)) ?? "panel", { moving: moving.has(tabId) });
             }}
             resultMarkOf={(tabId, active) => <ResultTabMark tabId={tabId} runner={runnerOf(tabId)} active={active} />}
+            onNewTab={() => openQueryTab(null)}
           />
         )}
 
         {tabs.length === 0 ? (
-          // RN-ABAS-003: a janela sem abas recebe a aba de outra janela pelo véu, como a que tem abas recebe fora da faixa.
-          <div className="flex flex-1 flex-col justify-center gap-1.5 px-10">
-            <h2 className="text-lg font-semibold">{copy.emptyTitle}</h2>
-            <p className="max-w-[420px] text-muted">{copy.emptyHint}</p>
-          </div>
+          // RN-ABAS-003: a janela sem abas recebe a aba de outra janela pelo véu, e mostra a tela inicial com conexões, scripts, atalhos e atividade recente.
+          <WorkbenchHome connections={connections.data ?? []} scripts={scripts.data ?? []} environmentOf={environmentOf} />
         ) : (
           tabs.map((tab) => {
             const selected = tab.id === activeTabId;

@@ -14,6 +14,7 @@ export const signInCopyEs: SignInCopy = {
     submitting: "Iniciando sesión…",
     invalidCredentials: "Usuario o contraseña no válidos.",
     vaultFormatUnsupported: "Esta caja fuerte fue creada por una versión más reciente de Prism. Actualiza Prism para abrirla.",
+    rememberUser: "Guardar usuario",
     toCreate: { question: "¿Primer acceso?", action: "Crear usuario" },
   },
   createUser: {

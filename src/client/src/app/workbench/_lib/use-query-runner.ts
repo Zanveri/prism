@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import { connectionsQuery } from "@/app/connections/_lib/connections.service";
 import { driverIdOf, driverNotInstalledCode } from "@/app/drivers/_lib/drivers.model";
+import { defaultPreferences, preferencesStore } from "@/app/settings/_lib/preferences";
+import { sessionQuery } from "@/app/sign-in/_lib/sign-in.service";
 import type { Engine } from "@/components/ui/engine-tag";
 import type { useToast } from "@/components/ui/toast";
 import { throughMutationCache } from "@/lib/api/mutation-cache";
@@ -676,6 +678,11 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     }
   }
 
+  function rowsPerPagePreference(): number {
+    const userName = typeof (queryClient as { getQueryData?: unknown }).getQueryData === "function" ? queryClient.getQueryData(sessionQuery.queryKey)?.userName : undefined;
+    return (userName === undefined || userName === null ? defaultPreferences : preferencesStore.get(userName)).results.rowsPerPage;
+  }
+
   function execute(connection: string, sql: string, started: number, filter: string | undefined, reopen: boolean, handled: readonly string[] = [], keep: readonly string[] = [], params: readonly QueryParam[] = [], meta?: ExecuteQueryJournal): Promise<ApiResult<QueryResult> | null> {
     return inSession(
       connection,
@@ -683,7 +690,9 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
       reopen,
       ["SQL_EXECUTION_FAILED", "TRANSACTION_CONTROL_NOT_SUPPORTED", "CONNECTION_READ_ONLY", ...handled, ...(filter === undefined ? [] : ["FILTER_INVALID"])],
       async (session) => {
-        const result = await executeQuery(session, sql, filter, keep, params, meta);
+        const rowsPerPage = rowsPerPagePreference();
+        const pageSize = rowsPerPage === defaultPreferences.results.rowsPerPage ? undefined : rowsPerPage;
+        const result = await executeQuery(session, sql, filter, keep, params, meta, pageSize);
         refreshHistory(meta?.origin);
         return result;
       },

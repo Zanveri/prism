@@ -45,7 +45,7 @@ describe("ContextMenuItems: o item de submenu", () => {
   it("diz que abre um menu e se está aberto, e tem a seta à direita", () => {
     expect(markupOf([[filter]])).toMatch(/aria-haspopup="menu"[^>]*aria-expanded="false"/);
     expect(markupOf([[filter]], "filter")).toMatch(/aria-expanded="true"/);
-    expect(markupOf([[filter]])).toContain('d="M6 4l4 4-4 4"');
+    expect(markupOf([[filter]])).toContain('data-icon="chevron-right"');
     // O item comum não tem nada disso.
     expect(markupOf([[item("a", "Copiar valor")]])).not.toContain("aria-haspopup");
   });

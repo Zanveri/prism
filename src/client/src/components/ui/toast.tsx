@@ -6,6 +6,7 @@ import { hostFocus } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
 
 import { HostProvider } from "./host-context";
+import { AlertIcon, CheckIcon, OctagonAlertIcon } from "./icons";
 import { createToastApi, type ToastApi } from "./toast-api";
 import { dismissToast, type ToastItem, type ToastTone } from "./toast-queue";
 import { uiCopy } from "./ui.copy";
@@ -72,36 +73,21 @@ export function useToast() {
 }
 
 /** Cada tom tem cor e ícone próprios: a cor sozinha não chega a quem não a distingue. */
-const tones: Record<ToastTone, { text: string; rail: string; icon: ReactNode }> = {
+const tones: Record<ToastTone, { text: string; rail: string; icon: (className: string) => ReactNode }> = {
   success: {
     text: "text-success",
     rail: "bg-success",
-    icon: (
-      <>
-        <circle cx="8" cy="8" r="6.25" />
-        <path d="M5.4 8.3l1.8 1.8 3.4-3.9" />
-      </>
-    ),
+    icon: (className) => <CheckIcon className={className} />,
   },
   warning: {
     text: "text-accent",
     rail: "bg-accent",
-    icon: (
-      <>
-        <path d="M8 2.2l6.2 11H1.8z" />
-        <path d="M8 6.6v3.1M8 11.5v.1" />
-      </>
-    ),
+    icon: (className) => <AlertIcon className={className} />,
   },
   error: {
     text: "text-danger",
     rail: "bg-danger",
-    icon: (
-      <>
-        <circle cx="8" cy="8" r="6.25" />
-        <path d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2" />
-      </>
-    ),
+    icon: (className) => <OctagonAlertIcon className={className} />,
   },
 };
 
@@ -134,9 +120,7 @@ function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: str
       className="pointer-events-auto w-full animate-toast-in overflow-hidden rounded-lg border border-border-strong bg-raised shadow-2xl motion-reduce:animate-none"
     >
       <div className="flex items-start gap-2.5 py-3 pr-3 pl-4">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-icon={toast.tone === "success" ? "check" : "alert"} className={cn("mt-[3px] flex-none", tone.text)}>
-          {tone.icon}
-        </svg>
+        {tone.icon(cn("mt-[3px] flex-none", tone.text))}
 
         <div className="min-w-0 flex-1">
           <p className="font-medium break-words">{toast.title}</p>

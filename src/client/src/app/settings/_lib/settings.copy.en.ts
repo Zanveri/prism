@@ -195,7 +195,7 @@ export const settingsCopyEn: SettingsCopy = {
   results: {
     title: "Results",
     rowsPerPage: "Rows per fetch",
-    rowsPerPageSoon: "The page has 200 rows, and the size is set by the API; choosing another size comes with it.",
+    rowsPerPageHint: "From 50 to 1,000 rows per page (default 200). Applies to upcoming queries and the records grid.",
     nullText: "Show null values as",
     nullTextHint: "From 1 to 12 characters. The grid uses this text in place of the null value; an empty text is not valid, so a null is not confused with an empty text.",
     nullTextError: "Use from 1 to 12 characters that are not only spaces.",

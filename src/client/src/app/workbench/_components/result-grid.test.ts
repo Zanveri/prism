@@ -95,8 +95,8 @@ describe("o cabeçalho escolhe a coluna, e a ordem vai para o botão de ordenar 
   });
 
   it("a seta aponta o sentido: para cima na crescente, para baixo na decrescente, e as duas, apagadas, sem ordem", () => {
-    expect(renderHeader({ sort: sort("asc") })).toContain('d="M8 13V3M4 7l4-4 4 4"');
-    expect(renderHeader({ sort: sort("desc") })).toContain('d="M8 3v10M4 9l4 4 4-4"');
+    expect(renderHeader({ sort: sort("asc") })).toContain('data-icon="arrow-up"');
+    expect(renderHeader({ sort: sort("desc") })).toContain('data-icon="arrow-down"');
     expect(renderHeader({ sort: sort() })).toMatch(/<svg[^>]*class="[^"]*text-subtle/);
   });
 

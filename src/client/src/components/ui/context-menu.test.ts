@@ -139,7 +139,7 @@ describe("ContextMenuItems (o que o menu desenha e o que um clique em cada item 
     expect(markup).toMatch(/role="menuitemradio"[^>]*aria-checked="true"[^>]*>(?:(?!<\/button>).)*A cada 10 s/s);
     expect(markup.match(/role="menuitem"/g)).toHaveLength(1);
     // A marca de escolhido é o desenho do `CheckIcon`, uma vez só; os três reservam a coluna dela.
-    expect(markup.match(/M3\.5 8\.5l3 3 6-7/g)).toHaveLength(1);
+    expect(markup.match(/data-icon="check"/g)).toHaveLength(1);
     expect(markup.match(/size-4/g)).toHaveLength(3);
   });
 

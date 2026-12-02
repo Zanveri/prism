@@ -1,22 +1,21 @@
 import { recordsCopy } from "@/app/workbench/_lib/records.copy";
 import { preferencePlaces } from "@/app/workbench/_lib/result-place";
 import { resultPlaceCopy } from "@/app/workbench/_lib/result-place.copy";
-import { Field, StatusBadge, TextField } from "@/components/ui";
+import { TextField } from "@/components/ui";
 
 import { parseNullText, preferenceLimits } from "../_lib/preferences";
 import { settingsCopy } from "../_lib/settings.copy";
 import { useDraft } from "../_lib/use-draft";
 import { usePreferences } from "../_lib/use-preferences";
+import { NumberField } from "./number-field";
 import { SettingsCard } from "./settings-card";
 
 const copy = settingsCopy.results;
 
 /**
- * Resultados (RN-CONFIG-005, 006 e 010): o texto que a grade mostra no lugar do valor nulo, "buscar mais linhas ao rolar até o fim", o
- * tipo de dado no cabeçalho das colunas e onde o resultado das abas novas aparece (no mesmo controle de escolha da densidade do navegador,
- * RN-NAV-011; quem o lê é a área de trabalho, ao abrir uma aba de consulta, e as abas abertas ficam no lugar delas). Quem lê é a grade (`results.nullText`, `results.autoLoadMore` e `results.showColumnTypes`);
- * aqui só se escolhe, e vale na hora, inclusive na grade que está montada por baixo desta tela. "Linhas por busca" depende da API
- * (RN-SQL-016) e continua "em breve": o bloco existe, diz isso, e não tem campo.
+ * Resultados (RN-CONFIG-005, 006, 010 e RN-SQL-016): quantas linhas cada busca traz (50 a 1.000; padrão 200),
+ * o texto que a grade mostra no lugar do valor nulo, "buscar mais linhas ao rolar até o fim", o tipo de dado
+ * no cabeçalho das colunas e onde o resultado das abas novas aparece.
  */
 export function ResultsSection({ anchor }: { anchor: string }) {
   const { preferences, update } = usePreferences();
@@ -25,13 +24,13 @@ export function ResultsSection({ anchor }: { anchor: string }) {
   return (
     <SettingsCard anchor={anchor} title={copy.title}>
       <div className="grid max-w-2xl grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-4">
-        <Field>
-          <p className="text-sm text-muted">{copy.rowsPerPage}</p>
-          <p className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1">
-            <StatusBadge>{settingsCopy.soonBadge}</StatusBadge>
-            <span className="text-sm text-muted">{copy.rowsPerPageSoon}</span>
-          </p>
-        </Field>
+        <NumberField
+          id="cfg-linhas-por-busca"
+          label={copy.rowsPerPage}
+          value={preferences.results.rowsPerPage}
+          {...preferenceLimits.rowsPerPage}
+          onCommit={(rowsPerPage) => update({ results: { rowsPerPage } })}
+        />
         <TextField
           id="cfg-nulo"
           label={copy.nullText}
@@ -46,7 +45,8 @@ export function ResultsSection({ anchor }: { anchor: string }) {
           onKeyDown={nullText.keyDown}
         />
       </div>
-      <p className="text-xs text-muted">{copy.nullTextHint}</p>
+      <p className="text-xs text-muted">{copy.rowsPerPageHint}</p>
+      <p className="-mt-2 text-xs text-muted">{copy.nullTextHint}</p>
 
       <label className="flex items-center gap-2.5">
         <input type="checkbox" checked={preferences.results.autoLoadMore} onChange={(event) => update({ results: { autoLoadMore: event.target.checked } })} className="m-0 size-[18px] flex-none cursor-pointer accent-accent" />

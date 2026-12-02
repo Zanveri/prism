@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { commandWillRun, controlsOf, defaultResultPercent, initialLayout, layoutReducer, maxResultPercent, minResultPercent, paneFlex, percentFromPointer, splitterKeyAction, type PaneLayout } from "./result-layout";
+import { commandWillRun, controlsOf, defaultResultPercent, initialLayout, layoutReducer, maxResultPercent, minResultPercent, paneFlex, percentFromPointer, resultToggleShortcut, splitterKeyAction, type PaneLayout } from "./result-layout";
 
 const split = (resultPercent = defaultResultPercent): PaneLayout => ({ mode: "split", resultPercent });
 
@@ -27,6 +27,29 @@ describe("layoutReducer: recolher, restaurar e maximizar a área de resultado (R
   it("recolher a área maximizada devolve o editor (a área fica só na barra); maximizar a recolhida a abre inteira", () => {
     expect(layoutReducer({ mode: "maximized", resultPercent: 40 }, { type: "collapse" })).toEqual({ mode: "collapsed", resultPercent: 40 });
     expect(layoutReducer({ mode: "collapsed", resultPercent: 40 }, { type: "maximize" })).toEqual({ mode: "maximized", resultPercent: 40 });
+    expect(layoutReducer(split(40), { type: "toggle" })).toEqual({ mode: "collapsed", resultPercent: 40 });
+    expect(layoutReducer({ mode: "collapsed", resultPercent: 40 }, { type: "toggle" })).toEqual(split(40));
+    expect(layoutReducer({ mode: "maximized", resultPercent: 40 }, { type: "toggle" })).toEqual({ mode: "collapsed", resultPercent: 40 });
+  });
+
+  it("resultToggleShortcut reconhece Ctrl+`, Ctrl+' (Backquote ABNT2) e Ctrl+J", () => {
+    const key = (over: Partial<Parameters<typeof resultToggleShortcut>[0]>) => ({
+      key: "",
+      code: "",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      isComposing: false,
+      ...over,
+    });
+    expect(resultToggleShortcut(key({ ctrlKey: true, code: "Backquote", key: "`" }))).toBe(true);
+    expect(resultToggleShortcut(key({ ctrlKey: true, code: "Backquote", key: "'" }))).toBe(true);
+    expect(resultToggleShortcut(key({ ctrlKey: true, shiftKey: true, code: "BracketLeft", key: "`" }))).toBe(true);
+    expect(resultToggleShortcut(key({ ctrlKey: true, code: "KeyJ", key: "j" }))).toBe(true);
+    expect(resultToggleShortcut(key({ metaKey: true, code: "KeyJ", key: "J" }))).toBe(true);
+    expect(resultToggleShortcut(key({ ctrlKey: true, shiftKey: true, code: "KeyJ", key: "J" }))).toBe(false);
+    expect(resultToggleShortcut(key({ ctrlKey: false, code: "Backquote", key: "`" }))).toBe(false);
   });
 
   it("executar com a área recolhida a restaura; dividida ou maximizada, fica como está", () => {

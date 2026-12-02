@@ -486,187 +486,9 @@ export function statementCount(sql: string, engine?: Engine, { declarations }: P
 }
 
 /*
- * A linha em branco que separa os comandos (RN-SQL-018), como o "Smart" do DBeaver, com mais cuidado: só a conexão que pede confirma o comando
- * irreversível (RN-PROT-001), e separar onde não devia executaria a metade de um comando (`DELETE FROM t`, a linha em branco e `WHERE id = 1`). Na dúvida
- * não separa: o banco recusa o texto inteiro, sem executar nada. Separa só quando o de baixo começa um comando e o de cima está fechado.
+ * A linha em branco que separa os comandos (RN-SQL-018): corta em toda linha em branco fora de texto entre aspas,
+ * nome entre aspas duplas, comentário, `$tag$ ... $tag$` e blocos com `;` no corpo (procedimentos, funções, gatilhos e BEGIN).
  */
-
-/** As palavras que começam um comando depois da linha em branco. `SET` não está (`UPDATE t`, a linha em branco e `SET …` são um comando só), nem `BEGIN`, que abre bloco. */
-const commandWords = new Set(["select", "insert", "update", "delete", "merge", "values", "create", "truncate", "grant", "revoke", "call", "execute", "exec", "explain", "analyze", "analyse", "vacuum", "show", "copy", "declare", "commit", "rollback", "savepoint"]);
-
-/** Dentro de um `ALTER`, estas são cláusulas dele (`ALTER TABLE t … DROP COLUMN`, `ALTER EXTENSION e DROP TABLE t`, `ALTER DEFAULT PRIVILEGES … GRANT`), e não outro comando. */
-const alterClauses = new Set(["alter", "drop", "grant", "revoke"]);
-
-/**
- * O que vem depois de `ALTER` e `DROP` quando eles começam um comando: o tipo do objeto. O resto é cláusula de outro comando (o `DROP STORAGE`
- * do `TRUNCATE` no Db2 e no Informix, o `ALTER COLUMN` e o `DROP CONSTRAINT` do `ALTER TABLE`). `MATERIALIZED` e `FOREIGN` pedem a palavra seguinte.
- */
-const objectKinds = new Set([
-  "table", "view", "index", "sequence", "schema", "function", "procedure", "routine", "trigger", "type", "domain", "database", "user", "role", "synonym",
-  "alias", "extension", "tablespace", "module", "nickname", "variable", "package", "server", "publication", "subscription", "policy", "rule", "aggregate",
-  "operator", "collation", "statistics", "owned", "system", "language", "cast", "event",
-]);
-
-/** As palavras que pedem continuação no fim do comando de cima: com elas, o que vem depois da linha em branco ainda é dele. */
-const continuationWords = new Set([
-  "where", "and", "or", "not", "on", "join", "inner", "outer", "left", "right", "full", "cross", "natural", "lateral", "from", "select", "set", "by",
-  "group", "order", "partition", "having", "union", "all", "intersect", "except", "minus", "then", "else", "when", "case", "as", "in", "into", "values",
-  "like", "ilike", "similar", "between", "is", "distinct", "unique", "using", "with", "recursive", "table", "grant", "revoke", "to", "for", "of", "over",
-  "escape", "any", "some", "exists", "limit", "offset", "returning", "window", "filter", "within", "collate", "at", "if", "do", "also", "instead",
-  "explain", "vacuum", "call", "execute", "exec", "declare", "lock", "release",
-]);
-
-/** O fim que pede continuação, além do `(` (os parênteses abertos já mantêm o comando aberto): a vírgula e os operadores. */
-const continuationMarks = new Set([",", "+", "-", "*", "/", "%", "=", "<", ">", "!", "|", "&", "^", "~", ".", ":", "@", "#", "["]);
-
-/** Antes destas, `INSERT` é o nome de um evento ou de um privilégio (`AFTER INSERT`, `ON INSERT`, `GRANT SELECT, INSERT`), e não o começo de um comando. */
-const insertEvents = new Set([",", "on", "of", "or", "before", "after", "grant", "revoke"]);
-
-/** O que dá ao `INSERT` o corpo que ele espera (o `EXECUTE PROCEDURE` do Informix incluído). */
-const insertBodies = new Set(["values", "select", "execute"]);
-
-/** O comando principal depois das consultas do `WITH`, e o comando que o `EXPLAIN` explica. */
-const withBodies = new Set(["select", "insert", "update", "delete", "merge", "values"]);
-const explainBodies = new Set([...withBodies, "with", "execute", "create", "declare", "table"]);
-
-/** Entre `CREATE` e o tipo do objeto que só o `;` termina (`CREATE OR REPLACE CONSTRAINT TRIGGER`, `CREATE EVENT TRIGGER`). */
-const beforeTrigger = new Set(["or", "replace", "constraint", "event"]);
-
-/**
- * O que vem depois de `CREATE` nos comandos que só o `;` termina. O gatilho: no Db2 ele é um bloco (`db2Body`), e no PostgreSQL e no Informix o
- * corpo vem depois do cabeçalho. O esquema: o `CREATE SCHEMA` traz os objetos dele (`CREATE TABLE`, `CREATE VIEW`, `CREATE INDEX`, `GRANT` e, no
- * Db2, `COMMENT ON`) sem `;` entre eles, nos três bancos, e separá-lo criaria o esquema sozinho e depois a tabela fora dele.
- */
-const untilSemicolon = new Set(["trigger", "schema"]);
-
-/** A posição, na lista, logo depois do `)` que fecha o `(` de `at`; o fim da lista quando ele não fecha. */
-function afterParentheses(list: readonly SqlToken[], at: number): number {
-  let depth = 0;
-  for (let index = at; index < list.length; index++) {
-    if (list[index].text === "(") depth++;
-    else if (list[index].text === ")" && --depth === 0) return index + 1;
-  }
-  return list.length;
-}
-
-/**
- * Se o `WITH` em `index` abre consultas nomeadas: `WITH [RECURSIVE] nome [ ( … ) ] AS [ [NOT] MATERIALIZED ] (`. É o que separa o comando do
- * `WITH UR|CS|RS|RR` do Db2, do `WITH TIME ZONE`, do `WITH ORDINALITY`, do `WITH CHECK OPTION`, do `WITH NO DATA` e do `WITH (opções)`.
- */
-function opensQueries(list: readonly SqlToken[], index: number): boolean {
-  let at = index + 1;
-  if (list[at]?.text === "recursive") at++;
-
-  const name = list[at];
-  if (name === undefined || !(name.word || name.text === "'")) return false;
-  at++;
-  if (list[at]?.text === "(") at = afterParentheses(list, at);
-  if (list[at]?.text !== "as") return false;
-  at++;
-  if (list[at]?.text === "not") at++;
-  if (list[at]?.text === "materialized") at++;
-  return list[at]?.text === "(";
-}
-
-/** Se `ALTER` ou `DROP` (em `at - 1`) começam um comando: o tipo do objeto vem depois. */
-function namesObject(list: readonly SqlToken[], at: number): boolean {
-  const kind = list[at]?.text;
-  const next = list[at + 1]?.text;
-  if (kind === "materialized") return next === "view";
-  if (kind === "foreign") return next === "table" || next === "data";
-  return kind !== undefined && objectKinds.has(kind);
-}
-
-/** Se o pedaço em `index`, logo depois da linha em branco, começa um comando. `first` é a primeira palavra do comando de cima. */
-function startsCommand(list: readonly SqlToken[], index: number, first: string | undefined): boolean {
-  const { text, word } = list[index];
-  if (!word || (first === "alter" && alterClauses.has(text))) return false;
-
-  const next = list[index + 1]?.text;
-  switch (text) {
-    case "with":
-      return opensQueries(list, index);
-    case "alter":
-    case "drop":
-      return namesObject(list, index + 1);
-    case "comment":
-      return next === "on";
-    case "lock":
-      return next === "table";
-    case "refresh":
-      return next === "materialized" || next === "table";
-    // O `DO` do PostgreSQL, com o corpo entre aspas ou `$$`; o `DO` do `ON CONFLICT DO` e da regra (`DO INSTEAD`) não é comando.
-    case "do":
-      return next === "'" || next === "language";
-    default:
-      return commandWords.has(text);
-  }
-}
-
-/** O comando de cima, desde o último `;` ou a última linha em branco que separou, para dizer se ele já pode acabar (RN-SQL-018). Um novo a cada comando. */
-type CommandAbove = { next: (token: SqlToken, index: number) => void; started: () => boolean; open: () => boolean; first: () => string | undefined };
-
-function commandAbove(list: readonly SqlToken[]): CommandAbove {
-  const words: string[] = [];
-  let depth = 0;
-  let last: SqlToken | undefined;
-  let beforeLast: SqlToken | undefined;
-  // O que ainda espera o resto: o INSERT antes do VALUES ou do SELECT, o WITH antes do comando principal, o EXPLAIN antes do comando. E o
-  // CREATE TRIGGER e o CREATE SCHEMA, que só o `;` termina (`untilSemicolon`).
-  let insert = false;
-  let queries = false;
-  let explain = false;
-  let semicolonOnly = false;
-
-  return {
-    next(token, index) {
-      const { text } = token;
-
-      if (!token.word) {
-        if (text === "(") depth++;
-        else if (text === ")" && depth > 0) depth--;
-      } else {
-        if (words.length === 0) explain = text === "explain";
-        else if (explain && depth === 0 && explainBodies.has(text)) explain = false;
-        if (words.length < 5) {
-          words.push(text);
-          semicolonOnly ||= words[0] === "create" && untilSemicolon.has(words.slice(1).find((word) => !beforeTrigger.has(word)) ?? "");
-        }
-
-        if (text === "insert") insert ||= !insertEvents.has(last?.text ?? "");
-        else if (insertBodies.has(text)) insert = false;
-
-        if (text === "with" && depth === 0 && opensQueries(list, index)) queries = true;
-        else if (queries && depth === 0 && withBodies.has(text)) queries = false;
-      }
-
-      beforeLast = last;
-      last = token;
-    },
-    started: () => last !== undefined,
-    open() {
-      if (depth > 0 || insert || queries || explain || semicolonOnly) return true;
-      if (last === undefined) return false;
-      if (!last.word) return continuationMarks.has(last.text);
-
-      const before = beforeLast?.text;
-      switch (last.text) {
-        // `SET EXPLAIN ON` do Informix, `SET x = on`, `ALTER SYSTEM SET x TO on`: aqui o ON é um valor.
-        case "on":
-          return !(before === "=" || before === "to" || words[0] === "set");
-        // `INSERT INTO t DEFAULT VALUES` acabou.
-        case "values":
-          return before !== "default";
-        // `ON COMMIT DELETE ROWS` do Db2 e do PostgreSQL: o DELETE de baixo é do comando de cima.
-        case "commit":
-          return before === "on";
-        default:
-          return continuationWords.has(last.text);
-      }
-    },
-    first: () => words[0],
-  };
-}
 
 /**
  * As linhas em branco entre dois pedaços do texto, ou `null` quando não há nenhuma: o começo da primeira, onde o comando de cima acaba, e o da
@@ -753,7 +575,7 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
   const cuts: number[] = [];
   const regions: Region[] = [];
   let body = dialect.body();
-  let command = commandAbove(list);
+  let started = false;
   // Onde o espaço entre dois pedaços começa: o fim do pedaço de cima, ou o fim da última declaração.
   let floor = 0;
   // Se um item pode começar aqui: no começo do texto, depois do `;` que fecha um comando e depois de uma declaração.
@@ -768,9 +590,9 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
       const lexeme = sql.slice(token.start, token.end);
       const keyword = lexeme === "let" || lexeme === "const" || lexeme === "interface";
       // A linha que começa por `let`, `const` ou `interface` termina o comando de cima; a reatribuição e o `type Nome =` só começam um item no começo, depois do `;`,
-      // depois de outra declaração e depois da linha em branco que separa, com o comando de cima fechado (RN-SQL-018).
+      // depois de outra declaração e depois da linha em branco que separa (RN-SQL-018).
       let reassignment = boundary;
-      if (!reassignment && !keyword && blankLines && gap && command.started() && !command.open() && (followedByEquals(sql, token.end) || lexeme === "type"))
+      if (!reassignment && !keyword && blankLines && gap && started && (followedByEquals(sql, token.end) || lexeme === "type"))
         reassignment = blankLinesBetween(sql, from, token.start, dialect) !== null;
 
       if ((keyword && (boundary || startsLine(sql, token.start))) || (!keyword && reassignment) || (keyword && reassignment)) {
@@ -780,7 +602,7 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
           floor = read.end;
           boundary = true;
           body = dialect.body();
-          command = commandAbove(list);
+          started = false;
 
           let next = index + 1;
           while (next < list.length && list[next].end <= read.end) next++;
@@ -794,17 +616,17 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
       }
     }
 
-    // Uma linha em branco precisa de duas quebras de linha: o espaço de um caractere entre dois pedaços, o caso comum, nem é lido.
-    if (blankLines && gap && command.started() && !body.open() && !command.open()) {
+    // Uma linha em branco precisa de duas quebras de linha: fora de strings, comentários e blocos abertos (procedures/BEGIN), ela sempre separa o comando.
+    if (blankLines && gap && started && !body.open() && token.text !== ";") {
       const blank = blankLinesBetween(sql, from, token.start, dialect);
-      if (blank !== null && startsCommand(list, index, command.first())) {
+      if (blank !== null) {
         cuts.push(blank.first);
         body = dialect.body();
-        command = commandAbove(list);
+        started = false;
       }
     }
 
-    if (blankLines && !command.started() && !body.open() && token.text !== ";") {
+    if (blankLines && !started && !body.open() && token.text !== ";") {
       const loose = blankLinesBetween(sql, from, token.start, dialect)?.loose ?? null;
       if (loose !== null && loose > (cuts.at(-1) ?? 0)) cuts.push(loose);
     }
@@ -817,10 +639,10 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
     body.next(token);
     if (token.text === ";") {
       if (!body.open()) body = dialect.body();
-      command = commandAbove(list);
+      started = false;
       boundary = !body.open();
     } else {
-      command.next(token, index);
+      started = true;
       boundary = false;
     }
     floor = token.end;

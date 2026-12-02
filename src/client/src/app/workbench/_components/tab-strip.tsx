@@ -72,6 +72,8 @@ type TabStripProps = {
   placeItemsOf?: (tabId: string) => PlaceMenuItem[];
   /** RN-ABAS-012: o ponto da aba do resultado (`ResultTabMark`), que sabe se ela é a ativa. */
   resultMarkOf?: (tabId: string, active: boolean) => ReactNode;
+  /** Duplo clique na área vazia da barra de abas abre um novo script genérico. */
+  onNewTab?: () => void;
 };
 
 /**
@@ -100,7 +102,7 @@ const keepFocus = (event: MouseEvent) => {
  * Os botões das pontas acendem por atributos (`data-left` e `data-right` da moldura) e não por estado: rolar não redesenha a faixa.
  * Os botões de rolar e o da lista são para o mouse; o teclado tem as setas, que trazem a aba à vista, e a tecla de menu.
  */
-export function TabStrip({ tabs, activeTabId, connectionOf, environmentOf, scriptOf, onSelect, onClose, windowId, onReorder, onMove, onReceive, markOf, drag, onDragEnd, resultActive = false, onShowEntry, onPlace, placeItemsOf, resultMarkOf }: TabStripProps) {
+export function TabStrip({ tabs, activeTabId, connectionOf, environmentOf, scriptOf, onSelect, onClose, windowId, onReorder, onMove, onReceive, markOf, drag, onDragEnd, resultActive = false, onShowEntry, onPlace, placeItemsOf, resultMarkOf, onNewTab }: TabStripProps) {
   const frame = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<StripMenu | null>(null);
@@ -385,6 +387,10 @@ export function TabStrip({ tabs, activeTabId, connectionOf, environmentOf, scrip
   const menuTab = menu !== null && menu.kind !== "list" ? tabs.find((tab) => tab.id === menu.tabId) : undefined;
   const menuTitle = menuTab?.title;
 
+  function handleStripDoubleClick(event: MouseEvent<HTMLDivElement>) {
+    if (event.target === event.currentTarget) onNewTab?.();
+  }
+
   return (
     <div
       ref={frame}
@@ -393,6 +399,7 @@ export function TabStrip({ tabs, activeTabId, connectionOf, environmentOf, scrip
         if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropAt(null);
       }}
       onDrop={handleDrop}
+      onDoubleClick={handleStripDoubleClick}
       // RN-ABAS-010: a faixa fica por cima do véu do arraste, e o que cai nela é dela (`isInTabStrip`).
       data-tab-strip=""
       className="group/strip relative z-50 flex items-stretch border-b border-border bg-background px-2"
@@ -406,6 +413,7 @@ export function TabStrip({ tabs, activeTabId, connectionOf, environmentOf, scrip
         role="tablist"
         aria-label={copy.label}
         onScroll={measure}
+        onDoubleClick={handleStripDoubleClick}
         onWheel={(event) => {
           // O gesto que já é horizontal o navegador rola sozinho; só a roda vertical entra aqui.
           const delta = wheelScroll(event);

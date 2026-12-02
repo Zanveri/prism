@@ -1,20 +1,16 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { FolderPlusIcon, PlugIcon, PlusIcon, PowerIcon, RefreshIcon, WorkbenchIcon } from "@/components/ui";
+import { LucideChevronsDownUpIcon } from "@/components/ui/lucide-animated-registry";
 import { cn } from "@/lib/utils/cn";
 
 import type { ToolbarActionId, ToolbarButton } from "../_lib/navigator-toolbar";
 import { navigatorCopy } from "../_lib/navigator.copy";
 import { stripKeyTarget } from "../_lib/tab-strip";
 
-/** "Recolher tudo": duas setas que se encontram, no traço dos outros ícones (`components/ui/icons.tsx`: 16×16, traço de 1,5, pontas redondas). */
+/** "Recolher tudo": `chevrons-down-up` de `lucide-animated.com`. */
 function CollapseAllIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-icon="collapse-all" className="flex-none">
-      <path className="icon-part-down" d="M4.5 2.5L8 6l3.5-3.5" />
-      <path className="icon-part-up" d="M4.5 13.5L8 10l3.5 3.5" />
-    </svg>
-  );
+  return <LucideChevronsDownUpIcon />;
 }
 
 /** Os desenhos são os que o app já usa para a mesma ação: o do menu de contexto (conectar, desconectar, atualizar) e o do canvas (o "+" e o painel lateral). */

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createQueryClient } from "@/lib/api/query-client";
+import { preferencesStore } from "@/app/settings/_lib/preferences";
+import { sessionQuery } from "@/app/sign-in/_lib/sign-in.service";
 
 import { queryOutcomeCopy } from "./query-outcome.copy";
 import { platformScriptShortcut } from "./script-run";
@@ -1969,5 +1971,24 @@ describe("a recusa do somente leitura (RN-PROT-002)", () => {
 
     expect(runner.getState()).toEqual({ status: "error", source: "api", title: "Título de CONNECTION_READ_ONLY", message: refusal, sqlState: null, errorAt: null });
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(copy.commandFailed);
+  });
+});
+
+describe("linhas por busca (preferência results.rowsPerPage)", () => {
+  it("envia pageSize quando o usuário alterou o padrão de 200 e omite quando continua no padrão", async () => {
+    const userName = "linhas.por.busca";
+    const { api, runner, queryClient } = setup();
+    queryClient.setQueryData(sessionQuery.queryKey, { userName, unlocked: true });
+    preferencesStore.set(userName, { results: { rowsPerPage: 500 } });
+
+    api.on(`POST ${sessions}`, session("s1"));
+    api.on(`POST ${sessions}/s1/queries`, page([["1", "a"]]));
+    await runner.run({ sql: "select 1", offset: 0 });
+    expect(api.calls[1].body).toEqual({ sql: "select 1", pageSize: 500 });
+
+    preferencesStore.set(userName, { results: { rowsPerPage: 200 } });
+    api.on(`POST ${sessions}/s1/queries`, page([["2", "b"]]));
+    await runner.run({ sql: "select 2", offset: 0 });
+    expect(api.calls[2].body).toEqual({ sql: "select 2" });
   });
 });

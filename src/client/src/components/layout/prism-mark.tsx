@@ -98,7 +98,14 @@ const childrenOf = (node: MarkNode, prefix: string): ReactNode[] => node.childre
 /** Os atributos da raiz do arquivo que valem para um grupo: o preenchimento, as pontas e as junções (o `viewBox` é só da raiz). */
 const groupAttributes = Object.fromEntries(Object.entries(mark.attributes).filter(([name]) => name !== "viewBox" && name !== "xmlns"));
 
-type PrismMarkProps = Omit<ComponentProps<"svg">, "width" | "height"> & { width?: number; height: number };
+type PrismMarkProps = Omit<ComponentProps<"svg">, "width" | "height"> & { width?: number; height: number; animated?: boolean };
+
+/** As cores das faixas para as partículas de luz no modo animado, seguindo o esquema de cor. */
+const animatedBandColors = [markColors.bandTop.dark, markColors.bandMiddle.dark, markColors.bandBottom.dark];
+const animatedSlowerInGlass = 2.4;
+const animatedTravel = 4.2;
+const animatedFirstAfter = 2.3;
+const pointDistance = ([ax, ay]: Point, [bx, by]: Point) => Math.hypot(bx - ax, by - ay);
 
 /**
  * A marca do Prism (RN-MARCA-001 e RN-MARCA-007): o feixe branco entra no prisma de vidro e sai em três faixas com brilho, cada uma
@@ -106,13 +113,50 @@ type PrismMarkProps = Omit<ComponentProps<"svg">, "width" | "height"> & { width?
  * fundo claro), lido do arquivo no build, e não uma cópia dos traços: em qualquer tamanho é o mesmo desenho, escalado por igual, e as
  * linhas acompanham a escala.
  *
- * O tamanho é a altura, que quem a usa dá (na barra superior, 40 px: RN-MARCA-007, Ruling 137); a largura acompanha a proporção do
- * desenho. É decoração ao lado do nome: escondida do leitor de tela, a não ser que quem a usa diga o contrário.
+ * O tamanho é a altura, que quem a usa dá; a largura acompanha a proporção do desenho. Com `animated`, aplica a mesma animação
+ * do splash e da tela de login (`prism-scene` + partículas de luz), respeitando `prefers-reduced-motion`.
  */
-export function PrismMark({ height, width = (height * logoBox.width) / logoBox.height, className, ...props }: PrismMarkProps) {
+export function PrismMark({ height, width = (height * logoBox.width) / logoBox.height, animated = false, className, ...props }: PrismMarkProps) {
   const prefix = useId();
+  const children = childrenOf(mark, prefix);
 
-  return createElement("svg", { ...propsOf({ ...mark, children: [] }, prefix), width, height, "aria-hidden": true, className: cn("flex-none", className), ...props }, ...childrenOf(mark, prefix));
+  if (!animated) {
+    return createElement("svg", { ...propsOf({ ...mark, children: [] }, prefix), width, height, "aria-hidden": true, className: cn("flex-none", className), ...props }, ...children);
+  }
+
+  const particles = createElement(
+    "g",
+    { key: "particles", "aria-hidden": true, "data-light-particles": "", className: "pointer-events-none motion-reduce:hidden" },
+    ...lightPaths.flatMap((points, band) => {
+      const [ray, glass, beam] = [pointDistance(points[0], points[1]), pointDistance(points[1], points[2]), pointDistance(points[2], points[3])];
+      const length = ray + glass + beam;
+      const time = ray + glass * animatedSlowerInGlass + beam;
+      const keyPoints = `0;${ray / length};${(ray + glass) / length};1`;
+      const keyTimes = `0;${ray / time};${(ray + glass * animatedSlowerInGlass) / time};1`;
+      const colorAt = ray / time;
+      const path = `M${points.map(([x, y]) => `${x},${y}`).join(" L")}`;
+
+      return [0, animatedTravel / 2].map((offset) => {
+        const begin = `${animatedFirstAfter + band * 0.7 + offset}s`;
+        return createElement(
+          "g",
+          { key: `${band}-${offset}`, opacity: 0 },
+          createElement("animateMotion", { path, dur: `${animatedTravel}s`, begin, repeatCount: "indefinite", calcMode: "linear", keyPoints, keyTimes }),
+          createElement("animate", { attributeName: "opacity", values: "0;1;1;0", keyTimes: "0;0.05;0.88;1", dur: `${animatedTravel}s`, begin, repeatCount: "indefinite" }),
+          createElement("animate", { attributeName: "fill", values: `currentColor;currentColor;${animatedBandColors[band]};${animatedBandColors[band]}`, keyTimes: `0;${colorAt};${colorAt + 0.04};1`, dur: `${animatedTravel}s`, begin, repeatCount: "indefinite" }),
+          createElement("circle", { r: 8, fillOpacity: 0.25 }),
+          createElement("circle", { r: 3 }),
+        );
+      });
+    }),
+  );
+
+  return createElement(
+    "svg",
+    { ...propsOf({ ...mark, children: [] }, prefix), width, height, "aria-hidden": true, className: cn("prism-scene flex-none", className), ...props },
+    createElement("g", { key: "mark" }, ...children),
+    particles,
+  );
 }
 
 /**

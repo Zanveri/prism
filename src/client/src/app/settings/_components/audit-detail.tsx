@@ -224,6 +224,13 @@ export function AuditDetail({
           {copy.outcomes[entry.outcome]}
         </dd>
 
+        {entry.rows !== null && entry.rows !== undefined ? (
+          <>
+            <dt className="text-subtle">{copy.detail.rows}</dt>
+            <dd className="m-0 font-mono text-ink tabular-nums">{entry.rows.toLocaleString(locale)}</dd>
+          </>
+        ) : null}
+
         {entry.scriptRunId ? (
           <>
             <dt className="text-subtle">{copy.detail.script}</dt>

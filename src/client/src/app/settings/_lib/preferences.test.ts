@@ -16,7 +16,7 @@ const saved = {
   theme: "light",
   ui: { fontFamily: "Noto Sans", navigatorDensity: "compact" },
   editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, uppercaseKeywords: true, blankLineSeparates: false, showVariableValues: false, formatStyle: "river" },
-  results: { nullText: "∅", autoLoadMore: true, showColumnTypes: false, gridZoom: 125, resultPlace: "tab" },
+  results: { nullText: "∅", rowsPerPage: 500, autoLoadMore: true, showColumnTypes: false, gridZoom: 125, resultPlace: "tab" },
   transactions: { mode: "manual", isolationLevel: "serializable" },
   security: { lockEnabled: false, lockAfterMinutes: 45 },
 };
@@ -27,7 +27,7 @@ describe("o padrão das preferências", () => {
       theme: "dark",
       ui: { fontFamily: "IBM Plex Sans", navigatorDensity: "comfortable" },
       editor: { fontFamily: "IBM Plex Mono", fontSize: 13, tabSize: 4, autocomplete: true, uppercaseKeywords: false, blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded" },
-      results: { nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
+      results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
       transactions: { mode: "autoCommit", isolationLevel: "default" },
       security: { lockEnabled: true, lockAfterMinutes: 10 },
     });
@@ -67,7 +67,7 @@ describe("a leitura tolerante", () => {
     expect(parsePreferences(raw)).toEqual({
       ...saved,
       editor: { ...saved.editor, fontFamily: "IBM Plex Mono", fontSize: 13 },
-      results: { nullText: "NULL", autoLoadMore: true, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
+      results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: true, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
     });
   });
 
@@ -105,6 +105,10 @@ describe("a leitura tolerante", () => {
     ["texto do nulo com quebra de linha", { results: { nullText: "a\nb" } }, ["results", "nullText"]],
     ["texto do nulo com caractere de direção de texto", { results: { nullText: "‮LLUN" } }, ["results", "nullText"]],
     ["texto do nulo que não é texto", { results: { nullText: 0 } }, ["results", "nullText"]],
+    ["linhas por busca abaixo do mínimo", { results: { rowsPerPage: 49 } }, ["results", "rowsPerPage"]],
+    ["linhas por busca acima do máximo", { results: { rowsPerPage: 1001 } }, ["results", "rowsPerPage"]],
+    ["linhas por busca quebradas", { results: { rowsPerPage: 200.5 } }, ["results", "rowsPerPage"]],
+    ["linhas por busca em texto", { results: { rowsPerPage: "200" } }, ["results", "rowsPerPage"]],
     ["buscar mais ao rolar que não é booleano", { results: { autoLoadMore: "true" } }, ["results", "autoLoadMore"]],
     ["tipo no cabeçalho que não é booleano", { results: { showColumnTypes: "false" } }, ["results", "showColumnTypes"]],
     ["tipo no cabeçalho nulo", { results: { showColumnTypes: null } }, ["results", "showColumnTypes"]],
@@ -146,12 +150,12 @@ describe("a leitura tolerante", () => {
 
     expect(parsed).toEqual({ ...defaultPreferences, theme: "system", results: { ...defaultPreferences.results, nullText: "—" } });
     expect(Object.keys(parsed).sort()).toEqual(["editor", "results", "security", "theme", "transactions", "ui"]);
-    expect(Object.keys(parsed.results).sort()).toEqual(["autoLoadMore", "gridZoom", "nullText", "resultPlace", "showColumnTypes"]);
+    expect(Object.keys(parsed.results).sort()).toEqual(["autoLoadMore", "gridZoom", "nullText", "resultPlace", "rowsPerPage", "showColumnTypes"]);
   });
 
   it("aceita os limites do esquema", () => {
-    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 10, tabSize: 1 }, security: { lockAfterMinutes: 1 } }))).toMatchObject({ editor: { fontSize: 10, tabSize: 1 }, security: { lockAfterMinutes: 1 } });
-    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 24, tabSize: 8 }, security: { lockAfterMinutes: 240 } }))).toMatchObject({ editor: { fontSize: 24, tabSize: 8 }, security: { lockAfterMinutes: 240 } });
+    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 10, tabSize: 1 }, results: { rowsPerPage: 50 }, security: { lockAfterMinutes: 1 } }))).toMatchObject({ editor: { fontSize: 10, tabSize: 1 }, results: { rowsPerPage: 50 }, security: { lockAfterMinutes: 1 } });
+    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 24, tabSize: 8 }, results: { rowsPerPage: 1000 }, security: { lockAfterMinutes: 240 } }))).toMatchObject({ editor: { fontSize: 24, tabSize: 8 }, results: { rowsPerPage: 1000 }, security: { lockAfterMinutes: 240 } });
     expect(parsePreferences(JSON.stringify({ results: { nullText: "123456789012" } })).results.nullText).toBe("123456789012");
     expect(parsePreferences(JSON.stringify({ results: { nullText: "[NULL]" } })).results.nullText).toBe("[NULL]");
   });

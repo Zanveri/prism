@@ -6,7 +6,7 @@ import { dateText, offsetText } from "./dates";
 import { VariableError } from "./errors";
 import { scanMarkers } from "./markers";
 import { significantDigits } from "./numbers";
-import { dateValueText, numberText, typeLabel, typeOfValue, withoutNull, type Type, type Value } from "./values";
+import { dateValueText, listValue, nullValue, numberText, typeLabel, typeOfValue, withoutNull, type Type, type Value } from "./values";
 import { limits, phrase } from "./variables.copy";
 
 /*
@@ -159,10 +159,25 @@ type Resolved =
   | { kind: "sql"; ref: AtReference; text: string; end: number }
   | { kind: "values"; ref: AtReference; values: readonly Value[]; list: boolean; end: number; label: string; declared: Type | undefined };
 
+function listItemTypeOf(type: Type | undefined): Type | undefined {
+  if (type === undefined) return undefined;
+  const unwrapped = withoutNull(type);
+  return unwrapped.tag === "list" ? unwrapped.item : undefined;
+}
+
+function listHoldsObjects(value: Value & { kind: "list" }, declared: Type | undefined): boolean {
+  if (value.items.some((item) => item.kind === "object")) return true;
+  if (value.items.length === 0) {
+    const itemType = listItemTypeOf(declared);
+    return itemType !== undefined && withoutNull(itemType).tag === "object";
+  }
+  return false;
+}
+
 /**
- * O que o `@nome` vira, pelo valor da variável (RN-VAR-016 e 017): o texto do `sql`, o campo de um objeto, o valor ou a lista de valores. O caminho (`@c.endereco.cidade`)
- * desce enquanto o valor é objeto e para no primeiro que não é: o resto fica SQL, como `@p.endereco.cidade` com `endereco` um texto. O objeto nunca vai inteiro ao banco
- * (`@c`, `@c.endereco`), nem a lista de objetos (`@todos`). Lança a frase do erro do comando.
+ * O que o `@nome` vira, pelo valor da variável (RN-VAR-016 e 017): o texto do `sql`, o campo de um objeto, o item `[i]` de uma lista (`@integration[0].id`),
+ * a projeção de um campo em todos os objetos de uma lista (`@integration.id` → lista dos `id`s), o valor ou a lista de valores. O objeto nunca vai inteiro ao banco
+ * (`@c`, `@c.endereco`), nem a lista de objetos sem selecionar campo ou índice (`@todos`). Lança a frase do erro do comando.
  */
 function resolve(ref: AtReference, value: Value, declared: Type | undefined): Resolved {
   const fail = (message: string) => new VariableError(message, ref.start);
@@ -174,10 +189,22 @@ function resolve(ref: AtReference, value: Value, declared: Type | undefined): Re
   let path = ref.name;
   let targetType = declared;
 
-  if (value.kind === "object") {
-    for (const segment of ref.path) {
-      if (target.kind === "null") throw fail(phrase.fieldOfNullPlain(path, segment.name));
-      if (target.kind !== "object") break;
+  for (const segment of ref.access) {
+    if (segment.kind === "index") {
+      if (target.kind !== "list") break;
+      if (segment.index < 0 || segment.index >= target.items.length) {
+        throw fail(phrase.indexOutOfList(`${path}[${segment.index}]`, target.items.length));
+      }
+      target = target.items[segment.index];
+      end = segment.end;
+      path = `${path}[${segment.index}]`;
+      targetType = listItemTypeOf(targetType);
+      continue;
+    }
+
+    if (target.kind === "null") throw fail(phrase.fieldOfNullPlain(path, segment.name));
+
+    if (target.kind === "object") {
       const shape = targetType === undefined ? undefined : withoutNull(targetType);
       const field = target.fields.get(segment.name);
       // O campo que o tipo anotado não tem é o erro de tipo do TypeScript ("O campo extra não existe em Cliente."); no objeto sem anotação, a lista dos campos.
@@ -186,9 +213,45 @@ function resolve(ref: AtReference, value: Value, declared: Type | undefined): Re
       end = segment.end;
       path = `${path}.${segment.name}`;
       targetType = shape?.tag === "object" ? shape.fields.get(segment.name) : undefined;
+      continue;
     }
-  } else if (ref.field !== null) {
-    throw fail(value.kind === "null" ? phrase.fieldOfNullPlain(ref.name, ref.field.name) : phrase.fieldOfNonObject(ref.name, typeLabel(typeOfValue(value))));
+
+    // Projeção de campo em lista de objetos: `@integration.id` coleta o campo `id` de todos os objetos da lista.
+    if (target.kind === "list" && listHoldsObjects(target, targetType)) {
+      const itemType = listItemTypeOf(targetType);
+      const shape = itemType === undefined ? undefined : withoutNull(itemType);
+      const projected: Value[] = [];
+      for (let idx = 0; idx < target.items.length; idx++) {
+        const entry = target.items[idx];
+        if (entry.kind === "null") {
+          projected.push(nullValue);
+          continue;
+        }
+        if (entry.kind !== "object") {
+          throw fail(phrase.fieldOfNonObject(`${path}[${idx}]`, typeLabel(typeOfValue(entry))));
+        }
+        const field = entry.fields.get(segment.name);
+        if (field === undefined) {
+          throw fail(
+            shape?.tag === "object" && shape.name !== undefined
+              ? phrase.excessField(segment.name, shape.name)
+              : phrase.objectNoField(`${path}[${idx}]`, segment.name, [...entry.fields.keys()]),
+          );
+        }
+        projected.push(field);
+      }
+      target = listValue(projected);
+      end = segment.end;
+      path = `${path}.${segment.name}`;
+      const fieldType = shape?.tag === "object" ? shape.fields.get(segment.name) : undefined;
+      targetType = fieldType === undefined ? undefined : { tag: "list", item: fieldType };
+      continue;
+    }
+
+    if (end === ref.end) {
+      throw fail(phrase.fieldOfNonObject(ref.name, typeLabel(typeOfValue(value))));
+    }
+    break;
   }
 
   const label = `@${path}`;
@@ -254,10 +317,11 @@ export function bindCommand(text: string, engine: Engine | undefined, declared: 
     const insideParentheses = (before.character === "(" || before.character === ",") && (after === ")" || after === ",");
 
     if (list) {
-      if (!insideParentheses) throw new VariableError(phrase.listOutsideParentheses(ref.name), ref.start);
+      const displayName = item.label.slice(1);
+      if (!insideParentheses) throw new VariableError(phrase.listOutsideParentheses(displayName), ref.start);
       // `= ANY(@ids)` e `ARRAY(@ids)`: o PostgreSQL espera uma lista do banco, e a nossa vira vários valores.
-      if (before.character === "(" && ["any", "all", "some", "array"].includes(wordBefore(text, before.position))) throw new VariableError(phrase.listAfterAny(ref.name), ref.start);
-      if (values.length === 0) throw new VariableError(phrase.emptyList(ref.name), ref.start);
+      if (before.character === "(" && ["any", "all", "some", "array"].includes(wordBefore(text, before.position))) throw new VariableError(phrase.listAfterAny(displayName), ref.start);
+      if (values.length === 0) throw new VariableError(phrase.emptyList(displayName), ref.start);
     }
     // O `null` sozinho num `IN (@x)` ou `NOT IN (@x)` nunca acha nada.
     if (values.length === 1 && values[0].kind === "null" && before.character === "(" && after === ")" && wordBefore(text, before.position) === "in")

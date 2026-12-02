@@ -1,6 +1,5 @@
-import type { ComponentProps } from "react";
-
 import { ChevronIcon } from "@/components/ui";
+import { LucideExpandIcon, LucideShrinkIcon } from "@/components/ui/lucide-animated-registry";
 import { cn } from "@/lib/utils/cn";
 
 import { iconControlSize } from "../_lib/result-bar";
@@ -8,27 +7,14 @@ import { controlsOf, type PaneMode } from "../_lib/result-layout";
 import { resultPlaceCopy } from "../_lib/result-place.copy";
 import { closeShortcutLabel } from "../_lib/tab-strip";
 
-/** Os ícones das duas ações, no traço dos outros (16×16, traço de 1,5): ficam aqui porque só a barra do resultado os usa. */
-function PaneIcon({ className, ...props }: ComponentProps<"svg">) {
-  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cn("flex-none", className)} {...props} />;
-}
-
-/** Maximizar: os quatro cantos para fora. */
+/** Maximizar: `expand` de `lucide-animated.com`. */
 function MaximizeIcon() {
-  return (
-    <PaneIcon data-icon="expand">
-      <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
-    </PaneIcon>
-  );
+  return <LucideExpandIcon />;
 }
 
-/** Restaurar o tamanho: os quatro cantos para dentro. */
+/** Restaurar o tamanho: `shrink` de `lucide-animated.com`. */
 function RestoreIcon() {
-  return (
-    <PaneIcon data-icon="shrink">
-      <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" />
-    </PaneIcon>
-  );
+  return <LucideShrinkIcon />;
 }
 
 /** RN-ABAS-009: os dois só existem na barra da área de resultado da aba de consulta, com 24 px. */

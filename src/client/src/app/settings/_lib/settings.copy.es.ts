@@ -195,7 +195,7 @@ export const settingsCopyEs: SettingsCopy = {
   results: {
     title: "Resultados",
     rowsPerPage: "Filas por búsqueda",
-    rowsPerPageSoon: "La página tiene 200 filas, y el tamaño lo define la API; elegir otro tamaño llega con ella.",
+    rowsPerPageHint: "De 50 a 1.000 filas por página (predeterminado 200). Se aplica a las próximas consultas y a la cuadrícula de registros.",
     nullText: "Mostrar valores nulos como",
     nullTextHint: "De 1 a 12 caracteres. La cuadrícula usa este texto en lugar del valor nulo; un texto vacío no vale, para que el nulo no se confunda con un texto vacío.",
     nullTextError: "Usa de 1 a 12 caracteres que no sean solo espacios.",

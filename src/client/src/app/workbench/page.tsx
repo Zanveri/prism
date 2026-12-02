@@ -17,7 +17,7 @@ import { NetworkSecretDialog } from "./_components/network-secret-dialog";
 import { FirstUse } from "./_components/first-use";
 import { StartHere } from "./_components/start-here";
 import { Navigator } from "./_components/navigator";
-import { NavigatorToggle } from "./_components/navigator-toggle";
+import { QuickOpenDialog } from "./_components/quick-open-dialog";
 import { ScriptsSection } from "./_components/scripts-section";
 import { connectionReveal } from "./_lib/connection-intent";
 import { keepsDialog, type ConnectionDialogOpen } from "./_lib/connection-dialog-state";
@@ -25,6 +25,7 @@ import { credentialsRequests, isNetworkSecretField, watchCredentialsMissing, typ
 import { reopenAfterSecret } from "./_lib/database-sessions.service";
 import { dbeaverEntry, inviteStep, startHerePhaseOf, type StartHerePhase } from "./_lib/dbeaver-entry";
 import { hideFocusTarget, navigatorShortcut, navigatorShortcutLabels } from "./_lib/navigator-layout";
+import { newGenericScriptShortcut, quickOpenShortcut } from "./_lib/quick-open";
 import { importedReveal, keepsTransfer, transferRequests, type TransferDialogOpen, type TransferRequest } from "./_lib/transfer-requests";
 import { useNavigatorHidden } from "./_lib/use-navigator-layout";
 import { useWorkbenchOnScreen } from "./_lib/use-workbench-on-screen";
@@ -102,11 +103,12 @@ function ResizeHandle({ width, onResize }: { width: number; onResize: (width: nu
  */
 export function WorkbenchPage() {
   const [width, setWidth] = useState(defaultWidth);
-  const { tabs, activeTabId } = useWorkbench();
+  const { tabs, activeTabId, openQueryTab } = useWorkbench();
+  const [quickOpen, setQuickOpen] = useState(false);
   const folders = useQuery(foldersQuery);
   const connections = useQuery(connectionsQuery);
-  // Sem nenhuma conexão cadastrada (RN-NAV-007), a área das abas é o primeiro uso, com "Nova conexão": aba nenhuma existe sem conexão.
-  const firstUse = connections.data !== undefined && connections.data.length === 0;
+  // Sem nenhuma conexão cadastrada (RN-NAV-007), a área das abas é o primeiro uso, com "Nova conexão" (exceto quando um script genérico foi aberto por Ctrl+N).
+  const firstUse = connections.data !== undefined && connections.data.length === 0 && tabs.length === 0;
   const dbeaverState = useQuery(dbeaverStateQuery);
   // RN-DBEAVER-001: o "Comece por aqui" é decidido uma vez por entrada, ao abrir a área de trabalho com o cofre aberto (nenhuma conexão e o convite do DBeaver
   // por fazer), e não relê o convite depois: ele fica à vista, mesmo com o convite gravado por um dos botões dele, até a primeira conexão ou o "Agora não".
@@ -235,28 +237,39 @@ export function WorkbenchPage() {
   useLayoutEffect(() => {
     if (focusRequest === null) return;
 
+    const workArea = () => document.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden]) .cm-content') ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     const target =
       focusRequest.target === "toggle"
-        ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(asideId)}"]`)
+        ? (document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(asideId)}"]`) ?? workArea())
         : focusRequest.target === "workArea"
-          ? (document.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden]) .cm-content') ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))
+          ? workArea()
           : // Sem conexão nenhuma não há campo de busca: o foco vai à barra de ações, que é o que o navegador tem.
             (aside.current?.querySelector<HTMLElement>('input[type="search"]') ?? aside.current?.querySelector<HTMLElement>('[role="toolbar"] [tabindex="0"]') ?? null);
     target?.focus();
   }, [focusRequest, asideId]);
 
-  // Ctrl+B e Ctrl+Shift+E valem com o foco em qualquer lugar da área de trabalho, e só com ela na tela, sem diálogo aberto e sem o bloqueio
-  // (`navigatorShortcut`). O ouvinte é da janela, na fase de bolha: quem trata a tecla antes (um diálogo, que para a propagação; o editor, se um
-  // dia usar uma delas) fica com ela.
-  const latest = useRef({ hidden, hideNavigator, showNavigator });
+  // Ctrl+B, Ctrl+Shift+E, Ctrl+R (acesso rápido) e Ctrl+N (novo script genérico) valem com o foco em qualquer lugar da área de trabalho,
+  // e só com ela na tela, sem diálogo aberto e sem o bloqueio.
+  const latest = useRef({ hidden, hideNavigator, showNavigator, openQueryTab });
   useEffect(() => {
-    latest.current = { hidden, hideNavigator, showNavigator };
+    latest.current = { hidden, hideNavigator, showNavigator, openQueryTab };
   });
   useEffect(() => {
     if (!onScreen) return;
 
     function onKeyDown(event: globalThis.KeyboardEvent) {
-      const shortcut = navigatorShortcut(event, { onScreen: true, modalOpen: document.querySelector('[aria-modal="true"], dialog[open]') !== null, locked: vaultLock.isLocked() });
+      const ctx = { onScreen: true, modalOpen: document.querySelector('[aria-modal="true"], dialog[open]') !== null, locked: vaultLock.isLocked() };
+      if (quickOpenShortcut(event, ctx)) {
+        event.preventDefault();
+        if (!event.repeat) setQuickOpen(true);
+        return;
+      }
+      if (newGenericScriptShortcut(event, ctx)) {
+        event.preventDefault();
+        if (!event.repeat) latest.current.openQueryTab?.(null);
+        return;
+      }
+      const shortcut = navigatorShortcut(event, ctx);
       if (shortcut === null) return;
 
       // O Ctrl+B de um campo editável faria negrito: a tecla é do atalho, e só dele.
@@ -279,7 +292,7 @@ export function WorkbenchPage() {
     // RN-CONFIG-009: a área de trabalho inteira na escala do canvas, 13/20 (`text-sm`), aqui e só aqui; quem tem tamanho próprio (o editor, a grade, as
     // etiquetas) fica com ele. Os diálogos abrem num portal no <body> e continuam no 14/22 dos formulários.
     <div className="flex h-full flex-col text-sm">
-      <TopBar leading={<NavigatorToggle hidden={hidden} controls={asideId} shortcut={shortcuts.toggle} onToggle={() => (hidden ? showNavigator(false) : hideNavigator("toggle"))} />} />
+      <TopBar />
 
       <div className="flex min-h-0 flex-1">
         {/* Escondido, fica montado: a árvore, a busca, a rolagem e o item escolhido continuam onde estavam (RN-NAV-008). */}
@@ -334,6 +347,7 @@ export function WorkbenchPage() {
       </div>
 
       <StatusBar />
+      {quickOpen ? <QuickOpenDialog open={quickOpen} onClose={() => setQuickOpen(false)} /> : null}
       {/* RN-EXPORT-003: o assistente "Exportar dados", um por janela, aberto por qualquer entrada (RN-EXPORT-001). */}
       <ExportWizardHost />
       <ImportWizardHost />

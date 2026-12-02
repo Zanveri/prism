@@ -216,7 +216,7 @@ const pt = {
   results: {
     title: "Resultados",
     rowsPerPage: "Linhas por busca",
-    rowsPerPageSoon: "A página tem 200 linhas, e o tamanho é definido pela API; escolher outro tamanho vem com ela.",
+    rowsPerPageHint: "De 50 a 1.000 linhas por página (padrão 200). Vale nas próximas consultas e na grade de registros.",
     nullText: "Mostrar valores nulos como",
     nullTextHint: "De 1 a 12 caracteres. A grade usa este texto no lugar do valor nulo; um texto vazio não vale, para o nulo não se confundir com um texto vazio.",
     nullTextError: "Use de 1 a 12 caracteres, que não sejam só espaços.",

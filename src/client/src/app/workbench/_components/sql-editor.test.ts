@@ -233,4 +233,34 @@ describe("formatação com Ctrl+Shift+F (formatTarget)", () => {
     });
     expect(runTarget(formattedState, informix, true).sql).toBe("SELECT * FROM clientes WHERE ativo = 1");
   });
+
+  it("em scripts com várias queries, mantém o cursor exatamente no mesmo token da query em que o usuário estava", () => {
+    const script = [
+      "select a, b from t1 where a = 1;",
+      "",
+      "select c, d from t2 where c = 2;",
+      "",
+      "select p.id, p.name from production_plans p where p.§status = 'OPEN';",
+      "",
+      "select x from t4;",
+    ].join("\n");
+    const state = stateOf(script);
+    const options = {
+      style: "expanded" as const,
+      uppercaseKeywords: true,
+      tabSize: 2,
+      engine: postgres,
+      blankLines: true,
+    };
+    const change = formatTarget(state, options);
+    expect(change).not.toBeNull();
+
+    const cursor = formatCursor(state, change!.insert, options);
+    expect(change!.insert.slice(cursor, cursor + 6)).toBe("status");
+    const formattedState = EditorState.create({
+      doc: change!.insert,
+      selection: EditorSelection.cursor(cursor),
+    });
+    expect(runTarget(formattedState, postgres, true).sql).toContain("production_plans");
+  });
 });

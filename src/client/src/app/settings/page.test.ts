@@ -224,11 +224,15 @@ describe("Resultados (RN-CONFIG-005)", () => {
     expect(autoLoad(html)).toContain("checked");
   });
 
-  it("'Linhas por busca' continua em breve, até a API: tem a etiqueta e o motivo, e nenhum campo (os campos são o do nulo, as caixas e o lugar do resultado das abas novas, RN-CONFIG-010)", () => {
+  it("'Linhas por busca' permite escolher de 50 a 1.000 linhas com padrão 200 (RN-SQL-016)", () => {
     const html = results(render("results").markup);
 
-    expect(html).toMatch(/Linhas por busca<\/p><p[^>]*><span[^>]*>Em breve<\/span><span[^>]*>A página tem 200 linhas/);
-    expect([...html.matchAll(/<input\b[^>]*>/g)].map((match) => /id="([^"]*)"/.exec(match[0])?.[1] ?? "(checkbox)")).toEqual(["cfg-nulo", "(checkbox)", "cfg-tipo-cabecalho", "(checkbox)", "(checkbox)"]);
+    expect(valueOf(html, "cfg-linhas-por-busca")).toBe("200");
+    expect(html).toContain("De 50 a 1.000 linhas por página");
+    expect([...html.matchAll(/<input\b[^>]*>/g)].map((match) => /id="([^"]*)"/.exec(match[0])?.[1] ?? "(checkbox)")).toEqual(["cfg-linhas-por-busca", "cfg-nulo", "(checkbox)", "cfg-tipo-cabecalho", "(checkbox)", "(checkbox)"]);
+
+    const custom = results(render("results", { results: { rowsPerPage: 500 } }).markup);
+    expect(valueOf(custom, "cfg-linhas-por-busca")).toBe("500");
   });
 });
 

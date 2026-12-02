@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { driversQuery } from "@/app/drivers/_lib/drivers.service";
 import type { Driver } from "@/app/drivers/_lib/drivers.schema";
@@ -60,11 +60,15 @@ describe("a barra superior", () => {
     expect(link).not.toContain("aria-label");
   });
 
-  it("cabe numa linha só em 1024 px (RN-CONFIG-002): sem quebra de linha, e o nome do usuário, que é o que encolhe, tem reticências e a dica com o nome inteiro", () => {
+  it("cabe numa linha só em 1024 px (RN-CONFIG-002): sem quebra de linha, sem nome de usuário nem versão/atualizações na barra superior", () => {
+    vi.stubGlobal("window", { prism: { version: "0.7.1-beta.1" } });
     const markup = render();
 
     expect(markup).not.toMatch(/<header[^>]*\bflex-wrap\b/);
-    expect(markup).toMatch(/<span title="ana" class="truncate">ana<\/span>/);
+    expect(markup).not.toContain(">ana<");
+    expect(markup).not.toContain("data-app-version");
+    expect(markup).not.toContain("Verificar atualizações");
+    vi.unstubAllGlobals();
   });
 
   it("é a barra da janela (RN-JANELA-001): arrasta a janela e deixa à direita o lugar dos botões do sistema (`window-bar`, em globals.css)", () => {
@@ -86,47 +90,35 @@ describe("a barra superior", () => {
     expect(render()).not.toContain("Reinício pendente");
   });
 
-  it("quem a monta pode pôr um controle logo depois da marca: a área de trabalho põe ali o botão de mostrar e esconder o navegador (RN-NAV-008)", () => {
+  it("quem a monta pode pôr um controle logo depois da marca", () => {
     const markup = render(undefined, createElement("button", { type: "button", "data-leading": "" }, "alternar"));
 
-    expect(markup.indexOf("data-leading")).toBeGreaterThan(markup.indexOf("Verificar atualizações"));
+    expect(markup.indexOf("data-leading")).toBeGreaterThan(markup.indexOf("powered by"));
     expect(markup.indexOf("data-leading")).toBeLessThan(markup.indexOf("Área de trabalho"));
     expect(render()).not.toContain("data-leading");
   });
 
-  it("a marca do Prism tem 40 px de altura, na proporção do desenho (RN-MARCA-007, Ruling 137): abaixo disso o traço fino quase some", () => {
-    const brand = /<header[^>]*><div class="([^"]*)"><svg([^>]*)>/.exec(render());
+  it("a barra é compacta estilo VS Code (min-h-9), com a marca animada do Prism e 'powered by Zanveri' lado a lado", () => {
+    const markup = render();
+    const brand = /<header[^>]*><div class="([^"]*)"><div[^>]*><svg([^>]*)>/.exec(markup);
     const attributes = Object.fromEntries([...(brand?.[2] ?? "").matchAll(/\s([\w-]+)="([^"]*)"/g)].map((match) => [match[1], match[2]]));
 
-    expect(attributes).toMatchObject({ height: "40", width: String((40 * 720) / 281), viewBox: "0 34 720 281" });
-    // A caixa da marca cresce com ela (40 px), e a barra cresce o que precisar: ela tem altura mínima, e não altura fixa.
-    expect(brand?.[1].split(" ")).toContain("h-10");
-    expect(render()).toMatch(/<header class="[^"]*\bmin-h-12\b/);
-    expect(render()).not.toMatch(/<header class="(?:[^"]*\s)?h-\d/);
+    expect(attributes).toMatchObject({ height: "20", width: String((20 * 720) / 281), viewBox: "0 34 720 281" });
+    expect(attributes.class).toContain("prism-scene");
+    expect(markup).toContain("data-light-particles");
+    expect(brand?.[1].split(" ")).toEqual(expect.arrayContaining(["h-7", "items-center"]));
+    expect(brand?.[1]).not.toContain("flex-col");
+    expect(markup).toMatch(/<header class="[^"]*\bmin-h-9\b/);
+    expect(markup).not.toMatch(/<header class="(?:[^"]*\s)?h-\d/);
+    expect(markup.indexOf("powered by")).toBeGreaterThan(markup.indexOf(">Prism<"));
+    expect(markup.indexOf("powered by")).toBeLessThan(markup.indexOf("Área de trabalho"));
   });
 
-  it("os outros controles da barra não mudam de tamanho com a marca: os itens continuam com 36 px (h-9)", () => {
+  it("os controles da barra são compactos com 28 px (h-7)", () => {
     const markup = render([{ ...ibm, restartRequired: true }]);
-    const items = [...markup.matchAll(/<(a|button|span) [^>]*class="([^"]*\bh-(\d+)\b[^"]*)"/g)].map((match) => `${match[1]} h-${match[3]}`);
+    const items = [...markup.matchAll(/<(a|button) [^>]*class="([^"]*\bh-(\d+)\b[^"]*)"/g)].map((match) => `${match[1]} h-${match[3]}`);
 
-    // O seletor de modo, o lembrete, Configurações, o usuário e Sair.
-    expect(items).toEqual(["button h-9", "a h-9", "a h-9", "span h-9", "button h-9"]);
-  });
-
-  describe("as atualizações (RN-ATUALIZA-002)", () => {
-    afterEach(() => vi.unstubAllGlobals());
-
-    it("mostra a versão do app e, junto dela, 'Verificar atualizações'", () => {
-      vi.stubGlobal("window", { prism: { version: "0.1.0" } });
-
-      expect(render()).toMatch(/<span[^>]*\bdata-app-version\b[^>]*>versão 0\.1\.0<\/span><button[^>]*\bdata-check-updates\b[^>]*>Verificar atualizações<\/button>/);
-    });
-
-    it("sem a ponte, a barra só fica sem a versão: o botão continua lá", () => {
-      const markup = render();
-
-      expect(markup).not.toContain("data-app-version");
-      expect(markup).toContain("Verificar atualizações");
-    });
+    // O seletor de modo, o lembrete, Configurações e Sair.
+    expect(items).toEqual(["button h-7", "a h-7", "a h-7", "button h-7"]);
   });
 });

@@ -36,19 +36,19 @@ describe("scriptStatements: os comandos do script (RN-SQL-019)", () => {
     expect(texts("select * from pedido")).toEqual(["select * from pedido"]);
   });
 
-  it("com a preferência, a linha em branco separa nas condições da RN-SQL-018; sem ela, só o `;`", () => {
-    const sql = "SELECT 1 FROM t\n\nSELECT 2 FROM t\n\nDELETE FROM t\n\nWHERE id = 1";
+  it("com a preferência, toda linha em branco fora de blocos separa; sem ela, só o `;`", () => {
+    const sql = "SELECT 1 FROM t\n\nSELECT 2 FROM t\n\nDELETE FROM t\nWHERE id = 1";
 
-    expect(texts(sql, postgres, true)).toEqual(["SELECT 1 FROM t", "SELECT 2 FROM t", "DELETE FROM t\n\nWHERE id = 1"]);
+    expect(texts(sql, postgres, true)).toEqual(["SELECT 1 FROM t", "SELECT 2 FROM t", "DELETE FROM t\nWHERE id = 1"]);
     expect(texts(sql, postgres, false)).toEqual([sql]);
   });
 
-  it("o `;` e a linha em branco juntos: cada um separa onde separa", () => {
-    expect(texts("INSERT INTO t (a)\n\nSELECT a FROM s;\nUPDATE t SET a = 1\n\nSELECT * FROM t", postgres, true)).toEqual(["INSERT INTO t (a)\n\nSELECT a FROM s", "UPDATE t SET a = 1", "SELECT * FROM t"]);
+  it("o `;` e a linha em branco juntos: cada um separa onde aparece", () => {
+    expect(texts("INSERT INTO t (a)\nSELECT a FROM s;\nUPDATE t SET a = 1\n\nSELECT * FROM t", postgres, true)).toEqual(["INSERT INTO t (a)\nSELECT a FROM s", "UPDATE t SET a = 1", "SELECT * FROM t"]);
   });
 
-  it("o CREATE SCHEMA com os objetos dele é um comando só, também com a linha em branco entre eles", () => {
-    const schema = "CREATE SCHEMA loja\n\nCREATE TABLE loja.t (a int)\n\nGRANT SELECT ON loja.t TO leitor";
+  it("sem linha em branco, CREATE SCHEMA com os objetos dele é um comando só; com linha em branco, separa", () => {
+    const schema = "CREATE SCHEMA loja\nCREATE TABLE loja.t (a int)\nGRANT SELECT ON loja.t TO leitor";
 
     expect(texts(`${schema};\n\nSELECT 1`, postgres, true)).toEqual([schema, "SELECT 1"]);
   });

@@ -1,6 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import { CloseIcon, DownloadIcon, DuplicateIcon, PencilIcon, Select, UploadIcon, useHost, useToast } from "@/components/ui";
+import { LucideCornerDownLeftIcon, LucideExternalLinkIcon } from "@/components/ui/lucide-animated-registry";
 import { openExternalEditor } from "@/lib/api/bridge";
 import { hostClipboard } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
@@ -44,44 +45,11 @@ const RESIZE_KEY_STEP = 16;
 const clampViewerWidth = (width: number) => Math.min(MAX_VIEWER_WIDTH, Math.max(MIN_VIEWER_WIDTH, Math.round(width)));
 
 function ExternalEditorIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      data-icon="external-editor"
-      className={cn("flex-none", className)}
-    >
-      <path className="icon-part-ne" d="M9.5 2.5h4v4M13.5 2.5L8 8" />
-      <path d="M7 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9" />
-    </svg>
-  );
+  return <LucideExternalLinkIcon className={className} />;
 }
 
 function WordWrapIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      data-icon="undo"
-      className={cn("flex-none", className)}
-    >
-      <path d="M2.5 4h11M2.5 8h8.5a2 2 0 0 1 0 4H8.5M10 10.5L8.5 12 10 13.5M2.5 12h3" />
-    </svg>
-  );
+  return <LucideCornerDownLeftIcon className={className} />;
 }
 
 type CellValueViewerPanelProps = {

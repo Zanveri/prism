@@ -6,8 +6,8 @@ import { ShownEnvironmentPill } from "@/app/connections/_components/shown-enviro
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
 import { environmentLookup } from "@/app/connections/_lib/environment";
 import { readOnlyHintOf } from "@/app/connections/_lib/protections";
-import { sessionQuery } from "@/app/sign-in/_lib/sign-in.service";
-import { LockIcon, LockOpenIcon } from "@/components/ui";
+import { LockIcon } from "@/components/ui";
+import { updateCopy } from "@/components/update/update.copy";
 
 import { databaseSessionQuery } from "../_lib/database-sessions.service";
 import { useConnectionCheck } from "../_lib/use-connection-checks";
@@ -58,8 +58,7 @@ export function StatusBar() {
   const { tabs, activeTabId, runnerOf } = useWorkbench();
   const connections = useQuery(connectionsQuery);
   const folders = useQuery(foldersQuery);
-  // O guard já buscou a sessão do cofre (mesma chave): aqui só se lê.
-  const vault = useQuery({ ...sessionQuery, staleTime: Infinity });
+  const version = typeof window === "undefined" ? "" : (window.prism?.version ?? "");
 
   const tab = tabs.find((candidate) => candidate.id === activeTabId) ?? null;
   const connection = connections.data?.find((candidate) => candidate.id === tab?.connectionId);
@@ -99,10 +98,9 @@ export function StatusBar() {
       {tab === null ? null : <TransactionStatus key={tab.id} runner={runnerOf(tab.id)} />}
       {/* RN-EXPORT-021: as exportações desta janela, entre o modo de transação e o cofre. */}
       <TransferStatus />
-      {vault.data?.userName ? (
-        <span className="ml-auto flex items-center gap-1.5">
-          <LockOpenIcon />
-          <span>{copy.vaultOpen(vault.data.userName)}</span>
+      {version !== "" ? (
+        <span data-app-version className="ml-auto font-mono text-xs text-muted">
+          {updateCopy.version(version)}
         </span>
       ) : null}
     </footer>

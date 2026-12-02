@@ -40,7 +40,7 @@ import { flashRun, runFlash } from "../_lib/run-flash";
 import { scriptMark, scriptMarkEffects } from "../_lib/script-mark";
 import { formatSql, type SqlFormatOptions } from "../_lib/sql-format";
 import { keywordCase } from "../_lib/sql-keyword-case";
-import { hasStatement, scriptStatements, splitStatements, statementAt } from "../_lib/sql-statements";
+import { hasStatement, scriptStatements, statementAt } from "../_lib/sql-statements";
 import type { RunTarget } from "../_lib/use-query-runner";
 import { variablesCompletion, type VariablesCompletion } from "../_lib/variables-completion";
 import { connectVariables, reanalyzeVariables, setShowVariableValues, variablesEditor, type VariablesStore } from "../_lib/variables-extension";
@@ -227,34 +227,51 @@ export function formatTarget(state: EditorState, options: SqlFormatOptions): { f
 }
 
 /**
- * Mantém o cursor no mesmo comando após formatar o documento inteiro sem seleção, evitando que o encolhimento de espaços/linhas
- * jogue o offset bruto para dentro do comando seguinte separado por linha em branco.
+ * Mapeia a posição do cursor antes da formatação para o mesmo token/caractere no texto formatado,
+ * contando caracteres não-brancos antes do cursor. Como o formatador só altera espaços, quebras de
+ * linha e caixa de palavras-chave, o cursor permanece exatamente na mesma consulta e no mesmo ponto
+ * mesmo em scripts extensos com várias queries.
  */
-export function formatCursor(state: EditorState, insert: string, options: SqlFormatOptions): number {
+export function formatCursor(state: EditorState, insert: string, _options?: SqlFormatOptions): number {
+  void _options;
   const { head } = state.selection.main;
   const raw = state.doc.toString();
-  const splitOpts = { blankLines: options.blankLines ?? false };
-  const beforeList = splitStatements(raw, options.engine, splitOpts);
-  const afterList = splitStatements(insert, options.engine, splitOpts);
 
-  if (beforeList.length > 0 && afterList.length > 0 && head < beforeList[0].start) {
-    return Math.min(head, afterList[0].start > 0 ? afterList[0].start - 1 : 0);
+  let nonWsBefore = 0;
+  for (let i = 0; i < head && i < raw.length; i++) {
+    if (!/\s/.test(raw[i])) nonWsBefore++;
   }
 
-  const target = statementAt(raw, head, options.engine, splitOpts);
-  if (target !== null && beforeList.length === afterList.length) {
-    const index = beforeList.findIndex((item) => item.start === target.start && item.end === target.end);
-    if (index >= 0) {
-      const mapped = afterList[index];
-      if (head <= target.start) return mapped.start;
-      if (head >= target.end) return Math.min(mapped.end, insert.length);
-      const ratio = (head - target.start) / Math.max(1, target.end - target.start);
-      const offsetInMapped = Math.round(ratio * (mapped.end - mapped.start));
-      return mapped.start + Math.min(Math.max(0, offsetInMapped), mapped.end - mapped.start);
+  const atTokenStart = head < raw.length && !/\s/.test(raw[head]) && (head === 0 || /\s/.test(raw[head - 1]));
+
+  if (nonWsBefore === 0) {
+    if (atTokenStart) {
+      let i = 0;
+      while (i < insert.length && /\s/.test(insert[i])) i++;
+      return i;
+    }
+    return 0;
+  }
+
+  let seen = 0;
+  let pos = insert.length;
+  for (let i = 0; i < insert.length; i++) {
+    if (!/\s/.test(insert[i])) {
+      seen++;
+      if (seen === nonWsBefore) {
+        pos = i + 1;
+        break;
+      }
     }
   }
 
-  return Math.min(head, insert.length);
+  // Se o cursor estava logo antes de um token (ex.: início de uma query após espaço/quebra),
+  // avança pelos espaços no texto formatado até pousar no início do mesmo token.
+  if (atTokenStart) {
+    while (pos < insert.length && /\s/.test(insert[pos])) pos++;
+  }
+
+  return Math.min(pos, insert.length);
 }
 
 export function flashRangeOf(state: EditorState, target: RunTarget): { from: number; to: number } | null {
@@ -685,11 +702,39 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
       const change = formatTarget(view.state, options);
       if (change !== null) {
         const hadSelection = !view.state.selection.main.empty;
+        const hadFocus = view.hasFocus;
+        const beforeHead = view.state.selection.main.head;
+        const beforeScrollTop = view.scrollDOM.scrollTop;
+        const scrollerTop = view.scrollDOM.getBoundingClientRect().top;
+        const beforeCoords = view.coordsAtPos(beforeHead);
+        const desiredViewportOffset = beforeCoords === null ? null : beforeCoords.top - scrollerTop;
+
+        const nextCursor = hadSelection ? change.from : formatCursor(view.state, change.insert, options);
+        const nextSelection = hadSelection
+          ? EditorSelection.single(change.from, change.from + change.insert.length)
+          : EditorSelection.cursor(nextCursor);
+        const anchorPos = nextCursor;
+
         view.dispatch({
           changes: change,
-          selection: hadSelection
-            ? EditorSelection.single(change.from, change.from + change.insert.length)
-            : EditorSelection.cursor(formatCursor(view.state, change.insert, options)),
+          selection: nextSelection,
+          effects: EditorView.scrollIntoView(anchorPos, { y: "center" }),
+        });
+
+        // Após o CodeMirror recalcular o layout das linhas formatadas, devolve o cursor exatamente
+        // à mesma altura visual da viewport em que o usuário estava, evitando o salto para o topo.
+        const win = view.dom.ownerDocument.defaultView;
+        win?.requestAnimationFrame(() => {
+          if (desiredViewportOffset !== null) {
+            const afterCoords = view.coordsAtPos(anchorPos);
+            if (afterCoords !== null) {
+              const currentOffset = afterCoords.top - view.scrollDOM.getBoundingClientRect().top;
+              view.scrollDOM.scrollTop = Math.max(0, view.scrollDOM.scrollTop + (currentOffset - desiredViewportOffset));
+            }
+          } else {
+            view.scrollDOM.scrollTop = beforeScrollTop;
+          }
+          if (hadFocus && !view.hasFocus) view.focus();
         });
       }
       return true;

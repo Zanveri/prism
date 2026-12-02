@@ -114,6 +114,7 @@ export const auditCopyEs: AuditCopy = {
     confirmation: "Confirmación",
     confirmedYes: "Pasó por la confirmación",
     confirmedNo: "No necesitó confirmación",
+    rows: "Filas",
     outcome: "Resultado",
     session: "Sesión",
     script: "Script",

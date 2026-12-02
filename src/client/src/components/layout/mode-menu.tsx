@@ -11,8 +11,8 @@ export type AppMode = "workbench" | "build";
 
 const copy = modeMenuCopy;
 
-/** O estilo de item da barra superior: 36 px de altura, mais compacto abaixo de 1100 px (RN-CONFIG-002). */
-const itemClassName = "flex h-9 flex-none cursor-pointer items-center gap-2 rounded-md px-3 no-underline transition-colors max-[1100px]:px-2";
+/** O estilo de item da barra superior: compacto como a title bar do VS Code (28 px, h-7). */
+const itemClassName = "flex h-7 flex-none cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs no-underline transition-colors max-[1100px]:px-2";
 
 /** RN-CONSTRUIR-001: o modo vem da rota (`/workbench` ou `/build`); fora das duas (por exemplo, em Configurações), mostra o último visitado. */
 export function modeOf(pathname: string, last: AppMode): AppMode {

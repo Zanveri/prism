@@ -500,7 +500,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 <span>{loadedHint(rows.rows.length)}</span>
                 <span className="ml-auto">
                   <PanelButton onClick={onLoadMore} disabled={rows.loadingMore || rows.counting}>
-                    {rows.loadingMore ? copy.loadingMore : copy.loadMore}
+                    {rows.loadingMore ? copy.loadingMore : copy.loadMoreOf(preferences.results.rowsPerPage)}
                   </PanelButton>
                 </span>
               </div>
@@ -608,7 +608,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 <span className="text-muted">{loadedHint(rows.rows.length)}</span>
                 <span className="ml-auto">
                   <PanelButton onClick={onLoadMore} disabled={rows.loadingMore || rows.counting}>
-                    {rows.loadingMore ? copy.loadingMore : copy.loadMore}
+                    {rows.loadingMore ? copy.loadingMore : copy.loadMoreOf(preferences.results.rowsPerPage)}
                   </PanelButton>
                 </span>
               </>

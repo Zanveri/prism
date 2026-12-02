@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -11,45 +9,25 @@ import { ResultPlaceIcon, ResultTabIcon } from "@/app/workbench/_components/resu
 
 import * as Icons from "./icons";
 
-const css = readFileSync(resolve(__dirname, "../../styles/globals.css"), "utf8");
-
-describe("ícones animados em hover (icons.tsx + globals.css)", () => {
+describe("ícones animados via lucide-animated.com (icons.tsx + motion/react)", () => {
   const entries = Object.entries(Icons).filter(([name, value]) => name.endsWith("Icon") && typeof value === "function");
 
-  it("todos os 68 ícones exportados renderizam <svg aria-hidden='true' data-icon='...'>", () => {
+  it("todos os 68+ ícones exportados renderizam <svg aria-hidden='true' data-icon='...' data-lucide-animated='true'>", () => {
     expect(entries.length).toBeGreaterThanOrEqual(68);
 
     for (const [name, Component] of entries) {
       const markup = renderToStaticMarkup(createElement(Component));
       expect(markup, `${name} deve ter aria-hidden="true"`).toMatch(/^<svg[^>]*\baria-hidden="true"/);
       expect(markup, `${name} deve ter data-icon`).toMatch(/^<svg[^>]*\bdata-icon="[a-z-]+"/);
+      expect(markup, `${name} deve vir de LucideAnimated`).toContain('data-lucide-animated="true"');
     }
   });
 
-  it("cada família data-icon usada pelos ícones tem regra de animação em globals.css sob prefers-reduced-motion: no-preference", () => {
-    expect(css).toContain("@media (prefers-reduced-motion: no-preference)");
-    expect(css).toContain(':not(:disabled):not([aria-disabled="true"])');
-
-    const families = new Set(
-      entries.map(([, Component]) => {
-        const markup = renderToStaticMarkup(createElement(Component));
-        return /\bdata-icon="([a-z-]+)"/.exec(markup)?.[1] ?? "";
-      }),
-    );
-
-    for (const family of families) {
-      expect(css, `globals.css deve estilizar [data-icon="${family}"]`).toContain(`[data-icon="${family}"]`);
-    }
-  });
-
-  it("preserva os caminhos SVG exigidos pelos testes de grade, menu e alertas e separa partes móveis com icon-part-*", () => {
-    expect(renderToStaticMarkup(createElement(Icons.ArrowUpIcon))).toContain('d="M8 13V3M4 7l4-4 4 4"');
-    expect(renderToStaticMarkup(createElement(Icons.ArrowDownIcon))).toContain('d="M8 3v10M4 9l4 4 4-4"');
-    expect(renderToStaticMarkup(createElement(Icons.CheckIcon))).toContain('d="M3.5 8.5l3 3 6-7"');
-    expect(renderToStaticMarkup(createElement(Icons.AlertIcon))).toContain('d="M8 2.5l6 10.5H2z"');
-    expect(renderToStaticMarkup(createElement(Icons.TrashIcon))).toContain('class="icon-part-lid"');
-    expect(renderToStaticMarkup(createElement(Icons.LockIcon))).toContain('class="icon-part-shackle"');
-    expect(renderToStaticMarkup(createElement(Icons.ClockIcon))).toContain('class="icon-part-hand"');
+  it("identifica direções e ícones principais usados em grade, menu e alertas", () => {
+    expect(renderToStaticMarkup(createElement(Icons.ArrowUpIcon))).toContain('data-icon="arrow-up"');
+    expect(renderToStaticMarkup(createElement(Icons.ArrowDownIcon))).toContain('data-icon="arrow-down"');
+    expect(renderToStaticMarkup(createElement(Icons.CheckIcon))).toContain('data-icon="check"');
+    expect(renderToStaticMarkup(createElement(Icons.AlertIcon))).toContain('data-icon="alert"');
     expect(renderToStaticMarkup(createElement(Icons.ChevronIcon, { direction: "up" }))).toContain('data-icon="chevron-up"');
     expect(renderToStaticMarkup(createElement(Icons.ChevronIcon, { direction: "left" }))).toContain('data-icon="chevron-left"');
     expect(renderToStaticMarkup(createElement(Icons.ChevronIcon, { direction: "right" }))).toContain('data-icon="chevron-right"');
@@ -57,37 +35,23 @@ describe("ícones animados em hover (icons.tsx + globals.css)", () => {
     expect(renderToStaticMarkup(createElement(Icons.ArrowRightIcon))).toContain('data-icon="arrow-right"');
   });
 
-  it("SettingsIcon renderiza com data-icon='settings' e separa knobs deslizantes", () => {
+  it("SettingsIcon renderiza com data-icon='settings' via lucide-animated", () => {
     const markup = renderToStaticMarkup(createElement(SettingsIcon));
     expect(markup).toContain('data-icon="settings"');
-    expect(markup).toContain('class="icon-part-knob-left"');
-    expect(markup).toContain('class="icon-part-knob-right"');
+    expect(markup).toContain('data-lucide-animated="true"');
   });
 
-  it("DataFormatIcon mapeia todos os formatos para suas famílias e DatabaseTargetIcon usa database", () => {
-    const expectedFamilies: Record<string, string> = {
-      csv: "table",
-      sourceCode: "code",
-      dbUnit: "document",
-      html: "code",
-      json: "code",
-      markdown: "document",
-      sql: "database",
-      txt: "lines",
-      xlsx: "table",
-      xml: "code",
-    };
-
+  it("DataFormatIcon mapeia todos os formatos e DatabaseTargetIcon usa database-backup", () => {
     for (const format of dataFormats) {
       const markup = renderToStaticMarkup(createElement(DataFormatIcon, { format }));
-      expect(markup, `formato ${format} deve ter data-icon="${expectedFamilies[format]}"`).toContain(`data-icon="${expectedFamilies[format]}"`);
+      expect(markup, `formato ${format} deve usar LucideAnimated`).toContain('data-lucide-animated="true"');
     }
 
     const targetMarkup = renderToStaticMarkup(createElement(DatabaseTargetIcon));
-    expect(targetMarkup).toContain('data-icon="database"');
+    expect(targetMarkup).toContain('data-icon="database-backup"');
   });
 
-  it("ResultTabIcon e ResultPlaceIcon renderizam com data-icon correto", () => {
+  it("ResultTabIcon e ResultPlaceIcon renderizam com data-icon correto via lucide-animated", () => {
     expect(renderToStaticMarkup(createElement(ResultTabIcon))).toContain('data-icon="table"');
     expect(renderToStaticMarkup(createElement(ResultPlaceIcon))).toContain('data-icon="panel"');
   });

@@ -274,6 +274,7 @@ const pt = {
     // RN-CONFIG-005: com "buscar mais linhas ao rolar" ligado, a próxima página vem sozinha; o total segue só quando a pessoa pede.
     loadedHintAuto: (count: number) => `Linhas 1 a ${count.toLocaleString("pt-BR")} carregadas. As próximas vêm ao rolar até o fim da grade; o total só quando você pedir.`,
     loadMore: "Carregar mais 200",
+    loadMoreOf: (count: number) => `Carregar mais ${count.toLocaleString("pt-BR")}`,
     loadingMore: "Carregando…",
     count: "Contar total",
     counting: "Contando…",

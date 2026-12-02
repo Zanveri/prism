@@ -20,6 +20,7 @@ const pt = {
     invalidCredentials: "Usuário ou senha inválidos.",
     // RN-VERSAO-005: o cofre é de um formato que este Prism não conhece. Não é erro de senha, e a frase não finge que é.
     vaultFormatUnsupported: "Este cofre foi criado por uma versão mais nova do Prism. Atualize o Prism para abri-lo.",
+    rememberUser: "Salvar usuário",
     toCreate: { question: "Primeiro acesso?", action: "Criar usuário" },
   },
   createUser: {

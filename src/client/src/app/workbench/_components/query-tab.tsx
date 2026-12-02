@@ -23,7 +23,7 @@ import { useGridGenerateSql } from "../_lib/generate-sql/use-grid-generate-sql";
 import { cachedReadOnly, cachedUserName } from "../_lib/grid-action-context";
 import { refreshKey } from "../_lib/grid-editing";
 import { applyResultFilter, clearResultFilter, filterBaseOf } from "../_lib/result-filter";
-import { commandWillRun, initialLayout, layoutReducer, paneFlex, scriptWillRun } from "../_lib/result-layout";
+import { commandWillRun, initialLayout, layoutReducer, paneFlex, resultToggleShortcut, scriptWillRun } from "../_lib/result-layout";
 import { f6Action, isF6, placeMenu } from "../_lib/result-place";
 import { resultActivity, resultFocus, resultSlots } from "../_lib/result-slots";
 import { saveShortcut } from "../_lib/saved-scripts";
@@ -793,6 +793,15 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "h") {
       event.preventDefault();
       if (!event.repeat) setHistoryOpen((open) => !open);
+      return;
+    }
+    // Estilo VS Code: Ctrl+` / Ctrl+' (Backquote) e Ctrl+J recolhem ou reabrem o painel de Resultado e Variáveis.
+    if (!event.defaultPrevented && inPanel && tab.execution === undefined && resultToggleShortcut(event)) {
+      event.preventDefault();
+      if (!event.repeat) {
+        if (layout.mode !== "collapsed" && slot?.contains(event.target as Node) === true) editor.current?.focus();
+        dispatch({ type: "toggle" });
+      }
       return;
     }
     const mode = event.defaultPrevented ? null : saveShortcut(event);

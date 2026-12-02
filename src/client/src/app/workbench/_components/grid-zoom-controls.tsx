@@ -1,5 +1,5 @@
 import type { GridZoom } from "@/app/settings/_lib/preferences";
-import { PlusIcon } from "@/components/ui";
+import { MinusIcon, PlusIcon } from "@/components/ui";
 
 import { cn } from "@/lib/utils/cn";
 
@@ -8,15 +8,6 @@ import { recordsCopy } from "../_lib/records.copy";
 import { controlHeight, iconControlSize, type ControlSize } from "../_lib/result-bar";
 
 const copy = recordsCopy.grid;
-
-/** O menos do zoom, no traço dos outros ícones (16×16, 1,5); o mais é o `PlusIcon` do conjunto. */
-function MinusIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-icon="minus" className="flex-none">
-      <path d="M3 8h10" />
-    </svg>
-  );
-}
 
 /** O botão de ícone da barra do resultado: o mesmo dos botões de recolher e maximizar (`result-actions.tsx`). */
 const iconButton = "flex cursor-pointer items-center justify-center rounded-sm text-muted transition-colors hover:bg-selected hover:text-ink disabled:cursor-not-allowed disabled:opacity-50";

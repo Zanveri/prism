@@ -237,6 +237,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
     loadedHint: (count: number) => `Rows 1 to ${count.toLocaleString("en")} loaded. The next rows and the total are only fetched when you ask.`,
     loadedHintAuto: (count: number) => `Rows 1 to ${count.toLocaleString("en")} loaded. The next ones come when you scroll to the end of the grid; the total only when you ask.`,
     loadMore: "Load 200 more",
+    loadMoreOf: (count: number) => `Load ${count.toLocaleString("en")} more`,
     loadingMore: "Loading…",
     count: "Count total",
     counting: "Counting…",

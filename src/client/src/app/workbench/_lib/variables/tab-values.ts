@@ -1,6 +1,7 @@
+import type { VariableFieldInfo } from "../variables-extension";
 import { staleNames, type StoredValue, type TabValues } from "./run";
 import type { ScriptModel } from "./script";
-import { inlineValue, displayValue, typeLabel } from "./values";
+import { inlineValue, displayValue, typeLabel, typeOfValue, type Value } from "./values";
 import { storedFromWire, storedToWire, type WireStored } from "./wire";
 
 /*
@@ -61,7 +62,31 @@ export type ShownVariable = {
   origin: StoredValue["origin"];
   /** A hora da avaliação, em milissegundos desde 1970. */
   at: number;
+  /** Os campos do objeto avaliado, quando o valor é um objeto. */
+  fields?: ReadonlyMap<string, VariableFieldInfo>;
 };
+
+function fieldsOfValue(value: Value): ReadonlyMap<string, VariableFieldInfo> | undefined {
+  if (value.kind === "list") {
+    const merged = new Map<string, VariableFieldInfo>();
+    for (const item of value.items) {
+      if (item.kind !== "object") continue;
+      for (const [name, child] of item.fields) {
+        if (merged.has(name)) continue;
+        const nested = fieldsOfValue(child);
+        merged.set(name, nested === undefined ? { name, type: typeLabel(typeOfValue(child)) } : { name, type: typeLabel(typeOfValue(child)), fields: nested });
+      }
+    }
+    return merged.size === 0 ? undefined : merged;
+  }
+  if (value.kind !== "object" || value.fields.size === 0) return undefined;
+  const map = new Map<string, VariableFieldInfo>();
+  for (const [name, child] of value.fields) {
+    const nested = fieldsOfValue(child);
+    map.set(name, nested === undefined ? { name, type: typeLabel(typeOfValue(child)) } : { name, type: typeLabel(typeOfValue(child)), fields: nested });
+  }
+  return map;
+}
 
 /**
  * Para cada nome declarado no texto que a aba já avaliou, o que o editor mostra (o valor no fim da linha, a dica do ponteiro, a marca de desatualizado). O nome
@@ -72,7 +97,16 @@ export function declaredValues(snapshot: TabValuesSnapshot, model: ScriptModel):
   const shown = new Map<string, ShownVariable>();
   for (const [name, entry] of snapshot.values) {
     if (!model.declaredNames.has(name)) continue;
-    shown.set(name, { type: typeLabel(entry.type), value: inlineValue(entry.value), stale: stale.has(name), detail: displayValue(entry.value), origin: entry.origin, at: entry.at });
+    const fields = fieldsOfValue(entry.value);
+    shown.set(name, {
+      type: typeLabel(entry.type),
+      value: inlineValue(entry.value),
+      stale: stale.has(name),
+      detail: displayValue(entry.value),
+      origin: entry.origin,
+      at: entry.at,
+      ...(fields === undefined ? {} : { fields }),
+    });
   }
   return shown;
 }

@@ -17,6 +17,7 @@ import { filterHandoff } from "./filter-handoff";
 import { createDisconnectLog, type DisconnectLog } from "./connection-intent";
 import { liveEditors } from "./live-editors";
 import { inDatabase, parseNavKey } from "./navigator-model";
+import { recentTablesStore } from "./quick-open";
 import { isScriptDirty, withEditedSql, withSavedPlace, type SavedPlace, type ScriptRef } from "./saved-scripts";
 import { createWorkspaceSource, restoreWorkspace, type LiveSql } from "./saved-workspace";
 import type { Script } from "./scripts.schema";
@@ -545,6 +546,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   const openTableTab = useCallback(
     (connectionId: string, { schema, name, view, database }: { schema: string; name: string; view?: TableView; database?: string }) => {
+      const userName = queryClient.getQueryData(sessionQuery.queryKey)?.userName;
+      if (userName !== undefined && userName !== null && userName !== "") {
+        recentTablesStore.record(userName, { connectionId, database, schema, name });
+      }
       // Uma aba por tabela: abrir de novo volta para ela, e só troca a vista se uma foi pedida. A mesma tabela em outro banco do servidor é outra aba, com o banco no título.
       const open = tabs.find((tab) => tab.connectionId === connectionId && tab.database === database && tab.table?.schema === schema && tab.table.name === name);
       if (open === undefined) return addTab({ id: crypto.randomUUID(), title: database === undefined ? `${schema}.${name}` : `${database}.${schema}.${name}`, connectionId, ...inDatabase(database), sessionId: null, sql: "", table: { schema, name, view: view ?? "data" } });
@@ -554,7 +559,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       // RN-ABAS-019 e RN-TABELA-001: a aba que já estava aberta também leva o foco à entrada dela.
       askFocus(open.id);
     },
-    [tabs, addTab, setTableView, askFocus],
+    [tabs, addTab, setTableView, askFocus, queryClient],
   );
 
   const setSchemaView = useCallback((tabId: string, view: SchemaView) => setTabs((current) => current.map((tab) => (tab.id === tabId && tab.schemaTarget ? { ...tab, schemaTarget: { ...tab.schemaTarget, view } } : tab))), []);

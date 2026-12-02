@@ -13,6 +13,13 @@ import { variablesEditorCopy as copy } from "./variables-editor.copy";
  * leitura e uma assinatura.
  */
 
+/** Estrutura resumida de um campo de objeto avaliado, usada para sugerir propriedades após `.` no editor. */
+export type VariableFieldInfo = {
+  name: string;
+  type: string;
+  fields?: ReadonlyMap<string, VariableFieldInfo>;
+};
+
 /** O que o armazém dos valores da aba entrega ao editor por variável: o tipo e o valor como o painel os escreve, e se o valor é de antes de a declaração mudar. */
 export type VariableEntry = {
   type: string;
@@ -22,6 +29,8 @@ export type VariableEntry = {
   short?: string;
   /** A origem e a hora da avaliação, para a dica do ponteiro ("diálogo · 14:32:05"). Sem eles, a dica não os diz. */
   from?: string;
+  /** Os campos conhecidos quando o valor avaliado é um objeto (struct/linha de consulta). */
+  fields?: ReadonlyMap<string, VariableFieldInfo>;
 };
 
 export type VariablesStore = {

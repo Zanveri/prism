@@ -1,6 +1,7 @@
 import type { ComponentProps, ComponentType } from "react";
 
-import { BugIcon, ChartIcon, ClockIcon, CodeIcon, DatabaseIcon, DocumentIcon, FlagIcon, LightningIcon, StarIcon, TableIcon, WrenchIcon, iconColorStyle } from "@/components/ui";
+import { iconColorStyle } from "@/components/ui/icon-color";
+import { BugIcon, ChartIcon, ClockIcon, CodeIcon, DatabaseIcon, DocumentIcon, FlagIcon, LightningIcon, StarIcon, TableIcon, WrenchIcon } from "@/components/ui/icons";
 
 import type { ScriptIcon } from "../_lib/saved-scripts";
 

@@ -83,6 +83,7 @@ export const resultPlacePreferences = ["panel", "tab", "window"] as const;
 export const preferenceLimits = {
   fontSize: { min: 10, max: 24 },
   tabSize: { min: 1, max: 8 },
+  rowsPerPage: { min: 50, max: 1000 },
   nullText: { max: 12 },
   lockMinutes: { min: 1, max: 240 },
 } as const;
@@ -125,6 +126,8 @@ const fields = {
     formatStyle: z.enum(sqlFormatStyles),
   },
   results: {
+    /** RN-SQL-016: quantas linhas cada busca/página traz do banco (50 a 1.000; padrão 200). */
+    rowsPerPage: z.int().min(preferenceLimits.rowsPerPage.min).max(preferenceLimits.rowsPerPage.max),
     /** RN-CONFIG-005: o texto do valor nulo na grade. */
     nullText,
     /** RN-CONFIG-005: a grade busca a página seguinte sozinha ao rolar até o fim. */
@@ -190,7 +193,7 @@ export const defaultPreferences: Preferences = freeze({
     showVariableValues: true,
     formatStyle: "expanded",
   },
-  results: { nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
+  results: { rowsPerPage: 200, nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
   transactions: { mode: "autoCommit", isolationLevel: "default" },
   security: { lockEnabled: true, lockAfterMinutes: 10 },
 } as const satisfies Preferences);
