@@ -215,6 +215,12 @@ const pt = {
       connectionDatabase: "banco da conexão",
       loading: "Carregando os bancos…",
       locked: "No Db2, a conexão usa um banco só.",
+      list: "Bancos",
+      search: "Buscar banco",
+      searchPlaceholder: "Nome do banco",
+      current: "o desta aba",
+      noMatch: (query: string) => `Nenhum banco encontrado para “${query}”.`,
+      busy: "Espere o comando terminar, ou cancele-o, para trocar o banco.",
     },
     // RN-ARVORE-008: a conexão da aba, antes do banco, e a lista que a troca (o clique ou Ctrl+9, como no DBeaver).
     connection: {

@@ -741,16 +741,17 @@ describe("o Ctrl+W vale em toda a janela da área de trabalho (RN-ABAS-001 e 019
     expect(rt.workbench.closeTab).toHaveBeenCalledExactlyOnceWith("b");
   });
 
-  it("a tecla segurada (repeat) é tratada, mas não fecha outra aba: uma por toque", () => {
+  it("a tecla segurada (repeat) continua fechando abas em sequência, como no VS Code", () => {
     const event = page.key({ ...ctrlW, repeat: true });
 
-    expect(rt.workbench.closeTab).not.toHaveBeenCalled();
+    expect(rt.workbench.closeTab).toHaveBeenCalledExactlyOnceWith("b");
     expect(event.preventDefault).toHaveBeenCalledOnce();
 
-    // O `section` também: a tecla segurada com o foco no editor não passa de aba em aba.
+    // O `section` também: segurar Ctrl+W com o foco no editor fecha as abas em sequência.
+    rt.workbench.closeTab.mockClear();
     const held = page.keyEvent({ ...ctrlW, repeat: true, target: editor });
     sectionKeys()(held);
-    expect(rt.workbench.closeTab).not.toHaveBeenCalled();
+    expect(rt.workbench.closeTab).toHaveBeenCalledExactlyOnceWith("b");
   });
 
   it.each([

@@ -191,6 +191,12 @@ export const workbenchCopyEs: WorkbenchCopy = {
       connectionDatabase: "base de datos de la conexión",
       loading: "Cargando las bases de datos…",
       locked: "En Db2, la conexión usa una sola base de datos.",
+      list: "Bases de datos",
+      search: "Buscar base de datos",
+      searchPlaceholder: "Nombre de la base de datos",
+      current: "la de esta pestaña",
+      noMatch: (query: string) => `No se encontró ninguna base de datos para “${query}”.`,
+      busy: "Espera a que termine la sentencia, o cancélala, para cambiar la base de datos.",
     },
     connection: {
       label: (engine: string, name: string, environment: string | null, readOnly: string | null = null, check: string | null = null) =>

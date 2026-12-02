@@ -265,4 +265,33 @@ public sealed class CellFormatterTests : IDisposable
         //Assert
         Assert.Equal(["number", "number", "number", "number", "number", "text", "text", "datetime", "datetime", "datetime", "datetime", "boolean", "binary"], kinds);
     }
+
+    [Trait("InformixNullSentinels", "Normalize")]
+    [Fact(DisplayName = "OK sentinelas de nulo do Informix via DRDA viram DBNull")]
+    public void InformixNullSentinels_ShouldConvertNullSentinelsToDbNull()
+    {
+        //Act & Assert
+        Assert.Equal(DBNull.Value, InformixNullSentinels.Normalize(short.MinValue));
+        Assert.Equal(DBNull.Value, InformixNullSentinels.Normalize(int.MinValue));
+        Assert.Equal(DBNull.Value, InformixNullSentinels.Normalize(long.MinValue));
+        Assert.Equal(DBNull.Value, InformixNullSentinels.Normalize(float.NaN));
+        Assert.Equal(DBNull.Value, InformixNullSentinels.Normalize(double.NaN));
+
+        Assert.Null(CellFormatter.Format(InformixNullSentinels.Normalize(int.MinValue), out _));
+        Assert.Null(CellFormatter.Format(InformixNullSentinels.Normalize(long.MinValue), out _));
+    }
+
+    [Trait("InformixNullSentinels", "Normalize")]
+    [Fact(DisplayName = "OK limites válidos do Informix e textos com os mesmos dígitos ficam intactos")]
+    public void InformixNullSentinels_ShouldKeepValidValuesAndStrings()
+    {
+        //Act & Assert
+        Assert.Equal((short)-32767, InformixNullSentinels.Normalize((short)-32767));
+        Assert.Equal(-2147483647, InformixNullSentinels.Normalize(-2147483647));
+        Assert.Equal(-9223372036854775807L, InformixNullSentinels.Normalize(-9223372036854775807L));
+        Assert.Equal(0, InformixNullSentinels.Normalize(0));
+        Assert.Equal("-2147483648", InformixNullSentinels.Normalize("-2147483648"));
+        Assert.Equal("-9223372036854775808", InformixNullSentinels.Normalize("-9223372036854775808"));
+        Assert.Equal(1.5d, InformixNullSentinels.Normalize(1.5d));
+    }
 }

@@ -33,6 +33,16 @@ export function databaseOfValue(value: string): string | undefined {
 
 export type DatabaseChoices = { options: SelectOption[]; value: string; locked: boolean };
 
+/** Sem acento e sem caixa, como na busca das conexões: "producao" acha "Produção". */
+const normalize = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
+
+/** Filtra os bancos do seletor pelo trecho digitado (sem acento e sem diferenciar maiúsculas). */
+export function filterDatabaseOptions(options: readonly SelectOption[], query = ""): SelectOption[] {
+  const wanted = normalize(query.trim());
+  if (wanted === "") return [...options];
+  return options.filter((option) => normalize(option.label).includes(wanted));
+}
+
 type ChoicesInput = {
   /** A lista da árvore, já em linhas (`databaseNodes`), ou `undefined` enquanto ela não veio. */
   nodes: readonly NavNode[] | undefined;

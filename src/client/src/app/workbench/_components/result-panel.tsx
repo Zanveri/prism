@@ -342,13 +342,19 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   // medida de antes.
   const barSize: ControlSize = records ? "regular" : "bar";
 
-  // RN-SQL-006: o botão de contar que sai da página com o foco (o resultado novo não tem o que contar) não o deixa cair no `body`, fora da aba, onde o F5
-  // não vale: o foco vai para a grade ou, sem ela (ou com ela recolhida), para a própria área. O mesmo com "Executar este comando", de uma aba guardada do
-  // script (RN-SQL-020), que sai com os resultados do script.
+  // RN-SQL-006 e RN-GRADE-012: o botão de contar ou a própria grade (`key={rows.id}`, refeita no F5/Atualizar) que sai da página com o foco não o deixa cair
+  // no `body`, fora da aba, onde o F5 não vale: o foco volta para a grade nova ou, sem ela (ou recolhida), para a própria área.
   const section = useRef<HTMLElement>(null);
   const focusLost = useRef(false);
   const rescueFocus = useCallback(() => {
     focusLost.current = true;
+  }, []);
+  const watchGridFocus = useCallback((node: HTMLDivElement | null) => {
+    if (node === null) return;
+    return () => {
+      const active = node.ownerDocument.activeElement;
+      if (active !== null && node.contains(active)) focusLost.current = true;
+    };
   }, []);
   useLayoutEffect(() => {
     if (!focusLost.current) return;
@@ -356,8 +362,8 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
     const area = section.current;
     const page = area?.ownerDocument;
     if (area === null || page === undefined || (page.activeElement !== null && page.activeElement !== page.body)) return;
-    area.querySelector<HTMLElement>('[role="grid"], [role="table"]')?.focus();
-    if (page.activeElement === null || page.activeElement === page.body) area.focus();
+    area.querySelector<HTMLElement>('[role="grid"], [role="table"]')?.focus({ preventScroll: true });
+    if (page.activeElement === null || page.activeElement === page.body) area.focus({ preventScroll: true });
   });
 
   // RN-EDIT-013 e 014: a barra de edição, onde a grade tem a edição (também numa aba guardada do script, RN-SQL-023) e com a grade na tela. Depois do
@@ -453,12 +459,11 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
         ) : rows !== null ? (
           <>
             {banner ?? null}
-            {/* O mesmo lugar na árvore com o comando rodando ou não: a grade não é refeita, e a rolagem fica onde estava. */}
+            {/* O mesmo lugar na árvore com o comando rodando ou não: a grade não é refeita enquanto roda, e ao trocar de `rows.id` o foco volta à grade nova. */}
             <div className={cn("flex min-h-0 flex-1 flex-row", running && "opacity-50")}>
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <ResultGrid
-                key={rows.id}
-                columns={rows.columns}
+              <div key={rows.id} ref={watchGridFocus} className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <ResultGrid
+                  columns={rows.columns}
                 rows={rows.rows}
                 truncated={rows.truncated}
                 generated={rows.generated}

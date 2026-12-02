@@ -471,6 +471,13 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     protected override string JoinChunks(IReadOnlyList<string> chunks)
         => string.Concat(chunks.Select(chunk => chunk.TrimEnd('\0'))).TrimEnd(' ');
 
+    /// <summary>
+    /// Converte os sentinelas internos de nulo do Informix que atravessam a porta DRDA sem indicador de nulo
+    /// em subconsultas escalares sobre colunas <c>NOT NULL</c> (<see cref="InformixNullSentinels"/>).
+    /// </summary>
+    protected override object ReadCell(DbDataReader reader, int ordinal, string kind)
+        => InformixNullSentinels.Normalize(base.ReadCell(reader, ordinal, kind));
+
     protected override DatabaseFailure ToFailure(EDatabaseFailure kind, Exception exception)
     {
         _lastNativeError = exception is DB2Exception { Errors.Count: > 0 } refusal ? refusal.Errors[0].NativeError : 0;

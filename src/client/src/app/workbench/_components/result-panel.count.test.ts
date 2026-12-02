@@ -181,4 +181,32 @@ describe("o foco do botão de contar que sai da barra (RN-SQL-006)", () => {
       rt.unmount();
     }
   });
+
+  it("quando a grade é remontada com novo rows.id (F5 / Atualizar) enquanto tinha o foco, o foco volta para a grade nova e o F5 segue valendo", () => {
+    const doc = page();
+    const oldGrid = { tag: "old-grid" };
+    const newGrid = { focus: vi.fn(() => (doc.activeElement = newGrid)) };
+    const area = { ownerDocument: doc, querySelector: vi.fn(() => newGrid), focus: vi.fn(() => (doc.activeElement = area)) };
+    const first = { state: rows, connected: true, onLoadMore: noop, onCount: noop, onRerun: noop };
+    const next = { ...first, state: { ...rows, id: 2 } };
+
+    const tree = rt.render(() => ResultPanel(first));
+    const section = elementsOf(tree).find((element) => element.type === "section")!;
+    (section.props.ref as { current: unknown }).current = area;
+    const gridWrapper = elementsOf(tree).find((element) => element.type === "div" && element.key === "1" && typeof element.props.ref === "function")!;
+
+    doc.activeElement = oldGrid;
+    const cleanup = (gridWrapper.props.ref as (node: unknown) => (() => void) | undefined)({
+      ownerDocument: doc,
+      contains: (target: unknown) => target === oldGrid,
+    });
+    cleanup?.();
+    doc.activeElement = doc.body;
+
+    rt.render(() => ResultPanel(next));
+
+    expect(newGrid.focus).toHaveBeenCalledOnce();
+    expect(doc.activeElement).toBe(newGrid);
+    rt.unmount();
+  });
 });
