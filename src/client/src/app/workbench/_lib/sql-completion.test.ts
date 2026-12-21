@@ -4,6 +4,7 @@ import { EditorState } from "@codemirror/state";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
+import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import type { Engine } from "@/components/ui";
 import { freezeParseBudget } from "@/lib/testing/parse-budget";
 import { withoutCursor } from "@/lib/testing/text";
@@ -52,13 +53,13 @@ const tree = (): CachedLevel[] => [
   level(["tree", "c1", "schema", "public", "table", "clientes", "indexes"], [node("index", "clientes_pkey", "id")]),
 ];
 
-type Where = { engine?: Engine; dialect?: SQLDialect; explicit?: boolean };
+type Where = { engine?: Engine; dialect?: SQLDialect; explicit?: boolean; schemaCompletion?: SchemaCompletionMode; blankLines?: boolean };
 
 /** Roda a fonte de nomes no texto, com o cursor onde está o `|`. O resultado é o da fonte, sem a lista já filtrada: quem filtra pelo que foi digitado é a biblioteca. */
-function run(text: string, levels: readonly CachedLevel[], { engine = postgres, dialect = PostgreSQL, explicit = false }: Where = {}) {
+function run(text: string, levels: readonly CachedLevel[], { engine = postgres, dialect = PostgreSQL, explicit = false, schemaCompletion = "auto", blankLines = false }: Where = {}) {
   const { doc, at } = withoutCursor(text);
   const state = EditorState.create({ doc, extensions: [sql({ dialect })] });
-  const result = namesSource(() => levels, dialect, engine)(new CompletionContext(state, at, explicit)) as CompletionResult | null;
+  const result = namesSource(() => levels, dialect, engine, undefined, () => schemaCompletion, () => blankLines)(new CompletionContext(state, at, explicit)) as CompletionResult | null;
 
   return { doc, at, result };
 }
@@ -204,15 +205,41 @@ describe("os nomes que a árvore já carregou (RN-CONFIG-004)", () => {
     expect(proposal.from).toBe(14);
   });
 
-  it("o nome do esquema padrão entra como está; o de outro esquema entra com o esquema na frente, e a tela diz de onde vem", () => {
-    const proposal = propose("select * from |", tree(), { explicit: true });
+  it("no modo automático (padrão), não coloca o esquema quando o usuário não o especificou; coloca quando já foi escrito no FROM ou no SELECT, e a tela sempre diz de onde vem", () => {
+    const plain = propose("select * from |", tree(), { explicit: true });
 
-    expect(find(proposal, "clientes")).toMatchObject({ detail: "public · tabela", type: "class" });
-    expect(find(proposal, "clientes")?.apply).toBeUndefined();
-    expect(find(proposal, "produtos")).toMatchObject({ apply: "erp.produtos", detail: "erp · tabela" });
-    expect(find(proposal, "v_ativos")).toMatchObject({ detail: "public · visão", type: "interface" });
-    expect(find(proposal, "Pedidos")?.apply).toBe('"Pedidos"');
-    expect(find(proposal, "erp")).toMatchObject({ detail: "esquema", type: "namespace" });
+    expect(find(plain, "clientes")).toMatchObject({ detail: "public · tabela", type: "class" });
+    expect(find(plain, "clientes")?.apply).toBeUndefined();
+    expect(find(plain, "produtos")).toMatchObject({ detail: "erp · tabela" });
+    expect(find(plain, "produtos")?.apply).toBeUndefined();
+    expect(find(plain, "v_ativos")).toMatchObject({ detail: "public · visão", type: "interface" });
+    expect(find(plain, "Pedidos")?.apply).toBe('"Pedidos"');
+    expect(find(plain, "erp")).toMatchObject({ detail: "esquema", type: "namespace" });
+
+    // Especificou esquema no FROM: passa a completar o restante com o esquema.
+    const qualifiedFrom = propose("select * from erp.clientes, |", tree(), { explicit: true });
+    expect(find(qualifiedFrom, "produtos")).toMatchObject({ apply: "erp.produtos", detail: "erp · tabela" });
+    expect(find(qualifiedFrom, "clientes")).toMatchObject({ apply: "public.clientes", detail: "public · tabela" });
+
+    // Especificou esquema no SELECT (esquema.tabela.coluna): também completa o FROM com esquema.
+    const qualifiedSelect = propose("select erp.produtos.id from |", tree(), { explicit: true });
+    expect(find(qualifiedSelect, "produtos")).toMatchObject({ apply: "erp.produtos" });
+
+    // `tabela.coluna` no SELECT NÃO conta como esquema: segue sem prefixar.
+    const tableColumnSelect = propose("select clientes.id from |", tree(), { explicit: true });
+    expect(find(tableColumnSelect, "produtos")?.apply).toBeUndefined();
+  });
+
+  it("respeita os modos 'always' (sempre com esquema) e 'never' (nunca com esquema)", () => {
+    const always = propose("select * from |", tree(), { explicit: true, schemaCompletion: "always" });
+    expect(find(always, "clientes")?.apply).toBe("public.clientes");
+    expect(find(always, "produtos")?.apply).toBe("erp.produtos");
+    expect(find(always, "Pedidos")?.apply).toBe('public."Pedidos"');
+
+    const never = propose("select erp.produtos.id from erp.clientes, |", tree(), { explicit: true, schemaCompletion: "never" });
+    expect(find(never, "produtos")?.apply).toBeUndefined();
+    expect(find(never, "clientes")?.apply).toBeUndefined();
+    expect(find(never, "Pedidos")?.apply).toBe('"Pedidos"');
   });
 
   it("`public` é palavra-chave do dialeto, mas não é reservada: o esquema entra como está, e a tabela dele, que é o padrão, sem esquema nenhum", () => {
@@ -267,15 +294,19 @@ describe("os nomes que a árvore já carregou (RN-CONFIG-004)", () => {
     expect(labels(propose("select * from |", [], { explicit: true }))).toEqual([]);
   });
 
-  it("no Informix e no Db2 não há esquema padrão conhecido: toda tabela entra com o esquema na frente, e o nome vai pela mesma regra dos três bancos", () => {
+  it("no Informix e no Db2, no modo automático sem esquema no comando não prefixa; com esquema no comando (ou modo 'always') prefixa respeitando a caixa de cada banco", () => {
     const ifxTree = [
       level(["tree", "c1", "schemas"], [node("schema", "informix")]),
       level(["tree", "c1", "schema", "informix", "objects", "tables"], [node("table", "clientes"), node("table", "Pedidos")]),
     ];
-    const ifx = propose("select * from |", ifxTree, { engine: informix, dialect: StandardSQL, explicit: true });
-    expect(find(ifx, "clientes")?.apply).toBe("informix.clientes");
-    expect(find(ifx, "Pedidos")?.apply).toBe('informix."Pedidos"');
-    expect(find(ifx, "informix")?.apply).toBeUndefined();
+    const ifxPlain = propose("select * from |", ifxTree, { engine: informix, dialect: StandardSQL, explicit: true });
+    expect(find(ifxPlain, "clientes")?.apply).toBeUndefined();
+    expect(find(ifxPlain, "Pedidos")?.apply).toBe('"Pedidos"');
+    expect(find(ifxPlain, "informix")?.apply).toBeUndefined();
+
+    const ifxQualified = propose("select * from informix.clientes, |", ifxTree, { engine: informix, dialect: StandardSQL, explicit: true });
+    expect(find(ifxQualified, "clientes")?.apply).toBe("informix.clientes");
+    expect(find(ifxQualified, "Pedidos")?.apply).toBe('informix."Pedidos"');
 
     // O Db2 dobra o nome sem aspas para MAIÚSCULAS: o nome simples em maiúsculas que não é reservado entra como está (`CLIENTES` cru acha a tabela CLIENTES), e
     // todo o resto, entre aspas (em minúsculas ou em caixa mista, sem elas o Db2 leria outro nome; `ORDER` é reservada).
@@ -283,7 +314,12 @@ describe("os nomes que a árvore já carregou (RN-CONFIG-004)", () => {
       level(["tree", "c1", "schemas"], [node("schema", "DB2INST1")]),
       level(["tree", "c1", "schema", "DB2INST1", "objects", "tables"], [node("table", "CLIENTES"), node("table", "PEDIDO"), node("table", "ORDER"), node("table", "USER"), node("table", "pedidos"), node("table", "Pedidos")]),
     ];
-    const ids = propose("select * from |", db2Tree, { engine: db2, dialect: StandardSQL, explicit: true });
+    const idsPlain = propose("select * from |", db2Tree, { engine: db2, dialect: StandardSQL, explicit: true });
+    expect(find(idsPlain, "CLIENTES")?.apply).toBeUndefined();
+    expect(find(idsPlain, "ORDER")?.apply).toBe('"ORDER"');
+    expect(find(idsPlain, "pedidos")?.apply).toBe('"pedidos"');
+
+    const ids = propose("select * from |", db2Tree, { engine: db2, dialect: StandardSQL, explicit: true, schemaCompletion: "always" });
     expect(find(ids, "CLIENTES")?.apply).toBe("DB2INST1.CLIENTES");
     expect(find(ids, "PEDIDO")?.apply).toBe("DB2INST1.PEDIDO");
     expect(find(ids, "ORDER")?.apply).toBe('DB2INST1."ORDER"');
@@ -295,9 +331,9 @@ describe("os nomes que a árvore já carregou (RN-CONFIG-004)", () => {
 
   it("a mesma regra nos três bancos: id, name, type, count e public entram como estão onde o banco lê como está escrito; user, order e select, entre aspas", () => {
     const names = ["id", "name", "type", "count", "user", "order", "select"];
-    const bank = (schema: string, engine: Engine, dialect: SQLDialect, fold: (name: string) => string) => {
+    const bank = (schema: string, engine: Engine, dialect: SQLDialect, fold: (name: string) => string, schemaCompletion: SchemaCompletionMode = "auto") => {
       const treeOf = [level(["tree", "c1", "schemas"], [node("schema", schema)]), level(["tree", "c1", "schema", schema, "objects", "tables"], names.map((name) => node("table", fold(name))))];
-      return propose("select * from |", treeOf, { engine, dialect, explicit: true });
+      return propose("select * from |", treeOf, { engine, dialect, explicit: true, schemaCompletion });
     };
 
     const pg = bank("public", postgres, PostgreSQL, (name) => name);
@@ -305,11 +341,11 @@ describe("os nomes que a árvore já carregou (RN-CONFIG-004)", () => {
     for (const name of ["user", "order", "select"]) expect(find(pg, name)?.apply, `PostgreSQL ${name}`).toBe(`"${name}"`);
     expect(find(pg, "public")?.apply).toBeUndefined();
 
-    const ifx = bank("informix", informix, StandardSQL, (name) => name);
+    const ifx = bank("informix", informix, StandardSQL, (name) => name, "always");
     for (const name of ["id", "name", "type", "count"]) expect(find(ifx, name)?.apply, `Informix ${name}`).toBe(`informix.${name}`);
     for (const name of ["user", "order", "select"]) expect(find(ifx, name)?.apply, `Informix ${name}`).toBe(`informix."${name}"`);
 
-    const ids = bank("DB2INST1", db2, StandardSQL, (name) => name.toUpperCase());
+    const ids = bank("DB2INST1", db2, StandardSQL, (name) => name.toUpperCase(), "always");
     for (const name of ["ID", "NAME", "TYPE", "COUNT"]) expect(find(ids, name)?.apply, `Db2 ${name}`).toBe(`DB2INST1.${name}`);
     for (const name of ["USER", "ORDER", "SELECT"]) expect(find(ids, name)?.apply, `Db2 ${name}`).toBe(`DB2INST1."${name}"`);
   });
@@ -391,11 +427,13 @@ describe("o que a sugestão insere nunca muda o comando (RN-TABELA-002: a mesma 
     });
 
     it.each(hostile)("%j: com as aspas já abertas pela pessoa a sugestão entra inteira e bem escrita (a biblioteca trocaria o rótulo sem dobrar a aspa de dentro)", (name) => {
-      const prefix = engine === postgres ? "" : `${sqlName(schema, engine)}.`;
-
       const top = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name), { engine, dialect });
-      expect(top).toBe(`delete from ${prefix}${quoteIdentifier(name)} where id = 5`);
+      expect(top).toBe(`delete from ${quoteIdentifier(name)} where id = 5`);
       expect(statementCount(top, engine), top).toBe(1);
+
+      const topAlways = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name), { engine, dialect, schemaCompletion: "always" });
+      expect(topAlways).toBe(`delete from ${sqlName(schema, engine)}.${quoteIdentifier(name)} where id = 5`);
+      expect(statementCount(topAlways, engine), topAlways).toBe(1);
 
       const nested = accept(`delete from ${schema}."|" where id = 5`, levels, quoteIdentifier(name), { engine, dialect });
       expect(nested).toBe(`delete from ${schema}.${quoteIdentifier(name)} where id = 5`);
@@ -550,5 +588,18 @@ describe("a extensão do editor", () => {
     const state = EditorState.create({ doc: "", extensions: [sqlCompletion({ dialect: PostgreSQL, engine: postgres, levels: () => [] })] });
 
     expect(state.phrase("Completions")).toBe("Sugestões");
+  });
+
+  it("inclui tabelas e visões vindas de objectNames mesmo quando a árvore da barra lateral está fechada e sem prefixar o esquema no modo automático", () => {
+    const names = {
+      schemas: [{ name: "usr_migration_stock_manager", isSystem: false, tables: ["items", "item_packages"], views: ["v_stock"] }],
+      truncated: false,
+    };
+    const { doc, at } = withoutCursor("select item_packages.barcode\n  from items\ninner join item_packages\n  on item_packages.item_id = items.id\ninner join it|");
+    const state = EditorState.create({ doc, extensions: [sql({ dialect: StandardSQL })] });
+    const result = namesSource(() => [], StandardSQL, informix, () => names)(new CompletionContext(state, at, false)) as CompletionResult | null;
+
+    expect(result?.options.map((option) => option.label)).toEqual(expect.arrayContaining(["items", "item_packages", "v_stock"]));
+    expect(result?.options.find((option) => option.label === "item_packages")?.apply).toBeUndefined();
   });
 });

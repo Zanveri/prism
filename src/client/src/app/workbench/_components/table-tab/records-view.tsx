@@ -25,10 +25,12 @@ import { recall, remember } from "../../_lib/tab-memory";
 import { useRefreshSlot, type RefreshSlot } from "../../_lib/tab-refresh";
 import type { TableRef } from "../../_lib/table-diagram";
 import { recordsSql, sortOf, sqlLiteral, type RecordsSort } from "../../_lib/table-sql";
-import { foreignKeysQuery } from "../../_lib/table-structure.service";
+import { supportsColumnComments } from "../../_lib/table-structure";
+import { columnsQuery, foreignKeysQuery } from "../../_lib/table-structure.service";
 import { canClear, clearRecords, filterRecords, idleNotice, needsFirstRun, orderRecords, runRecords, settleHandoff, takeHandoff } from "../../_lib/table-view";
 import { saveQuestion, type WholeColumnQuestion } from "../../_lib/command-confirmation";
 import { useAutoRefresh } from "../../_lib/use-auto-refresh";
+import { useBooleanColumnDetection } from "../../_lib/use-boolean-column-detection";
 import { useCommandConfirmation } from "../../_lib/use-command-confirmation";
 import { isAutoRun, isPersonBusy, useQueryRunner, type QueryRunner } from "../../_lib/use-query-runner";
 import type { TableView } from "../../_lib/workbench-model";
@@ -110,6 +112,17 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
   const { preferences } = usePreferences();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const shownRows = state.status === "rows" ? state : state.status === "running" && state.previous?.status === "rows" ? state.previous : null;
+  const detectedColumns = useBooleanColumnDetection({
+    connectionId,
+    database,
+    engine,
+    schema,
+    table: name,
+    columns: shownRows?.columns,
+    rows: shownRows?.rows,
+    enabled: visible && !disconnected,
+  });
 
   const remembered = recall(tabId, "records");
   const [draft, setDraft] = useState(remembered?.draft ?? "");
@@ -297,7 +310,20 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
   // à frente e a conexão de pé: nada se busca por conta de uma aba escondida ou de uma conexão que a pessoa desconectou.
   const shown = state.status === "rows" ? state : null;
   const foreignKeys = useQuery(foreignKeysQuery(connectionId, schema, name, queryClient, visible && !disconnected && shown !== null, database));
+  const catalogColumns = useQuery(columnsQuery(connectionId, schema, name, queryClient, visible && !disconnected && shown !== null && supportsColumnComments(engine), database));
   const resultColumns = shown?.columns;
+  const columnDescriptions = useMemo(() => {
+    if (resultColumns === undefined || catalogColumns.data === undefined) return null;
+    const byExact = new Map<string, string | null>();
+    const byLower = new Map<string, string | null>();
+    for (const column of catalogColumns.data) {
+      const comment = column.comment?.trim() ? column.comment : null;
+      byExact.set(column.name, comment);
+      const lower = column.name.toLowerCase();
+      if (!byLower.has(lower)) byLower.set(lower, comment);
+    }
+    return resultColumns.map((column) => byExact.get(column.name) ?? byLower.get(column.name.toLowerCase()) ?? null);
+  }, [resultColumns, catalogColumns.data]);
   // Com a conexão desconectada nenhum valor é link (`recordLinks`): o catálogo das chaves pode seguir em cache, mas seguir a chave não enviaria nada.
   const links = useMemo(() => recordLinks(resultColumns, foreignKeys.data, disconnected), [resultColumns, foreignKeys.data, disconnected]);
 
@@ -403,6 +429,8 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
         environmentColor={environmentColor}
         // As larguras das colunas (RN-GRADE-009) ficam lembradas pela aba: esta vista desmonta ao trocar para a Estrutura ou o Diagrama.
         tabId={tabId}
+        columns={detectedColumns}
+        columnDescriptions={columnDescriptions}
         records={{
           name: `${schema}.${name}`,
           onRefresh: refresh,

@@ -2,7 +2,9 @@ import { type FormEvent, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { AlertIcon, Button, Dialog, Field, FieldLabel, FormMessage, Input, PackageIcon, RefreshIcon, Segmented, segmentedItem, StatusBadge, TrashIcon } from "@/components/ui";
+import { choosePluginFolder } from "@/lib/api/bridge";
 import { ApiRequestError, unwrap } from "@/lib/api/prism-api";
+import { clearPluginBundleCache } from "@/lib/plugins/plugin-runtime";
 import { type PluginItem, type PluginSourceKind } from "@/lib/plugins/plugins.schema";
 import {
   installPlugin,
@@ -34,13 +36,16 @@ export function PluginsSection({ anchor }: { anchor: string }) {
   const [disclaimerAccepted, setDisclaimerAccepted] = useState(false);
   const [sourceKind, setSourceKind] = useState<PluginSourceKind>("git");
   const [sourceInput, setSourceInput] = useState("");
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   async function invalidatePlugins() {
+    clearPluginBundleCache();
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: pluginsKey }),
       queryClient.invalidateQueries({ queryKey: pluginBundlesKey }),
       queryClient.invalidateQueries({ queryKey: ["plugin-table-enrichment"] }),
+      queryClient.invalidateQueries({ queryKey: ["plugin-boolean-detection"] }),
     ]);
   }
 
@@ -97,6 +102,20 @@ export function PluginsSection({ anchor }: { anchor: string }) {
     event.preventDefault();
     if (sourceInput.trim() === "" || installMutation.isPending) return;
     installMutation.mutate();
+  }
+
+  async function onBrowseLocalFolder() {
+    if (pickingFolder) return;
+    setPickingFolder(true);
+    try {
+      const folder = await choosePluginFolder();
+      if (folder !== null) {
+        setSourceInput(folder);
+        setActionError(null);
+      }
+    } finally {
+      setPickingFolder(false);
+    }
   }
 
   const consented = state.data?.consented ?? false;
@@ -178,6 +197,19 @@ export function PluginsSection({ anchor }: { anchor: string }) {
                   placeholder={sourceKind === "git" ? copy.gitPlaceholder : copy.localPlaceholder}
                   className="min-w-[260px] flex-1 font-mono text-xs"
                 />
+                {sourceKind === "local" ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={pickingFolder || installMutation.isPending}
+                    onClick={() => void onBrowseLocalFolder()}
+                    aria-label={copy.browseFolderButton}
+                    title={copy.browseFolderButton}
+                    className="px-3 text-base leading-none"
+                  >
+                    <span aria-hidden="true">📁</span>
+                  </Button>
+                ) : null}
                 <Button
                   type="submit"
                   variant="primary"

@@ -116,6 +116,9 @@ internal static class DbeaverConnections
         if (Is(provider, "generic") && Is(driver, "informix"))
             return EDatabaseEngine.Informix;
 
+        if (Is(provider, "mysql") && (Is(driver, "mysql8") || Is(driver, "mysql5") || Is(driver, "mysql3") || Is(driver, "mysql") || Is(driver, "mysql_jdbc")))
+            return EDatabaseEngine.MySql;
+
         return null;
     }
 
@@ -196,7 +199,12 @@ internal static class DbeaverConnections
             return Unresolved() with { Host = host, Refusal = Texts.Get("NoPort") };
         else
         {
-            portText = engine == EDatabaseEngine.PostgreSql ? "5432" : "50000";
+            portText = engine switch
+            {
+                EDatabaseEngine.PostgreSql => "5432",
+                EDatabaseEngine.MySql => "3306",
+                _ => "50000"
+            };
             port = new FileValue(JsonValueKind.Number, portText);
         }
 

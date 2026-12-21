@@ -9,7 +9,7 @@ public sealed record EditTargetDto(IReadOnlyList<EditTableDto> Tables, IReadOnly
 public sealed record EditTableDto(string Schema, string Name, IReadOnlyList<int> Key, bool Editable, string? Reason, string Kind, IReadOnlyList<string> KeyColumns);
 
 /// <param name="Table">A posição da tabela em `tables`; nulo na coluna calculada.</param>
-public sealed record EditColumnDto(int? Table, string? BaseColumn, bool Editable, string? Reason, bool Nullable, string? Generated);
+public sealed record EditColumnDto(int? Table, string? BaseColumn, bool Editable, string? Reason, bool Nullable, string? Generated, string? Comment = null);
 
 /// <summary>A resposta do "Salvar": quantas alterações foram gravadas, e a transação da sessão depois dele (no Commit manual, ficaram pendentes nela).</summary>
 public sealed record EditsAppliedDto(int Applied, TransactionDto? Transaction = null);

@@ -309,4 +309,35 @@ public sealed class OpenDatabaseSessionHandlerTests
         Assert.Single((Dictionary<string, string[]>)result.Error.Extensions["errors"]!);
         _databaseSessionService.VerifyNoOtherCalls();
     }
+
+    [Trait("OpenDatabaseSessionHandler", "Timeouts")]
+    [Fact(DisplayName = "OK usa o tempo limite próprio da conexão quando definido, ou o padrão do Prism enviado no pedido")]
+    public async Task Handle_ShouldResolveConnectionAndGlobalTimeouts()
+    {
+        var cancellationToken = new CancellationToken();
+        var recordWithOwnTimeout = VaultFakers.CreateConnection(password: "senha", engine: EDatabaseEngine.Informix) with { ConnectTimeoutSeconds = 120, CommandTimeoutSeconds = 900 };
+        var expectedOwnSettings = new ConnectionSettings(recordWithOwnTimeout.Engine, recordWithOwnTimeout.Host, recordWithOwnTimeout.Port, recordWithOwnTimeout.Database, recordWithOwnTimeout.UserName, recordWithOwnTimeout.Password, ConnectTimeoutSeconds: 120, CommandTimeoutSeconds: 900);
+        var info1 = new DatabaseSessionInfo(Guid.CreateVersion7(), recordWithOwnTimeout.ID, EDatabaseEngine.Informix, recordWithOwnTimeout.Database, "IDS/UNIX64 14.10");
+
+        _vaultService.SetupGet(v => v.Generation).Returns(Generation);
+        _connectionQueries.Setup(q => q.GetRecordByID(recordWithOwnTimeout.ID, cancellationToken)).ReturnsAsync(Result.Success<VaultConnectionRecord?, EVaultError>(recordWithOwnTimeout));
+        _databaseSessionService.Setup(s => s.OpenAsync(recordWithOwnTimeout.ID, expectedOwnSettings, Generation, cancellationToken)).ReturnsAsync(Result.Success<DatabaseSessionInfo, DatabaseFailure>(info1));
+        _databaseSessionService.Setup(s => s.SetTransactionModeAsync(info1.ID, ETransactionMode.AutoCommit, cancellationToken)).ReturnsAsync(Result.Success<TransactionInfo, DatabaseFailure>(AutoCommit));
+
+        var ownResult = await CreateHandler().Handle(new OpenDatabaseSessionCommand { ConnectionID = recordWithOwnTimeout.ID, ConnectTimeoutSeconds = 45, CommandTimeoutSeconds = 300 }, cancellationToken);
+        Assert.True(ownResult.IsSuccess);
+        _databaseSessionService.Verify(s => s.OpenAsync(recordWithOwnTimeout.ID, expectedOwnSettings, Generation, cancellationToken), Times.Once);
+
+        var recordUsingGlobal = VaultFakers.CreateConnection(password: "senha", engine: EDatabaseEngine.Informix);
+        var expectedGlobalSettings = new ConnectionSettings(recordUsingGlobal.Engine, recordUsingGlobal.Host, recordUsingGlobal.Port, recordUsingGlobal.Database, recordUsingGlobal.UserName, recordUsingGlobal.Password, ConnectTimeoutSeconds: 45, CommandTimeoutSeconds: 300);
+        var info2 = new DatabaseSessionInfo(Guid.CreateVersion7(), recordUsingGlobal.ID, EDatabaseEngine.Informix, recordUsingGlobal.Database, "IDS/UNIX64 14.10");
+
+        _connectionQueries.Setup(q => q.GetRecordByID(recordUsingGlobal.ID, cancellationToken)).ReturnsAsync(Result.Success<VaultConnectionRecord?, EVaultError>(recordUsingGlobal));
+        _databaseSessionService.Setup(s => s.OpenAsync(recordUsingGlobal.ID, expectedGlobalSettings, Generation, cancellationToken)).ReturnsAsync(Result.Success<DatabaseSessionInfo, DatabaseFailure>(info2));
+        _databaseSessionService.Setup(s => s.SetTransactionModeAsync(info2.ID, ETransactionMode.AutoCommit, cancellationToken)).ReturnsAsync(Result.Success<TransactionInfo, DatabaseFailure>(AutoCommit));
+
+        var globalResult = await CreateHandler().Handle(new OpenDatabaseSessionCommand { ConnectionID = recordUsingGlobal.ID, ConnectTimeoutSeconds = 45, CommandTimeoutSeconds = 300 }, cancellationToken);
+        Assert.True(globalResult.IsSuccess);
+        _databaseSessionService.Verify(s => s.OpenAsync(recordUsingGlobal.ID, expectedGlobalSettings, Generation, cancellationToken), Times.Once);
+    }
 }

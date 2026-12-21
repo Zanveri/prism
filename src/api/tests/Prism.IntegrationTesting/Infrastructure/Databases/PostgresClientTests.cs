@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Prism.IntegrationTesting.Configurations;
 using Prism.Infrastructure.Databases.Clients;
 using Prism.Infrastructure.Databases.Models;
@@ -47,6 +48,9 @@ public sealed class PostgresClientTests : DatabaseClientContractTests
 
     protected override Task<ConnectionSettings> StartDatabaseAsync()
         => PostgresSingleton.GetSettingsAsync();
+
+    protected override async Task ConfigureAsync(IServiceCollection services)
+        => services.UseDriverSource(directory: await PostgresDriverSingleton.GetDirectoryAsync());
 
     /// <summary>Uma função que devolve o número recebido e, para os números acima de 1250 (da linha 251 em diante, na ordem da tabela), grava na tabela do teste.</summary>
     private static async Task<string> CreateFunctionThatWritesFromRow251Async(IDatabaseConnection connection, string table)

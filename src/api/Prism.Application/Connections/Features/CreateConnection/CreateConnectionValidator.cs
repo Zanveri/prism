@@ -21,15 +21,38 @@ public sealed class CreateConnectionValidator : AbstractValidator<CreateConnecti
         // e sem caractere de controle nem de direção do texto. As regras aceitam nulo (um corpo sem o campo chega vazio, e o `null` explícito o MVC já recusa).
         RuleFor(request => request.Name).MustPass(ConnectionRules.NameRefusal).WithErrorCode("CONNECTION_INVALID");
         RuleFor(request => request.Engine).IsInEnum().WithMessage(_ => Texts.Get("EngineRequired")).WithErrorCode("CONNECTION_INVALID");
-        RuleFor(request => request.Host).MustPass(ConnectionRules.HostRefusal).WithErrorCode("CONNECTION_INVALID");
-        RuleFor(request => request.Port).MustPass(ConnectionRules.PortRefusal).WithErrorCode("CONNECTION_INVALID");
-        RuleFor(request => request.Database).MustPass(ConnectionRules.DatabaseRefusal).WithErrorCode("CONNECTION_INVALID");
+        RuleFor(request => request.Host).Custom((host, context) =>
+        {
+            if (ConnectionRules.HostRefusal(host, context.InstanceToValidate.Engine) is { } refusal)
+                context.AddFailure(new ValidationFailure(nameof(CreateConnectionCommand.Host), refusal) { ErrorCode = "CONNECTION_INVALID" });
+        });
+        RuleFor(request => request.Port).Custom((port, context) =>
+        {
+            if (ConnectionRules.PortRefusal(port, context.InstanceToValidate.Engine) is { } refusal)
+                context.AddFailure(new ValidationFailure(nameof(CreateConnectionCommand.Port), refusal) { ErrorCode = "CONNECTION_INVALID" });
+        });
+        RuleFor(request => request.Database).Custom((database, context) =>
+        {
+            if (ConnectionRules.DatabaseRefusal(database, context.InstanceToValidate.Engine) is { } refusal)
+                context.AddFailure(new ValidationFailure(nameof(CreateConnectionCommand.Database), refusal) { ErrorCode = "CONNECTION_INVALID" });
+        });
 
-        // RN-CONN-010 e RN-TRANSF-015: no formulário o usuário e a senha são obrigatórios; vazios, só na conexão que a importação trouxe sem eles.
-        RuleFor(request => request.UserName).MustPass(userName => ConnectionRules.UserNameRefusal(userName, required: true)).WithErrorCode("CONNECTION_INVALID");
+        // RN-CONN-010 e RN-TRANSF-015: no formulário o usuário e a senha são obrigatórios (exceto em bancos de arquivo local como o SQLite).
+        RuleFor(request => request.UserName).Custom((userName, context) =>
+        {
+            if (ConnectionRules.UserNameRefusal(userName, required: !ConnectionRules.IsFileBased(context.InstanceToValidate.Engine)) is { } refusal)
+                context.AddFailure(new ValidationFailure(nameof(CreateConnectionCommand.UserName), refusal) { ErrorCode = "CONNECTION_INVALID" });
+        });
 
-        // Na criação a senha é obrigatória, e não é aparada: espaço nas pontas faz parte dela. Só o teto (1.024, contada como veio).
-        RuleFor(request => request.Password).MustPass(password => string.IsNullOrEmpty(password) ? Texts.Get("PasswordRequired") : ConnectionRules.PasswordRefusal(password)).WithErrorCode("CONNECTION_INVALID");
+        // Na criação a senha é obrigatória nos bancos em rede (opcional no SQLite), e não é aparada: espaço nas pontas faz parte dela. Só o teto (1.024, contada como veio).
+        RuleFor(request => request.Password).Custom((password, context) =>
+        {
+            var refusal = !ConnectionRules.IsFileBased(context.InstanceToValidate.Engine) && string.IsNullOrEmpty(password)
+                ? Texts.Get("PasswordRequired")
+                : ConnectionRules.PasswordRefusal(password);
+            if (refusal is not null)
+                context.AddFailure(new ValidationFailure(nameof(CreateConnectionCommand.Password), refusal) { ErrorCode = "CONNECTION_INVALID" });
+        });
         RuleFor(request => request.EnvironmentName).MustBeAnEnvironmentName().WithErrorCode("CONNECTION_INVALID");
         RuleFor(request => request.EnvironmentColor).MustBeAnEnvironmentColor().WithErrorCode("CONNECTION_INVALID");
 
@@ -46,6 +69,8 @@ public sealed class CreateConnectionValidator : AbstractValidator<CreateConnecti
         RuleFor(request => request.Ssh).MustPass(ConnectionRules.SshRefusal).WithErrorCode("CONNECTION_INVALID");
         RuleFor(request => request.Ssl).MustPass(ConnectionRules.SslRefusal).WithErrorCode("CONNECTION_INVALID");
         RuleFor(request => request.Proxy).MustPass(ConnectionRules.ProxyRefusal).WithErrorCode("CONNECTION_INVALID");
+        RuleFor(request => request.ConnectTimeoutSeconds).Must(ConnectionRules.ConnectTimeoutIsValid).WithMessage(_ => ConnectionRules.ConnectTimeoutMessage).WithErrorCode("CONNECTION_INVALID");
+        RuleFor(request => request.CommandTimeoutSeconds).Must(ConnectionRules.CommandTimeoutIsValid).WithMessage(_ => ConnectionRules.CommandTimeoutMessage).WithErrorCode("CONNECTION_INVALID");
     }
 
     /// <summary>RN-VERIF-001: a mensagem do intervalo fora da faixa, a mesma na criação, na alteração, no teste e na importação (`ConnectionRules`).</summary>

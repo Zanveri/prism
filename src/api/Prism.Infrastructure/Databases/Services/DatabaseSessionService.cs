@@ -460,6 +460,33 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             return found.Map(rows => ColumnValuesSql.Missing(check, rows.Rows.Select(row => row[0])));
         }, cancellationToken);
 
+    public Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainAsync(Guid sessionID, string sql, ExplainOptions options, bool readOnly, IReadOnlyList<QueryParameter> parameters, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(ExplainAsync), waitsForTurn: false, async session =>
+        {
+            if (session.Connection.Transaction == ETransactionState.Failed)
+                return TransactionFailed(session);
+
+            var dialect = DialectOf(session);
+            sql = SqlText.RewriteDoubleQuotedLiterals(sql, dialect);
+
+            if (SqlText.HasSeveralStatements(sql, dialect))
+                return new DatabaseFailure(EDatabaseFailure.MultipleStatementsNotSupported, VariableSeveralStatementsMessage);
+
+            if (SqlText.IsTransactionControl(sql, dialect))
+                return new DatabaseFailure(EDatabaseFailure.TransactionControlNotSupported, "Comandos de controle de transação não têm plano de execução.");
+
+            if (QueryParameterRules.Refusal(sql, session.Info.Engine, parameters, "params") is { } invalid)
+                return invalid;
+
+            if (readOnly && options.Analyze && ReadOnlySql.Refusal(sql, session.Info.Engine) is { } reason)
+                return new DatabaseFailure(EDatabaseFailure.ConnectionReadOnly, ReadOnlySql.Message(reason));
+
+            return await InTheTransactionAsync(
+                session,
+                _ => false,
+                () => session.Connection.ExplainAsync(sql, options, readOnly || !options.Analyze, parameters, cancellationToken));
+        }, cancellationToken);
+
     public string? FilterRefusal(Guid sessionID, string? filter)
         => FilterRefusal(sessionID, filter, withParameters: false);
 
@@ -540,12 +567,12 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         }
 
         // RN-SQL-006: em conexão separada, para o cursor da sessão continuar como está e a sessão continuar livre para "carregar mais".
-        var opened = await ConnectAsync(session.Settings, counting.Token);
+        var opened = await ConnectAsync(session.Settings with { IsolationLevel = session.Connection.IsolationLevel }, counting.Token);
         if (opened.IsFailure)
             return opened.Error;
 
         await using var connection = opened.Value;
-        if (session.Connection.IsolationLevel != IsolationLevels.Default)
+        if (connection.IsolationLevel != session.Connection.IsolationLevel)
         {
             var isolated = await connection.SetIsolationLevelAsync(session.Connection.IsolationLevel, counting.Token);
             if (isolated.IsFailure)
@@ -766,7 +793,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
 
     private async Task<Result<TransactionInfo, DatabaseFailure>> ChangeIsolationLevelAsync(Session session, string isolationLevel, CancellationToken cancellationToken)
     {
-        if (isolationLevel == session.Connection.IsolationLevel)
+        if (IsolationLevels.IsKnown(isolationLevel) && IsolationLevels.Normalize(isolationLevel) == session.Connection.IsolationLevel)
             return TransactionOf(session);
 
         if (session.Connection.Transaction != ETransactionState.None)
@@ -776,7 +803,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (changed.IsFailure)
             return changed.Error with { Transaction = TransactionOf(session) };
 
-        _logger.Information("Sessão {SessionID}: nível de isolamento {IsolationLevel}.", session.Info.ID, isolationLevel);
+        _logger.Information("Sessão {SessionID}: nível de isolamento {IsolationLevel}.", session.Info.ID, session.Connection.IsolationLevel);
 
         return TransactionOf(session);
     }

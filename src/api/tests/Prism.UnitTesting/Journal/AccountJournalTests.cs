@@ -409,6 +409,10 @@ public sealed class AccountJournalTests : IDisposable
         {
         }
 
+        public void AddRows(long id, long addedRows)
+        {
+        }
+
         public void Record(JournalEntryStart start, JournalEntryEnd end)
         {
             Records.Add((start, end));

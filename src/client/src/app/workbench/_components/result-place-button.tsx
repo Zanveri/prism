@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from "react";
 
 import { ContextMenu } from "@/components/ui";
+import { LucideLayoutGridIcon, LucideLayoutPanelTopIcon } from "@/components/ui/lucide-animated-registry";
 import { cn } from "@/lib/utils/cn";
 
 import { iconControlSize } from "../_lib/result-bar";
@@ -11,30 +12,14 @@ import { placeButtonAttribute } from "./result-host";
 
 const copy = resultPlaceCopy;
 
-/** Os ícones do lugar do resultado, no traço dos outros (16×16, traço de 1,5): ficam aqui porque só a aba do resultado e o botão do lugar os usam. */
-function PlaceIcon({ className, ...props }: ComponentProps<"svg">) {
-  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cn("flex-none", className)} {...props} />;
-}
-
-/** RN-ABAS-012: o ícone da aba do resultado, uma grade de três por três (diferente do ícone da aba de tabela, que tem o cabeçalho). */
+/** RN-ABAS-012: o ícone da aba do resultado (`layout-grid` de `lucide-animated.com`). */
 export function ResultTabIcon(props: ComponentProps<"svg">) {
-  return (
-    <PlaceIcon data-icon="table" {...props}>
-      <rect x="2" y="2" width="12" height="12" rx="1" />
-      <path d="M2 6h12M2 10h12M6 2v12M10 2v12" />
-    </PlaceIcon>
-  );
+  return <LucideLayoutGridIcon data-icon="table" {...props} />;
 }
 
-/** RN-ABAS-014: o ícone de "Onde mostrar o resultado", uma janela com o painel de baixo marcado. */
+/** RN-ABAS-014: o ícone de "Onde mostrar o resultado" (`layout-panel-top` de `lucide-animated.com`). */
 export function ResultPlaceIcon(props: ComponentProps<"svg">) {
-  return (
-    <PlaceIcon data-icon="panel" {...props}>
-      <rect x="2" y="2.5" width="12" height="11" rx="1" />
-      <path d="M2 9h12" />
-      <path d="M4 11.25h8" strokeWidth="2" />
-    </PlaceIcon>
-  );
+  return <LucideLayoutPanelTopIcon data-icon="panel" {...props} />;
 }
 
 /** O botão de ícone da barra do resultado: o mesmo do zoom, da atualização automática e dos botões de recolher e maximizar (24 px, RN-ABAS-009). */

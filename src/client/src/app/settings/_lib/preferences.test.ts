@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createPreferencesStore, defaultPreferences, gridZoomSteps, navigatorDensities, parseNullText, parsePreferences, preferenceLimits, preferencesKey, sqlFormatStyles, themeModes, type PreferencesStorage } from "./preferences";
+import { createPreferencesStore, defaultPreferences, gridZoomSteps, navigatorDensities, parseNullText, parsePreferences, preferenceLimits, preferencesKey, schemaCompletionModes, sqlFormatStyles, themeModes, type PreferencesStorage } from "./preferences";
 
 /** O `localStorage` de mentira: um mapa em memória, que também mostra o que foi gravado. */
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -15,10 +15,28 @@ function fakeStorage(initial: Record<string, string> = {}) {
 const saved = {
   theme: "light",
   ui: { fontFamily: "Noto Sans", navigatorDensity: "compact" },
-  editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, uppercaseKeywords: true, blankLineSeparates: false, showVariableValues: false, formatStyle: "river" },
-  results: { nullText: "∅", autoLoadMore: true, showColumnTypes: false, gridZoom: 125, resultPlace: "tab" },
+  editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, schemaCompletion: "never", uppercaseKeywords: true, blankLineSeparates: false, showVariableValues: false, formatStyle: "river" },
+  results: { nullText: "∅", rowsPerPage: 500, autoLoadMore: true, showColumnTypes: false, gridZoom: 125, resultPlace: "tab" },
   transactions: { mode: "manual", isolationLevel: "serializable" },
+  timeouts: { connectSeconds: 60, commandSeconds: 300 },
   security: { lockEnabled: false, lockAfterMinutes: 45 },
+  dataColors: {
+    enabled: true,
+    target: "cell",
+    overrides: { number: { color: "#123456", target: "text" } },
+    rules: [{ id: "r1", enabled: true, matchBy: "columnName", operator: "contains", pattern: "status", color: "#ff0000", target: "cell" }],
+  },
+  dataFormat: {
+    boolean: "oneZero",
+    integerGrouping: "dot",
+    integerGroupSize: 3,
+    decimal: "br",
+    decimalPlaces: 2,
+    date: "br",
+    timestamp: "brMs",
+    time: "24h",
+    binary: "hexUpper",
+  },
 };
 
 describe("o padrão das preferências", () => {
@@ -26,16 +44,19 @@ describe("o padrão das preferências", () => {
     expect(defaultPreferences).toEqual({
       theme: "dark",
       ui: { fontFamily: "IBM Plex Sans", navigatorDensity: "comfortable" },
-      editor: { fontFamily: "IBM Plex Mono", fontSize: 13, tabSize: 4, autocomplete: true, uppercaseKeywords: false, blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded" },
-      results: { nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
+      editor: { fontFamily: "IBM Plex Mono", fontSize: 13, tabSize: 4, autocomplete: true, schemaCompletion: "auto", uppercaseKeywords: false, blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded" },
+      results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
       transactions: { mode: "autoCommit", isolationLevel: "default" },
+      timeouts: { connectSeconds: 30, commandSeconds: 0 },
       security: { lockEnabled: true, lockAfterMinutes: 10 },
+      dataColors: { enabled: false, target: "text", overrides: {}, rules: [] },
+      dataFormat: { boolean: "checkbox", integerGrouping: "none", integerGroupSize: 3, decimal: "none", decimalPlaces: null, date: "none", timestamp: "none", time: "none", binary: "none" },
     });
   });
 
   it("não se altera por engano: o padrão é compartilhado por todo mundo que ainda não escolheu nada", () => {
     expect(Object.isFrozen(defaultPreferences)).toBe(true);
-    for (const group of [defaultPreferences.ui, defaultPreferences.editor, defaultPreferences.results, defaultPreferences.transactions, defaultPreferences.security]) expect(Object.isFrozen(group)).toBe(true);
+    for (const group of [defaultPreferences.ui, defaultPreferences.editor, defaultPreferences.results, defaultPreferences.transactions, defaultPreferences.timeouts, defaultPreferences.security, defaultPreferences.dataColors, defaultPreferences.dataFormat]) expect(Object.isFrozen(group)).toBe(true);
   });
 });
 
@@ -67,7 +88,7 @@ describe("a leitura tolerante", () => {
     expect(parsePreferences(raw)).toEqual({
       ...saved,
       editor: { ...saved.editor, fontFamily: "IBM Plex Mono", fontSize: 13 },
-      results: { nullText: "NULL", autoLoadMore: true, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
+      results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: true, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
     });
   });
 
@@ -92,6 +113,8 @@ describe("a leitura tolerante", () => {
     ["tabulação acima do máximo", { editor: { tabSize: 9 } }, ["editor", "tabSize"]],
     ["tabulação negativa", { editor: { tabSize: -4 } }, ["editor", "tabSize"]],
     ["autocompletar que não é booleano", { editor: { autocomplete: "sim" } }, ["editor", "autocomplete"]],
+    ["esquema no autocompletar desconhecido", { editor: { schemaCompletion: "sometimes" } }, ["editor", "schemaCompletion"]],
+    ["esquema no autocompletar que não é texto", { editor: { schemaCompletion: true } }, ["editor", "schemaCompletion"]],
     ["maiúsculas que não é booleano", { editor: { uppercaseKeywords: 1 } }, ["editor", "uppercaseKeywords"]],
     ["linha em branco que não é booleano", { editor: { blankLineSeparates: "false" } }, ["editor", "blankLineSeparates"]],
     ["linha em branco nula", { editor: { blankLineSeparates: null } }, ["editor", "blankLineSeparates"]],
@@ -105,6 +128,10 @@ describe("a leitura tolerante", () => {
     ["texto do nulo com quebra de linha", { results: { nullText: "a\nb" } }, ["results", "nullText"]],
     ["texto do nulo com caractere de direção de texto", { results: { nullText: "‮LLUN" } }, ["results", "nullText"]],
     ["texto do nulo que não é texto", { results: { nullText: 0 } }, ["results", "nullText"]],
+    ["linhas por busca abaixo do mínimo", { results: { rowsPerPage: 49 } }, ["results", "rowsPerPage"]],
+    ["linhas por busca acima do máximo", { results: { rowsPerPage: 1001 } }, ["results", "rowsPerPage"]],
+    ["linhas por busca quebradas", { results: { rowsPerPage: 200.5 } }, ["results", "rowsPerPage"]],
+    ["linhas por busca em texto", { results: { rowsPerPage: "200" } }, ["results", "rowsPerPage"]],
     ["buscar mais ao rolar que não é booleano", { results: { autoLoadMore: "true" } }, ["results", "autoLoadMore"]],
     ["tipo no cabeçalho que não é booleano", { results: { showColumnTypes: "false" } }, ["results", "showColumnTypes"]],
     ["tipo no cabeçalho nulo", { results: { showColumnTypes: null } }, ["results", "showColumnTypes"]],
@@ -145,13 +172,14 @@ describe("a leitura tolerante", () => {
     const parsed = parsePreferences(JSON.stringify({ theme: "system", senha: "segredo", extra: { a: 1 }, results: { nullText: "—", token: "x" } }));
 
     expect(parsed).toEqual({ ...defaultPreferences, theme: "system", results: { ...defaultPreferences.results, nullText: "—" } });
-    expect(Object.keys(parsed).sort()).toEqual(["editor", "results", "security", "theme", "transactions", "ui"]);
-    expect(Object.keys(parsed.results).sort()).toEqual(["autoLoadMore", "gridZoom", "nullText", "resultPlace", "showColumnTypes"]);
+    expect(Object.keys(parsed).sort()).toEqual(["dataColors", "dataFormat", "editor", "results", "security", "theme", "timeouts", "transactions", "ui"]);
+    expect(Object.keys(parsed.results).sort()).toEqual(["autoLoadMore", "gridZoom", "nullText", "resultPlace", "rowsPerPage", "showColumnTypes"]);
   });
 
   it("aceita os limites do esquema", () => {
-    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 10, tabSize: 1 }, security: { lockAfterMinutes: 1 } }))).toMatchObject({ editor: { fontSize: 10, tabSize: 1 }, security: { lockAfterMinutes: 1 } });
-    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 24, tabSize: 8 }, security: { lockAfterMinutes: 240 } }))).toMatchObject({ editor: { fontSize: 24, tabSize: 8 }, security: { lockAfterMinutes: 240 } });
+    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 10, tabSize: 1 }, results: { rowsPerPage: 50 }, security: { lockAfterMinutes: 1 }, timeouts: { connectSeconds: 5, commandSeconds: 0 } }))).toMatchObject({ editor: { fontSize: 10, tabSize: 1 }, results: { rowsPerPage: 50 }, security: { lockAfterMinutes: 1 }, timeouts: { connectSeconds: 5, commandSeconds: 0 } });
+    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 24, tabSize: 8 }, results: { rowsPerPage: 1000 }, security: { lockAfterMinutes: 240 }, timeouts: { connectSeconds: 600, commandSeconds: 86400 } }))).toMatchObject({ editor: { fontSize: 24, tabSize: 8 }, results: { rowsPerPage: 1000 }, security: { lockAfterMinutes: 240 }, timeouts: { connectSeconds: 600, commandSeconds: 86400 } });
+    expect(parsePreferences(JSON.stringify({ timeouts: { connectSeconds: 1, commandSeconds: -5 } })).timeouts).toEqual(defaultPreferences.timeouts);
     expect(parsePreferences(JSON.stringify({ results: { nullText: "123456789012" } })).results.nullText).toBe("123456789012");
     expect(parsePreferences(JSON.stringify({ results: { nullText: "[NULL]" } })).results.nullText).toBe("[NULL]");
   });
@@ -446,7 +474,7 @@ describe("a linha em branco separa os comandos (RN-SQL-018)", () => {
     const before = JSON.stringify({ ...saved, editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, uppercaseKeywords: true } });
 
     expect(defaultPreferences.editor.blankLineSeparates).toBe(true);
-    expect(parsePreferences(before).editor).toEqual({ ...saved.editor, blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded" });
+    expect(parsePreferences(before).editor).toEqual({ ...saved.editor, schemaCompletion: "auto", blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded" });
   });
 
   it("desligada, fica desligada ao abrir de novo, sem mexer no resto do grupo", () => {
@@ -465,7 +493,7 @@ describe("o valor das variáveis no fim da linha (RN-CONFIG-004 e RN-VAR-025)", 
     const before = JSON.stringify({ ...saved, editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, uppercaseKeywords: true, blankLineSeparates: false } });
 
     expect(defaultPreferences.editor.showVariableValues).toBe(true);
-    expect(parsePreferences(before).editor).toEqual({ ...saved.editor, showVariableValues: true, formatStyle: "expanded" });
+    expect(parsePreferences(before).editor).toEqual({ ...saved.editor, schemaCompletion: "auto", showVariableValues: true, formatStyle: "expanded" });
   });
 
   it("desligada, fica desligada ao abrir de novo, sem mexer no resto do grupo", () => {
@@ -485,6 +513,16 @@ describe("o estilo de formatação SQL (Ctrl+Shift+F)", () => {
     expect(defaultPreferences.editor.formatStyle).toBe("expanded");
     for (const formatStyle of sqlFormatStyles) {
       expect(parsePreferences(JSON.stringify({ editor: { formatStyle } })).editor.formatStyle).toBe(formatStyle);
+    }
+  });
+});
+
+describe("o esquema no autocompletar SQL", () => {
+  it("os três modos existem e o padrão é o automático; quem gravou antes dele existir recebe 'auto'", () => {
+    expect(schemaCompletionModes).toEqual(["auto", "always", "never"]);
+    expect(defaultPreferences.editor.schemaCompletion).toBe("auto");
+    for (const schemaCompletion of schemaCompletionModes) {
+      expect(parsePreferences(JSON.stringify({ editor: { schemaCompletion } })).editor.schemaCompletion).toBe(schemaCompletion);
     }
   });
 });

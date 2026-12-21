@@ -1,19 +1,22 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
 import { locale } from "@/lib/i18n";
 import { InstallDriverLink } from "@/app/drivers/_components/install-driver-link";
+import { appliedTheme, subscribeSystemScheme, systemPrefersLight } from "@/app/settings/_lib/theme";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
-import { Button, DownloadIcon, RefreshIcon, StopIcon, UploadIcon } from "@/components/ui";
+import { Button, DownloadIcon, RefreshIcon, StopIcon, UndoIcon, UploadIcon } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
 import type { GridZoom } from "@/app/settings/_lib/preferences";
 
 import type { ColumnLink } from "../_lib/foreign-key-links";
+import { identityOrder, isReordered, noOrdering, orderingFor, type ColumnOrdering } from "../_lib/grid-column-order";
 import type { GridEditing } from "../_lib/grid-editing";
 import { noSizing, sizingFor, withWidth, type ColumnSizing } from "../_lib/grid-columns";
 import { dataExportCopy } from "../_lib/data-export/data-export.copy";
 import { dataImportCopy } from "../_lib/data-import/data-import.copy";
 import { environmentAccent, environmentColorStyle } from "../_lib/environment-accent";
+import type { QueryColumn } from "../_lib/query.schema";
 import { controlHeight, iconControlSize, type ControlSize } from "../_lib/result-bar";
 import { autoLoadArmed } from "../_lib/result-paging";
 import { platformScriptShortcut } from "../_lib/script-run";
@@ -251,6 +254,8 @@ type ResultPanelProps = {
   statistics?: { body: ReactNode; summary: string };
   /** RN-VAR-024: o painel "Variáveis" no corpo, no lugar do resultado, como as Estatísticas; `summary` é o que a barra recolhida diz dele. */
   variables?: { body: ReactNode; summary: string };
+  /** Plano de execução (`EXPLAIN`) no corpo, no lugar do resultado; `summary` é o que a barra recolhida diz dele. */
+  plan?: { body: ReactNode; summary: string };
   /** RN-VAR-012: um erro da lista "Erros nas variáveis" leva o cursor do editor ao lugar dele (a posição no texto do editor). */
   onGoTo?: (offset: number) => void;
   /** RN-VAR-018: o botão "SQL enviado", na barra do resultado de um comando que levou variáveis; o clique abre o diálogo. */
@@ -269,6 +274,10 @@ type ResultPanelProps = {
   exporter?: ExportEntry;
   /** RN-IMPORT-001: "Importar…", só nos Registros, no rodapé, logo depois de "Exportar…". */
   importer?: ImportEntry;
+  /** Colunas com tipos enriquecidos por plugins ativos (ex.: `BooleanDetector` promovendo `SMALLINT` com constraint `(0, 1)` para `boolean`). */
+  columns?: QueryColumn[];
+  /** Descrições das colunas vindas do catálogo do banco (exibidas na dica do cabeçalho abaixo de nome e tipo). */
+  columnDescriptions?: readonly (string | null)[] | null;
 };
 
 /**
@@ -299,9 +308,9 @@ export function VariableErrorsView({ state, onGoTo }: { state: VariableErrorsSta
  * do banco como ele veio. É estado da tela, e não aviso: fica até o próximo comando (RN-AVISO-005).
  * Tudo o que vem do banco entra como texto (RN-SHELL-002).
  */
-export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, onGoTo, onViewSent, kept, exporter, importer }: ResultPanelProps) {
-  // As Estatísticas e o painel Variáveis tomam o corpo da área da mesma forma: nem grade, nem resumo das linhas na barra.
-  const statistics = scriptStatistics ?? variables;
+export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, plan, onGoTo, onViewSent, kept, exporter, importer, columns: columnsOverride, columnDescriptions }: ResultPanelProps) {
+  // As Estatísticas, Variáveis e Plano de execução tomam o corpo da área da mesma forma: nem grade, nem resumo das linhas na barra.
+  const statistics = scriptStatistics ?? variables ?? plan;
   // O comando que a área mostra rodando ("Executando…", a grade esmaecida). A execução da atualização automática (RN-GRADE-014) não: a cada 5 s a grade
   // piscaria; o controle dela diz "atualizando…". Ela também não ocupa a área para a pessoa (`busy`, abaixo).
   const running = state.status === "running" && state.auto !== true;
@@ -313,6 +322,8 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   const rows = statistics === undefined && shown?.status === "rows" ? shown : null;
   // O que a grade mostra por gosto do usuário, lido aqui e não passado por quem usa a área: vale nas duas grades (a da consulta e a dos Registros), na hora.
   const { preferences, update } = usePreferences();
+  const systemIsLight = useSyncExternalStore(subscribeSystemScheme, systemPrefersLight, () => false);
+  const activeTheme = appliedTheme(preferences.theme, systemIsLight);
   // O zoom da grade (RN-GRADE-010): uma preferência só, a mesma para as duas grades, que os botões da barra e o Ctrl+roda sobre a grade mudam.
   const zoom = preferences.results.gridZoom;
   const zoomTo = useCallback((next: GridZoom) => update({ results: { gridZoom: next } }), [update]);
@@ -329,6 +340,21 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   }, [tabId, sizing]);
   // Identidade estável: a grade é memorizada.
   const resize = useCallback((index: number, width: number) => setSizing((held) => withWidth(held, index, width)), []);
+
+  // Ordem visual das colunas arrastadas pelo usuário: preservada enquanto as colunas forem as mesmas.
+  const [ordering, setOrdering] = useState<ColumnOrdering>(() => (tabId === undefined ? undefined : recall(tabId, "gridOrder")) ?? noOrdering);
+  const currentOrder = rows === null ? ordering : orderingFor(ordering, rows.columns);
+  if (currentOrder !== ordering) setOrdering(currentOrder);
+  useEffect(() => {
+    if (tabId !== undefined) remember(tabId, "gridOrder", ordering);
+  }, [tabId, ordering]);
+  const reorderColumns = useCallback((nextOrder: readonly number[]) => {
+    setOrdering((held) => ({ key: held.key, order: nextOrder }));
+  }, []);
+  const resetColumnOrder = useCallback(() => {
+    setOrdering((held) => ({ key: held.key, order: identityOrder(held.order.length) }));
+  }, []);
+  const columnsReordered = rows !== null && isReordered(currentOrder.order);
   // "Carregar mais" e a contagem também ocupam a sessão (RN-SESSAO-002) e se cancelam (RN-SQL-010). A execução da atualização automática (RN-GRADE-014) não
   // ocupa a área para a pessoa: "Atualizar" não vira "Cancelar" e "Exportar CSV" segue valendo (o comando dela toma o lugar). O botão de ordenar do cabeçalho
   // é da edição (`editing.sort`, RN-GRADE-021), que diz quando ele não vale.
@@ -342,13 +368,19 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   // medida de antes.
   const barSize: ControlSize = records ? "regular" : "bar";
 
-  // RN-SQL-006: o botão de contar que sai da página com o foco (o resultado novo não tem o que contar) não o deixa cair no `body`, fora da aba, onde o F5
-  // não vale: o foco vai para a grade ou, sem ela (ou com ela recolhida), para a própria área. O mesmo com "Executar este comando", de uma aba guardada do
-  // script (RN-SQL-020), que sai com os resultados do script.
+  // RN-SQL-006 e RN-GRADE-012: o botão de contar ou a própria grade (`key={rows.id}`, refeita no F5/Atualizar) que sai da página com o foco não o deixa cair
+  // no `body`, fora da aba, onde o F5 não vale: o foco volta para a grade nova ou, sem ela (ou recolhida), para a própria área.
   const section = useRef<HTMLElement>(null);
   const focusLost = useRef(false);
   const rescueFocus = useCallback(() => {
     focusLost.current = true;
+  }, []);
+  const watchGridFocus = useCallback((node: HTMLDivElement | null) => {
+    if (node === null) return;
+    return () => {
+      const active = node.ownerDocument.activeElement;
+      if (active !== null && node.contains(active)) focusLost.current = true;
+    };
   }, []);
   useLayoutEffect(() => {
     if (!focusLost.current) return;
@@ -356,8 +388,8 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
     const area = section.current;
     const page = area?.ownerDocument;
     if (area === null || page === undefined || (page.activeElement !== null && page.activeElement !== page.body)) return;
-    area.querySelector<HTMLElement>('[role="grid"], [role="table"]')?.focus();
-    if (page.activeElement === null || page.activeElement === page.body) area.focus();
+    area.querySelector<HTMLElement>('[role="grid"], [role="table"]')?.focus({ preventScroll: true });
+    if (page.activeElement === null || page.activeElement === page.body) area.focus({ preventScroll: true });
   });
 
   // RN-EDIT-013 e 014: a barra de edição, onde a grade tem a edição (também numa aba guardada do script, RN-SQL-023) e com a grade na tela. Depois do
@@ -424,6 +456,11 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
         ) : null}
         {records || kept !== undefined || statistics !== undefined ? null : (autoRefresh ?? null)}
         {/* Os controles do zoom só existem com a grade no corpo da área (as linhas, inclusive esmaecidas enquanto outro comando roda) e a área aberta. */}
+        {columnsReordered && !collapsed ? (
+          <Button type="button" variant="secondary" size="compact" title={copy.resetColumnOrder} aria-label={copy.resetColumnOrder} onClick={resetColumnOrder} className={cn("px-2 text-xs", controlHeight[barSize])}>
+            <UndoIcon className="size-3.5" />
+          </Button>
+        ) : null}
         {rows !== null && !collapsed ? <GridZoomControls zoom={zoom} onZoom={zoomTo} size={barSize} /> : null}
         {/* RN-VAR-018: o resultado de um comando que levou variáveis mostra o SQL enviado, com os valores. */}
         {records || onViewSent === undefined || rows?.target.sent === undefined ? null : <SentSqlButton onClick={onViewSent} />}
@@ -453,12 +490,12 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
         ) : rows !== null ? (
           <>
             {banner ?? null}
-            {/* O mesmo lugar na árvore com o comando rodando ou não: a grade não é refeita, e a rolagem fica onde estava. */}
+            {/* O mesmo lugar na árvore com o comando rodando ou não: a grade não é refeita enquanto roda, e ao trocar de `rows.id` o foco volta à grade nova. */}
             <div className={cn("flex min-h-0 flex-1 flex-row", running && "opacity-50")}>
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <ResultGrid
-                key={rows.id}
-                columns={rows.columns}
+              <div key={rows.id} ref={watchGridFocus} className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <ResultGrid
+                  columns={columnsOverride ?? rows.columns}
+                  columnDescriptions={columnDescriptions}
                 rows={rows.rows}
                 truncated={rows.truncated}
                 generated={rows.generated}
@@ -469,10 +506,15 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 linkable={(records ?? follow)?.linkable}
                 widths={current.widths}
                 onResize={resize}
+                columnOrder={currentOrder.order}
+                onReorderColumns={reorderColumns}
                 showTypes={preferences.results.showColumnTypes}
                 zoom={zoom}
                 font={preferences.ui.fontFamily}
                 onZoom={zoomTo}
+                dataColors={preferences.dataColors}
+                dataFormat={preferences.dataFormat}
+                themeId={activeTheme}
                 editing={editing}
               />
             </div>
@@ -500,7 +542,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 <span>{loadedHint(rows.rows.length)}</span>
                 <span className="ml-auto">
                   <PanelButton onClick={onLoadMore} disabled={rows.loadingMore || rows.counting}>
-                    {rows.loadingMore ? copy.loadingMore : copy.loadMore}
+                    {rows.loadingMore ? copy.loadingMore : copy.loadMoreOf(preferences.results.rowsPerPage)}
                   </PanelButton>
                 </span>
               </div>
@@ -608,7 +650,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 <span className="text-muted">{loadedHint(rows.rows.length)}</span>
                 <span className="ml-auto">
                   <PanelButton onClick={onLoadMore} disabled={rows.loadingMore || rows.counting}>
-                    {rows.loadingMore ? copy.loadingMore : copy.loadMore}
+                    {rows.loadingMore ? copy.loadingMore : copy.loadMoreOf(preferences.results.rowsPerPage)}
                   </PanelButton>
                 </span>
               </>

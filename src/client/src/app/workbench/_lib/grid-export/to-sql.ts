@@ -25,8 +25,8 @@ export function sqlWriter({ engine, columns, options }: DocumentContext): Docume
   const o = options.sql;
   const counts = emptyCounts();
   const schema = o.omitSchema ? "" : o.schema;
-  const table = schema === "" ? quoteIdentifier(o.table) : `${quoteIdentifier(schema)}.${quoteIdentifier(o.table)}`;
-  const insert = `INSERT INTO ${table} (${columns.map((column) => quoteIdentifier(column.name)).join(", ")}) VALUES`;
+  const table = schema === "" ? quoteIdentifier(o.table, engine) : `${quoteIdentifier(schema, engine)}.${quoteIdentifier(o.table, engine)}`;
+  const insert = `INSERT INTO ${table} (${columns.map((column) => quoteIdentifier(column.name, engine)).join(", ")}) VALUES`;
   // O Informix não aceita várias linhas num `INSERT … VALUES`: a tela já mostra 1 no campo, e o escritor não as junta.
   const perStatement = engine === 3 ? 1 : (integerIn(o.rowsPerStatement, 1, 1000) ?? 10);
   let open = 0;

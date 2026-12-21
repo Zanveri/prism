@@ -46,6 +46,8 @@ public sealed record CreateConnectionCommand : IRequest<Result<ConnectionDto, Ap
     public ConnectionSshInputDto? Ssh { get; init; }
     public ConnectionSslSettings? Ssl { get; init; }
     public ConnectionProxyInputDto? Proxy { get; init; }
+    public int? ConnectTimeoutSeconds { get; init; }
+    public int? CommandTimeoutSeconds { get; init; }
 
     /// <summary>RN-LOG-001: o `ToString()` gerado de um record imprime todas as propriedades, e esta é a senha do banco (e o host e o usuário vão junto).</summary>
     public override string ToString() => nameof(CreateConnectionCommand);
@@ -65,7 +67,9 @@ internal sealed class CreateConnectionHandler(IConnectionRepository connectionRe
             request.UseInternalDescriptions,
             ConnectionRules.NormalizeSsh(request.Ssh),
             ConnectionRules.NormalizeSsl(request.Ssl),
-            ConnectionRules.NormalizeProxy(request.Proxy));
+            ConnectionRules.NormalizeProxy(request.Proxy),
+            request.ConnectTimeoutSeconds,
+            request.CommandTimeoutSeconds);
         var connection = Connection.Create(request.FolderID, request.Name, request.Engine, request.Host, request.Port, request.Database, request.UserName, request.Password, request.EnvironmentName, request.EnvironmentColor, safeguards, startedAt.UtcDateTime);
 
         var inserted = await connectionRepository.Insert(connection, cancellationToken);

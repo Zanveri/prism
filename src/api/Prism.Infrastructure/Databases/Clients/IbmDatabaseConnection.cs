@@ -30,9 +30,6 @@ namespace Prism.Infrastructure.Databases.Clients;
 /// </summary>
 internal abstract class IbmDatabaseConnection(ConnectionSettings settings, ILogger logger) : AdoDatabaseConnection(logger)
 {
-    /// <summary>O mesmo prazo de conexão que o driver do PostgreSQL usa por padrão: o do `clidriver` é o do sistema, que passa de um minuto num host que não responde.</summary>
-    private const int ConnectTimeoutSeconds = 15;
-
     /// <summary>De quanto em quanto tempo o pedido de cancelamento se repete enquanto a execução do comando não volta.</summary>
     private static readonly TimeSpan CancelRetryInterval = TimeSpan.FromMilliseconds(100);
 
@@ -168,9 +165,14 @@ internal abstract class IbmDatabaseConnection(ConnectionSettings settings, ILogg
     /// </summary>
     protected override ConnectionSettings? TunnelSettings => settings;
 
+    protected override int CommandTimeoutSeconds => settings.CommandTimeoutSeconds;
+
     protected override DbConnection CreateConnection()
     {
-        var builder = new DB2ConnectionStringBuilder { Server = $"{EffectiveHost}:{EffectivePort}", Database = settings.Database, UserID = settings.UserName, Password = settings.Password, Pooling = false, Connect_Timeout = ConnectTimeoutSeconds };
+        var connectTimeout = Math.Clamp(settings.ConnectTimeoutSeconds, ConnectionTimeoutDefaults.ConnectMinSeconds, ConnectionTimeoutDefaults.ConnectMaxSeconds);
+        var commandTimeout = Math.Max(0, settings.CommandTimeoutSeconds);
+        var builder = new DB2ConnectionStringBuilder { Server = $"{EffectiveHost}:{EffectivePort}", Database = settings.Database, UserID = settings.UserName, Password = settings.Password, Pooling = false, Connect_Timeout = connectTimeout };
+        builder["QueryTimeout"] = commandTimeout;
         if (settings.Ssl is { } ssl && !string.Equals(ssl.SslMode, "disable", StringComparison.OrdinalIgnoreCase))
         {
             builder.Security = "SSL";
@@ -182,6 +184,16 @@ internal abstract class IbmDatabaseConnection(ConnectionSettings settings, ILogg
 
             if (!string.IsNullOrWhiteSpace(ssl.ClientKeyPath))
                 builder["SSLClientKeystash"] = ssl.ClientKeyPath;
+        }
+
+        if (Dialect == ESqlDialect.Informix)
+        {
+            var (driverIsolation, accessResolution) = IsolationLevels.InformixConnectionOptions(EffectiveIsolationLevel);
+            if (driverIsolation is not null)
+                builder["IsolationLevel"] = driverIsolation;
+
+            if (accessResolution is not null)
+                builder["ConcurrentAccessResolution"] = accessResolution;
         }
 
         return new DB2Connection(builder.ConnectionString);
@@ -234,9 +246,18 @@ internal abstract class IbmDatabaseConnection(ConnectionSettings settings, ILogg
         if (exception is not DB2Exception { Errors.Count: > 0 } refusal)
             return new DatabaseFailure(kind, exception.Message);
 
-        var errors = refusal.Errors.Cast<DB2Error>().ToList();
+        var messages = new List<string>(refusal.Errors.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? sqlState = null;
+        foreach (DB2Error error in refusal.Errors)
+        {
+            sqlState ??= error.SQLState is { Length: > 0 } state ? state : null;
+            var text = error.Message.Trim();
+            if (seen.Add(text))
+                messages.Add(text);
+        }
 
-        return new DatabaseFailure(kind, string.Join('\n', errors.Select(error => error.Message.Trim()).Distinct()), errors[0].SQLState is { Length: > 0 } sqlState ? sqlState : null);
+        return new DatabaseFailure(kind, string.Join('\n', messages), sqlState);
     }
 
     /// <summary>O driver escreve `2026-10-09-13.05.07.123456`, com todas as casas que a coluna tem; a tela recebe `2026-10-09 13:05:07.123456`.</summary>

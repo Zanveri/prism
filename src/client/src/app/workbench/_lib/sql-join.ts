@@ -1,3 +1,4 @@
+import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import type { Engine } from "@/components/ui";
 
 import type { ForeignKey, ReferencingForeignKey } from "./database-sessions.schema";
@@ -82,6 +83,10 @@ export type JoinInput = {
   defaultSchemas: readonly string[] | null;
   /** Respeita a preferência de palavras-chave em maiúsculas (`ON`/`AND` vs `on`/`and`). Padrão: `true`. */
   uppercaseKeywords?: boolean;
+  /** Preferência de qualificação do esquema (`auto` segue o comando, `always` sempre, `never` nunca). Padrão: `auto`. */
+  schemaCompletion?: SchemaCompletionMode;
+  /** Se o comando atual já especificou algum esquema nas declarações do SELECT ou FROM/JOIN. */
+  statementQualified?: boolean;
 };
 
 /**
@@ -91,7 +96,7 @@ export type JoinInput = {
  * ligação a traz de novo). Sem apelidos no comando, a tabela nova entra pelo nome inteiro (`clientes ON clientes.id = pedidos.cliente_id`), e só ganha apelido
  * se o nome já é de outra tabela do comando.
  */
-export function joinSuggestions({ tables, used, usesAliases, engine, defaultSchemas, uppercaseKeywords = true }: JoinInput): LinkSuggestion[] {
+export function joinSuggestions({ tables, used, usesAliases, engine, defaultSchemas, uppercaseKeywords = true, schemaCompletion = "auto", statementQualified }: JoinInput): LinkSuggestion[] {
   const last = tables.at(-1);
   if (last === undefined) return [];
 
@@ -106,7 +111,18 @@ export function joinSuggestions({ tables, used, usesAliases, engine, defaultSche
 
       const sameNameOtherSchema = tables.some((table) => table.name === link.table.name && table.schema !== link.table.schema);
       const plain = sqlName(link.table.name, engine);
-      const written = source.qualified === false && !sameNameOtherSchema ? plain : writtenTable(link.table, engine, defaultSchemas);
+      const full = `${sqlName(link.table.schema, engine)}.${plain}`;
+      let written: string;
+      if (schemaCompletion === "always") {
+        written = full;
+      } else if (schemaCompletion === "never") {
+        written = plain;
+      } else {
+        const qualifiedByUser = statementQualified ?? source.qualified;
+        if (qualifiedByUser === true) written = full;
+        else if (qualifiedByUser === false) written = sameNameOtherSchema ? writtenTable(link.table, engine, defaultSchemas) : plain;
+        else written = writtenTable(link.table, engine, defaultSchemas);
+      }
       const aliased = usesAliases || inStatement || used.has(link.table.name.toLowerCase());
       const alias = aliased ? aliasFor(link.table.name, used) : null;
       const label = `${written}${alias === null ? "" : ` ${alias}`} ${onKeyword} ${joinCondition(alias ?? plain, link.other, source.qualifier, link.own, engine, uppercaseKeywords)}`;

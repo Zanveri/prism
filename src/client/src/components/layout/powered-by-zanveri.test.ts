@@ -31,11 +31,11 @@ describe('o selo "powered by Zanveri" na barra superior (RN-MARCA-008)', () => {
     expect(view("dark")).not.toMatch(/aria-label/);
   });
 
-  it("é discreto e some antes de apertar o resto quando a janela é estreita", () => {
+  it("é discreto, compacto e alinhado ao lado da marca do Prism", () => {
     const root = /<span class="([^"]+)"/.exec(view("dark"))?.[1].split(" ") ?? [];
 
-    expect(root).toContain("hidden");
-    expect(root.some((name) => /^min-\[\d+px\]:flex$/.test(name))).toBe(true);
+    expect(root).toContain("flex");
+    expect(root).toContain("items-center");
     expect(root).toContain("text-subtle");
   });
 

@@ -86,8 +86,8 @@ describe("depois de um @ no SQL (RN-CONFIG-004 e RN-VAR-025)", () => {
     expect(propose("SELECT @co|").quiet).toBe(false);
   });
 
-  it("depois de @c. e de @c.endereco., os campos do tipo anotado; o objeto sem anotação, nada (RN-VAR-040)", () => {
-    const types = "interface E { cidade: string; uf?: string }\ninterface C { id: number; endereco: E }\nlet c: C\nconst s = { id: 1 }\n";
+  it("depois de @c. e de @c.endereco., completa os campos tanto do tipo anotado quanto de structs/objetos literais, aliases e objetos avaliados (RN-VAR-040)", () => {
+    const types = "interface E { cidade: string; uf?: string }\ninterface C { id: number; endereco: E }\nlet c: C\nconst productionPlans = { id: 10, code: 'P-1', meta: { line: 2, active: true } }\nconst aliasPlan = productionPlans\nconst metaOnly = productionPlans.meta\n";
     const { result, from, doc, quiet } = propose(`${types}SELECT @c.|`);
 
     expect(result?.options.map((option) => [option.label, option.detail])).toEqual([["id", "number"], ["endereco", "E"]]);
@@ -95,8 +95,37 @@ describe("depois de um @ no SQL (RN-CONFIG-004 e RN-VAR-025)", () => {
     expect(quiet).toBe(true);
     expect(propose(`${types}SELECT @c.endereco.ci|`).labels).toEqual(["cidade", "uf"]);
     expect(propose(`${types}SELECT @c.id.|`).result).toBeNull();
-    expect(propose(`${types}SELECT @s.|`).result).toBeNull();
-    expect(propose(`${types}SELECT @s.|`).quiet).toBe(false);
+
+    // Struct/objeto literal sem anotação: sugere todos os atributos após o ponto, inclusive aninhados e via alias.
+    const planProps = propose(`${types}SELECT * FROM orders WHERE plan_id = @productionPlans.|`);
+    expect(planProps.result?.options.map((option) => [option.label, option.detail])).toEqual([
+      ["id", "number"],
+      ["code", "string"],
+      ["meta", "objeto"],
+    ]);
+    expect(planProps.quiet).toBe(true);
+    expect(propose(`${types}SELECT @productionPlans.meta.|`).labels).toEqual(["line", "active"]);
+    expect(propose(`${types}SELECT @aliasPlan.|`).labels).toEqual(["id", "code", "meta"]);
+    expect(propose(`${types}SELECT @metaOnly.|`).labels).toEqual(["line", "active"]);
+
+    // Struct carregada de consulta SQL: sugere colunas do SELECT estático e/ou campos já avaliados em runtime.
+    expect(propose("let row = (SELECT p.id, p.status AS plan_status FROM production_plans p)\nSELECT @row.|").labels).toEqual(["id", "plan_status"]);
+    const runtimeFields = new Map([
+      ["id", { name: "id", type: "number" }],
+      ["status", { name: "status", type: "string" }],
+    ]);
+    expect(
+      propose("let row = (SELECT * FROM production_plans)\nSELECT @row.|", {
+        values: { row: { type: "objeto", value: "{ id: 1, status: 'OK' }", stale: false, fields: runtimeFields } },
+      }).labels,
+    ).toEqual(["id", "status"]);
+
+    // Lista de objetos: completa atributos tanto em @integration. quanto em @integration[0]. (anotada, literal ou avaliada).
+    expect(propose("const integration = [{ id: 250255, integration_type_id: 7 }]\nSELECT * FROM t WHERE id IN (@integration.|)").labels).toEqual(["id", "integration_type_id"]);
+    expect(propose("const integration = [{ id: 250255, integration_type_id: 7 }]\nSELECT * FROM t WHERE id IN (@integration[0].|)").labels).toEqual(["id", "integration_type_id"]);
+    expect(propose("const integration = [{ id: 250255, integration_type_id: 7 }]\nlet first = integration[0].|").labels).toEqual(["id", "integration_type_id"]);
+    expect(propose("interface Item { id: number; code: string }\nlet items: Item[]\nSELECT @items.|").labels).toEqual(["id", "code"]);
+    expect(propose("interface Item { id: number; code: string }\nlet items: Item[]\nSELECT @items[0].|").labels).toEqual(["id", "code"]);
   });
 });
 

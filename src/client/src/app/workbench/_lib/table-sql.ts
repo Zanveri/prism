@@ -3,15 +3,16 @@ import type { Engine } from "@/components/ui/engine-tag";
 import type { QueryColumn } from "./query.schema";
 import { sqlTokens, statementCount } from "./sql-statements";
 
+/** MySQL (5) e MariaDB (6) delimitam identificadores com crase e escapam barra invertida em strings. */
+const isMySqlFamily = (engine: Engine | undefined) => engine === 5 || engine === 6;
+
 /**
- * O nome de um esquema, tabela ou coluna no texto de um comando (RN-TABELA-002): sempre entre aspas duplas, com a
- * aspa de dentro dobrada, exatamente como o catálogo o devolve, nos três bancos. As aspas fazem do nome um pedaço
- * só: nada nele (`;`, `--`, `/*`, `{`, espaço, barra invertida) separa comandos nem vira comentário. No Informix
- * também: a sonda do projeto mostrou que este driver abre a sessão com identificadores delimitados, então as aspas
- * duplas são identificador, e sem elas um nome com maiúsculas seria dobrado para minúsculas pelo servidor (outra
- * tabela, ou nenhuma) e `insert` ou `update` faria a API tratar o comando como gravação.
+ * O nome de um esquema, tabela ou coluna no texto de um comando (RN-TABELA-002): entre aspas duplas (ou crase no MySQL/MariaDB),
+ * com o delimitador de dentro dobrado, exatamente como o catálogo o devolve. O delimitador faz do nome um pedaço só:
+ * nada nele (`;`, `--`, `/*`, `{`, `#`, espaço, barra invertida) separa comandos nem vira comentário.
  */
-export function quoteIdentifier(name: string): string {
+export function quoteIdentifier(name: string, engine?: Engine): string {
+  if (isMySqlFamily(engine)) return `\`${name.replaceAll("`", "``")}\``;
   return `"${name.replaceAll('"', '""')}"`;
 }
 
@@ -92,7 +93,7 @@ export function orderOf(text: string, engine?: Engine): string {
  */
 export function withOrder(text: string, sort: RecordsSort | null, engine?: Engine): string {
   const { start, end } = filterShape(text, engine);
-  const clause = sort === null ? "" : `ORDER BY ${quoteIdentifier(sort.column)} ${sort.direction === "asc" ? "ASC" : "DESC"}`;
+  const clause = sort === null ? "" : `ORDER BY ${quoteIdentifier(sort.column, engine)} ${sort.direction === "asc" ? "ASC" : "DESC"}`;
   const head = [text.slice(0, start).trim(), clause].filter((part) => part !== "").join(" ");
   const rest = text.slice(end).trim();
 
@@ -114,10 +115,16 @@ export function sortOf(text: string, columns: readonly { name: string }[], engin
   if (direction !== undefined && !(direction.word && (direction.text === "asc" || direction.text === "desc"))) return null;
 
   const written = text.slice(column.start, column.end);
-  const quoted = written.length > 1 && written.startsWith('"') && written.endsWith('"');
+  const doubleQuoted = written.length > 1 && written.startsWith('"') && written.endsWith('"');
+  const backtickQuoted = isMySqlFamily(engine) && written.length > 1 && written.startsWith("`") && written.endsWith("`");
+  const quoted = doubleQuoted || backtickQuoted;
   if (!quoted && !column.word) return null;
 
-  const name = quoted ? written.slice(1, -1).replaceAll('""', '"') : written;
+  const name = doubleQuoted
+    ? written.slice(1, -1).replaceAll('""', '"')
+    : backtickQuoted
+      ? written.slice(1, -1).replaceAll("``", "`")
+      : written;
   const found = columns.find((candidate) => candidate.name === name) ?? (quoted ? undefined : columns.find((candidate) => candidate.name.toLowerCase() === name.toLowerCase()));
   return found === undefined ? null : { column: found.name, direction: direction?.text === "desc" ? "desc" : "asc" };
 }
@@ -134,7 +141,7 @@ export function sortOf(text: string, columns: readonly { name: string }[], engin
  * texto do filtro (as aspas e os comentários de cada banco), para saber se ele começa pela ordem.
  */
 export function recordsSql(engine: Engine, schema: string, name: string, filter: string): string {
-  const table = `SELECT * FROM ${quoteIdentifier(schema)}.${quoteIdentifier(name)}`;
+  const table = `SELECT * FROM ${quoteIdentifier(schema, engine)}.${quoteIdentifier(name, engine)}`;
   const text = conditionOf(filter);
   if (text === "") return table;
 
@@ -237,11 +244,13 @@ export function sqlLiteral(engine: Engine, value: string, kind: QueryColumn["kin
   if (engine === 3 && (kind === "boolean" || kind === "datetime")) return informixLiteral(kind, value);
 
   const quoted = value.replaceAll("'", "''");
-  return engine === 1 && value.includes("\\") ? `E'${quoted.replaceAll("\\", "\\\\")}'` : `'${quoted}'`;
+  if (engine === 1 && value.includes("\\")) return `E'${quoted.replaceAll("\\", "\\\\")}'`;
+  if (isMySqlFamily(engine) && value.includes("\\")) return `'${quoted.replaceAll("\\", "\\\\")}'`;
+  return `'${quoted}'`;
 }
 
 /** A condição `"coluna" = valor` que o clique numa chave estrangeira escreve no filtro da tabela referenciada, ou `null` se o valor não cabe (`sqlLiteral`). */
 export function equalsCondition(engine: Engine, column: string, value: string, kind: QueryColumn["kind"]): string | null {
   const literal = sqlLiteral(engine, value, kind);
-  return literal === null ? null : `${quoteIdentifier(column)} = ${literal}`;
+  return literal === null ? null : `${quoteIdentifier(column, engine)} = ${literal}`;
 }

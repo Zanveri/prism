@@ -2,7 +2,7 @@ import type { ComponentProps, CSSProperties, KeyboardEvent, ReactNode } from "re
 
 import { ReadOnlyMark } from "@/app/connections/_components/read-only-mark";
 import { ShownEnvironmentPill } from "@/app/connections/_components/shown-environment-pill";
-import { engineOption, type Connection } from "@/app/connections/_lib/connections.schema";
+import { engineOption, isFileBasedEngine, type Connection } from "@/app/connections/_lib/connections.schema";
 import type { ShownEnvironment } from "@/app/connections/_lib/environment";
 import { InstallDriverLink } from "@/app/drivers/_components/install-driver-link";
 import { driverNotInstalledCode } from "@/app/drivers/_lib/drivers.model";
@@ -179,7 +179,13 @@ export function NavigatorRow({ node, density = "comfortable", index, open, tabba
   // A conexão mostra na dica o que a lista da tela de Conexões trazia embaixo do nome e a árvore não mostra: o banco e o endereço (RN-NAV-003), e a última
   // verificação (RN-VERIF-003).
   // RN-TRANSF-015: a conexão que chegou sem usuário e senha diz isso no fim da linha do endereço, sem marca na árvore.
-  const tip = isConnection && connection ? `${name}\n${navigatorCopy.row.connectionHint(engineOption(connection.engine).label, connection.host, connection.port, connection.database)}${credentialsHint(connection)}${view === null ? "" : `\n${view.tip}`}` : node.detail ? `${name} — ${node.detail}` : name;
+  const connectionAddress =
+    isConnection && connection
+      ? isFileBasedEngine(connection.engine)
+        ? `${engineOption(connection.engine).label} · ${connection.database}`
+        : navigatorCopy.row.connectionHint(engineOption(connection.engine).label, connection.host, connection.port, connection.database)
+      : "";
+  const tip = isConnection && connection ? `${name}\n${connectionAddress}${credentialsHint(connection)}${view === null ? "" : `\n${view.tip}`}` : node.detail ? `${name} — ${node.detail}` : name;
 
   return (
     <div

@@ -1,3 +1,4 @@
+import type { ColumnOrdering } from "./grid-column-order";
 import type { ColumnSizing } from "./grid-columns";
 import type { PendingEdits } from "./record-edits";
 import type { PaneLayout } from "./result-layout";
@@ -20,12 +21,12 @@ export type EditsMemory = { resultId: string; edits: PendingEdits };
 /** RN-ABAS-002: a seleção do editor com que a aba chegou de outra janela; o editor a lê uma vez, ao nascer. */
 export type SelectionMemory = { anchor: number; head: number };
 
-type Slots = { layout: PaneLayout; diagram: DiagramMemory; records: RecordsMemory; structure: StructureSection; grid: ColumnSizing; edits: EditsMemory; selection: SelectionMemory };
+type Slots = { layout: PaneLayout; diagram: DiagramMemory; records: RecordsMemory; structure: StructureSection; grid: ColumnSizing; gridOrder: ColumnOrdering; edits: EditsMemory; selection: SelectionMemory };
 
 /** O que passa com a aba para outra janela (RN-ABAS-002): tudo menos as alterações não salvas dos Registros, que não mudam de janela, e a seleção, que vem do editor. */
-export type TransferMemory = Partial<Pick<Slots, "layout" | "diagram" | "records" | "structure" | "grid">>;
+export type TransferMemory = Partial<Pick<Slots, "layout" | "diagram" | "records" | "structure" | "grid" | "gridOrder">>;
 
-const transferSlots = ["layout", "diagram", "records", "structure", "grid"] as const satisfies readonly (keyof TransferMemory)[];
+const transferSlots = ["layout", "diagram", "records", "structure", "grid", "gridOrder"] as const satisfies readonly (keyof TransferMemory)[];
 
 /**
  * O que a tela de cada aba lembra quando a vista que o guarda deixa de existir e volta: o tamanho da divisão e o recolhido ou maximizado da

@@ -95,8 +95,8 @@ describe("o cabeçalho escolhe a coluna, e a ordem vai para o botão de ordenar 
   });
 
   it("a seta aponta o sentido: para cima na crescente, para baixo na decrescente, e as duas, apagadas, sem ordem", () => {
-    expect(renderHeader({ sort: sort("asc") })).toContain('d="M8 13V3M4 7l4-4 4 4"');
-    expect(renderHeader({ sort: sort("desc") })).toContain('d="M8 3v10M4 9l4 4 4-4"');
+    expect(renderHeader({ sort: sort("asc") })).toContain('data-icon="arrow-up"');
+    expect(renderHeader({ sort: sort("desc") })).toContain('data-icon="arrow-down"');
     expect(renderHeader({ sort: sort() })).toMatch(/<svg[^>]*class="[^"]*text-subtle/);
   });
 
@@ -303,6 +303,18 @@ describe("o tipo de dado no cabeçalho é uma preferência (RN-CONFIG-006)", () 
 
   it("desligado, a dica do cabeçalho só de texto ainda diz o tipo, para quem quiser saber", () => {
     expect(renderHeader({ showType: false })).toContain('title="id · int4"');
+  });
+
+  it("quando a coluna tem descrição no catálogo, ela aparece logo abaixo de nome · tipo e antes da dica de seleção", () => {
+    const withDesc = renderHeader({ choosable: true, description: "Número da nota fiscal" });
+    expect(withDesc).toContain('title="id · int4\nNúmero da nota fiscal\nClique para escolher a coluna inteira (Ctrl+Espaço)."');
+
+    const plainWithDesc = renderHeader({ description: "Número da nota fiscal" });
+    expect(plainWithDesc).toContain('title="id · int4\nNúmero da nota fiscal"');
+
+    // Descrição só com espaços não cria linha vazia na dica.
+    const blankDesc = renderHeader({ description: "   " });
+    expect(blankDesc).toContain('title="id · int4"');
   });
 });
 
@@ -680,3 +692,88 @@ describe("a cor do ambiente na grade (RN-AMB-002)", () => {
 function editingFor(): NonNullable<Parameters<typeof ResultGrid>[0]["editing"]> {
   return { rows: [["1", "a"]] } as unknown as NonNullable<Parameters<typeof ResultGrid>[0]["editing"]>;
 }
+
+describe("formatação, colorização por tipo e reordenação visual de colunas na linha da grade", () => {
+  const richColumns: QueryColumn[] = [
+    { name: "ped_nroped", type: "bigint", kind: "number" },
+    { name: "last_modification", type: "timestamp", kind: "datetime" },
+    { name: "deleted", type: "boolean", kind: "boolean" },
+  ];
+  const richVirtual = richColumns.map((_, index): VirtualItem => ({ index, start: index * 120, size: 120, end: (index + 1) * 120, key: index, lane: 0 }));
+
+  it("formata booleano como caixinha ([x] / [ ]) por padrão e mantém os demais tipos sem formatação", () => {
+    const markup = renderToStaticMarkup(
+      createElement(GridRow, {
+        index: 0,
+        start: 0,
+        row: ["8443528254", "2026-12-09 15:46:14.502", "false"],
+        columns: richColumns,
+        virtualColumns: richVirtual,
+        truncated: undefined,
+        nullText: "NULL",
+      }),
+    );
+
+    expect(markup).toContain(">8443528254<");
+    expect(markup).toContain(">2026-12-09 15:46:14.502<");
+    expect(markup).toContain(">[ ]<");
+  });
+
+  it("aplica formatação customizada (inteiro com vírgula, booleano 1/0) e colorização de texto ou célula inteira quando habilitada", () => {
+    const markup = renderToStaticMarkup(
+      createElement(GridRow, {
+        index: 0,
+        start: 0,
+        row: ["8443528254", "2026-12-09 15:46:14.502", "false"],
+        columns: richColumns,
+        virtualColumns: richVirtual,
+        truncated: undefined,
+        nullText: "NULL",
+        dataFormat: {
+          boolean: "checkbox",
+          integerGrouping: "comma",
+          integerGroupSize: 3,
+          decimal: "none",
+          decimalPlaces: null,
+          date: "none",
+          timestamp: "brMs",
+          time: "none",
+          binary: "none",
+        },
+        dataColors: {
+          enabled: true,
+          target: "text",
+          overrides: { booleanFalse: { color: "#ff2222", target: "cell" } },
+          rules: [],
+        },
+        themeId: "dark",
+      }),
+    );
+
+    expect(markup).toContain(">8,443,528,254<");
+    expect(markup).toContain(">09/12/2026 15:46:14.502<");
+    expect(markup).toContain(">[ ]<");
+    expect(markup).toContain("color:#9FB8FF");
+    expect(markup).toContain("background-color:color-mix(in srgb, #ff2222 24%, transparent)");
+  });
+
+  it("respeita `columnOrder` exibindo a coluna movida na posição visual 0", () => {
+    const markup = renderToStaticMarkup(
+      createElement(GridRow, {
+        index: 0,
+        start: 0,
+        row: ["8443528254", "2026-12-09 15:46:14.502", "true"],
+        columns: richColumns,
+        virtualColumns: richVirtual,
+        truncated: undefined,
+        nullText: "NULL",
+        columnOrder: [2, 0, 1],
+      }),
+    );
+
+    const firstCellIndex = markup.indexOf(">[x]<");
+    const secondCellIndex = markup.indexOf(">8443528254<");
+    expect(firstCellIndex).toBeGreaterThan(-1);
+    expect(firstCellIndex).toBeLessThan(secondCellIndex);
+  });
+});

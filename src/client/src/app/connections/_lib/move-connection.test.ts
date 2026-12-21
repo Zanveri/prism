@@ -16,6 +16,8 @@ describe("movedConnectionInput: mover uma conexão de pasta pelo navegador (RN-N
 
   it("leva as proteções próprias e a verificação como estão (RN-PROT-003, RN-VERIF-001): o PATCH grava por inteiro, e sem elas voltariam ao padrão", () => {
     expect(movedConnectionInput(protegida, "f2")).toMatchObject({ folderID: "f2", confirmCommands: "irreversible", readOnly: true, verificationEnabled: false, verificationInterval: 120, verificationQuery: "SELECT 1 FROM systables WHERE tabid = 1" });
+    const comTimeouts: Connection = { ...protegida, connectTimeoutSeconds: 90, commandTimeoutSeconds: 600 };
+    expect(movedConnectionInput(comTimeouts, "f2")).toMatchObject({ connectTimeoutSeconds: 90, commandTimeoutSeconds: 600 });
   });
 
   it("a confirmação herdada da pasta (`protections`) não vai como própria: ela muda com a pasta de destino (RN-PROT-004)", () => {

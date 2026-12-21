@@ -90,7 +90,7 @@ internal static class EditTargetResolver
             if (reason is null && join && tables[position].Key.Any(key => origins[key].Column?.Name == origin.Name))
                 reason = KeyInAJoin;
 
-            return new EditColumn(position, origin.Name, reason is null, reason, origin.IsNullable, GenerationOf(dialect, origin), origin.Type);
+            return new EditColumn(position, origin.Name, reason is null, reason, origin.IsNullable, GenerationOf(dialect, origin), origin.Type, origin.Comment);
         });
 
         return new EditTarget(tables, [.. editColumns], !join && tables[0].Editable, catalogs.Any(catalog => catalog?.OneAtATime == true));

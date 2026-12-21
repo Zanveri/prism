@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { toggleBooleanValue } from "@/app/settings/_lib/data-format";
 import { useToast } from "@/components/ui";
 import { throughMutationCache } from "@/lib/api/mutation-cache";
 import { unwrap } from "@/lib/api/prism-api";
@@ -612,6 +613,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const marks = useMemo(() => rowMarksOf(view, shown?.rows.length ?? 0, banner.failedRow), [view, shown, banner.failedRow]);
   const count = pendingCount(edits);
   const columnHints = useMemo(() => columnHintsOf(target), [target]);
+  const columnDescriptions = useMemo(() => (target === null ? null : target.columns.map((column) => column.comment ?? null)), [target]);
   // RN-EDIT-018: a coluna inteira pendente, por coluna, o mesmo mapa enquanto as pendências não mudam (a grade o passa a todas as linhas).
   const shownColumns = shown?.columns ?? null;
   const columnPending = useMemo(() => (shownColumns === null ? null : columnPendingOf(edits, shownColumns, engine)), [edits, shownColumns, engine]);
@@ -1310,6 +1312,20 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       setEditor({ ...cell, draft: initial ?? valueAt(cell) ?? "", touched: initial !== undefined, hint, scope });
     });
   }, [whenScopeEditable, valueAt, setEditor, setActive]);
+
+  /** Alterna imediatamente um valor booleano (`[ ]` <-> `[x]`) como pendência de edição, respeitando permissões e seleção. */
+  const toggleBoolean = useCallback((cell: GridCell) => {
+    void whenScopeEditable(cell, (scope) => {
+      const now = latest.current.active;
+      if (now === null || now.row !== cell.row || now.column !== cell.column) setActive(cell);
+      const currentValue = valueAt(cell);
+      const read = latest.current.shown?.rows.length ?? 0;
+      const originalValue = cell.row < read ? (latest.current.shown?.rows[cell.row]?.[cell.column] ?? null) : null;
+      const nextValue = toggleBooleanValue(currentValue, originalValue);
+      if (scope.kind === "one") applyValue(cell, nextValue);
+      else void applyScope(scope, nextValue);
+    });
+  }, [whenScopeEditable, setActive, valueAt, applyValue, applyScope]);
 
   /**
    * Confirmar o campo (Enter, Tab, Shift+Tab, o botão, sair dele). Sem ter mexido no texto, nada é aplicado, nem à célula ativa (RN-EDIT-017): abrir e fechar o
@@ -2313,10 +2329,12 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
           active,
           editor,
           columnHints,
+          columnDescriptions,
           columnReadOnly,
           columnPending,
           onActivate: setActive,
           onEdit: openEditor,
+          onToggleBoolean: toggleBoolean,
           onDraft: (text) => {
             const open = editorRef.current;
             // RN-EDIT-017: qualquer mudança no texto (uma tecla, colar, apagar) é mexer nele; o escopo e a dica ficam.

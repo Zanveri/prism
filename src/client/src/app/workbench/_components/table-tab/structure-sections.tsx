@@ -1,7 +1,8 @@
-import { Fragment, useId, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, type ReactNode } from "react";
 
 import { Button, RefreshIcon } from "@/components/ui";
-import type { TableStructureEnrichment } from "@/lib/plugins/plugin-runtime";
+import { pluginsCopy } from "@/lib/plugins/plugins.copy";
+import type { AttributeDetailField, TableStructureEnrichment } from "@/lib/plugins/plugin-runtime";
 import { cn } from "@/lib/utils/cn";
 
 import { breakableParts, entryMark, structureSections, type EntryMark, type StructureSection } from "../../_lib/structure-sections";
@@ -31,6 +32,28 @@ const textCell = cn(cell, "wrap-anywhere");
 const mono = "font-mono";
 /** A última linha não leva a divisória de baixo: o painel já tem a borda dele. */
 const tableClass = "w-full border-separate border-spacing-0 text-sm [&_tbody_tr:last-child_td]:border-b-0";
+
+/**
+ * Formata o valor exibido na célula de uma coluna extra da Estrutura (ex.: "Descrição"):
+ * se houver quebras de linha com conteúdo adicional, exibe apenas a primeira linha com reticências (`...`)
+ * indicando que o usuário pode clicar na linha para abrir o drawer com a descrição completa.
+ */
+export function formatExtraCellPreview(value: string | null | undefined): { text: string; truncated: boolean } {
+  if (!value) return { text: "", truncated: false };
+  const normalized = value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  if (!normalized.includes("\n")) {
+    return { text: normalized, truncated: false };
+  }
+  const lines = normalized.split("\n");
+  const firstIndex = lines.findIndex((line) => line.trim().length > 0);
+  if (firstIndex === -1) return { text: "", truncated: false };
+  const firstLine = lines[firstIndex]!.trim();
+  const hasMoreLines = lines.slice(firstIndex + 1).some((line) => line.trim().length > 0);
+  if (!hasMoreLines) {
+    return { text: firstLine, truncated: false };
+  }
+  return { text: firstLine.endsWith("...") ? firstLine : `${firstLine}...`, truncated: true };
+}
 
 /** Um nome com um ponto de quebra depois de cada `_` e `.` (`breakableParts`): ao quebrar, a linha cai entre as palavras. O `<wbr>` não é caractere, e o texto é o mesmo. */
 function Breakable({ text: value }: { text: string }) {
@@ -142,10 +165,12 @@ type StructureSectionsProps = {
   onRetry: () => void;
   /** Nome da tabela para exibir em maiúsculas (ex.: PCAORD) quando houver enriquecimento de informações/descrições. */
   tableName?: string;
+  /** Mostra a coluna "Descrição" do catálogo (em bancos que suportam comentários de coluna, como PostgreSQL, Db2 e MySQL). */
+  showDescription?: boolean;
   /** Enriquecimento de plugins de terceiros ou descrições internas (descrição da tabela, colunas extras e detalhes do atributo). */
   enrichment?: TableStructureEnrichment | null;
   selectedColumn?: string | null;
-  onSelectColumn?: (columnName: string) => void;
+  onSelectColumn?: (columnName: string | null) => void;
 };
 
 /** O nome de cada seção na lista lateral e o título dela no painel: um para cada seção, ou o tipo reclama. */
@@ -171,6 +196,7 @@ export function StructureSections({
   onOpenDiagram,
   onRetry,
   tableName,
+  showDescription = false,
   enrichment,
   selectedColumn,
   onSelectColumn,
@@ -178,6 +204,7 @@ export function StructureSections({
   // Um id por Estrutura montada: com duas abas de tabela montadas, ids fixos fariam o painel da segunda ser nomeado pela entrada da primeira.
   const idBase = useId();
   const list = useRef<HTMLDivElement>(null);
+  const tableContainer = useRef<HTMLDivElement>(null);
   const orientation = useNavOrientation(list);
 
   const marks: Record<StructureSection, EntryMark> = {
@@ -191,15 +218,88 @@ export function StructureSections({
   const entries: NavEntry[] = structureSections.map((id) => ({ id, label: id === "columns" ? columnsLabel : entryLabels[id], mark: marks[id] }));
   const copyText = ddl.kind === "ready" ? ddl.text : null;
 
+  const extraColumns = enrichment?.extraColumns ?? [];
+  const columnValues = enrichment?.columnValues ?? {};
+  const attributeDetails = enrichment?.attributeDetails ?? {};
+  const canOpenDrawer = section === "columns" && hasEnrichment && columns.view.kind === "ready" && columns.rows.length > 0;
+  const activeColName = canOpenDrawer && selectedColumn ? selectedColumn : null;
+  const activeColRow = activeColName ? columns.rows.find((row) => row.name.toLowerCase() === activeColName.toLowerCase()) ?? null : null;
+  const activeDetails: AttributeDetailField[] = (() => {
+    if (!activeColName) return [];
+    const key = activeColName.toLowerCase();
+    const explicit = attributeDetails[key] ?? attributeDetails[activeColName];
+    if (explicit && explicit.length > 0) return explicit;
+    const rowValues = columnValues[key] ?? columnValues[activeColName];
+    if (!rowValues) return [];
+    const fallback: AttributeDetailField[] = [];
+    for (const extra of extraColumns) {
+      const value = rowValues[extra.key];
+      if (value && value.trim().length > 0) {
+        fallback.push({ label: extra.label, value });
+      }
+    }
+    return fallback;
+  })();
+
+  useEffect(() => {
+    if (!activeColName || !onSelectColumn) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onSelectColumn(null);
+        return;
+      }
+
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") {
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="tablist"], [role="tab"]')) {
+        return;
+      }
+
+      const rows = columns.rows;
+      if (rows.length === 0) return;
+
+      const currentIndex = rows.findIndex((row) => row.name.toLowerCase() === activeColName.toLowerCase());
+      if (currentIndex < 0) return;
+
+      let nextIndex = currentIndex;
+      if (event.key === "ArrowDown") nextIndex = Math.min(rows.length - 1, currentIndex + 1);
+      else if (event.key === "ArrowUp") nextIndex = Math.max(0, currentIndex - 1);
+      else if (event.key === "Home") nextIndex = 0;
+      else if (event.key === "End") nextIndex = rows.length - 1;
+
+      if (nextIndex !== currentIndex) {
+        event.preventDefault();
+        const nextRow = rows[nextIndex];
+        if (nextRow) {
+          onSelectColumn(nextRow.name);
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeColName, columns.rows, onSelectColumn]);
+
+  useEffect(() => {
+    if (!activeColName || !tableContainer.current) return;
+    const rows = tableContainer.current.querySelectorAll<HTMLTableRowElement>("tbody tr[data-column-name]");
+    const targetLower = activeColName.toLowerCase();
+    for (const rowEl of rows) {
+      if (rowEl.dataset.columnName === targetLower) {
+        rowEl.scrollIntoView?.({ block: "nearest" });
+        break;
+      }
+    }
+  }, [activeColName]);
+
   function body(): ReactNode {
     switch (section) {
       case "columns": {
-        const extraColumns = enrichment?.extraColumns ?? [];
-        const columnValues = enrichment?.columnValues ?? {};
-        const attributeDetails = enrichment?.attributeDetails ?? {};
-        const hasDetails = Object.keys(attributeDetails).length > 0;
-        const activeColName = hasDetails ? (selectedColumn ?? columns.rows[0]?.name ?? null) : null;
-        const activeDetails = activeColName ? (attributeDetails[activeColName.toLowerCase()] ?? attributeDetails[activeColName] ?? []) : [];
+        const clickable = hasEnrichment && Boolean(onSelectColumn);
+        const hasExtraDescription = extraColumns.some((extra) => extra.key === "description" || extra.label.toLowerCase() === text.columns.description.toLowerCase());
+        const showCatalogDescription = !hasExtraDescription && (showDescription || columns.rows.some((row) => Boolean(row.comment?.trim())));
 
         const tableEl = (
           <table className={tableClass}>
@@ -225,6 +325,11 @@ export function StructureSections({
                 <th scope="col" className={headerCell}>
                   {text.columns.key}
                 </th>
+                {showCatalogDescription ? (
+                  <th scope="col" className={headerCell}>
+                    {text.columns.description}
+                  </th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -236,23 +341,44 @@ export function StructureSections({
                 return (
                   <tr
                     key={row.position}
-                    onClick={hasDetails && onSelectColumn ? () => onSelectColumn(row.name) : undefined}
-                    className={hasDetails ? cn("cursor-pointer transition-colors hover:bg-selected/40", isSelected && "bg-selected/60") : undefined}
+                    data-column-name={colKey}
+                    tabIndex={clickable ? 0 : undefined}
+                    onClick={clickable ? () => onSelectColumn?.(isSelected ? null : row.name) : undefined}
+                    onKeyDown={
+                      clickable
+                        ? (event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              onSelectColumn?.(isSelected ? null : row.name);
+                            }
+                          }
+                        : undefined
+                    }
+                    className={clickable ? cn("cursor-pointer transition-colors hover:bg-selected/40 focus:outline-none focus-visible:bg-selected/50", isSelected && "bg-selected/60") : undefined}
+                    aria-selected={clickable ? isSelected : undefined}
                   >
                     <td className={cn(cell, "text-right whitespace-nowrap text-subtle")}>{row.position}</td>
                     <td className={cn(textCell, mono, "font-medium")}>
                       <Breakable text={row.name} />
                     </td>
-                    {extraColumns.map((extra) => (
-                      <td key={extra.key} className={cn(textCell, extra.monospace ? mono : undefined, "text-body")}>
-                        {extraRow?.[extra.key] ?? ""}
-                      </td>
-                    ))}
+                    {extraColumns.map((extra) => {
+                      const fallbackComment = extra.key === "description" || extra.label.toLowerCase() === text.columns.description.toLowerCase() ? (row.comment ?? "") : "";
+                      const rawValue = extraRow?.[extra.key] || fallbackComment;
+                      const preview = formatExtraCellPreview(rawValue);
+                      return (
+                        <td key={extra.key} className={cn(textCell, extra.monospace ? mono : undefined, "text-body")}>
+                          {preview.text}
+                        </td>
+                      );
+                    })}
                     <td className={cn(textCell, mono, "text-body")}>{row.type}</td>
                     <td className={cn(cell, "whitespace-nowrap text-body")}>{row.nullable ? text.columns.yes : text.columns.no}</td>
                     <td className={cn(cell, "whitespace-nowrap")}>
                       <Keys keys={row.keys} />
                     </td>
+                    {showCatalogDescription ? (
+                      <td className={cn(textCell, "text-body")}>{row.comment ?? ""}</td>
+                    ) : null}
                   </tr>
                 );
               })}
@@ -262,26 +388,7 @@ export function StructureSections({
 
         return (
           <LevelBody view={columns.view} empty={text.columns.empty} onRetry={onRetry}>
-            {hasDetails && activeColName && activeDetails.length > 0 ? (
-              <div className="flex flex-col @2xl:flex-row">
-                <div className="min-w-0 flex-1">{tableEl}</div>
-                <aside className="flex w-full flex-none flex-col border-t border-border bg-panel p-4 @2xl:w-72 @2xl:border-t-0 @2xl:border-l">
-                  <div className="mb-3 font-mono text-xs font-semibold text-ink">{copy.structure.attributeInfo(activeColName)}</div>
-                  <dl className="flex flex-col gap-2.5 text-xs">
-                    {activeDetails.map((detail, index) => (
-                      <div key={index} className="flex flex-col gap-1">
-                        <dt className="font-medium text-muted">{detail.label}</dt>
-                        <dd className="rounded border border-border bg-raised px-2.5 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere text-body">
-                          {detail.value || "—"}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </aside>
-              </div>
-            ) : (
-              tableEl
-            )}
+            {tableEl}
           </LevelBody>
         );
       }
@@ -395,8 +502,55 @@ export function StructureSections({
             </div>
           </div>
 
-          {/* A rolagem é só da seção: o cabeçalho acima, com os botões, não sai da vista. */}
-          <div className="min-h-0 flex-1 overflow-y-auto">{body()}</div>
+          {/* A rolagem é só da seção: o cabeçalho acima, com os botões, não sai da vista. O drawer do atributo cobre a lateral direita abaixo do cabeçalho da tabela. */}
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            <div ref={tableContainer} className="h-full overflow-y-auto">{body()}</div>
+            {activeColName ? (
+              <aside
+                role="complementary"
+                aria-label={copy.structure.attributeInfo(activeColName)}
+                className="absolute top-9 right-0 bottom-0 z-20 flex w-full flex-col border-l border-border bg-panel shadow-xl @2xl:w-[40%] @2xl:min-w-[320px] @2xl:max-w-[540px]"
+              >
+                <div className="flex flex-none items-center justify-between gap-2 border-b border-border bg-raised px-4 py-2.5">
+                  <div className="min-w-0">
+                    <div className="truncate font-mono text-xs font-semibold text-ink">{copy.structure.attributeInfo(activeColName)}</div>
+                    {activeColRow ? (
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-muted">
+                        {activeColRow.type} · {activeColRow.nullable ? text.columns.yes : text.columns.no}
+                      </div>
+                    ) : null}
+                  </div>
+                  {onSelectColumn ? (
+                    <button
+                      type="button"
+                      aria-label={pluginsCopy.closeAttributeDrawer}
+                      title={pluginsCopy.closeAttributeDrawer}
+                      onClick={() => onSelectColumn(null)}
+                      className="flex size-6 flex-none cursor-pointer items-center justify-center rounded text-muted transition-colors hover:bg-selected hover:text-ink"
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                  {activeDetails.length > 0 ? (
+                    <dl className="flex flex-col gap-3 text-xs">
+                      {activeDetails.map((detail, index) => (
+                        <div key={index} className="flex flex-col gap-1">
+                          <dt className="font-medium text-muted">{detail.label}</dt>
+                          <dd className="rounded border border-border bg-raised px-3 py-2 font-mono text-[12px] leading-5 whitespace-pre-wrap wrap-anywhere text-body">
+                            {detail.value || "—"}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : (
+                    <p className="text-xs text-muted">{pluginsCopy.noAttributeDetails}</p>
+                  )}
+                </div>
+              </aside>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

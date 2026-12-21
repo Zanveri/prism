@@ -1,6 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
 
+import { isFileBasedEngine } from "@/app/connections/_lib/connections.schema";
 import { transferCopy } from "@/app/connections/_lib/transfer.copy";
+import type { Engine } from "@/components/ui/engine-tag";
 import { ApiRequestError, type ApiError } from "@/lib/api/prism-api";
 
 /**
@@ -38,8 +40,9 @@ function isApiError(value: unknown): value is ApiError {
   return typeof value === "object" && value !== null && "code" in value && "errors" in value && typeof (value as { code: unknown }).code === "string";
 }
 
-/** O que falta na conexão gravada (RN-TRANSF-016), pelo que a lista diz dela: o usuário (e a senha junto), só a senha, ou nada. */
-export function missingCredentials(connection: { userName: string; hasPassword: boolean }): "userName" | "password" | null {
+/** O que falta na conexão gravada (RN-TRANSF-016), pelo que a lista diz dela: o usuário (e a senha junto), só a senha, ou nada. SQLite não exige credenciais. */
+export function missingCredentials(connection: { engine?: Engine; userName: string; hasPassword: boolean }): "userName" | "password" | null {
+  if (isFileBasedEngine(connection.engine)) return null;
   if (connection.userName === "") return "userName";
   return connection.hasPassword ? null : "password";
 }
@@ -49,7 +52,7 @@ export function missingCredentials(connection: { userName: string; hasPassword: 
  * estoque · sem usuário e senha"). A linha não ganha marca: uma a mais em cada conexão que veio sem credenciais poluiria a árvore de quem importou dezenas
  * delas, e o aviso de verdade vem ao conectar.
  */
-export function credentialsHint(connection: { userName: string; hasPassword: boolean }): string {
+export function credentialsHint(connection: { engine?: Engine; userName: string; hasPassword: boolean }): string {
   const missing = missingCredentials(connection);
   return missing === "userName" ? transferCopy.credentials.rowNoCredentials : missing === "password" ? transferCopy.credentials.rowNoPassword : "";
 }

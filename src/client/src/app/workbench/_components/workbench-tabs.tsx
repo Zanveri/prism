@@ -47,6 +47,7 @@ import { DatabaseTabPanel } from "./database-tab/database-tab";
 import { SchemaTabPanel } from "./schema-tab/schema-tab";
 import { TableTabPanel } from "./table-tab/table-tab";
 import { UnsavedEditsDialog } from "./unsaved-edits-dialog";
+import { WorkbenchHome } from "./workbench-home";
 import { useScriptSaving, type SaveMode } from "./use-script-saving";
 
 const copy = workbenchCopy.tabs;
@@ -570,10 +571,10 @@ export function WorkbenchTabs() {
 
   /**
    * RN-ABAS-001 e 012: fecha a aba ativa, com as perguntas de fechar (RN-ABAS-004); com a aba do resultado ativa, só volta o resultado ao painel, sem perguntar
-   * nada. O foco vai à aba que ficou ativa (RN-ABAS-019), e o Ctrl+W seguinte fecha a próxima.
+   * nada. O foco vai à aba que ficou ativa (RN-ABAS-019), e o Ctrl+W seguinte (ou segurado) fecha a próxima.
    */
   function closeActive() {
-    if (activeTabId === null) return;
+    if (activeTabId === null || confirm !== null || scriptQuestion !== null || transactionQuestion !== null || unsaved !== null) return;
     if (resultActive) changePlace(activeTabId, "panel", "close");
     else handleClose("one", activeTabId);
   }
@@ -587,14 +588,14 @@ export function WorkbenchTabs() {
   // O ouvinte é da janela, na bolha: quem trata a tecla antes (o campo de edição de uma célula, um diálogo, que param a propagação, ou o `section`, que a marca
   // como tratada) fica com ela. Não age com um diálogo, um menu ou uma lista aberta, com o cofre bloqueado ou com outra tela à mostra (não há ouvinte), e
   // trata a tecla até sem aba nenhuma, e ela nunca fecha a janela: o menu padrão do Electron, que só existe no desenvolvimento e tem o Ctrl+W de fechar a janela, não
-  // a recebe (`menuShortcutIgnored`, no processo principal), com a tecla tratada aqui ou não. A tecla segurada (`repeat`) é tratada mas não fecha outra: uma aba por toque.
+  // a recebe (`menuShortcutIgnored`, no processo principal), com a tecla tratada aqui ou não. Segurar Ctrl+W (`repeat`) fecha as abas em sequência, como no VS Code.
   useEffect(() => {
     if (!onScreen) return;
 
     function onKeyDown(event: globalThis.KeyboardEvent) {
       if (event.defaultPrevented || !isCloseShortcut(event) || vaultLock.isLocked() || popupOpen()) return;
       event.preventDefault();
-      if (!event.repeat) latestCloseActive.current();
+      latestCloseActive.current();
     }
 
     window.addEventListener("keydown", onKeyDown);
@@ -628,7 +629,7 @@ export function WorkbenchTabs() {
 
     if (!isCloseShortcut(event)) return;
     event.preventDefault();
-    if (!event.repeat) closeActive();
+    closeActive();
   }
 
   // RN-ABAS-003: a aba de outra janela, solta na faixa desta (no lugar da soltura) ou no véu dela (no fim da faixa; também na janela sem abas).
@@ -689,15 +690,13 @@ export function WorkbenchTabs() {
               return placeMenu((tab === undefined ? null : placeOf(tab)) ?? "panel", { moving: moving.has(tabId) });
             }}
             resultMarkOf={(tabId, active) => <ResultTabMark tabId={tabId} runner={runnerOf(tabId)} active={active} />}
+            onNewTab={() => openQueryTab(null)}
           />
         )}
 
         {tabs.length === 0 ? (
-          // RN-ABAS-003: a janela sem abas recebe a aba de outra janela pelo véu, como a que tem abas recebe fora da faixa.
-          <div className="flex flex-1 flex-col justify-center gap-1.5 px-10">
-            <h2 className="text-lg font-semibold">{copy.emptyTitle}</h2>
-            <p className="max-w-[420px] text-muted">{copy.emptyHint}</p>
-          </div>
+          // RN-ABAS-003: a janela sem abas recebe a aba de outra janela pelo véu, e mostra a tela inicial com conexões, scripts, atalhos e atividade recente.
+          <WorkbenchHome connections={connections.data ?? []} scripts={scripts.data ?? []} environmentOf={environmentOf} />
         ) : (
           tabs.map((tab) => {
             const selected = tab.id === activeTabId;

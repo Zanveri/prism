@@ -44,6 +44,10 @@ export type PrismBridge = {
   dbeaver: PrismDbeaver;
   /** Abre o valor de uma célula num editor de texto externo do sistema (`prism:open-external-editor`), sem devolver caminho (RN-SHELL-002). */
   openExternalEditor(request: { content: string; extension: string; name?: string }): Promise<unknown>;
+  /** Abre o explorador de arquivos nativo do SO para escolher a pasta de um plugin local (`prism:plugin-folder`). */
+  choosePluginFolder(): Promise<string | null>;
+  /** Abre o explorador de arquivos nativo do SO para escolher o arquivo de um banco SQLite (`prism:sqlite-file`). */
+  chooseSqliteFile(): Promise<string | null>;
 };
 
 /**
@@ -365,6 +369,8 @@ const bridge: PrismBridge = {
     release: (request) => ipcRenderer.invoke("prism:dbeaver-source-release", request),
   },
   openExternalEditor: (request) => ipcRenderer.invoke("prism:open-external-editor", request),
+  choosePluginFolder: () => ipcRenderer.invoke("prism:plugin-folder"),
+  chooseSqliteFile: () => ipcRenderer.invoke("prism:sqlite-file"),
   verification: {
     claim: (claim) => ipcRenderer.invoke("prism:verification-claim", claim),
     finish: (done) => ipcRenderer.invoke("prism:verification-finish", done),

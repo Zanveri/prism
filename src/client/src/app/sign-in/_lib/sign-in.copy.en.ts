@@ -14,6 +14,7 @@ export const signInCopyEn: SignInCopy = {
     submitting: "Signing in…",
     invalidCredentials: "Invalid user or password.",
     vaultFormatUnsupported: "This vault was created by a newer version of Prism. Update Prism to open it.",
+    rememberUser: "Remember user",
     toCreate: { question: "First time here?", action: "Create user" },
   },
   createUser: {

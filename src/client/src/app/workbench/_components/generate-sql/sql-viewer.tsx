@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { PostgreSQL, sql, StandardSQL } from "@codemirror/lang-sql";
+import { sql } from "@codemirror/lang-sql";
 import { syntaxHighlighting } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { drawSelection, EditorView } from "@codemirror/view";
@@ -10,6 +10,7 @@ import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import type { Engine } from "@/components/ui";
 
 import { highlight } from "../../_lib/completion-theme";
+import { sqlDialectOf } from "../../_lib/sql-dialect";
 
 /**
  * O texto do "Gerar SQL" num editor só de leitura (RN-GRADE-018): o realce do SQL do banco, a fonte do editor (RN-CONFIG-008) e as linhas longas quebradas na
@@ -35,7 +36,7 @@ export function SqlViewer({ text, engine, label, autoFocus = true }: { text: str
           EditorState.readOnly.of(true),
           EditorView.lineWrapping,
           drawSelection(),
-          sql({ dialect: engine === 1 ? PostgreSQL : StandardSQL }),
+          sql({ dialect: sqlDialectOf(engine) }),
           syntaxHighlighting(highlight),
           EditorView.contentAttributes.of({ "aria-label": label, "aria-readonly": "true" }),
           EditorView.theme(

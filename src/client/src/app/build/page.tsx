@@ -86,7 +86,6 @@ import { connectionsQuery } from "@/app/connections/_lib/connections.service";
 import { driversQuery } from "@/app/drivers/_lib/drivers.service";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import { sessionQuery } from "@/app/sign-in/_lib/sign-in.service";
-import { NavigatorToggle } from "@/app/workbench/_components/navigator-toggle";
 import { useNetworkSecretPrompt } from "@/app/workbench/_components/use-network-secret-prompt";
 import {
   closeDatabaseSession,
@@ -1707,22 +1706,7 @@ export function BuildPage() {
             )}
           </>
         }
-        topBar={
-          <TopBar
-            leading={
-              <NavigatorToggle
-                hidden={sidebarHidden}
-                onToggle={toggleSidebar}
-                controls="build-sidebar"
-                label={
-                  sidebarHidden ? buildCopy.showSidebarLabel : buildCopy.hideSidebarLabel
-                }
-                showHint={buildCopy.showSidebarLabel}
-                hideHint={buildCopy.hideSidebarLabel}
-              />
-            }
-          />
-        }
+        topBar={<TopBar />}
       />
     </>
   );

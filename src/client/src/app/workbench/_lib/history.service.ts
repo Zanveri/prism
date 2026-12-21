@@ -34,14 +34,22 @@ export const historyItemSchema = z.object({
 
 export type HistoryItem = z.infer<typeof historyItemSchema>;
 
-const historyListSchema = z.union([
-  z.array(historyItemSchema),
+export type HistoryPage = {
+  items: HistoryItem[];
+  next: number | null;
+};
+
+/** Limite máximo por página aceito por `GetHistoryValidator` na API (1..200). */
+export const MAX_HISTORY_PAGE_LIMIT = 200;
+
+const historyPageSchema = z.union([
+  z.array(historyItemSchema).transform((items): HistoryPage => ({ items, next: null })),
   z
     .object({
       items: z.array(historyItemSchema),
       next: z.number().nullable().optional()
     })
-    .transform((page) => page.items)
+    .transform((page): HistoryPage => ({ items: page.items, next: page.next ?? null }))
 ]);
 
 export type GetHistoryParams = {
@@ -51,7 +59,7 @@ export type GetHistoryParams = {
   limit?: number;
 };
 
-export async function getHistory(params: GetHistoryParams): Promise<HistoryItem[]> {
+export async function getHistoryPage(params: GetHistoryParams): Promise<HistoryPage> {
   const query = new URLSearchParams();
   if (params.connectionId) {
     query.set("connectionId", params.connectionId);
@@ -62,7 +70,8 @@ export async function getHistory(params: GetHistoryParams): Promise<HistoryItem[
   if (params.before !== undefined) {
     query.set("before", String(params.before));
   }
-  query.set("limit", String(params.limit ?? 100));
+  const limit = Math.min(MAX_HISTORY_PAGE_LIMIT, Math.max(1, Math.trunc(params.limit ?? 100)));
+  query.set("limit", String(limit));
 
   const qs = query.toString();
   const path =
@@ -73,9 +82,13 @@ export async function getHistory(params: GetHistoryParams): Promise<HistoryItem[
   return unwrap(
     await apiRequest(path, {
       method: "GET",
-      schema: historyListSchema
+      schema: historyPageSchema
     })
   );
+}
+
+export async function getHistory(params: GetHistoryParams): Promise<HistoryItem[]> {
+  return (await getHistoryPage(params)).items;
 }
 
 export async function hideHistoryEntry(id: number): Promise<void> {

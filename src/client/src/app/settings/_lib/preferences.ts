@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { isolationLevels, transactionModes } from "@/app/workbench/_lib/transaction";
 
+import { dataColorsFields, defaultDataColors } from "./data-colors";
+import { dataFormatFields, defaultDataFormat } from "./data-format";
 import { appFonts, fontNameSchema } from "./fonts";
 
 /**
@@ -74,6 +76,10 @@ export const navigatorDensities = ["comfortable", "compact"] as const;
 export const sqlFormatStyles = ["river", "expanded", "tabular", "leadingComma", "compact", "modern"] as const;
 export type SqlFormatStyle = (typeof sqlFormatStyles)[number];
 
+/** Como o autocompletar inclui o esquema na frente dos nomes de tabelas e junções: automático (segue as declarações do SELECT ou FROM), sempre ou nunca. */
+export const schemaCompletionModes = ["auto", "always", "never"] as const;
+export type SchemaCompletionMode = (typeof schemaCompletionModes)[number];
+
 /**
  * RN-CONFIG-010: onde o resultado das abas de consulta novas aparece: no painel (o padrão), numa aba ou numa janela. Os mesmos três lugares da aba
  * (`resultPlaces`, em `workbench-model.ts`, RN-ABAS-011); a tela das abas é quem decide o que vale enquanto não há a janela do resultado (`newTabPlace`).
@@ -83,8 +89,11 @@ export const resultPlacePreferences = ["panel", "tab", "window"] as const;
 export const preferenceLimits = {
   fontSize: { min: 10, max: 24 },
   tabSize: { min: 1, max: 8 },
+  rowsPerPage: { min: 50, max: 1000 },
   nullText: { max: 12 },
   lockMinutes: { min: 1, max: 240 },
+  connectTimeoutSeconds: { min: 5, max: 600 },
+  commandTimeoutSeconds: { min: 0, max: 86400 },
 } as const;
 
 /**
@@ -115,6 +124,8 @@ const fields = {
     tabSize: z.int().min(preferenceLimits.tabSize.min).max(preferenceLimits.tabSize.max),
     /** RN-CONFIG-004: autocompletar ao digitar. */
     autocomplete: z.boolean(),
+    /** Como o autocompletar escreve o esquema na frente de tabelas e junções: `auto` (segue SELECT/FROM), `always` ou `never`. */
+    schemaCompletion: z.enum(schemaCompletionModes),
     /** RN-CONFIG-004: converter palavra-chave para maiúsculas ao digitar. */
     uppercaseKeywords: z.boolean(),
     /** RN-SQL-018: sem seleção, a linha em branco também termina o comando do cursor. Desligada, só o `;`, como antes. */
@@ -125,6 +136,8 @@ const fields = {
     formatStyle: z.enum(sqlFormatStyles),
   },
   results: {
+    /** RN-SQL-016: quantas linhas cada busca/página traz do banco (50 a 1.000; padrão 200). */
+    rowsPerPage: z.int().min(preferenceLimits.rowsPerPage.min).max(preferenceLimits.rowsPerPage.max),
     /** RN-CONFIG-005: o texto do valor nulo na grade. */
     nullText,
     /** RN-CONFIG-005: a grade busca a página seguinte sozinha ao rolar até o fim. */
@@ -142,11 +155,21 @@ const fields = {
     /** RN-ISOL-006: o nível de isolamento padrão das abas novas. */
     isolationLevel: z.enum(isolationLevels),
   },
+  timeouts: {
+    /** Tempo limite padrão (em segundos) para abrir uma conexão com o banco (5 a 600; padrão 30). */
+    connectSeconds: z.int().min(preferenceLimits.connectTimeoutSeconds.min).max(preferenceLimits.connectTimeoutSeconds.max),
+    /** Tempo limite padrão (em segundos) para execução de comandos e planos (0 = sem limite, até 86.400; padrão 0). */
+    commandSeconds: z.int().min(preferenceLimits.commandTimeoutSeconds.min).max(preferenceLimits.commandTimeoutSeconds.max),
+  },
   security: {
     /** RN-SEG-001: bloquear o Prism depois de um tempo sem uso. */
     lockEnabled: z.boolean(),
     lockAfterMinutes: z.int().min(preferenceLimits.lockMinutes.min).max(preferenceLimits.lockMinutes.max),
   },
+  /** Colorização de células e valores da grade por tipo de dado ou regra avançada (Aparência). */
+  dataColors: dataColorsFields,
+  /** Formatação visual dos tipos de dados na grade de resultados (Resultados). */
+  dataFormat: dataFormatFields,
 };
 
 const strict = z.object({
@@ -155,7 +178,10 @@ const strict = z.object({
   editor: z.object(fields.editor),
   results: z.object(fields.results),
   transactions: z.object(fields.transactions),
+  timeouts: z.object(fields.timeouts),
   security: z.object(fields.security),
+  dataColors: z.object(fields.dataColors),
+  dataFormat: z.object(fields.dataFormat),
 });
 
 export type Preferences = z.infer<typeof strict>;
@@ -185,14 +211,18 @@ export const defaultPreferences: Preferences = freeze({
     fontSize: 13,
     tabSize: 4,
     autocomplete: true,
+    schemaCompletion: "auto",
     uppercaseKeywords: false,
     blankLineSeparates: true,
     showVariableValues: true,
     formatStyle: "expanded",
   },
-  results: { nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
+  results: { rowsPerPage: 200, nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
   transactions: { mode: "autoCommit", isolationLevel: "default" },
+  timeouts: { connectSeconds: 30, commandSeconds: 0 },
   security: { lockEnabled: true, lockAfterMinutes: 10 },
+  dataColors: defaultDataColors,
+  dataFormat: defaultDataFormat,
 } as const satisfies Preferences);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -249,7 +279,10 @@ export function parsePreferences(raw: string | null): Preferences {
     editor: readGroup(fields.editor, defaultPreferences.editor, source.editor),
     results: readGroup(fields.results, defaultPreferences.results, source.results),
     transactions: readGroup(fields.transactions, defaultPreferences.transactions, source.transactions),
+    timeouts: readGroup(fields.timeouts, defaultPreferences.timeouts, source.timeouts),
     security: readGroup(fields.security, defaultPreferences.security, source.security),
+    dataColors: readGroup(fields.dataColors, defaultPreferences.dataColors, source.dataColors),
+    dataFormat: readGroup(fields.dataFormat, defaultPreferences.dataFormat, source.dataFormat),
   };
 }
 
@@ -279,6 +312,9 @@ function merge(current: Preferences, patch: PreferencesPatch): Record<string, un
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => sameValue(item, b[index]));
+  }
   if (!isRecord(a) || !isRecord(b)) return a === b;
 
   const keys = Object.keys(a);
@@ -294,6 +330,7 @@ function sameValue(a: unknown, b: unknown): boolean {
 export function createPreferencesStore(getStorage: () => PreferencesStorage | null) {
   const cache = new Map<string, Preferences>();
   const listeners = new Set<() => void>();
+  let activeUserName: string | null = null;
 
   function storage() {
     try {
@@ -304,6 +341,7 @@ export function createPreferencesStore(getStorage: () => PreferencesStorage | nu
   }
 
   function get(userName: string): Preferences {
+    activeUserName = userName;
     const key = preferencesKey(userName);
     let preferences = cache.get(key);
 
@@ -359,7 +397,11 @@ export function createPreferencesStore(getStorage: () => PreferencesStorage | nu
     for (const listener of listeners) listener();
   }
 
-  return { get, set, subscribe, refresh };
+  function getActive(): Preferences {
+    return activeUserName === null ? defaultPreferences : get(activeUserName);
+  }
+
+  return { get, set, subscribe, refresh, getActive };
 }
 
 function browserStorage(): PreferencesStorage | null {

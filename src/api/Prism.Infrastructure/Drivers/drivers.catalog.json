@@ -4,10 +4,48 @@
       "id": "postgresql",
       "name": "PostgreSQL",
       "vendor": "Npgsql",
-      "kind": "bundled",
+      "kind": "downloadable",
       "engines": [1],
       "version": "10.0.3",
-      "license": { "name": "PostgreSQL License", "url": "https://licenses.nuget.org/PostgreSQL" }
+      "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS.",
+      "packages": {
+        "win-x64": {
+          "id": "Npgsql",
+          "sha512": "9wZYlR6r1uLGnAxBuUPOCmgbS6SDtVKyGkZ0tDGPaBHYbbdEDEajD0VErq+W/dn3gHfJ3WvOdZaNNNybnFCupA==",
+          "sizeBytes": 1847911,
+          "license": { "name": "PostgreSQL License", "url": "https://licenses.nuget.org/PostgreSQL" },
+          "files": [ { "from": "lib/net10.0/Npgsql.dll", "to": "Npgsql.dll" } ],
+          "trees": [],
+          "managedAssembly": "Npgsql.dll"
+        },
+        "linux-x64": {
+          "id": "Npgsql",
+          "sha512": "9wZYlR6r1uLGnAxBuUPOCmgbS6SDtVKyGkZ0tDGPaBHYbbdEDEajD0VErq+W/dn3gHfJ3WvOdZaNNNybnFCupA==",
+          "sizeBytes": 1847911,
+          "license": { "name": "PostgreSQL License", "url": "https://licenses.nuget.org/PostgreSQL" },
+          "files": [ { "from": "lib/net10.0/Npgsql.dll", "to": "Npgsql.dll" } ],
+          "trees": [],
+          "managedAssembly": "Npgsql.dll"
+        },
+        "osx-arm64": {
+          "id": "Npgsql",
+          "sha512": "9wZYlR6r1uLGnAxBuUPOCmgbS6SDtVKyGkZ0tDGPaBHYbbdEDEajD0VErq+W/dn3gHfJ3WvOdZaNNNybnFCupA==",
+          "sizeBytes": 1847911,
+          "license": { "name": "PostgreSQL License", "url": "https://licenses.nuget.org/PostgreSQL" },
+          "files": [ { "from": "lib/net10.0/Npgsql.dll", "to": "Npgsql.dll" } ],
+          "trees": [],
+          "managedAssembly": "Npgsql.dll"
+        },
+        "osx-x64": {
+          "id": "Npgsql",
+          "sha512": "9wZYlR6r1uLGnAxBuUPOCmgbS6SDtVKyGkZ0tDGPaBHYbbdEDEajD0VErq+W/dn3gHfJ3WvOdZaNNNybnFCupA==",
+          "sizeBytes": 1847911,
+          "license": { "name": "PostgreSQL License", "url": "https://licenses.nuget.org/PostgreSQL" },
+          "files": [ { "from": "lib/net10.0/Npgsql.dll", "to": "Npgsql.dll" } ],
+          "trees": [],
+          "managedAssembly": "Npgsql.dll"
+        }
+      }
     },
     {
       "id": "ibm-data-server",
@@ -66,76 +104,56 @@
     {
       "id": "sqlite",
       "name": "SQLite",
-      "vendor": "SQLite Consortium",
-      "kind": "downloadable",
+      "vendor": "Microsoft.Data.Sqlite",
+      "kind": "bundled",
       "engines": [4],
       "version": "10.0.0",
-      "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS com Apple Silicon.",
-      "packages": {
-        "win-x64": {
-          "id": "Microsoft.Data.Sqlite.Core",
-          "sha512": "ee44M69yIN+nDt/M8kzU7xrb2GvxLfv8h7GpAD1bGeq8Y+OUDvr4rn4mq079XcBgcG9E7htWG5hZXsvOIGAdfA==",
-          "sizeBytes": 208242,
-          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/netstandard2.0/Microsoft.Data.Sqlite.dll", "to": "Microsoft.Data.Sqlite.dll" } ],
-          "trees": [],
-          "managedAssembly": "Microsoft.Data.Sqlite.dll"
-        },
-        "linux-x64": {
-          "id": "Microsoft.Data.Sqlite.Core",
-          "sha512": "ee44M69yIN+nDt/M8kzU7xrb2GvxLfv8h7GpAD1bGeq8Y+OUDvr4rn4mq079XcBgcG9E7htWG5hZXsvOIGAdfA==",
-          "sizeBytes": 208242,
-          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/netstandard2.0/Microsoft.Data.Sqlite.dll", "to": "Microsoft.Data.Sqlite.dll" } ],
-          "trees": [],
-          "managedAssembly": "Microsoft.Data.Sqlite.dll"
-        },
-        "osx-arm64": {
-          "id": "Microsoft.Data.Sqlite.Core",
-          "sha512": "ee44M69yIN+nDt/M8kzU7xrb2GvxLfv8h7GpAD1bGeq8Y+OUDvr4rn4mq079XcBgcG9E7htWG5hZXsvOIGAdfA==",
-          "sizeBytes": 208242,
-          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/netstandard2.0/Microsoft.Data.Sqlite.dll", "to": "Microsoft.Data.Sqlite.dll" } ],
-          "trees": [],
-          "managedAssembly": "Microsoft.Data.Sqlite.dll"
-        }
-      }
+      "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" }
     },
     {
       "id": "mysql",
       "name": "MySQL",
-      "vendor": "Oracle",
+      "vendor": "MySqlConnector",
       "kind": "downloadable",
       "engines": [5],
-      "version": "9.2.0",
-      "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS com Apple Silicon.",
+      "version": "2.6.2",
+      "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS.",
       "packages": {
         "win-x64": {
-          "id": "MySql.Data",
-          "sha512": "rV4wIq3JLXmARR+qXrXoXeV7eFN/ST4pc9YnplsALIrOq3kJ2nKQZUeVrwcrplk2qpGNP7QktY3FBCEYXjMccw==",
-          "sizeBytes": 4017629,
-          "license": { "name": "GPL-2.0-or-later WITH Universal-FOSS-exception-1.0", "url": "https://www.nuget.org/packages/MySql.Data/9.2.0/license" },
-          "files": [ { "from": "lib/netstandard2.1/MySql.Data.dll", "to": "MySql.Data.dll" } ],
+          "id": "MySqlConnector",
+          "sha512": "QGMLJriBBu5DGktwCnQ+ADhD3J8sc9HX7fEZhGY0VTRQSjJaDOuMrG7RUjiBXgdqU/rUvoxTJe8aC35EmHDhdw==",
+          "sizeBytes": 3842388,
+          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+          "files": [ { "from": "lib/net10.0/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
           "trees": [],
-          "managedAssembly": "MySql.Data.dll"
+          "managedAssembly": "MySqlConnector.dll"
         },
         "linux-x64": {
-          "id": "MySql.Data",
-          "sha512": "rV4wIq3JLXmARR+qXrXoXeV7eFN/ST4pc9YnplsALIrOq3kJ2nKQZUeVrwcrplk2qpGNP7QktY3FBCEYXjMccw==",
-          "sizeBytes": 4017629,
-          "license": { "name": "GPL-2.0-or-later WITH Universal-FOSS-exception-1.0", "url": "https://www.nuget.org/packages/MySql.Data/9.2.0/license" },
-          "files": [ { "from": "lib/netstandard2.1/MySql.Data.dll", "to": "MySql.Data.dll" } ],
+          "id": "MySqlConnector",
+          "sha512": "QGMLJriBBu5DGktwCnQ+ADhD3J8sc9HX7fEZhGY0VTRQSjJaDOuMrG7RUjiBXgdqU/rUvoxTJe8aC35EmHDhdw==",
+          "sizeBytes": 3842388,
+          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+          "files": [ { "from": "lib/net10.0/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
           "trees": [],
-          "managedAssembly": "MySql.Data.dll"
+          "managedAssembly": "MySqlConnector.dll"
         },
         "osx-arm64": {
-          "id": "MySql.Data",
-          "sha512": "rV4wIq3JLXmARR+qXrXoXeV7eFN/ST4pc9YnplsALIrOq3kJ2nKQZUeVrwcrplk2qpGNP7QktY3FBCEYXjMccw==",
-          "sizeBytes": 4017629,
-          "license": { "name": "GPL-2.0-or-later WITH Universal-FOSS-exception-1.0", "url": "https://www.nuget.org/packages/MySql.Data/9.2.0/license" },
-          "files": [ { "from": "lib/netstandard2.1/MySql.Data.dll", "to": "MySql.Data.dll" } ],
+          "id": "MySqlConnector",
+          "sha512": "QGMLJriBBu5DGktwCnQ+ADhD3J8sc9HX7fEZhGY0VTRQSjJaDOuMrG7RUjiBXgdqU/rUvoxTJe8aC35EmHDhdw==",
+          "sizeBytes": 3842388,
+          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+          "files": [ { "from": "lib/net10.0/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
           "trees": [],
-          "managedAssembly": "MySql.Data.dll"
+          "managedAssembly": "MySqlConnector.dll"
+        },
+        "osx-x64": {
+          "id": "MySqlConnector",
+          "sha512": "QGMLJriBBu5DGktwCnQ+ADhD3J8sc9HX7fEZhGY0VTRQSjJaDOuMrG7RUjiBXgdqU/rUvoxTJe8aC35EmHDhdw==",
+          "sizeBytes": 3842388,
+          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+          "files": [ { "from": "lib/net10.0/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
+          "trees": [],
+          "managedAssembly": "MySqlConnector.dll"
         }
       }
     },
@@ -145,33 +163,42 @@
       "vendor": "MariaDB Foundation",
       "kind": "downloadable",
       "engines": [6],
-      "version": "2.5.0",
-      "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS com Apple Silicon.",
+      "version": "2.6.2",
+      "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS.",
       "packages": {
         "win-x64": {
           "id": "MySqlConnector",
-          "sha512": "aFsJ0xnRShNTTKbBDYq03R7F/I3mqcmdSDchShu5aloAmbtLLI+ua7mgtFhFGGa/t7yW5N9kCtNEx24rRFTmGQ==",
-          "sizeBytes": 3773946,
+          "sha512": "QGMLJriBBu5DGktwCnQ+ADhD3J8sc9HX7fEZhGY0VTRQSjJaDOuMrG7RUjiBXgdqU/rUvoxTJe8aC35EmHDhdw==",
+          "sizeBytes": 3842388,
           "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/netstandard2.1/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
+          "files": [ { "from": "lib/net10.0/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
           "trees": [],
           "managedAssembly": "MySqlConnector.dll"
         },
         "linux-x64": {
           "id": "MySqlConnector",
-          "sha512": "aFsJ0xnRShNTTKbBDYq03R7F/I3mqcmdSDchShu5aloAmbtLLI+ua7mgtFhFGGa/t7yW5N9kCtNEx24rRFTmGQ==",
-          "sizeBytes": 3773946,
+          "sha512": "QGMLJriBBu5DGktwCnQ+ADhD3J8sc9HX7fEZhGY0VTRQSjJaDOuMrG7RUjiBXgdqU/rUvoxTJe8aC35EmHDhdw==",
+          "sizeBytes": 3842388,
           "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/netstandard2.1/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
+          "files": [ { "from": "lib/net10.0/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
           "trees": [],
           "managedAssembly": "MySqlConnector.dll"
         },
         "osx-arm64": {
           "id": "MySqlConnector",
-          "sha512": "aFsJ0xnRShNTTKbBDYq03R7F/I3mqcmdSDchShu5aloAmbtLLI+ua7mgtFhFGGa/t7yW5N9kCtNEx24rRFTmGQ==",
-          "sizeBytes": 3773946,
+          "sha512": "QGMLJriBBu5DGktwCnQ+ADhD3J8sc9HX7fEZhGY0VTRQSjJaDOuMrG7RUjiBXgdqU/rUvoxTJe8aC35EmHDhdw==",
+          "sizeBytes": 3842388,
           "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/netstandard2.1/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
+          "files": [ { "from": "lib/net10.0/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
+          "trees": [],
+          "managedAssembly": "MySqlConnector.dll"
+        },
+        "osx-x64": {
+          "id": "MySqlConnector",
+          "sha512": "QGMLJriBBu5DGktwCnQ+ADhD3J8sc9HX7fEZhGY0VTRQSjJaDOuMrG7RUjiBXgdqU/rUvoxTJe8aC35EmHDhdw==",
+          "sizeBytes": 3842388,
+          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+          "files": [ { "from": "lib/net10.0/MySqlConnector.dll", "to": "MySqlConnector.dll" } ],
           "trees": [],
           "managedAssembly": "MySqlConnector.dll"
         }

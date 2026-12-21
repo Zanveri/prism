@@ -124,6 +124,28 @@ describe("joinSuggestions: depois de JOIN (RN-SQL-025)", () => {
     ]);
   });
 
+  it("respeita schemaCompletion 'always', 'never' e 'auto' com statementQualified", () => {
+    const orders: StatementTable = {
+      schema: "usr_migration_stock_manager",
+      name: "orders",
+      qualifier: "orders",
+      qualified: false,
+      links: linksOf([], [into("fk_orders_packings", "usr_migration_stock_manager", "orders_packings", ["order_id"], ["id"])]),
+    };
+
+    expect(
+      labels(joinSuggestions({ ...base, tables: [orders], usesAliases: false, used: new Set(["orders"]), uppercaseKeywords: false, schemaCompletion: "always" })),
+    ).toEqual(["usr_migration_stock_manager.orders_packings on orders_packings.order_id = orders.id"]);
+
+    expect(
+      labels(joinSuggestions({ ...base, tables: [{ ...orders, qualified: true }], usesAliases: false, used: new Set(["orders"]), uppercaseKeywords: false, schemaCompletion: "never", statementQualified: true })),
+    ).toEqual(["orders_packings on orders_packings.order_id = orders.id"]);
+
+    expect(
+      labels(joinSuggestions({ ...base, tables: [orders], usesAliases: false, used: new Set(["orders"]), uppercaseKeywords: false, schemaCompletion: "auto", statementQualified: true })),
+    ).toEqual(["usr_migration_stock_manager.orders_packings on orders_packings.order_id = orders.id"]);
+  });
+
   it("sem apelidos no comando, a tabela nova entra pelo nome inteiro", () => {
     const pedidos = stated("pedidos", "pedidos", [out("fk_cliente", ["cliente_id"], "clientes", ["id"])], [into("fk_item", "public", "itens", ["pedido_id"], ["id"])]);
 

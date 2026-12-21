@@ -1,16 +1,22 @@
 import type { ComponentProps, ReactNode } from "react";
+import type { Variants } from "motion/react";
 
 import { DatabaseIcon } from "@/components/ui";
-import { cn } from "@/lib/utils/cn";
+import { LucideAnimated } from "@/components/ui/lucide-animated-icon";
 
 import type { DataFormat } from "../../_lib/data-export/export-options";
 
-/** Um ícone de formato no traço do canvas (16 px, traço 1,5, pontas redondas), como os de `icons.tsx` (seção 9: os dos formatos são novos). */
-function FormatIcon({ className, children, ...props }: ComponentProps<"svg">) {
+const FORMAT_POP_VARIANTS: Variants = {
+  normal: { scale: 1 },
+  animate: { scale: [1, 1.1, 1], transition: { duration: 0.35, ease: "easeInOut" } },
+};
+
+/** Um ícone de formato com animação `motion/react` consistente com `lucide-animated`. */
+function FormatIcon({ className, iconName, children, ...props }: ComponentProps<"svg"> & { iconName: string }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cn("flex-none", className)} {...props}>
+    <LucideAnimated iconName={iconName} viewBox="0 0 16 16" strokeWidth={1.5} svgVariants={FORMAT_POP_VARIANTS} className={className} {...props}>
       {children}
-    </svg>
+    </LucideAnimated>
   );
 }
 
@@ -74,7 +80,7 @@ const formatFamilies: Record<DataFormat, string> = {
 export function DataFormatIcon({ format, className }: { format: DataFormat; className?: string }) {
   if (format === "sql") return <DatabaseIcon className={className} />;
   return (
-    <FormatIcon data-icon={formatFamilies[format]} className={className}>
+    <FormatIcon iconName={formatFamilies[format]} className={className}>
       {shapes[format]}
     </FormatIcon>
   );

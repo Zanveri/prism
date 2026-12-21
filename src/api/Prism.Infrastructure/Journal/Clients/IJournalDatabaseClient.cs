@@ -15,6 +15,8 @@ internal abstract record JournalBatchItem(long Generation)
     internal sealed record InsertCompleted(long Id, long Generation, JournalEntryStart Start, JournalEntryEnd End) : JournalBatchItem(Generation);
 
     internal sealed record Update(long Id, long Generation, JournalEntryEnd End) : JournalBatchItem(Generation);
+
+    internal sealed record AddRows(long Id, long Generation, long Delta) : JournalBatchItem(Generation);
 }
 
 internal sealed record JournalOpenOutcome(IJournalConnection Connection, long MaxId, bool ReplacedDamagedFile, int? RetentionDays);

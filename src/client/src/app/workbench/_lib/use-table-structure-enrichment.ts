@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
 import { usesInternalDescriptions } from "@/app/connections/_lib/internal-descriptions";
 import type { Engine } from "@/components/ui";
+import { locale } from "@/lib/i18n";
 import {
   fetchInternalTableDescription,
   runTableStructureEnrichers,
@@ -105,6 +106,7 @@ export function useTableStructureEnrichment({
         table,
         columns,
         useInternalDescriptions: internalDescriptionsEnabled,
+        locale,
       });
     },
     enabled: visible && shouldRun && columns !== undefined,

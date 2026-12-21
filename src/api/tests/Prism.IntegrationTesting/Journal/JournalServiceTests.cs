@@ -427,4 +427,37 @@ public sealed class JournalServiceTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Test]
+    public async Task AddRows_ShouldAccumulatePaginatedRowCount()
+    {
+        var dir = Directory.CreateTempSubdirectory("prism-journal-addrows-").FullName;
+        try
+        {
+            using var context = new TestContext(dir);
+            await context.Vault.CreateAsync("ana", "senha-forte-123", CancellationToken.None);
+            var now = context.Clock.GetUtcNow();
+
+            var entryId = context.Journal.Begin(new JournalEntryStart(
+                now,
+                EJournalKind.Sql,
+                "SELECT",
+                EJournalLevel.Info,
+                "Leitura.",
+                "editor",
+                JournalConnectionSnapshot.None,
+                SqlText: "SELECT * FROM integration_requests"));
+            context.Journal.Complete(entryId, new JournalEntryEnd(now, 10, EJournalOutcome.Ok, RowCount: 1000));
+            context.Journal.AddRows(entryId, 1000);
+            context.Journal.AddRows(entryId, 450);
+
+            var entry = await context.Journal.GetAsync(entryId);
+            Assert.That(entry.IsSuccess, Is.True);
+            Assert.That(entry.Value.RowCount, Is.EqualTo(2450));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }

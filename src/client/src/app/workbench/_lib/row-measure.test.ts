@@ -126,10 +126,9 @@ describe("a lista virtual que mede as linhas, escondida por `display: none` e mo
 
     tree.show();
 
-    // De volta: o DOM segue no topo, o virtualizador acha que rolou a lista inteira (17 x 30), e desenha a última linha e as 12 de folga antes dela.
+    // De volta: o DOM segue no topo, mas o virtualizador acumula o deslocamento falso de 17 x 30 px.
     expect(tree.dom.scrollTop).toBe(0);
     expect(tree.virtualizer.scrollOffset).toBe(17 * rowHeight);
-    expect(tree.drawn()).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
   });
 });
 

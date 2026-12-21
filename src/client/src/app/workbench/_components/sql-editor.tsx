@@ -1,9 +1,24 @@
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { PostgreSQL, sql, StandardSQL } from "@codemirror/lang-sql";
-import { bracketMatching, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
+import { sql } from "@codemirror/lang-sql";
+import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, type Text } from "@codemirror/state";
-import { Decoration, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type DecorationSet } from "@codemirror/view";
+import {
+  crosshairCursor,
+  Decoration,
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+  rectangularSelection,
+  scrollPastEnd,
+  WidgetType,
+  type DecorationSet,
+} from "@codemirror/view";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { connectionsQuery } from "@/app/connections/_lib/connections.service";
@@ -13,8 +28,9 @@ import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import { ContextMenu, ForeignKeyIcon, type Engine } from "@/components/ui";
 import { isMacPlatform } from "@/lib/utils/platform";
 
+import { hasFailedList, markFailedList } from "../_lib/catalog-fetch-failures";
 import type { ObjectNames } from "../_lib/database-sessions.schema";
-import { objectNamesKey } from "../_lib/database-sessions.service";
+import { databaseSessionKey, isSessionLost, objectNamesKey, objectNamesQuery, reopenDatabaseSession } from "../_lib/database-sessions.service";
 import type { CachedLevel } from "../_lib/navigator-search";
 import { completionTheme, highlight } from "../_lib/completion-theme";
 import { catalogCompletion, type CatalogCompletion } from "../_lib/sql-catalog-completion";
@@ -22,24 +38,44 @@ import { cachedLevels, sqlCompletion } from "../_lib/sql-completion";
 import { tableLinks } from "../_lib/table-link-extension";
 import { defaultSchemasOf, linkCatalog, tableLinkAt, type LinkCatalog, type TableLink } from "../_lib/table-links";
 import { liveEditors } from "../_lib/live-editors";
+import { sqlEditorDropTargets } from "../_lib/sql-editor-drop";
 import { flashRun, runFlash } from "../_lib/run-flash";
 import { scriptMark, scriptMarkEffects } from "../_lib/script-mark";
 import { formatSql, type SqlFormatOptions } from "../_lib/sql-format";
 import { keywordCase } from "../_lib/sql-keyword-case";
+import { sqlDialectOf } from "../_lib/sql-dialect";
 import { hasStatement, scriptStatements, statementAt } from "../_lib/sql-statements";
 import type { RunTarget } from "../_lib/use-query-runner";
 import { variablesCompletion, type VariablesCompletion } from "../_lib/variables-completion";
 import { connectVariables, reanalyzeVariables, setShowVariableValues, variablesEditor, type VariablesStore } from "../_lib/variables-extension";
 import { workbenchCopy } from "../_lib/workbench.copy";
 import { insertAtCursor } from "../_lib/history";
+import {
+  applySearchQueryState,
+  defaultFindOptions,
+  findNextState,
+  goToLineOffset,
+  indentGuides,
+  insertBlankLineAbove,
+  replaceAllState,
+  replaceNextState,
+  searchState,
+  selectAllOccurrencesState,
+  selectFullLine,
+  selectionMatchHighlight,
+  selectNextOccurrenceState,
+  setSearchQuery,
+  skipLastOccurrenceState,
+  sqlIndentationFold,
+  type FindOptions,
+} from "../_lib/sql-editor-vscode";
 import { JoinSuggestionsDialog } from "./join-suggestions-dialog";
+import { SqlEditorFindBar, type EditorOverlayMode } from "./sql-editor-find-bar";
 
 /** Quanto o editor espera, depois da última tecla, para entregar o texto a quem o guarda. */
 const changeDelayMs = 400;
 
-/** O PostgreSQL é o banco de número 1 (`engineOptions`); Db2 e Informix usam o SQL padrão. */
-const postgres: Engine = 1;
-const dialectOf = (engine: Engine | undefined) => (engine === postgres ? PostgreSQL : StandardSQL);
+const dialectOf = sqlDialectOf;
 
 /** Quantas linhas do começo do texto bastam, quase sempre, para saber que há um comando nele. */
 const headLines = 50;
@@ -59,17 +95,46 @@ const editorTheme = (preferences: EditorPreferences, dark: boolean) => {
 
   return EditorView.theme(
     {
-      "&": { height: "100%", backgroundColor: "var(--color-background)", color: "var(--color-ink)", fontSize: font.fontSize },
+      "&": {
+        height: "100%",
+        backgroundColor: "var(--color-background)",
+        color: "var(--color-ink)",
+        fontSize: font.fontSize,
+        "--cm-indent-step": `${preferences.tabSize}ch`,
+      },
       "&.cm-focused": { outline: "none" },
       ".cm-scroller": { fontFamily: font.fontFamily, lineHeight: font.lineHeight },
       ".cm-content": { padding: "12px 16px 12px 0", caretColor: "var(--color-accent)", outline: "none" },
       ".cm-gutters": { backgroundColor: "var(--color-background)", color: "var(--color-subtle)", border: "none" },
-      ".cm-lineNumbers .cm-gutterElement": { minWidth: "56px", padding: "0 16px 0 0" },
+      ".cm-lineNumbers .cm-gutterElement": { minWidth: "48px", padding: "0 4px 0 0" },
+      ".cm-foldGutter .cm-gutterElement": { padding: "0 6px 0 2px", color: "var(--color-subtle)", userSelect: "none" },
+      ".cm-foldGutter span": { display: "inline-block", opacity: "0", cursor: "pointer", transition: "opacity 120ms ease" },
+      "&:hover .cm-foldGutter span, .cm-foldGutter span[data-folded]": { opacity: "1" },
+      ".cm-foldGutter span:hover": { color: "var(--color-ink)" },
+      ".cm-foldPlaceholder": {
+        backgroundColor: "var(--color-raised)",
+        border: "1px solid var(--color-border-strong)",
+        color: "var(--color-muted)",
+        borderRadius: "4px",
+        padding: "0 5px",
+        margin: "0 3px",
+      },
       ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--color-ink) 3%, transparent)" },
       ".cm-activeLineGutter": { backgroundColor: "var(--color-panel)", color: "var(--color-ink)" },
-      ".cm-cursor": { borderLeftColor: "var(--color-accent)" },
+      ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--color-accent)" },
       ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": { backgroundColor: "var(--color-selection)" },
       ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": { backgroundColor: "transparent", outline: "1px solid var(--color-subtle)" },
+      ".cm-indent-guides": {
+        backgroundImage: "repeating-linear-gradient(to right, var(--color-border) 0 1px, transparent 1px var(--cm-indent-step))",
+        backgroundRepeat: "repeat-y",
+      },
+      ".cm-selection-match": {
+        backgroundColor: "color-mix(in srgb, var(--color-accent) 22%, transparent)",
+        outline: "1px solid color-mix(in srgb, var(--color-accent) 55%, transparent)",
+        borderRadius: "2px",
+      },
+      ".cm-search-match": { backgroundColor: "color-mix(in srgb, var(--color-accent) 22%, transparent)", borderRadius: "2px" },
+      ".cm-search-match-current": { backgroundColor: "color-mix(in srgb, var(--color-accent) 40%, transparent)", outline: "1px solid var(--color-accent)" },
       // RN-LINK-001: o nome de uma tabela com o Ctrl apertado. A cor de link do tema também por cima da cor de sintaxe do que estiver dentro (o nome entre aspas).
       ".cm-table-link": { color: "var(--color-link)", textDecoration: "underline", textUnderlineOffset: "3px", cursor: "pointer" },
       ".cm-table-link *": { color: "var(--color-link)", cursor: "pointer" },
@@ -94,11 +159,36 @@ const completionSlot = new Compartment();
 const caseSlot = new Compartment();
 /** A gramática do banco (as cores e o que o `lang-sql` lê): troca quando a aba passa a ter outro banco, como a aba sem conexão que recebe uma (RN-SCRIPT-003). */
 const languageSlot = new Compartment();
+const wrapSlot = new Compartment();
 
 /** A largura da tabulação: a de um caractere de tabulação e o que a tecla Tab insere (em espaços). */
 const tabSettings = (tabSize: number) => [EditorState.tabSize.of(tabSize), indentUnit.of(" ".repeat(tabSize))];
 
 const setErrorMark = StateEffect.define<number | null>();
+const setColumnDropPos = StateEffect.define<number | null>();
+
+class ColumnDropCaretWidget extends WidgetType {
+  toDOM() {
+    const marker = document.createElement("span");
+    marker.className = "cm-column-drop-caret";
+    marker.style.cssText = "display:inline-block;width:2px;height:1.15em;vertical-align:text-bottom;background:var(--color-accent);margin:0 -1px;pointer-events:none;border-radius:1px;";
+    return marker;
+  }
+}
+
+const columnDropMark = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(marks, transaction) {
+    for (const effect of transaction.effects) {
+      if (!effect.is(setColumnDropPos)) continue;
+      if (effect.value === null) return Decoration.none;
+      const pos = Math.min(Math.max(0, effect.value), transaction.state.doc.length);
+      return Decoration.set(Decoration.widget({ widget: new ColumnDropCaretWidget(), side: 1 }).range(pos));
+    }
+    return transaction.docChanged ? Decoration.none : marks;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 /** O trecho que o banco apontou (RN-SQL-009): a palavra que começa na posição do erro, ou um caractere quando não há palavra ali. */
 function errorRange(state: EditorState, position: number): { from: number; to: number } | null {
@@ -160,6 +250,54 @@ export function formatTarget(state: EditorState, options: SqlFormatOptions): { f
   if (raw.trim().length === 0) return null;
   const insert = formatSql(raw, options);
   return insert === raw ? null : { from: rangeFrom, to: rangeTo, insert };
+}
+
+/**
+ * Mapeia a posição do cursor antes da formatação para o mesmo token/caractere no texto formatado,
+ * contando caracteres não-brancos antes do cursor. Como o formatador só altera espaços, quebras de
+ * linha e caixa de palavras-chave, o cursor permanece exatamente na mesma consulta e no mesmo ponto
+ * mesmo em scripts extensos com várias queries.
+ */
+export function formatCursor(state: EditorState, insert: string, _options?: SqlFormatOptions): number {
+  void _options;
+  const { head } = state.selection.main;
+  const raw = state.doc.toString();
+
+  let nonWsBefore = 0;
+  for (let i = 0; i < head && i < raw.length; i++) {
+    if (!/\s/.test(raw[i])) nonWsBefore++;
+  }
+
+  const atTokenStart = head < raw.length && !/\s/.test(raw[head]) && (head === 0 || /\s/.test(raw[head - 1]));
+
+  if (nonWsBefore === 0) {
+    if (atTokenStart) {
+      let i = 0;
+      while (i < insert.length && /\s/.test(insert[i])) i++;
+      return i;
+    }
+    return 0;
+  }
+
+  let seen = 0;
+  let pos = insert.length;
+  for (let i = 0; i < insert.length; i++) {
+    if (!/\s/.test(insert[i])) {
+      seen++;
+      if (seen === nonWsBefore) {
+        pos = i + 1;
+        break;
+      }
+    }
+  }
+
+  // Se o cursor estava logo antes de um token (ex.: início de uma query após espaço/quebra),
+  // avança pelos espaços no texto formatado até pousar no início do mesmo token.
+  if (atTokenStart) {
+    while (pos < insert.length && /\s/.test(insert[pos])) pos++;
+  }
+
+  return Math.min(pos, insert.length);
 }
 
 export function flashRangeOf(state: EditorState, target: RunTarget): { from: number; to: number } | null {
@@ -225,6 +363,8 @@ export type SqlEditorHandle = {
   /** RN-SQL-019: "Executar script" (o botão e o Alt+X): os comandos da seleção ou do texto inteiro (`scriptTargets`), e o foco volta ao editor. */
   runScript: () => void;
   focus: () => void;
+  /** Lê o comando selecionado ou o comando no cursor sem executá-lo (usado pelo plano de execução / EXPLAIN). */
+  readTarget?: () => RunTarget;
   /** RN-HIST-006: insere o comando na posição do cursor (ou substitui a seleção), numa única ação de desfazer. */
   insertText: (text: string) => void;
 };
@@ -296,7 +436,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
   // Com "seguir o sistema", o esquema vem do sistema, e muda com o app aberto.
   const systemIsLight = useSyncExternalStore(subscribeSystemScheme, systemPrefersLight, () => false);
   const dark = resolveScheme(preferences.theme, systemIsLight) === "dark";
-  const { fontFamily, fontSize, tabSize, autocomplete, uppercaseKeywords, formatStyle, blankLineSeparates, showVariableValues } = preferences.editor;
+  const { fontFamily, fontSize, tabSize, autocomplete, schemaCompletion, uppercaseKeywords, formatStyle, blankLineSeparates, showVariableValues } = preferences.editor;
   // Os nomes sugeridos são os da árvore da conexão DESTA aba, que ela passa por propriedade: as abas ficam todas montadas, e ler a aba ativa
   // daria ao editor de uma aba os nomes da conexão de outra.
   const queryClient = useQueryClient();
@@ -308,6 +448,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
   const engineNow = useRef(engine);
   // RN-SQL-018: a linha em branco separa os comandos? Lida na hora de executar: não muda nada no editor, e não precisa de compartimento.
   const blankLinesNow = useRef(blankLineSeparates);
+  const schemaCompletionNow = useRef(schemaCompletion);
   const uppercaseKeywordsNow = useRef(uppercaseKeywords);
   const formatStyleNow = useRef(formatStyle);
   const tabSizeNow = useRef(tabSize);
@@ -325,6 +466,148 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
     sql: string;
     cursorOffset: number;
   } | null>(null);
+  const focusSeqRef = useRef(0);
+  const wordWrapRef = useRef(false);
+  const [overlayState, setOverlayState] = useState<{
+    mode: EditorOverlayMode;
+    showReplace: boolean;
+    focusRequest: { target: "find" | "replace" | "goto"; seq: number };
+  } | null>(null);
+  const [findQuery, setFindQuery] = useState("");
+  const [findReplacement, setFindReplacement] = useState("");
+  const [findOptions, setFindOptions] = useState<FindOptions>(defaultFindOptions);
+  const [goToValue, setGoToValue] = useState("");
+  const [searchStats, setSearchStats] = useState(() => ({
+    total: 0,
+    active: -1,
+    invalidRegex: false,
+    lineCount: Math.max(1, initialSql.split("\n").length),
+  }));
+
+  function syncStatsFromEditor(editor: EditorView) {
+    const search = editor.state.field(searchState);
+    const next = {
+      total: search.matches.length,
+      active: search.activeIndex,
+      invalidRegex: search.invalidRegex,
+      lineCount: editor.state.doc.lines,
+    };
+    setSearchStats((prev) =>
+      prev.total === next.total &&
+      prev.active === next.active &&
+      prev.invalidRegex === next.invalidRegex &&
+      prev.lineCount === next.lineCount
+        ? prev
+        : next,
+    );
+  }
+
+  function openOverlay(mode: EditorOverlayMode, showReplace = false, preferSelection = true) {
+    const editor = view.current;
+    let nextQuery = findQuery;
+    if (editor !== null && mode === "find") {
+      if (preferSelection && !editor.state.selection.main.empty) {
+        const selected = editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to);
+        if (!selected.includes("\n") && selected.length <= 200) {
+          nextQuery = selected;
+          setFindQuery(selected);
+        }
+      }
+      editor.dispatch(applySearchQueryState(editor.state, nextQuery, findOptions, false));
+      syncStatsFromEditor(editor);
+    } else if (editor !== null && mode === "goto") {
+      if (editor.state.field(searchState).query !== "") {
+        editor.dispatch({ effects: setSearchQuery.of(null) });
+      }
+      const line = editor.state.doc.lineAt(editor.state.selection.main.head);
+      setGoToValue(String(line.number));
+      syncStatsFromEditor(editor);
+    }
+    const target = mode === "goto" ? "goto" : showReplace && overlayState?.mode === "find" && !overlayState.showReplace ? "replace" : "find";
+    setOverlayState({
+      mode,
+      showReplace: mode === "find" ? showReplace : false,
+      focusRequest: { target, seq: ++focusSeqRef.current },
+    });
+  }
+
+  function closeOverlay() {
+    setOverlayState(null);
+    const editor = view.current;
+    if (editor !== null) {
+      if (editor.state.field(searchState).query !== "") {
+        editor.dispatch({ effects: setSearchQuery.of(null) });
+      }
+      editor.focus();
+    }
+  }
+
+  function handleQueryChange(nextQuery: string) {
+    setFindQuery(nextQuery);
+    const editor = view.current;
+    if (editor === null) return;
+    editor.dispatch(applySearchQueryState(editor.state, nextQuery, findOptions, true));
+    syncStatsFromEditor(editor);
+  }
+
+  function handleOptionsChange(nextOptions: FindOptions) {
+    setFindOptions(nextOptions);
+    const editor = view.current;
+    if (editor === null || overlayState?.mode !== "find") return;
+    editor.dispatch(applySearchQueryState(editor.state, findQuery, nextOptions, true));
+    syncStatsFromEditor(editor);
+  }
+
+  function stepFind(direction: 1 | -1): boolean {
+    const editor = view.current;
+    if (editor === null) return false;
+    let query = findQuery;
+    if (query === "" && !editor.state.selection.main.empty) {
+      const selected = editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to);
+      if (!selected.includes("\n") && selected.length <= 200) {
+        query = selected;
+        setFindQuery(selected);
+      }
+    }
+    const spec = findNextState(editor.state, direction, { query, options: findOptions });
+    if (spec === null) return false;
+    editor.dispatch(spec);
+    if (overlayState !== null) syncStatsFromEditor(editor);
+    return true;
+  }
+
+  function handleReplaceOne() {
+    const editor = view.current;
+    if (editor === null) return;
+    const spec = replaceNextState(editor.state, findReplacement);
+    if (spec !== null) {
+      editor.dispatch(spec);
+      syncStatsFromEditor(editor);
+    }
+  }
+
+  function handleReplaceAll() {
+    const editor = view.current;
+    if (editor === null) return;
+    const spec = replaceAllState(editor.state, findReplacement);
+    if (spec !== null) {
+      editor.dispatch(spec);
+      syncStatsFromEditor(editor);
+    }
+  }
+
+  function handleSubmitGoToLine() {
+    const editor = view.current;
+    if (editor === null) return;
+    const offset = goToLineOffset(editor.state, goToValue);
+    if (offset === null) return;
+    setOverlayState(null);
+    editor.dispatch({
+      selection: EditorSelection.cursor(offset),
+      effects: EditorView.scrollIntoView(offset, { y: "center" }),
+    });
+    editor.focus();
+  }
 
   const emitRun = useEffectEvent((target: RunTarget, flash: FlashRun) => onRun(target, flash));
   const emitChange = useEffectEvent((text: string) => onChange(text));
@@ -346,6 +629,46 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
     return tableLinkAt(sql, offset, engineNow.current, catalogCache.current.catalog, defaultSchemasOf(engineNow.current, userName), tokens);
   });
   const openLink = useEffectEvent((link: TableLink) => onOpenTable?.({ schema: link.schema, name: link.name }));
+  const needsLinkCatalog = useEffectEvent(() => {
+    if (connectionId === null || onOpenTable === undefined) return false;
+    const key = objectNamesKey(connectionId, database);
+    const state = queryClient.getQueryState<ObjectNames>(key);
+    if (state?.data !== undefined && !state.isInvalidated) return false;
+    const sessionKey = queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id ?? "auto";
+    return !hasFailedList(queryClient, connectionId, sessionKey, key);
+  });
+  const ensureLinkCatalog = useEffectEvent(async (): Promise<boolean> => {
+    if (connectionId === null || onOpenTable === undefined) return false;
+    const key = objectNamesKey(connectionId, database);
+    const existing = queryClient.getQueryState<ObjectNames>(key);
+    if (existing?.data !== undefined && !existing.isInvalidated) return false;
+    const sessionBefore = queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id ?? "auto";
+    if (hasFailedList(queryClient, connectionId, sessionBefore, key)) return false;
+    try {
+      await queryClient.fetchQuery(objectNamesQuery(connectionId, database, queryClient, true));
+      return true;
+    } catch (error) {
+      if (isSessionLost(error)) {
+        try {
+          const reopened = await reopenDatabaseSession(queryClient, connectionId, database);
+          if (reopened) {
+            await queryClient.fetchQuery(objectNamesQuery(connectionId, database, queryClient, true));
+            return true;
+          }
+        } catch {
+          // Segue para marcar a falha da sessão abaixo.
+        }
+      }
+      const sessionAfter = queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id ?? sessionBefore;
+      markFailedList(queryClient, connectionId, sessionAfter, key);
+      if (existing?.data === undefined) {
+        if (queryClient.getQueryCache().find({ queryKey: key, exact: true })?.getObserversCount() === 0) {
+          queryClient.removeQueries({ queryKey: key, exact: true });
+        }
+      }
+      return false;
+    }
+  });
   // RN-SQL-025: as colunas de `nome.` e a junção buscam no banco o que a árvore ainda não trouxe, só com a sessão da árvore aberta. Uma por editor, criada na primeira vez.
   const catalogCompletionRef = useRef<CatalogCompletion | null>(null);
   const connectionNow = useEffectEvent(() => connectionId);
@@ -357,6 +680,34 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
     const rect = editor.dom.getBoundingClientRect();
     const point = coords !== null ? { x: coords.left, y: coords.bottom + 4 } : { x: rect.left + 32, y: rect.top + 32 };
     setContextMenuState({ point, initialFocus: "first", cursorOffset });
+  });
+  const openOverlayFromShortcut = useEffectEvent((mode: EditorOverlayMode, showReplace = false) => {
+    openOverlay(mode, showReplace, true);
+  });
+  const closeOverlayFromShortcut = useEffectEvent((editor: EditorView) => {
+    // Com múltiplos cursores, Esc colapsa primeiro para o cursor principal (`simplifySelection`), como no VS Code.
+    if (editor.state.selection.ranges.length > 1 || overlayState === null) return false;
+    closeOverlay();
+    return true;
+  });
+  const stepFindFromShortcut = useEffectEvent((direction: 1 | -1) => stepFind(direction));
+  const selectNextFromShortcut = useEffectEvent((editor: EditorView) => {
+    const spec = selectNextOccurrenceState(editor.state, findOptions.matchCase);
+    if (spec !== null) editor.dispatch(spec);
+    return true;
+  });
+  const skipOccurrenceFromShortcut = useEffectEvent((editor: EditorView) => {
+    const spec = skipLastOccurrenceState(editor.state, findOptions.matchCase);
+    if (spec !== null) editor.dispatch(spec);
+    return true;
+  });
+  const selectAllOccurrencesFromShortcut = useEffectEvent((editor: EditorView) => {
+    const spec = selectAllOccurrencesState(editor.state, findOptions.matchCase);
+    if (spec !== null) editor.dispatch(spec);
+    return true;
+  });
+  const syncOverlayStats = useEffectEvent((editor: EditorView) => {
+    if (overlayState !== null) syncStatsFromEditor(editor);
   });
   const openContextMenuFromPointer = useEffectEvent((event: MouseEvent, editor: EditorView) => {
     event.preventDefault();
@@ -385,9 +736,19 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
       userName: () => userNameNow(),
       blankLines: () => blankLinesNow.current,
       uppercaseKeywords: () => uppercaseKeywordsNow.current,
+      schemaCompletion: () => schemaCompletionNow.current,
       autoConnect: () => true,
     });
-    return sqlCompletion({ dialect: dialectOf(engineNow.current), engine: engineNow.current, levels: () => readLevels(), catalog: catalogCompletionRef.current, variables: variableCompletion.current });
+    return sqlCompletion({
+      dialect: dialectOf(engineNow.current),
+      engine: engineNow.current,
+      levels: () => readLevels(),
+      objectNames: () => readObjectNames(),
+      schemaCompletion: () => schemaCompletionNow.current,
+      blankLines: () => blankLinesNow.current,
+      catalog: catalogCompletionRef.current,
+      variables: variableCompletion.current,
+    });
   });
 
   useEffect(() => {
@@ -410,20 +771,49 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
     }
 
     function formatEditorSql(view: EditorView) {
-      const change = formatTarget(view.state, {
+      const options: SqlFormatOptions = {
         style: formatStyleNow.current,
         uppercaseKeywords: uppercaseKeywordsNow.current,
         tabSize: tabSizeNow.current,
         engine: engineNow.current,
         blankLines: blankLinesNow.current,
-      });
+      };
+      const change = formatTarget(view.state, options);
       if (change !== null) {
         const hadSelection = !view.state.selection.main.empty;
+        const hadFocus = view.hasFocus;
+        const beforeHead = view.state.selection.main.head;
+        const beforeScrollTop = view.scrollDOM.scrollTop;
+        const scrollerTop = view.scrollDOM.getBoundingClientRect().top;
+        const beforeCoords = view.coordsAtPos(beforeHead);
+        const desiredViewportOffset = beforeCoords === null ? null : beforeCoords.top - scrollerTop;
+
+        const nextCursor = hadSelection ? change.from : formatCursor(view.state, change.insert, options);
+        const nextSelection = hadSelection
+          ? EditorSelection.single(change.from, change.from + change.insert.length)
+          : EditorSelection.cursor(nextCursor);
+        const anchorPos = nextCursor;
+
         view.dispatch({
           changes: change,
-          selection: hadSelection
-            ? EditorSelection.single(change.from, change.from + change.insert.length)
-            : EditorSelection.cursor(Math.min(view.state.selection.main.head, change.insert.length)),
+          selection: nextSelection,
+          effects: EditorView.scrollIntoView(anchorPos, { y: "center" }),
+        });
+
+        // Após o CodeMirror recalcular o layout das linhas formatadas, devolve o cursor exatamente
+        // à mesma altura visual da viewport em que o usuário estava, evitando o salto para o topo.
+        const win = view.dom.ownerDocument.defaultView;
+        win?.requestAnimationFrame(() => {
+          if (desiredViewportOffset !== null) {
+            const afterCoords = view.coordsAtPos(anchorPos);
+            if (afterCoords !== null) {
+              const currentOffset = afterCoords.top - view.scrollDOM.getBoundingClientRect().top;
+              view.scrollDOM.scrollTop = Math.max(0, view.scrollDOM.scrollTop + (currentOffset - desiredViewportOffset));
+            }
+          } else {
+            view.scrollDOM.scrollTop = beforeScrollTop;
+          }
+          if (hadFocus && !view.hasFocus) view.focus();
         });
       }
       return true;
@@ -434,6 +824,13 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
       return true;
     }
 
+    function toggleWordWrap(view: EditorView) {
+      wordWrapRef.current = !wordWrapRef.current;
+      view.dispatch({ effects: wrapSlot.reconfigure(wordWrapRef.current ? EditorView.lineWrapping : []) });
+      return true;
+    }
+
+    const ownerDoc = host.current.ownerDocument;
     const clamp = (position: number) => Math.min(position, initial.sql.length);
     const editor = new EditorView({
       parent: host.current,
@@ -441,33 +838,107 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
         doc: initial.sql,
         ...(initial.selection === null ? {} : { selection: EditorSelection.single(clamp(initial.selection.anchor), clamp(initial.selection.head)) }),
         extensions: [
+          EditorState.allowMultipleSelections.of(true),
+          EditorState.phrases.of({
+            "folded code": workbenchCopy.editor.foldedCode,
+            unfold: workbenchCopy.editor.unfold,
+          }),
+          EditorView.clickAddsSelectionRange.of((event) => !event.shiftKey && (event.altKey || (isMac ? event.metaKey : event.ctrlKey))),
+          rectangularSelection({ eventFilter: (event) => event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey }),
+          crosshairCursor({ key: "Alt" }),
+          dropCursor(),
+          scrollPastEnd(),
+          closeBrackets(),
+          sqlIndentationFold,
           lineNumbers(),
+          foldGutter({
+            markerDOM(open) {
+              const marker = ownerDoc.createElement("span");
+              marker.textContent = open ? "▾" : "▸";
+              if (!open) marker.dataset.folded = "";
+              return marker;
+            },
+          }),
           highlightActiveLineGutter(),
           highlightActiveLine(),
           drawSelection(),
           history(),
           bracketMatching(),
           indentOnInput(),
+          indentGuides,
+          searchState,
+          selectionMatchHighlight,
           languageSlot.of(sql({ dialect: dialectOf(initial.engine) })),
           syntaxHighlighting(highlight),
           themeSlot.of(editorTheme(initial.editor, initial.dark)),
           tabSlot.of(tabSettings(initial.editor.tabSize)),
           caseSlot.of(initial.uppercaseKeywords ? keywordCase(initial.engine, () => blankLinesNow.current) : []),
+          wrapSlot.of([]),
           errorMark,
+          columnDropMark,
           variablesEditor({ engine: () => engineNow.current, blankLines: () => blankLinesNow.current }),
           runFlash,
           scriptMark,
-          tableLinks({ engine: () => engineNow.current, find: (sql, offset, tokens) => findLink(sql, offset, tokens), open: (link) => openLink(link), mac: isMac }),
-          // À frente do mapa padrão, que usa Ctrl+Enter para abrir uma linha em branco, e Ctrl+. para abrir o menu de contexto do editor.
+          tableLinks({
+            engine: () => engineNow.current,
+            find: (sql, offset, tokens) => findLink(sql, offset, tokens),
+            open: (link) => openLink(link),
+            needsCatalog: () => needsLinkCatalog(),
+            ensureCatalog: () => ensureLinkCatalog(),
+            mac: isMac,
+          }),
+          // À frente do mapa padrão: preserva o Ctrl+Enter (Executar SQL), o Ctrl+. (menu do editor) e adiciona os atalhos de edição/busca do VS Code.
           Prec.highest(
             keymap.of([
               { key: "Mod-Enter", run },
+              { key: "Mod-Shift-Enter", run: insertBlankLineAbove },
               { key: "Mod-.", run: openContextMenuShortcut },
               { key: "Mod-Shift-f", run: formatEditorSql },
+              {
+                key: "Mod-f",
+                run: () => {
+                  openOverlayFromShortcut("find", false);
+                  return true;
+                },
+              },
+              {
+                key: "Mod-h",
+                mac: "Mod-Alt-f",
+                run: () => {
+                  openOverlayFromShortcut("find", true);
+                  return true;
+                },
+              },
+              {
+                key: "Ctrl-g",
+                run: () => {
+                  openOverlayFromShortcut("goto");
+                  return true;
+                },
+              },
+              {
+                key: "F3",
+                mac: "Mod-g",
+                run: () => stepFindFromShortcut(1),
+                shift: () => stepFindFromShortcut(-1),
+              },
+              { key: "Mod-d", run: selectNextFromShortcut },
+              { key: "Mod-k Mod-d", run: skipOccurrenceFromShortcut },
+              { key: "Mod-Shift-l", run: selectAllOccurrencesFromShortcut },
+              { key: "Mod-F2", run: selectAllOccurrencesFromShortcut },
+              { key: "Mod-l", run: selectFullLine },
+              { key: "Alt-z", run: toggleWordWrap },
             ]),
           ),
           completionSlot.of(initial.autocomplete ? completionFor() : []),
-          keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+          keymap.of([
+            { key: "Escape", run: closeOverlayFromShortcut },
+            ...closeBracketsKeymap,
+            ...foldKeymap,
+            ...defaultKeymap,
+            ...historyKeymap,
+            indentWithTab,
+          ]),
           EditorView.contentAttributes.of({ "aria-label": workbenchCopy.editor.label, "data-sql-editor": "" }),
           EditorView.domEventHandlers({
             blur: flush,
@@ -484,6 +955,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
             }
 
             if (!update.docChanged && !update.selectionSet) return;
+            syncOverlayStats(update.view);
             const next = isRunnable(update.state, engineNow.current);
             if (next !== runnable) emitRunnable((runnable = next));
           }),
@@ -495,8 +967,41 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
     emitRunnable((runnable = isRunnable(editor.state, engineNow.current)));
     if (initial.selection !== null) editor.dispatch({ effects: EditorView.scrollIntoView(editor.state.selection.main.head, { y: "center" }) });
     const unregister = initial.tabId === undefined ? () => {} : liveEditors.register(initial.tabId, () => ({ sql: editor.state.doc.toString(), anchor: editor.state.selection.main.anchor, head: editor.state.selection.main.head }));
+    const dropPosOf = (point: { x: number; y: number }) => {
+      const exact = editor.posAtCoords(point, false);
+      if (exact !== null) return exact;
+      return editor.state.selection.main.head;
+    };
+    let lastDropPos: number | null = null;
+    const unregisterDrop = sqlEditorDropTargets.register({
+      dom: () => host.current,
+      previewDrop: (point) => {
+        const pos = dropPosOf(point);
+        if (pos === lastDropPos) return;
+        lastDropPos = pos;
+        editor.dispatch({ effects: setColumnDropPos.of(pos) });
+      },
+      clearDrop: () => {
+        if (lastDropPos === null) return;
+        lastDropPos = null;
+        editor.dispatch({ effects: setColumnDropPos.of(null) });
+      },
+      dropText: (point, text) => {
+        const pos = dropPosOf(point);
+        lastDropPos = null;
+        editor.dispatch({
+          changes: { from: pos, to: pos, insert: text },
+          selection: EditorSelection.cursor(pos + text.length),
+          effects: setColumnDropPos.of(null),
+          scrollIntoView: true,
+        });
+        editor.focus();
+        return true;
+      },
+    });
 
     return () => {
+      unregisterDrop();
       unregister();
       // Sair da área de trabalho desmonta o editor: o texto vai antes para quem o guarda.
       flush();
@@ -537,6 +1042,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
 
   // Autocompletar e maiúsculas ligam e desligam no editor que já existe. Efeito à parte: ligar uma caixa não refaz o tema.
   useEffect(() => {
+    schemaCompletionNow.current = schemaCompletion;
     uppercaseKeywordsNow.current = uppercaseKeywords;
     formatStyleNow.current = formatStyle;
     tabSizeNow.current = tabSize;
@@ -546,7 +1052,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
 
     appliedToggles.current = key;
     editor.dispatch({ effects: [completionSlot.reconfigure(autocomplete ? completionFor() : []), caseSlot.reconfigure(uppercaseKeywords ? keywordCase(engineNow.current, () => blankLinesNow.current) : [])] });
-  }, [autocomplete, uppercaseKeywords, formatStyle, tabSize]);
+  }, [autocomplete, schemaCompletion, uppercaseKeywords, formatStyle, tabSize]);
 
   // O banco mudou com o editor montado: a gramática, as maiúsculas e o completar passam a ser os dele, e "há o que executar?" é refeito pelas regras dele.
   useEffect(() => {
@@ -603,6 +1109,10 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
         editor.focus();
       },
       focus: () => view.current?.focus(),
+      readTarget: () => {
+        const editor = view.current;
+        return editor === null ? { sql: "", offset: 0, engine: engineNow.current } : runTarget(editor.state, engineNow.current, blankLinesNow.current);
+      },
       insertText: (text: string) => {
         const editor = view.current;
         if (editor === null) return;
@@ -640,7 +1150,53 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
 
   return (
     <>
-      <div ref={host} className="h-full" />
+      <div className="relative h-full">
+        <div ref={host} className="h-full" />
+
+        {overlayState !== null && (
+          <SqlEditorFindBar
+            mode={overlayState.mode}
+            showReplace={overlayState.showReplace}
+            focusRequest={overlayState.focusRequest}
+            query={findQuery}
+            replacement={findReplacement}
+            options={findOptions}
+            totalMatches={searchStats.total}
+            activeMatch={searchStats.active}
+            invalidRegex={searchStats.invalidRegex}
+            goToValue={goToValue}
+            lineCount={searchStats.lineCount}
+            mac={isMac}
+            onQueryChange={handleQueryChange}
+            onReplacementChange={setFindReplacement}
+            onToggleReplace={() => {
+              const seq = ++focusSeqRef.current;
+              setOverlayState((prev) =>
+                prev === null
+                  ? null
+                  : {
+                      ...prev,
+                      showReplace: !prev.showReplace,
+                      focusRequest: { target: !prev.showReplace ? "replace" : "find", seq },
+                    },
+              );
+            }}
+            onOptionsChange={handleOptionsChange}
+            onFindNext={() => {
+              stepFind(1);
+            }}
+            onFindPrevious={() => {
+              stepFind(-1);
+            }}
+            onReplaceOne={handleReplaceOne}
+            onReplaceAll={handleReplaceAll}
+            onGoToValueChange={setGoToValue}
+            onSubmitGoToLine={handleSubmitGoToLine}
+            onSwitchMode={(mode, showReplace = false) => openOverlay(mode, showReplace, false)}
+            onClose={closeOverlay}
+          />
+        )}
+      </div>
 
       {contextMenuState !== null && (
         <ContextMenu
@@ -663,20 +1219,21 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
                   const editor = view.current;
                   setContextMenuState(null);
                   if (editor === null) return;
-                  const change = formatTarget(editor.state, {
+                  const options: SqlFormatOptions = {
                     style: formatStyleNow.current,
                     uppercaseKeywords: uppercaseKeywordsNow.current,
                     tabSize: tabSizeNow.current,
                     engine: engineNow.current,
                     blankLines: blankLinesNow.current,
-                  });
+                  };
+                  const change = formatTarget(editor.state, options);
                   if (change !== null) {
                     const hadSelection = !editor.state.selection.main.empty;
                     editor.dispatch({
                       changes: change,
                       selection: hadSelection
                         ? EditorSelection.single(change.from, change.from + change.insert.length)
-                        : EditorSelection.cursor(Math.min(editor.state.selection.main.head, change.insert.length)),
+                        : EditorSelection.cursor(formatCursor(editor.state, change.insert, options)),
                     });
                   }
                   editor.focus();
@@ -701,6 +1258,41 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
                 },
               },
             ],
+            [
+              {
+                id: "find",
+                label: workbenchCopy.editor.contextMenu.find,
+                shortcut: isMac
+                  ? workbenchCopy.editor.contextMenu.findShortcutMac
+                  : workbenchCopy.editor.contextMenu.findShortcut,
+                onSelect: () => {
+                  setContextMenuState(null);
+                  openOverlay("find", false, true);
+                },
+              },
+              {
+                id: "replace",
+                label: workbenchCopy.editor.contextMenu.replace,
+                shortcut: isMac
+                  ? workbenchCopy.editor.contextMenu.replaceShortcutMac
+                  : workbenchCopy.editor.contextMenu.replaceShortcut,
+                onSelect: () => {
+                  setContextMenuState(null);
+                  openOverlay("find", true, true);
+                },
+              },
+              {
+                id: "go-to-line",
+                label: workbenchCopy.editor.contextMenu.goToLine,
+                shortcut: isMac
+                  ? workbenchCopy.editor.contextMenu.goToLineShortcutMac
+                  : workbenchCopy.editor.contextMenu.goToLineShortcut,
+                onSelect: () => {
+                  setContextMenuState(null);
+                  openOverlay("goto");
+                },
+              },
+            ],
           ]}
         />
       )}
@@ -715,6 +1307,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
         userName={currentUserName}
         blankLines={blankLineSeparates}
         uppercaseKeywords={uppercaseKeywords}
+        schemaCompletion={schemaCompletion}
         onClose={() => {
           setJoinModalState(null);
           view.current?.focus();

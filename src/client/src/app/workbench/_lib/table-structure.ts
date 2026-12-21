@@ -1,9 +1,15 @@
+import type { Engine } from "@/components/ui/engine-tag";
 import { ApiRequestError } from "@/lib/api/prism-api";
 
 import type { Column, ForeignKey, TableIndex } from "./database-sessions.schema";
 
+/** Bancos que guardam descrição/comentário de coluna no catálogo (PostgreSQL, Db2, MySQL, MariaDB, SQL Server, Oracle, Firebird, ClickHouse). */
+export function supportsColumnComments(engine: Engine | undefined): boolean {
+  return engine === 1 || engine === 2 || engine === 5 || engine === 6 || engine === 7 || engine === 8 || engine === 9 || engine === 11;
+}
+
 /** Uma coluna da tabela de colunas. `keys` na ordem em que aparecem: a primária, depois a estrangeira. */
-export type StructureColumn = { position: number; name: string; type: string; nullable: boolean; keys: ("PK" | "FK")[] };
+export type StructureColumn = { position: number; name: string; type: string; nullable: boolean; keys: ("PK" | "FK")[]; comment?: string | null };
 
 /**
  * As colunas na ordem da posição, com as marcas de chave (RN-TABELA-003). A chave primária é do
@@ -22,6 +28,7 @@ export function structureColumns(columns: Column[], foreignKeys: ForeignKey[] | 
       type: column.type,
       nullable: column.isNullable,
       keys: [...(column.isPrimaryKey ? (["PK"] as const) : []), ...(inForeignKey.has(column.name) ? (["FK"] as const) : [])],
+      comment: column.comment ?? null,
     }));
 }
 

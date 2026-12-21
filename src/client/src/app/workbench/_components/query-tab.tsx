@@ -4,8 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import { Button, Dialog, HostProvider, useToast, type Engine } from "@/components/ui";
+import { ApiRequestError } from "@/lib/api/prism-api";
 import { focusedHost, hostFocus, mainHost } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
+import { isMacPlatform } from "@/lib/utils/platform";
 
 import { resultWindowNameOf } from "../../../../electron/result-window-messages";
 
@@ -17,13 +19,19 @@ import { declarationOffset, useEditorVariables, useTabVariables } from "../_lib/
 import { readScript } from "../_lib/variables/script";
 import { multiEditCopy } from "../_lib/multi-edit.copy";
 import { useCopyAs } from "../_lib/copy-as/use-copy-as";
+import { databaseSessionQuery } from "../_lib/database-sessions.service";
+import { executionPlanCopy } from "../_lib/execution-plan.copy";
+import { defaultExplainOptions, hasExplainOptionsDialog, loadExplainOptions, saveExplainOptions, supportsExplain, type ExplainOptions } from "../_lib/execution-plan.schema";
+import { explainQuery } from "../_lib/execution-plan.service";
+import { sqlErrorDetails } from "../_lib/query.schema";
+import { cancelQuery } from "../_lib/query.service";
 import { openExportWizard } from "../_lib/data-export/data-exports";
 import { exportBlocker, exportRows, resultSource } from "../_lib/data-export/export-entry";
 import { useGridGenerateSql } from "../_lib/generate-sql/use-grid-generate-sql";
 import { cachedReadOnly, cachedUserName } from "../_lib/grid-action-context";
 import { refreshKey } from "../_lib/grid-editing";
 import { applyResultFilter, clearResultFilter, filterBaseOf } from "../_lib/result-filter";
-import { commandWillRun, initialLayout, layoutReducer, paneFlex, scriptWillRun } from "../_lib/result-layout";
+import { commandWillRun, initialLayout, layoutReducer, paneFlex, resultToggleShortcut, scriptWillRun } from "../_lib/result-layout";
 import { f6Action, isF6, placeMenu } from "../_lib/result-place";
 import { resultActivity, resultFocus, resultSlots } from "../_lib/result-slots";
 import { saveShortcut } from "../_lib/saved-scripts";
@@ -43,6 +51,7 @@ import { useRecordEdits, type GridFilterSource, type GridFollowSource, type Grid
 import { useResultLinks } from "../_lib/use-result-links";
 import { inDatabase } from "../_lib/navigator-model";
 import { useAutoRefresh } from "../_lib/use-auto-refresh";
+import { useBooleanColumnDetection } from "../_lib/use-boolean-column-detection";
 import { useCommandConfirmation } from "../_lib/use-command-confirmation";
 import { useValuesQuestion } from "../_lib/use-values-question";
 import { useConnectedIds } from "../_lib/use-connected-ids";
@@ -57,6 +66,8 @@ import { ConnectionPicker } from "./connection-picker";
 import { DatabasePicker } from "./database-picker";
 import { EditorToolbar } from "./editor-toolbar";
 import { EditsBanner } from "./edits-banner";
+import { ExecutionPlanPanel, formatPlanDuration, type ExecutionPlanState } from "./execution-plan-panel";
+import { ExplainOptionsDialog } from "./explain-options-dialog";
 import { BackToPanelButton, ResultActions } from "./result-actions";
 import { resultEditDialogs } from "./result-edit-dialogs";
 import { focusResultIn, ResultHost } from "./result-host";
@@ -66,7 +77,7 @@ import { ResultSplitter } from "./result-splitter";
 import { NoConnectionBarView, type NoConnectionReason } from "./script-dialogs";
 import { ScriptErrorDialog } from "./script-error-dialog";
 import { ScriptStatistics } from "./script-statistics";
-import { ResultTabs, ScriptTabs, ScriptWaitingMark, scriptTabId } from "./script-tabs";
+import { ResultTabs, ScriptTabs, ScriptWaitingMark, scriptTabId, type PlainResultTab } from "./script-tabs";
 import { SentSqlDialog } from "./sent-sql-dialog";
 import { TransactionControl } from "./transaction-control";
 import { VariablesPanel } from "./variables-panel";
@@ -239,8 +250,36 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   // RN-ABAS-015: a janela do resultado desta aba tem o foco? A pergunta de erro do script também aparece nela, mesmo com a aba da consulta atrás de outra tela.
   const focusedWindow = useSyncExternalStore(hostFocus.subscribe, hostFocus.getSnapshot);
   const resultWindowFocused = place === "window" && focusedWindow.resultWindow === resultWindowNameOf(tab.id);
+  // Plano de execução (EXPLAIN): estado da análise atual, SQL alvo e opções escolhidas.
+  const [planState, setPlanState] = useState<ExecutionPlanState | null>(null);
+  const [planTargetSql, setPlanTargetSql] = useState<string | null>(null);
+  const [planOptionsOpen, setPlanOptionsOpen] = useState(false);
+  const [planOptions, setPlanOptions] = useState<ExplainOptions>(() => loadExplainOptions(engine));
+  const [planSelected, setPlanSelected] = useState(false);
+  const planSessionIdRef = useRef<string | null>(null);
+  const planCancelRequestedRef = useRef(false);
+  const planRunIdRef = useRef(0);
+  const planRunning = planState?.status === "running";
+  const planCancelling = planState?.status === "running" && planState.cancelling === true;
+  const anyBusy = busy || planRunning;
+  const anyCancelling = cancelling || planCancelling;
+
+  const cancelExplain = useCallback(async () => {
+    if (planState?.status !== "running" || planCancelRequestedRef.current) return;
+    planCancelRequestedRef.current = true;
+    setPlanState((current) => (current?.status === "running" ? { ...current, cancelling: true } : current));
+    const activeSessionId = planSessionIdRef.current;
+    if (activeSessionId !== null) {
+      await cancelQuery(activeSessionId).catch(() => undefined);
+    }
+  }, [planState?.status]);
+
   function handleCancel() {
-    void runner.cancel();
+    if (planRunning) {
+      void cancelExplain();
+    } else {
+      void runner.cancel();
+    }
     editor.current?.focus();
   }
 
@@ -271,8 +310,8 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   const [pinned, setPinned] = useState<RunTarget | null>(null);
   // RN-SQL-020: a aba do resultado à frente, depois de um script. A escolha da pessoa vale para aquele script (pelo `id`); o seguinte volta às Estatísticas.
   const [chosenTab, setChosenTab] = useState<{ run: number; tab: ScriptTab } | null>(null);
-  // RN-VAR-024: sem script, mas com variáveis avaliadas, a área tem as abas "Resultado" e "Variáveis"; esta é a que está à frente.
-  const [plainTab, setPlainTab] = useState<"result" | "variables">("result");
+  // RN-VAR-024: sem script, mas com variáveis avaliadas ou plano de execução, a área tem abas; esta é a que está à frente.
+  const [plainTab, setPlainTab] = useState<PlainResultTab>("result");
   // RN-VAR-018: o "SQL enviado" aberto, do comando que levou variáveis.
   const [sentView, setSentView] = useState<RunTarget | null>(null);
   const variables = useTabVariables(runner, liveEditors.snapshot(tab.id)?.sql ?? tab.sql, engine, preferences.editor.blankLineSeparates);
@@ -290,7 +329,10 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   const [stateSeen, setStateSeen] = useState(state);
   if (stateSeen !== state) {
     setStateSeen(state);
-    if ((state.status === "running" && stateSeen.status !== "running" && state.auto !== true) || (state.status === "variableErrors" && !(stateSeen.status === "variableErrors" && stateSeen.errors === state.errors))) setPlainTab("result");
+    if ((state.status === "running" && stateSeen.status !== "running" && state.auto !== true) || (state.status === "variableErrors" && !(stateSeen.status === "variableErrors" && stateSeen.errors === state.errors))) {
+      setPlainTab("result");
+      setPlanSelected(false);
+    }
   }
   // O filtro é do resultado do executor da aba. Trocar o banco (RN-ARVORE-007) ou a conexão (RN-ARVORE-008) da aba, e o bloqueio por inatividade, dão a ela
   // um executor novo, sem resultado: o filtro do resultado anterior sai junto. Sem isso o campo ficava à vista com o comando fixado (`pinned`) do resultado
@@ -357,17 +399,24 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   const menuExport = useMemo(() => ({ blocker: () => exportRef.current.blocker, open: () => exportRef.current.open() }), []);
 
   const shownTab = script === null ? null : shownScriptTab(script, chosenTab !== null && chosenTab.run === script.id ? chosenTab.tab : null, variables.shown);
-  // Sem script, o painel Variáveis só vale com variáveis avaliadas no texto.
-  const plainShown = script === null && variables.shown ? plainTab : "result";
-  // O resultado do executor está à vista: sem script, ou com a aba do último comando à frente (a do cursor aberto); o painel Variáveis não é o resultado.
-  const liveShown = script === null ? plainShown === "result" : shownTab === script.live;
+  // Sem script, a área tem abas quando há variáveis avaliadas ou um plano de execução aberto.
+  const hasPlainTabs = script === null && (variables.shown || planState !== null);
+  const plainShown: PlainResultTab =
+    plainTab === "plan" && planState !== null
+      ? "plan"
+      : plainTab === "variables" && variables.shown
+        ? "variables"
+        : "result";
+  const showPlan = planState !== null && (script === null ? plainShown === "plan" : planSelected);
+  // O resultado do executor está à vista: sem script, ou com a aba do último comando à frente (a do cursor aberto); o painel Variáveis ou Plano não é o resultado.
+  const liveShown = !showPlan && (script === null ? plainShown === "result" : shownTab === script.live);
   const tabIds = useId();
   // A aba guardada à frente (não a do último comando): as linhas dela, que se editam como as do último (RN-SQL-023).
   const kept = script === null || typeof shownTab !== "number" || shownTab === script.live ? null : (script.results.find((result) => result.entry === shownTab) ?? null);
   // RN-EDIT-022: a nota da aba guardada à frente, depois de salvar a coluna inteira nela.
   const keptNote = kept === null ? null : (keptNotes.get(kept.rows.resultId ?? "") ?? null);
-  // RN-VAR-024: o painel Variáveis está à frente (na aba do script ou, sem script, na lista de duas abas).
-  const showVariables = variables.shown && (script === null ? plainShown === "variables" : shownTab === "variables");
+  // RN-VAR-024: o painel Variáveis está à frente (na aba do script ou, sem script, na lista de abas).
+  const showVariables = !showPlan && variables.shown && (script === null ? plainShown === "variables" : shownTab === "variables");
   // RN-SQL-019: o comando do script em execução, que o editor marca.
   const runningAt = script !== null && script.phase === "running" && script.current !== null ? entryAt(script, script.current).target : null;
 
@@ -692,6 +741,16 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     },
     [tab.id, tab.connectionId, tab.database, place, onOpenTable, onFocusWindow],
   );
+  const activeRows = kept !== null ? kept.rows : shownRows;
+  const detectedColumns = useBooleanColumnDetection({
+    connectionId: tab.connectionId,
+    database: tab.database,
+    engine,
+    sql: activeRows?.target.sql,
+    columns: activeRows?.columns,
+    rows: activeRows?.rows,
+    enabled: resultShown && (onScreen || place === "window"),
+  });
   const resultLinks = useResultLinks({
     shown: kept !== null ? kept.rows : shownRows,
     connectionId: tab.connectionId,
@@ -795,6 +854,21 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
       if (!event.repeat) setHistoryOpen((open) => !open);
       return;
     }
+    // Plano de execução (EXPLAIN): Ctrl+Shift+E (Cmd+Shift+E no macOS).
+    if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "e") {
+      event.preventDefault();
+      if (!event.repeat) handleRequestExplain();
+      return;
+    }
+    // Estilo VS Code: Ctrl+` / Ctrl+' (Backquote) e Ctrl+J recolhem ou reabrem o painel de Resultado e Variáveis.
+    if (!event.defaultPrevented && inPanel && tab.execution === undefined && resultToggleShortcut(event)) {
+      event.preventDefault();
+      if (!event.repeat) {
+        if (layout.mode !== "collapsed" && slot?.contains(event.target as Node) === true) editor.current?.focus();
+        dispatch({ type: "toggle" });
+      }
+      return;
+    }
     const mode = event.defaultPrevented ? null : saveShortcut(event);
     if (mode === null) return;
     event.preventDefault();
@@ -831,6 +905,190 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
 
   const connectionId = tab.connectionId;
   const openTable = connectionId === null ? undefined : (table: { schema: string; name: string }) => onOpenTable(connectionId, { ...table, view: "data", ...inDatabase(tab.database) });
+  const explainShortcut = isMacPlatform(platform) ? "⌘⇧E" : "Ctrl+Shift+E";
+
+  const executeExplain = useCallback(
+    async (sql: string, options: ExplainOptions, rawPlan?: string) => {
+      if (!supportsExplain(engine)) {
+        toast.warning(executionPlanCopy.unsupported);
+        return;
+      }
+      if (sql.trim() === "" && (rawPlan === undefined || rawPlan.trim() === "")) {
+        toast.warning(executionPlanCopy.noCommand);
+        return;
+      }
+      if (tab.connectionId === null) {
+        setPickingConnection(true);
+        return;
+      }
+      if (planState?.status === "running") {
+        return;
+      }
+
+      const runId = ++planRunIdRef.current;
+      const startedAt = Date.now();
+      planCancelRequestedRef.current = false;
+      const isPasted = rawPlan !== undefined && rawPlan.trim() !== "";
+      const withPreviewPhase = options.analyze && !isPasted;
+
+      setPlanTargetSql(sql);
+      setPlanOptions(options);
+      saveExplainOptions(engine, options);
+      setPlanState({
+        status: "running",
+        startedAt,
+        cancelling: false,
+        sql,
+        options,
+        stage: withPreviewPhase ? "preview" : "planning",
+        previewPlan: null,
+      });
+      setPlainTab("plan");
+      setPlanSelected(true);
+      if (inPanel) dispatch({ type: "run" });
+
+      const isCancelledResponse = (extensions: Record<string, unknown>) =>
+        planCancelRequestedRef.current || extensions.outcome === "canceled";
+
+      try {
+        const sessionId =
+          tab.sessionId ??
+          (await queryClient.ensureQueryData(databaseSessionQuery(tab.connectionId, tab.database))).id;
+        if (planRunIdRef.current !== runId) return;
+        planSessionIdRef.current = sessionId;
+
+        if (planCancelRequestedRef.current) {
+          setPlanState({ status: "cancelled", elapsedMs: Date.now() - startedAt, options });
+          return;
+        }
+
+        let previewPlan: import("../_lib/execution-plan.schema").ExecutionPlan | null = null;
+        if (withPreviewPhase) {
+          const previewResponse = await explainQuery(sessionId, { sql, options: { ...options, analyze: false } });
+          if (planRunIdRef.current !== runId) return;
+
+          if (!previewResponse.ok) {
+            if (isCancelledResponse(previewResponse.error.extensions)) {
+              setPlanState({ status: "cancelled", elapsedMs: Date.now() - startedAt, options });
+              return;
+            }
+            const details = sqlErrorDetails(previewResponse.error.extensions);
+            setPlanState({
+              status: "error",
+              title: previewResponse.error.title,
+              message: previewResponse.error.detail ?? null,
+              sqlState: details.sqlState,
+              elapsedMs: Date.now() - startedAt,
+            });
+            return;
+          }
+
+          previewPlan = previewResponse.data;
+          if (planCancelRequestedRef.current) {
+            setPlanState({
+              status: "ready",
+              plan: previewPlan,
+              notice: executionPlanCopy.progress.analyzeCancelledKeepingPreview(formatPlanDuration(Date.now() - startedAt)),
+            });
+            return;
+          }
+
+          setPlanState({
+            status: "running",
+            startedAt,
+            cancelling: false,
+            sql,
+            options,
+            stage: "analyzing",
+            previewPlan,
+          });
+        }
+
+        const response = await explainQuery(sessionId, { sql, options, ...(isPasted ? { rawPlan } : {}) });
+        if (planRunIdRef.current !== runId) return;
+
+        if (response.ok) {
+          setPlanState({ status: "ready", plan: response.data });
+        } else if (isCancelledResponse(response.error.extensions)) {
+          if (previewPlan !== null) {
+            setPlanState({
+              status: "ready",
+              plan: previewPlan,
+              notice: executionPlanCopy.progress.analyzeCancelledKeepingPreview(formatPlanDuration(Date.now() - startedAt)),
+            });
+          } else {
+            setPlanState({ status: "cancelled", elapsedMs: Date.now() - startedAt, options });
+          }
+        } else {
+          const details = sqlErrorDetails(response.error.extensions);
+          setPlanState({
+            status: "error",
+            title: response.error.title,
+            message: response.error.detail ?? null,
+            sqlState: details.sqlState,
+            elapsedMs: Date.now() - startedAt,
+          });
+        }
+      } catch (error) {
+        if (planRunIdRef.current !== runId) return;
+        if (planCancelRequestedRef.current) {
+          setPlanState({ status: "cancelled", elapsedMs: Date.now() - startedAt, options });
+          return;
+        }
+        if (error instanceof ApiRequestError) {
+          const details = sqlErrorDetails(error.error.extensions);
+          setPlanState({
+            status: "error",
+            title: error.error.title,
+            message: error.error.detail ?? null,
+            sqlState: details.sqlState,
+            elapsedMs: Date.now() - startedAt,
+          });
+        } else {
+          setPlanState({
+            status: "error",
+            title: executionPlanCopy.tab,
+            message: error instanceof Error ? error.message : String(error),
+            sqlState: null,
+            elapsedMs: Date.now() - startedAt,
+          });
+        }
+      } finally {
+        if (planRunIdRef.current === runId) {
+          planSessionIdRef.current = null;
+        }
+      }
+    },
+    [engine, toast, tab.connectionId, tab.sessionId, tab.database, planState?.status, inPanel, queryClient],
+  );
+
+  const handleRequestExplain = useCallback(() => {
+    const targetSql = editor.current?.readTarget?.().sql ?? tab.sql;
+    if (!supportsExplain(engine)) {
+      toast.warning(executionPlanCopy.unsupported);
+      return;
+    }
+    if (targetSql.trim() === "") {
+      toast.warning(executionPlanCopy.noCommand);
+      return;
+    }
+    if (tab.connectionId === null) {
+      setPickingConnection(true);
+      return;
+    }
+    setPlanTargetSql(targetSql);
+    if (hasExplainOptionsDialog(engine)) {
+      setPlanOptions(loadExplainOptions(engine));
+      setPlanOptionsOpen(true);
+    } else {
+      void executeExplain(targetSql, defaultExplainOptions(engine));
+    }
+  }, [engine, tab.sql, tab.connectionId, toast, executeExplain]);
+
+  const handleRerunExplain = useCallback(() => {
+    const sql = planTargetSql ?? editor.current?.readTarget?.().sql ?? tab.sql;
+    void executeExplain(sql, planOptions);
+  }, [planTargetSql, tab.sql, planOptions, executeExplain]);
 
   return (
     <>
@@ -847,8 +1105,8 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
                 {connectionId === null ? null : <DatabasePicker key={connectionId} connectionId={connectionId} database={tab.database} engine={engine} busy={busy || scriptBusy} onChoose={handleChooseDatabase} />}
               </>
             }
-            busy={busy || scriptBusy}
-            cancelling={cancelling}
+            busy={anyBusy || scriptBusy}
+            cancelling={anyCancelling}
             onCancel={handleCancel}
             onRun={runExecution}
             actionsRef={executionActions}
@@ -857,14 +1115,15 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
           />
         ) : (
         <EditorToolbar
-          busy={busy}
-          cancelling={cancelling}
+          busy={anyBusy}
+          cancelling={anyCancelling}
           runnable={runnable}
           onRun={() => editor.current?.run()}
           onRunScript={() => editor.current?.runScript()}
           scriptShortcut={scriptShortcutLabel(platform)}
           onCancel={handleCancel}
           {...(declaresAtTop(variables.model) ? { onRunWithValues: handleRunWithValues, valuesShortcut: valuesShortcutLabel(platform) } : {})}
+          {...(supportsExplain(engine) ? { onExplain: handleRequestExplain, explainShortcut } : {})}
           connection={<ConnectionPicker connectionId={connectionId} busy={busy} open={pickingConnection} onOpenChange={setPickingConnection} onChoose={handleChooseConnection} />}
           database={connectionId === null ? null : <DatabasePicker key={connectionId} connectionId={connectionId} database={tab.database} engine={engine} busy={busy} onChoose={handleChooseDatabase} />}
           transaction={connectionId === null ? null : <TransactionControl transaction={runner.transaction} engine={engine} busy={busy} />}
@@ -924,6 +1183,7 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
             id={resultId}
             environmentColor={environmentColor}
             state={kept === null ? state : kept.rows}
+            columns={detectedColumns}
             connected={kept === null && tab.sessionId !== null}
             collapsed={tab.execution === undefined && inPanel && layout.mode === "collapsed"}
             placeControl={onPlace === undefined || tab.execution !== undefined ? undefined : <ResultPlaceButton place={place} items={placeMenu(place, { moving })} onChoose={(next) => onPlace(tab.id, next)} />}
@@ -964,14 +1224,80 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
             // pergunta não abre sozinha.
             tabs={
               script !== null && shownTab !== null
-                ? { list: <ScriptTabs run={script} shown={shownTab} idPrefix={tabIds} panelId={`${tabIds}-panel`} variables={variables.shown} onChoose={chooseScriptTab} />, ...(place === "window" ? { mark: <ScriptWaitingMark runner={runner} /> } : {}), panelId: `${tabIds}-panel`, labelledBy: scriptTabId(tabIds, shownTab) }
-                : script === null && variables.shown
-                  ? { list: <ResultTabs shown={plainShown} idPrefix={tabIds} panelId={`${tabIds}-panel`} onChoose={setPlainTab} />, panelId: `${tabIds}-panel`, labelledBy: `${tabIds}-${plainShown}` }
+                ? {
+                    list: (
+                      <ScriptTabs
+                        run={script}
+                        shown={shownTab}
+                        idPrefix={tabIds}
+                        panelId={`${tabIds}-panel`}
+                        variables={variables.shown}
+                        onChoose={(next) => {
+                          setPlanSelected(false);
+                          return chooseScriptTab(next);
+                        }}
+                      />
+                    ),
+                    ...(place === "window" ? { mark: <ScriptWaitingMark runner={runner} /> } : {}),
+                    panelId: `${tabIds}-panel`,
+                    labelledBy: scriptTabId(tabIds, shownTab),
+                  }
+                : hasPlainTabs
+                  ? {
+                      list: (
+                        <ResultTabs
+                          shown={plainShown}
+                          idPrefix={tabIds}
+                          panelId={`${tabIds}-panel`}
+                          showVariables={variables.shown}
+                          showPlan={planState !== null}
+                          onChoose={(next) => {
+                            setPlainTab(next);
+                            setPlanSelected(next === "plan");
+                          }}
+                        />
+                      ),
+                      panelId: `${tabIds}-panel`,
+                      labelledBy: `${tabIds}-${plainShown}`,
+                    }
                   : undefined
             }
             progress={scriptProgress(script)}
-            statistics={script === null || shownTab !== "statistics" ? undefined : { body: <ScriptStatistics run={script} onViewSent={setSentView} />, summary: statisticsSummary(script) }}
+            statistics={script === null || showPlan || shownTab !== "statistics" ? undefined : { body: <ScriptStatistics run={script} onViewSent={setSentView} />, summary: statisticsSummary(script) }}
             variables={showVariables ? { body: <VariablesPanel model={variables.model} values={variables.values} select={variables.reveal} onGoTo={goToDeclaration} />, summary: variablesPanelCopy.tab } : undefined}
+            plan={
+              showPlan && planState !== null
+                ? {
+                    body: (
+                      <ExecutionPlanPanel
+                        state={planState}
+                        onRerun={handleRerunExplain}
+                        onCancel={() => void cancelExplain()}
+                        onRunEstimated={() => {
+                          const sql = planTargetSql ?? editor.current?.readTarget?.().sql ?? tab.sql;
+                          void executeExplain(sql, { ...planOptions, analyze: false });
+                        }}
+                        onPasteRawPlan={
+                          engine === 3
+                            ? (rawPlan) => {
+                                const sql = planTargetSql ?? editor.current?.readTarget?.().sql ?? tab.sql;
+                                void executeExplain(sql, planOptions, rawPlan);
+                              }
+                            : undefined
+                        }
+                        onOpenOptions={
+                          hasExplainOptionsDialog(engine)
+                            ? () => {
+                                setPlanOptionsOpen(true);
+                              }
+                            : undefined
+                        }
+                      />
+                    ),
+                    summary: executionPlanCopy.tab,
+                  }
+                : undefined
+            }
             onGoTo={goToEditor}
             onViewSent={() => setSentView(kept === null ? (shownRows?.target ?? null) : kept.rows.target)}
             kept={kept === null ? undefined : { busy, onRunAlone: () => handleRunAlone(kept.rows.target), note: keptNote }}
@@ -1043,6 +1369,19 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
           />
         )}
         {/* RN-PROT-001: o aviso antes de executar; no Salvar, com o "Ver SQL", que abre os comandos por cima dele. */}
+        {planOptionsOpen ? (
+          <ExplainOptionsDialog
+            open
+            engine={engine}
+            initial={planOptions}
+            onClose={() => setPlanOptionsOpen(false)}
+            onConfirm={(next) => {
+              setPlanOptionsOpen(false);
+              const sql = planTargetSql ?? editor.current?.readTarget?.().sql ?? tab.sql;
+              void executeExplain(sql, next);
+            }}
+          />
+        ) : null}
         {valuesQuestion.open === null ? null : <ValuesDialog {...valuesQuestion.open} title={tab.execution?.name ?? tab.title} script={tab.execution !== undefined ? { id: tab.execution.scriptId, generic: tab.execution.generic } : tab.script === undefined ? null : { id: tab.script.id, generic: tab.script.generic === true }} scope={choiceScope} />}
         {confirmation.open === null ? null : <ConfirmCommandDialog {...confirmation.open} onViewSql={confirmation.open.question.kind === "save" || confirmation.open.question.kind === "wholeColumn" ? edits.banner.onViewSql : undefined} />}
       </ActiveHostProvider>

@@ -42,6 +42,9 @@ for rid in $rids; do
   ibm=$(find "api-bundles/$rid" \( -iname clidriver -o -iname 'IBM.Data.Db2*' -o -iname '*db2*' -o -iname 'TestConn*' -o -iname 'Lic_en*' -o -iname 'REDIST*' \) | head -n 5)
   [ -z "$ibm" ] || { echo "publish-api: a API de $rid leva arquivo do driver da IBM (RN-ABERTO-001): $ibm" >&2; exit 1; }
   ! grep -q -e 'IBM.Data.Db2' -e 'Net.IBM' -e 'clidriver' "api-bundles/$rid/Prism.Api.deps.json" || { echo "publish-api: o Prism.Api.deps.json de $rid cita o pacote da IBM (RN-ABERTO-001)." >&2; exit 1; }
+  ondemand=$(find "api-bundles/$rid" \( -iname 'Npgsql*' -o -iname 'MySqlConnector*' \) | head -n 5)
+  [ -z "$ondemand" ] || { echo "publish-api: a API de $rid leva driver sob demanda no pacote: $ondemand" >&2; exit 1; }
+  ! grep -q -e 'Npgsql' -e 'MySqlConnector' "api-bundles/$rid/Prism.Api.deps.json" || { echo "publish-api: o Prism.Api.deps.json de $rid cita Npgsql ou MySqlConnector." >&2; exit 1; }
 done
 
 # Os avisos do .NET são obrigatórios no pacote (RN-ABERTO-001). O `build:api` só avisa quando não os acha; aqui a falta é erro,

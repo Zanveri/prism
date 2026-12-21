@@ -1,6 +1,7 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { driverNotInstalledCode } from "@/app/drivers/_lib/drivers.model";
+import { defaultPreferences, preferencesStore } from "@/app/settings/_lib/preferences";
 import { allowRefusal, apiRequest, unwrap, type ApiResult } from "@/lib/api/prism-api";
 import { prismEndpoints } from "@/lib/api/prism-endpoints";
 
@@ -68,7 +69,10 @@ export function updateConnection(id: string, input: ConnectionInput, userPasswor
  */
 export function testConnection(input: ConnectionInput, id?: string): Promise<ApiResult<void>> {
   const { password, ...fields } = input;
-  return apiRequest(prismEndpoints.userConnectionsTest, { method: "POST", body: { ...(id === undefined ? {} : { id }), ...fields, ...(password === null ? {} : { password }) } });
+  const timeouts = preferencesStore.getActive().timeouts;
+  const fallbackConnect = fields.connectTimeoutSeconds == null && timeouts.connectSeconds !== defaultPreferences.timeouts.connectSeconds ? { connectTimeoutSeconds: timeouts.connectSeconds } : {};
+  const fallbackCommand = fields.commandTimeoutSeconds == null && timeouts.commandSeconds !== defaultPreferences.timeouts.commandSeconds ? { commandTimeoutSeconds: timeouts.commandSeconds } : {};
+  return apiRequest(prismEndpoints.userConnectionsTest, { method: "POST", body: { ...(id === undefined ? {} : { id }), ...fields, ...fallbackConnect, ...fallbackCommand, ...(password === null ? {} : { password }) } });
 }
 
 /**

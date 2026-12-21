@@ -302,4 +302,32 @@ public sealed class ConnectionMappingsTests
         Assert.Contains(result.Errors, error => error.PropertyName == nameof(CreateConnectionCommand.Ssl));
         Assert.Contains(result.Errors, error => error.PropertyName == nameof(CreateConnectionCommand.Proxy));
     }
+
+    [Trait("ConnectionRules", "Timeouts")]
+    [Fact(DisplayName = "OK valida faixas de tempo limite de conexão e comando e mapeia no DTO")]
+    public void Timeouts_ShouldValidateAndMapCorrectly()
+    {
+        var validator = new CreateConnectionValidator();
+        var invalid = validator.Validate(new CreateConnectionCommand
+        {
+            Name = "Informix",
+            Engine = EDatabaseEngine.Informix,
+            Host = "ifx.local",
+            Port = 9089,
+            Database = "app",
+            UserName = "informix",
+            Password = "secret",
+            ConnectTimeoutSeconds = 2,
+            CommandTimeoutSeconds = -1,
+        });
+
+        Assert.False(invalid.IsValid);
+        Assert.Contains(invalid.Errors, error => error.PropertyName == nameof(CreateConnectionCommand.ConnectTimeoutSeconds));
+        Assert.Contains(invalid.Errors, error => error.PropertyName == nameof(CreateConnectionCommand.CommandTimeoutSeconds));
+
+        var record = VaultFakers.CreateConnection(engine: EDatabaseEngine.Informix) with { ConnectTimeoutSeconds = 90, CommandTimeoutSeconds = 600 };
+        var dto = record.ToDto(new EffectiveProtections(false, null, null, null));
+        Assert.Equal(90, dto.ConnectTimeoutSeconds);
+        Assert.Equal(600, dto.CommandTimeoutSeconds);
+    }
 }

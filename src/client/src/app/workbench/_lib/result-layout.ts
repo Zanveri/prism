@@ -29,12 +29,27 @@ export type PaneAction =
   | { type: "collapse" }
   | { type: "maximize" }
   | { type: "restore" }
+  /** Alterna entre o painel visível e recolhido (Ctrl+` / Ctrl+' / Ctrl+J). */
+  | { type: "toggle" }
   /** Um comando foi enviado: com a área recolhida, ela volta, para o resultado aparecer. */
   | { type: "run" }
   | { type: "resize"; percent: number }
   /** `1` aumenta o resultado (a divisória sobe), `-1` diminui. */
   | { type: "nudge"; direction: 1 | -1 }
   | { type: "extreme"; end: "min" | "max" };
+
+type ToggleKeyEvent = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"> & { isComposing?: boolean };
+
+/**
+ * Atalho de estilo VS Code para recolher e reabrir a área inferior (Resultado / Variáveis):
+ * Ctrl+` (ou Ctrl+' na tecla física Backquote em teclados ABNT2) e Ctrl+J.
+ */
+export function resultToggleShortcut(event: ToggleKeyEvent): boolean {
+  if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return false;
+  if (event.key === "`") return true;
+  if (event.shiftKey) return false;
+  return event.code === "Backquote" || event.key.toLowerCase() === "j";
+}
 
 /**
  * Se o executor vai enviar o comando (RN-SQL-001 e RN-SESSAO-002): um comando só, e a aba livre. Sem nada para enviar, com
@@ -89,6 +104,8 @@ export function layoutReducer(layout: PaneLayout, action: PaneAction): PaneLayou
       return withMode(layout, "maximized");
     case "restore":
       return withMode(layout, "split");
+    case "toggle":
+      return withMode(layout, layout.mode === "collapsed" ? "split" : "collapsed");
     case "run":
       return layout.mode === "collapsed" ? withMode(layout, "split") : layout;
     case "resize":

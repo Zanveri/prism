@@ -12,5 +12,8 @@ internal enum ESqlDialect
     Db2,
 
     /// <summary>Comentário também entre chaves (`{ ... }`); o de bloco não tem outro dentro, e não há `$marca$`.</summary>
-    Informix
+    Informix,
+
+    /// <summary>Identificador entre crases (`` `...` ``), comentário de linha `#` além de `--`, comentário de bloco não aninhado e escape por barra invertida em textos.</summary>
+    MySql
 }

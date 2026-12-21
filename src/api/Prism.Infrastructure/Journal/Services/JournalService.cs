@@ -88,6 +88,18 @@ internal sealed class JournalService : IJournalService, IDisposable
         session.Channel.Writer.TryWrite(new JournalWork.Write(new JournalBatchItem.Update(id, session.Generation, effectiveEnd)));
     }
 
+    public void AddRows(long id, long addedRows)
+    {
+        if (id <= 0 || addedRows <= 0)
+            return;
+
+        var session = Volatile.Read(ref _session);
+        if (session is null || !session.AcceptingWrites || !_vaultService.IsUnlocked || _vaultService.Generation != session.Generation)
+            return;
+
+        session.Channel.Writer.TryWrite(new JournalWork.Write(new JournalBatchItem.AddRows(id, session.Generation, addedRows)));
+    }
+
     public void Record(JournalEntryStart start, JournalEntryEnd end)
     {
         var session = Volatile.Read(ref _session);

@@ -44,10 +44,12 @@ export function executeQuery(
   filter?: string,
   keep: readonly string[] = [],
   params: readonly QueryParam[] = [],
-  journal?: ExecuteQueryJournal
+  journal?: ExecuteQueryJournal,
+  pageSize?: number
 ): Promise<ApiResult<QueryResult>> {
   const body = {
     sql,
+    ...(pageSize === undefined ? {} : { pageSize }),
     ...(filter === undefined || filter === "" ? {} : { filter }),
     ...(keep.length === 0 ? {} : { keep }),
     ...(params.length === 0 ? {} : { params }),

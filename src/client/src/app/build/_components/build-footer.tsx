@@ -3,12 +3,13 @@ import { buildCopy } from "@/app/build/_lib/build.copy";
 import { connectionEngineNumber } from "@/app/build/_lib/catalog-tree";
 import type { Problem } from "@/app/build/_lib/model-check";
 import { footerCountsLabel } from "@/app/build/_lib/model-summary";
-import { EngineTag, LockOpenIcon } from "@/components/ui";
+import { EngineTag } from "@/components/ui";
+import { updateCopy } from "@/components/update/update.copy";
 import { cn } from "@/lib/utils/cn";
 import { buildUiCopy } from "@/app/build/_lib/build-ui.copy";
 
 type BuildFooterProps = {
-  userName: string;
+  userName?: string;
   savedModelsCount: number;
   model: BuildModel | null;
   modelName?: string | null;
@@ -18,7 +19,6 @@ type BuildFooterProps = {
 };
 
 export function BuildFooter({
-  userName,
   savedModelsCount,
   model,
   modelName,
@@ -26,14 +26,15 @@ export function BuildFooter({
   problems = [],
   onOpenDdlView,
 }: BuildFooterProps) {
+  const version = typeof window === "undefined" ? "" : (window.prism?.version ?? "");
+
   if (!model) {
     return (
       <footer className="flex min-h-7 flex-wrap items-center gap-x-5 gap-y-1 border-t border-border bg-panel px-3 py-1 text-xs leading-[18px] text-muted">
         <span>{buildCopy.footerSavedModelsCount(savedModelsCount)}</span>
-        {userName !== "" && (
-          <span className="ml-auto flex items-center gap-1.5">
-            <LockOpenIcon />
-            <span>{buildCopy.footerVaultOpen(userName)}</span>
+        {version !== "" && (
+          <span data-app-version className="ml-auto font-mono text-xs text-muted">
+            {updateCopy.version(version)}
           </span>
         )}
       </footer>
@@ -78,10 +79,9 @@ export function BuildFooter({
         </button>
       )}
 
-      {userName !== "" && (
-        <span className="ml-auto flex items-center gap-1.5">
-          <LockOpenIcon />
-          <span>{buildCopy.footerVaultOpen(userName)}</span>
+      {version !== "" && (
+        <span data-app-version className="ml-auto font-mono text-xs text-muted">
+          {updateCopy.version(version)}
         </span>
       )}
     </footer>

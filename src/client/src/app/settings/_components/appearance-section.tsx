@@ -14,6 +14,7 @@ import { settingsCopy } from "../_lib/settings.copy";
 import { findThemeOption, themeOptions, themePreviews, type ThemeOption } from "../_lib/themes";
 import { usePreferences } from "../_lib/use-preferences";
 import { AppZoomControl } from "./app-zoom-control";
+import { DataColorsSection } from "./data-colors-section";
 import { FontPicker } from "./font-picker";
 import { SettingsCard } from "./settings-card";
 import { appliedPalette, fontSample, SqlSample, themeSample } from "./sql-sample";
@@ -200,6 +201,8 @@ export function AppearanceSection({ anchor }: { anchor: string }) {
           </p>
         </fieldset>
       </div>
+
+      <DataColorsSection appliedTheme={applied} />
     </SettingsCard>
   );
 }

@@ -1,5 +1,5 @@
 import { editorFont } from "../_lib/editor-style";
-import { preferenceLimits, sqlFormatStyles } from "../_lib/preferences";
+import { preferenceLimits, schemaCompletionModes, sqlFormatStyles } from "../_lib/preferences";
 import { settingsCopy } from "../_lib/settings.copy";
 import { usePreferences } from "../_lib/use-preferences";
 import { NumberField } from "./number-field";
@@ -8,6 +8,7 @@ import { appliedPalette, editorSampleOf, SqlSample } from "./sql-sample";
 
 const copy = settingsCopy.editor;
 const formatCopy = copy.formatStyle;
+const schemaCopy = copy.schemaCompletion;
 
 /**
  * Editor SQL (RN-CONFIG-001 e RN-CONFIG-004): o tamanho da fonte e o da tabulação, o estilo de formatação (`Ctrl+Shift+F`), o autocompletar, a conversão das palavras-chave
@@ -63,6 +64,28 @@ export function EditorSection({ anchor }: { anchor: string }) {
             <span>{copy.autocomplete}</span>
           </label>
           <p className="-mt-2 text-xs text-muted">{copy.autocompleteHint}</p>
+
+          <fieldset aria-describedby="cfg-esquema-autocompletar-dica" className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+            <legend className="mb-1.5 p-0 text-sm text-muted">{schemaCopy.label}</legend>
+            <div className="flex flex-col gap-2">
+              {schemaCompletionModes.map((mode) => (
+                <label key={mode} className="flex cursor-pointer items-center gap-2.5">
+                  <input
+                    type="radio"
+                    name="cfg-esquema-autocompletar"
+                    value={mode}
+                    checked={preferences.editor.schemaCompletion === mode}
+                    onChange={() => update({ editor: { schemaCompletion: mode } })}
+                    className="m-0 size-[18px] flex-none cursor-pointer accent-accent"
+                  />
+                  <span>{schemaCopy[mode]}</span>
+                </label>
+              ))}
+            </div>
+            <p id="cfg-esquema-autocompletar-dica" className="text-xs text-muted">
+              {schemaCopy.hint}
+            </p>
+          </fieldset>
 
           <label className="flex items-center gap-2.5">
             <input type="checkbox" id="cfg-maiusculas" checked={preferences.editor.uppercaseKeywords} onChange={(event) => update({ editor: { uppercaseKeywords: event.target.checked } })} className="m-0 size-[18px] flex-none cursor-pointer accent-accent" />

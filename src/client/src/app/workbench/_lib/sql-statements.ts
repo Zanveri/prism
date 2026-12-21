@@ -23,7 +23,13 @@ type Scanned = SqlStatement & { boundary: number; cut: boolean };
 type Dialect = {
   nestedComments: boolean;
   braceComments: boolean;
+  /** O `#` até o fim da linha (MySQL e MariaDB). */
+  hashComments: boolean;
   dollarQuotes: boolean;
+  /** Identificadores delimitados por crase (`tabela`) no MySQL, MariaDB e SQLite. */
+  backtickIdentifiers: boolean;
+  /** A barra invertida escapa caracteres em strings `'...'` no MySQL e MariaDB. */
+  backslashStrings: boolean;
   carriageReturnEndsComment: boolean;
   body: () => Body;
   beginBlock: boolean;
@@ -33,23 +39,89 @@ type Dialect = {
   slashComments: boolean;
 };
 
-const postgres: Dialect = { nestedComments: true, braceComments: false, dollarQuotes: true, carriageReturnEndsComment: true, body: standardBody, beginBlock: false, escapeStrings: true, slashComments: false };
+const postgres: Dialect = {
+  nestedComments: true,
+  braceComments: false,
+  hashComments: false,
+  dollarQuotes: true,
+  backtickIdentifiers: false,
+  backslashStrings: false,
+  carriageReturnEndsComment: true,
+  body: standardBody,
+  beginBlock: false,
+  escapeStrings: true,
+  slashComments: false,
+};
 
-/** Pelo número do banco na API: PostgreSQL 1, Db2 2, Informix 3. */
+const db2Dialect: Dialect = {
+  nestedComments: true,
+  braceComments: false,
+  hashComments: false,
+  dollarQuotes: false,
+  backtickIdentifiers: false,
+  backslashStrings: false,
+  carriageReturnEndsComment: false,
+  body: db2Body,
+  beginBlock: true,
+  escapeStrings: false,
+  slashComments: false,
+};
+
+const sqliteDialect: Dialect = {
+  nestedComments: false,
+  braceComments: false,
+  hashComments: false,
+  dollarQuotes: false,
+  backtickIdentifiers: true,
+  backslashStrings: false,
+  carriageReturnEndsComment: true,
+  body: standardBody,
+  beginBlock: false,
+  escapeStrings: false,
+  slashComments: false,
+};
+
+const mysqlDialect: Dialect = {
+  nestedComments: false,
+  braceComments: false,
+  hashComments: true,
+  dollarQuotes: false,
+  backtickIdentifiers: true,
+  backslashStrings: true,
+  carriageReturnEndsComment: true,
+  body: mysqlBody,
+  beginBlock: false,
+  escapeStrings: false,
+  slashComments: false,
+};
+
+/** Pelo número do banco na API: PostgreSQL 1, Db2 2, Informix 3, SQLite 4, MySQL 5, MariaDB 6... */
 const dialects: Record<Engine, Dialect> = {
   1: postgres,
-  2: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  3: { nestedComments: false, braceComments: true, dollarQuotes: false, carriageReturnEndsComment: false, body: informixBody, beginBlock: false, escapeStrings: false, slashComments: false },
-  4: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  5: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  6: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  7: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  8: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  9: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  10: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  11: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  12: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
-  13: { nestedComments: true, braceComments: false, dollarQuotes: false, carriageReturnEndsComment: false, body: db2Body, beginBlock: true, escapeStrings: false, slashComments: false },
+  2: db2Dialect,
+  3: {
+    nestedComments: false,
+    braceComments: true,
+    hashComments: false,
+    dollarQuotes: false,
+    backtickIdentifiers: false,
+    backslashStrings: false,
+    carriageReturnEndsComment: false,
+    body: informixBody,
+    beginBlock: false,
+    escapeStrings: false,
+    slashComments: false,
+  },
+  4: sqliteDialect,
+  5: mysqlDialect,
+  6: mysqlDialect,
+  7: db2Dialect,
+  8: db2Dialect,
+  9: db2Dialect,
+  10: db2Dialect,
+  11: db2Dialect,
+  12: db2Dialect,
+  13: db2Dialect,
 };
 
 /** Sem o banco, vale o PostgreSQL. */
@@ -105,9 +177,11 @@ function opensEscapeString(sql: string, at: number): boolean {
   return !isNameChar(before) && before !== 36;
 }
 
-/** A posição logo depois do texto entre aspas simples que abre em `at`, com a barra invertida do `E'...'` onde o banco a tem (PostgreSQL). */
+/** A posição logo depois do texto entre aspas simples que abre em `at`, com a barra invertida do `E'...'` (PostgreSQL) ou strings do MySQL/MariaDB. */
 function afterString(sql: string, at: number, dialect: Dialect): number {
-  return dialect.escapeStrings && opensEscapeString(sql, at) ? afterEscaped(sql, at + 1) : afterQuoted(sql, "'", at + 1);
+  return dialect.backslashStrings || (dialect.escapeStrings && opensEscapeString(sql, at))
+    ? afterEscaped(sql, at + 1)
+    : afterQuoted(sql, "'", at + 1);
 }
 
 /** Se a linha de `at` só tem espaços e tabulações antes dele. */
@@ -164,6 +238,7 @@ function afterComment(sql: string, at: number, dialect: Dialect): number | null 
     if (sql.charCodeAt(at + 1) !== 42) return null;
     return dialect.nestedComments ? afterNestedComment(sql, at + 2) : after(sql, "*/", at + 2);
   }
+  if (code === 35 && dialect.hashComments) return afterLine(sql, at + 1, dialect.carriageReturnEndsComment);
   return code === 123 && dialect.braceComments ? after(sql, "}", at + 1) : null;
 }
 
@@ -226,8 +301,8 @@ function scan(sql: string, dialect: Dialect, cuts: readonly number[] = [], inner
       continue;
     }
 
-    // Só `-`, `/` e `{` podem abrir um comentário: o resto do texto não paga a pergunta.
-    const comment = code === 45 || code === 47 || code === 123 ? afterComment(sql, position, dialect) : null;
+    // Só `-`, `/`, `{` e `#` podem abrir um comentário: o resto do texto não paga a pergunta.
+    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
     if (comment !== null) {
       position = comment;
       continue;
@@ -237,6 +312,7 @@ function scan(sql: string, dialect: Dialect, cuts: readonly number[] = [], inner
 
     if (code === 39) position = afterString(sql, position, dialect);
     else if (code === 34) position = afterQuoted(sql, '"', position + 1);
+    else if (code === 96 && dialect.backtickIdentifiers) position = afterQuoted(sql, "`", position + 1);
     else if (code === 36 && dialect.dollarQuotes) {
       const tag = dollarTag(sql, position);
       position = tag === null ? position + 1 : after(sql, tag, position + tag.length);
@@ -325,8 +401,8 @@ function* tokens(sql: string, dialect: Dialect, from = 0): Generator<SqlToken> {
 
     if (comment !== null) position = comment;
     else if (isWhitespace(code)) position++;
-    else if (code === 39 || code === 34) {
-      position = code === 39 ? afterString(sql, position, dialect) : afterQuoted(sql, '"', position + 1);
+    else if (code === 39 || code === 34 || (code === 96 && dialect.backtickIdentifiers)) {
+      position = code === 39 ? afterString(sql, position, dialect) : afterQuoted(sql, code === 96 ? "`" : '"', position + 1);
       yield piece("'", start, position);
     } else if (tag !== null) {
       position = after(sql, tag, position + tag.length);
@@ -456,6 +532,42 @@ function standardBody(): Body {
 }
 
 /**
+ * MySQL e MariaDB: `CREATE [DEFINER=...] PROCEDURE|FUNCTION|TRIGGER|EVENT ... BEGIN ... END`, com profundidade de
+ * `BEGIN`/`CASE`/`IF`/`LOOP`/`REPEAT`/`WHILE` até o `END` correspondente (igual a `SqlText.HasSeveralMySqlStatements`).
+ */
+function mysqlBody(): Body {
+  let first = "";
+  let routine = false;
+  let seenSemicolon = false;
+  let depth = 0;
+  let previous = "";
+
+  return {
+    next({ text, word }) {
+      if (text === ";") {
+        if (depth === 0) seenSemicolon = true;
+        previous = text;
+        return;
+      }
+      if (word) {
+        if (first === "") first = text;
+        if (!seenSemicolon && first === "create" && (text === "procedure" || text === "function" || text === "trigger" || text === "event")) {
+          routine = true;
+        }
+        if (routine) {
+          if (text === "begin" && previous !== "end") depth++;
+          else if ((text === "case" || text === "if" || text === "loop" || text === "repeat" || text === "while") && depth > 0 && previous !== "end") depth++;
+          else if (text === "end" && depth > 0) depth--;
+        }
+      }
+      previous = text;
+    },
+    open: () => depth > 0,
+    extra: () => 0,
+  };
+}
+
+/**
  * Quantos comandos o texto tem. Uma execução leva um só (RN-SQL-001): com mais de um na seleção a
  * tela avisa e não envia; com nenhum, não há o que enviar. O que separa é o `;`, menos o que está num
  * bloco com `;` no corpo (procedimento, função, gatilho, bloco composto): ele é um comando só, pelas
@@ -486,187 +598,9 @@ export function statementCount(sql: string, engine?: Engine, { declarations }: P
 }
 
 /*
- * A linha em branco que separa os comandos (RN-SQL-018), como o "Smart" do DBeaver, com mais cuidado: só a conexão que pede confirma o comando
- * irreversível (RN-PROT-001), e separar onde não devia executaria a metade de um comando (`DELETE FROM t`, a linha em branco e `WHERE id = 1`). Na dúvida
- * não separa: o banco recusa o texto inteiro, sem executar nada. Separa só quando o de baixo começa um comando e o de cima está fechado.
+ * A linha em branco que separa os comandos (RN-SQL-018): corta em toda linha em branco fora de texto entre aspas,
+ * nome entre aspas duplas, comentário, `$tag$ ... $tag$` e blocos com `;` no corpo (procedimentos, funções, gatilhos e BEGIN).
  */
-
-/** As palavras que começam um comando depois da linha em branco. `SET` não está (`UPDATE t`, a linha em branco e `SET …` são um comando só), nem `BEGIN`, que abre bloco. */
-const commandWords = new Set(["select", "insert", "update", "delete", "merge", "values", "create", "truncate", "grant", "revoke", "call", "execute", "exec", "explain", "analyze", "analyse", "vacuum", "show", "copy", "declare", "commit", "rollback", "savepoint"]);
-
-/** Dentro de um `ALTER`, estas são cláusulas dele (`ALTER TABLE t … DROP COLUMN`, `ALTER EXTENSION e DROP TABLE t`, `ALTER DEFAULT PRIVILEGES … GRANT`), e não outro comando. */
-const alterClauses = new Set(["alter", "drop", "grant", "revoke"]);
-
-/**
- * O que vem depois de `ALTER` e `DROP` quando eles começam um comando: o tipo do objeto. O resto é cláusula de outro comando (o `DROP STORAGE`
- * do `TRUNCATE` no Db2 e no Informix, o `ALTER COLUMN` e o `DROP CONSTRAINT` do `ALTER TABLE`). `MATERIALIZED` e `FOREIGN` pedem a palavra seguinte.
- */
-const objectKinds = new Set([
-  "table", "view", "index", "sequence", "schema", "function", "procedure", "routine", "trigger", "type", "domain", "database", "user", "role", "synonym",
-  "alias", "extension", "tablespace", "module", "nickname", "variable", "package", "server", "publication", "subscription", "policy", "rule", "aggregate",
-  "operator", "collation", "statistics", "owned", "system", "language", "cast", "event",
-]);
-
-/** As palavras que pedem continuação no fim do comando de cima: com elas, o que vem depois da linha em branco ainda é dele. */
-const continuationWords = new Set([
-  "where", "and", "or", "not", "on", "join", "inner", "outer", "left", "right", "full", "cross", "natural", "lateral", "from", "select", "set", "by",
-  "group", "order", "partition", "having", "union", "all", "intersect", "except", "minus", "then", "else", "when", "case", "as", "in", "into", "values",
-  "like", "ilike", "similar", "between", "is", "distinct", "unique", "using", "with", "recursive", "table", "grant", "revoke", "to", "for", "of", "over",
-  "escape", "any", "some", "exists", "limit", "offset", "returning", "window", "filter", "within", "collate", "at", "if", "do", "also", "instead",
-  "explain", "vacuum", "call", "execute", "exec", "declare", "lock", "release",
-]);
-
-/** O fim que pede continuação, além do `(` (os parênteses abertos já mantêm o comando aberto): a vírgula e os operadores. */
-const continuationMarks = new Set([",", "+", "-", "*", "/", "%", "=", "<", ">", "!", "|", "&", "^", "~", ".", ":", "@", "#", "["]);
-
-/** Antes destas, `INSERT` é o nome de um evento ou de um privilégio (`AFTER INSERT`, `ON INSERT`, `GRANT SELECT, INSERT`), e não o começo de um comando. */
-const insertEvents = new Set([",", "on", "of", "or", "before", "after", "grant", "revoke"]);
-
-/** O que dá ao `INSERT` o corpo que ele espera (o `EXECUTE PROCEDURE` do Informix incluído). */
-const insertBodies = new Set(["values", "select", "execute"]);
-
-/** O comando principal depois das consultas do `WITH`, e o comando que o `EXPLAIN` explica. */
-const withBodies = new Set(["select", "insert", "update", "delete", "merge", "values"]);
-const explainBodies = new Set([...withBodies, "with", "execute", "create", "declare", "table"]);
-
-/** Entre `CREATE` e o tipo do objeto que só o `;` termina (`CREATE OR REPLACE CONSTRAINT TRIGGER`, `CREATE EVENT TRIGGER`). */
-const beforeTrigger = new Set(["or", "replace", "constraint", "event"]);
-
-/**
- * O que vem depois de `CREATE` nos comandos que só o `;` termina. O gatilho: no Db2 ele é um bloco (`db2Body`), e no PostgreSQL e no Informix o
- * corpo vem depois do cabeçalho. O esquema: o `CREATE SCHEMA` traz os objetos dele (`CREATE TABLE`, `CREATE VIEW`, `CREATE INDEX`, `GRANT` e, no
- * Db2, `COMMENT ON`) sem `;` entre eles, nos três bancos, e separá-lo criaria o esquema sozinho e depois a tabela fora dele.
- */
-const untilSemicolon = new Set(["trigger", "schema"]);
-
-/** A posição, na lista, logo depois do `)` que fecha o `(` de `at`; o fim da lista quando ele não fecha. */
-function afterParentheses(list: readonly SqlToken[], at: number): number {
-  let depth = 0;
-  for (let index = at; index < list.length; index++) {
-    if (list[index].text === "(") depth++;
-    else if (list[index].text === ")" && --depth === 0) return index + 1;
-  }
-  return list.length;
-}
-
-/**
- * Se o `WITH` em `index` abre consultas nomeadas: `WITH [RECURSIVE] nome [ ( … ) ] AS [ [NOT] MATERIALIZED ] (`. É o que separa o comando do
- * `WITH UR|CS|RS|RR` do Db2, do `WITH TIME ZONE`, do `WITH ORDINALITY`, do `WITH CHECK OPTION`, do `WITH NO DATA` e do `WITH (opções)`.
- */
-function opensQueries(list: readonly SqlToken[], index: number): boolean {
-  let at = index + 1;
-  if (list[at]?.text === "recursive") at++;
-
-  const name = list[at];
-  if (name === undefined || !(name.word || name.text === "'")) return false;
-  at++;
-  if (list[at]?.text === "(") at = afterParentheses(list, at);
-  if (list[at]?.text !== "as") return false;
-  at++;
-  if (list[at]?.text === "not") at++;
-  if (list[at]?.text === "materialized") at++;
-  return list[at]?.text === "(";
-}
-
-/** Se `ALTER` ou `DROP` (em `at - 1`) começam um comando: o tipo do objeto vem depois. */
-function namesObject(list: readonly SqlToken[], at: number): boolean {
-  const kind = list[at]?.text;
-  const next = list[at + 1]?.text;
-  if (kind === "materialized") return next === "view";
-  if (kind === "foreign") return next === "table" || next === "data";
-  return kind !== undefined && objectKinds.has(kind);
-}
-
-/** Se o pedaço em `index`, logo depois da linha em branco, começa um comando. `first` é a primeira palavra do comando de cima. */
-function startsCommand(list: readonly SqlToken[], index: number, first: string | undefined): boolean {
-  const { text, word } = list[index];
-  if (!word || (first === "alter" && alterClauses.has(text))) return false;
-
-  const next = list[index + 1]?.text;
-  switch (text) {
-    case "with":
-      return opensQueries(list, index);
-    case "alter":
-    case "drop":
-      return namesObject(list, index + 1);
-    case "comment":
-      return next === "on";
-    case "lock":
-      return next === "table";
-    case "refresh":
-      return next === "materialized" || next === "table";
-    // O `DO` do PostgreSQL, com o corpo entre aspas ou `$$`; o `DO` do `ON CONFLICT DO` e da regra (`DO INSTEAD`) não é comando.
-    case "do":
-      return next === "'" || next === "language";
-    default:
-      return commandWords.has(text);
-  }
-}
-
-/** O comando de cima, desde o último `;` ou a última linha em branco que separou, para dizer se ele já pode acabar (RN-SQL-018). Um novo a cada comando. */
-type CommandAbove = { next: (token: SqlToken, index: number) => void; started: () => boolean; open: () => boolean; first: () => string | undefined };
-
-function commandAbove(list: readonly SqlToken[]): CommandAbove {
-  const words: string[] = [];
-  let depth = 0;
-  let last: SqlToken | undefined;
-  let beforeLast: SqlToken | undefined;
-  // O que ainda espera o resto: o INSERT antes do VALUES ou do SELECT, o WITH antes do comando principal, o EXPLAIN antes do comando. E o
-  // CREATE TRIGGER e o CREATE SCHEMA, que só o `;` termina (`untilSemicolon`).
-  let insert = false;
-  let queries = false;
-  let explain = false;
-  let semicolonOnly = false;
-
-  return {
-    next(token, index) {
-      const { text } = token;
-
-      if (!token.word) {
-        if (text === "(") depth++;
-        else if (text === ")" && depth > 0) depth--;
-      } else {
-        if (words.length === 0) explain = text === "explain";
-        else if (explain && depth === 0 && explainBodies.has(text)) explain = false;
-        if (words.length < 5) {
-          words.push(text);
-          semicolonOnly ||= words[0] === "create" && untilSemicolon.has(words.slice(1).find((word) => !beforeTrigger.has(word)) ?? "");
-        }
-
-        if (text === "insert") insert ||= !insertEvents.has(last?.text ?? "");
-        else if (insertBodies.has(text)) insert = false;
-
-        if (text === "with" && depth === 0 && opensQueries(list, index)) queries = true;
-        else if (queries && depth === 0 && withBodies.has(text)) queries = false;
-      }
-
-      beforeLast = last;
-      last = token;
-    },
-    started: () => last !== undefined,
-    open() {
-      if (depth > 0 || insert || queries || explain || semicolonOnly) return true;
-      if (last === undefined) return false;
-      if (!last.word) return continuationMarks.has(last.text);
-
-      const before = beforeLast?.text;
-      switch (last.text) {
-        // `SET EXPLAIN ON` do Informix, `SET x = on`, `ALTER SYSTEM SET x TO on`: aqui o ON é um valor.
-        case "on":
-          return !(before === "=" || before === "to" || words[0] === "set");
-        // `INSERT INTO t DEFAULT VALUES` acabou.
-        case "values":
-          return before !== "default";
-        // `ON COMMIT DELETE ROWS` do Db2 e do PostgreSQL: o DELETE de baixo é do comando de cima.
-        case "commit":
-          return before === "on";
-        default:
-          return continuationWords.has(last.text);
-      }
-    },
-    first: () => words[0],
-  };
-}
 
 /**
  * As linhas em branco entre dois pedaços do texto, ou `null` quando não há nenhuma: o começo da primeira, onde o comando de cima acaba, e o da
@@ -693,7 +627,7 @@ function blankLinesBetween(sql: string, from: number, to: number, dialect: Diale
       continue;
     }
 
-    const comment = code === 45 || code === 47 || code === 123 ? afterComment(sql, position, dialect) : null;
+    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
     if (comment === null) position++;
     else {
       commented = true;
@@ -753,7 +687,7 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
   const cuts: number[] = [];
   const regions: Region[] = [];
   let body = dialect.body();
-  let command = commandAbove(list);
+  let started = false;
   // Onde o espaço entre dois pedaços começa: o fim do pedaço de cima, ou o fim da última declaração.
   let floor = 0;
   // Se um item pode começar aqui: no começo do texto, depois do `;` que fecha um comando e depois de uma declaração.
@@ -768,9 +702,9 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
       const lexeme = sql.slice(token.start, token.end);
       const keyword = lexeme === "let" || lexeme === "const" || lexeme === "interface";
       // A linha que começa por `let`, `const` ou `interface` termina o comando de cima; a reatribuição e o `type Nome =` só começam um item no começo, depois do `;`,
-      // depois de outra declaração e depois da linha em branco que separa, com o comando de cima fechado (RN-SQL-018).
+      // depois de outra declaração e depois da linha em branco que separa (RN-SQL-018).
       let reassignment = boundary;
-      if (!reassignment && !keyword && blankLines && gap && command.started() && !command.open() && (followedByEquals(sql, token.end) || lexeme === "type"))
+      if (!reassignment && !keyword && blankLines && gap && started && (followedByEquals(sql, token.end) || lexeme === "type"))
         reassignment = blankLinesBetween(sql, from, token.start, dialect) !== null;
 
       if ((keyword && (boundary || startsLine(sql, token.start))) || (!keyword && reassignment) || (keyword && reassignment)) {
@@ -780,7 +714,7 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
           floor = read.end;
           boundary = true;
           body = dialect.body();
-          command = commandAbove(list);
+          started = false;
 
           let next = index + 1;
           while (next < list.length && list[next].end <= read.end) next++;
@@ -794,17 +728,17 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
       }
     }
 
-    // Uma linha em branco precisa de duas quebras de linha: o espaço de um caractere entre dois pedaços, o caso comum, nem é lido.
-    if (blankLines && gap && command.started() && !body.open() && !command.open()) {
+    // Uma linha em branco precisa de duas quebras de linha: fora de strings, comentários e blocos abertos (procedures/BEGIN), ela sempre separa o comando.
+    if (blankLines && gap && started && !body.open() && token.text !== ";") {
       const blank = blankLinesBetween(sql, from, token.start, dialect);
-      if (blank !== null && startsCommand(list, index, command.first())) {
+      if (blank !== null) {
         cuts.push(blank.first);
         body = dialect.body();
-        command = commandAbove(list);
+        started = false;
       }
     }
 
-    if (blankLines && !command.started() && !body.open() && token.text !== ";") {
+    if (blankLines && !started && !body.open() && token.text !== ";") {
       const loose = blankLinesBetween(sql, from, token.start, dialect)?.loose ?? null;
       if (loose !== null && loose > (cuts.at(-1) ?? 0)) cuts.push(loose);
     }
@@ -817,10 +751,10 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
     body.next(token);
     if (token.text === ";") {
       if (!body.open()) body = dialect.body();
-      command = commandAbove(list);
+      started = false;
       boundary = !body.open();
     } else {
-      command.next(token, index);
+      started = true;
       boundary = false;
     }
     floor = token.end;
@@ -841,17 +775,20 @@ function isBlankLine(sql: string, offset: number): boolean {
   return onlyWhitespace(sql, start, found < 0 ? sql.length : found);
 }
 
-/**
- * Se o cursor está numa das linhas em branco onde a RN-SQL-018 separou: a linha dele só tem espaços, e entre ela e a de um corte (o começo de uma
- * linha em branco, de `blankLineCuts`) só há outras linhas em branco. A linha em branco depois de um `;` não separou nada.
- */
-function onBlankLineCut(sql: string, offset: number, cuts: readonly number[]): boolean {
-  if (cuts.length === 0 || !isBlankLine(sql, offset)) return false;
+/** Se entre `from` e `to` há um `;` fora de texto, de nome entre aspas, de comentário e de `$tag$`. */
+function hasSemicolonBetween(sql: string, from: number, to: number, dialect: Dialect): boolean {
+  for (const token of tokens(sql, dialect, from)) {
+    if (token.start >= to) return false;
+    if (token.text === ";") return true;
+  }
+  return false;
+}
 
-  const after = cuts.findIndex((cut) => cut > offset);
-  const before = after < 0 ? cuts.at(-1) : cuts[after - 1];
-  const next = after < 0 ? undefined : cuts[after];
-  return (before !== undefined && onlyWhitespace(sql, before, offset)) || (next !== undefined && onlyWhitespace(sql, offset, next));
+/** Avança pelos espaços e tabulações do resto da mesma linha depois de uma declaração, sem invadir `limit`. */
+function endOfDeclarationLine(sql: string, end: number, limit: number): number {
+  let position = end;
+  while (position < limit && (sql.charCodeAt(position) === 32 || sql.charCodeAt(position) === 9 || sql.charCodeAt(position) === 13)) position++;
+  return position;
 }
 
 /**
@@ -900,7 +837,15 @@ function locatedItems(sql: string, view: ReturnType<typeof viewOf>): Located[] {
     const statement = statements[index];
     if (closers.has(statement.boundary)) statements[index] = { ...statement, boundary: Math.max(statement.end, statement.boundary - 2) };
   }
-  return mergeItems(sql, statements, view.regions, (region) => ({ ...declarationItem(sql, region), boundary: region.end, cut: false }));
+  const merged = mergeItems(sql, statements, view.regions, (region) => ({ ...declarationItem(sql, region), boundary: region.end, cut: false }));
+  for (let index = 0; index < merged.length; index++) {
+    const item = merged[index];
+    if (item.kind !== "statement") {
+      const limit = merged[index + 1]?.start ?? sql.length;
+      merged[index] = { ...item, boundary: endOfDeclarationLine(sql, item.end, limit) };
+    }
+  }
+  return merged;
 }
 
 /** O item de uma declaração: o texto desde o primeiro caractere que não é espaço (os `//` de cima vão com ela). */
@@ -936,11 +881,24 @@ export function itemAt(sql: string, offset: number, engine?: Engine, options: St
   if ((offset < found.start || offset > found.end) && isBlankLine(sql, offset)) {
     const previous = items.findLast((item) => item.end <= offset);
     if (previous === undefined) return blankLines ? null : result(found);
-    if (previous.kind !== "statement" && onlyWhitespace(sql, previous.end, offset)) return result(previous);
+    if (
+      previous.kind !== "statement" &&
+      (onlyWhitespace(sql, previous.end, offset) || (!previous.text.trimEnd().endsWith(";") && !hasSemicolonBetween(sql, previous.end, offset, view.dialect)))
+    ) {
+      return result(previous);
+    }
     // O de cima que terminou no `;` não é desta regra: vale a resposta de antes.
-    if (blankLines && previous.cut && onBlankLineCut(sql, offset, view.cuts)) return result(previous);
+    if (blankLines && !hasSemicolonBetween(sql, previous.end, offset, view.dialect) && (previous.cut || found.kind !== "statement")) {
+      return result(previous);
+    }
     // Sem a preferência a resposta é a de antes: o comando seguinte.
   }
+
+  // Comentário no topo do arquivo separado do primeiro comando por linha em branco (ex.: consulta comentada com Ctrl+/): não há comando acima nem abaixo.
+  if (blankLines && offset < found.start && items.findLast((item) => item.end <= offset) === undefined && view.cuts.some((cut) => cut >= offset && cut <= found.start)) {
+    return null;
+  }
+
   return result(found);
 }
 
@@ -1057,7 +1015,7 @@ export function isInsideComment(sql: string, index: number, engine?: Engine): bo
   while (position <= index && position < sql.length) {
     const code = sql.charCodeAt(position);
 
-    const comment = code === 45 || code === 47 || code === 123 ? afterComment(sql, position, dialect) : null;
+    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
     if (comment !== null) {
       if (index < comment) return true;
       position = comment;
@@ -1067,6 +1025,7 @@ export function isInsideComment(sql: string, index: number, engine?: Engine): bo
     let end = position + 1;
     if (code === 39) end = afterString(sql, position, dialect);
     else if (code === 34) end = afterQuoted(sql, '"', position + 1);
+    else if (code === 96 && dialect.backtickIdentifiers) end = afterQuoted(sql, "`", position + 1);
     else if (code === 36 && dialect.dollarQuotes) {
       const tag = dollarTag(sql, position);
       if (tag !== null) end = after(sql, tag, position + tag.length);
@@ -1090,7 +1049,7 @@ export function visitCode(sql: string, engine: Engine | undefined, visit: (posit
   while (position < sql.length) {
     const code = sql.charCodeAt(position);
 
-    const comment = code === 45 || code === 47 || code === 123 ? afterComment(sql, position, dialect) : null;
+    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
     if (comment !== null) {
       position = comment;
       continue;
@@ -1098,6 +1057,7 @@ export function visitCode(sql: string, engine: Engine | undefined, visit: (posit
 
     if (code === 39) position = afterString(sql, position, dialect);
     else if (code === 34) position = afterQuoted(sql, '"', position + 1);
+    else if (code === 96 && dialect.backtickIdentifiers) position = afterQuoted(sql, "`", position + 1);
     else if (code === 36 && dialect.dollarQuotes) {
       const tag = dollarTag(sql, position);
       if (tag === null) {
@@ -1145,13 +1105,18 @@ export function unclosedConstruct(sql: string, engine?: Engine): Unclosed | null
       }
       if (depth > 0) return "comment";
       position = end;
+    } else if (code === 35 && dialect.hashComments) {
+      let end = position + 1;
+      while (end < sql.length && sql.charCodeAt(end) !== 10 && !(dialect.carriageReturnEndsComment && sql.charCodeAt(end) === 13)) end++;
+      if (end >= sql.length) return "comment";
+      position = end + 1;
     } else if (code === 123 && dialect.braceComments) {
       const close = sql.indexOf("}", position + 1);
       if (close < 0) return "comment";
       position = close + 1;
     } else if (code === 39) {
       let end = position + 1;
-      const escaped = dialect.escapeStrings && opensEscapeString(sql, position);
+      const escaped = dialect.backslashStrings || (dialect.escapeStrings && opensEscapeString(sql, position));
       let closed = false;
       while (end < sql.length) {
         const current = sql.charCodeAt(end);
@@ -1173,6 +1138,21 @@ export function unclosedConstruct(sql: string, engine?: Engine): Unclosed | null
       while (end < sql.length) {
         if (sql.charCodeAt(end) === 34) {
           if (sql.charCodeAt(end + 1) === 34) end += 2;
+          else {
+            closed = true;
+            end++;
+            break;
+          }
+        } else end++;
+      }
+      if (!closed) return "quoted";
+      position = end;
+    } else if (code === 96 && dialect.backtickIdentifiers) {
+      let end = position + 1;
+      let closed = false;
+      while (end < sql.length) {
+        if (sql.charCodeAt(end) === 96) {
+          if (sql.charCodeAt(end + 1) === 96) end += 2;
           else {
             closed = true;
             end++;
@@ -1227,7 +1207,7 @@ export function matchingParenthesis(sql: string, open: number, engine?: Engine):
   while (position < sql.length) {
     const code = sql.charCodeAt(position);
 
-    const comment = code === 45 || code === 47 || code === 123 ? afterComment(sql, position, dialect) : null;
+    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
     if (comment !== null) {
       position = comment;
       continue;
@@ -1238,6 +1218,7 @@ export function matchingParenthesis(sql: string, open: number, engine?: Engine):
 
     if (code === 39) position = afterString(sql, position, dialect);
     else if (code === 34) position = afterQuoted(sql, '"', position + 1);
+    else if (code === 96 && dialect.backtickIdentifiers) position = afterQuoted(sql, "`", position + 1);
     else if (code === 36 && dialect.dollarQuotes) {
       const tag = dollarTag(sql, position);
       position = tag === null ? position + 1 : after(sql, tag, position + tag.length);

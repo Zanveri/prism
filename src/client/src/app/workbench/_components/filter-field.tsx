@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { history, historyKeymap, standardKeymap } from "@codemirror/commands";
-import { PostgreSQL, sql, StandardSQL } from "@codemirror/lang-sql";
+import { sql } from "@codemirror/lang-sql";
 import { syntaxHighlighting } from "@codemirror/language";
 import { Annotation, Compartment, EditorSelection, EditorState, Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder as placeholderText, tooltips } from "@codemirror/view";
@@ -10,9 +10,9 @@ import type { Engine } from "@/components/ui/engine-tag";
 
 import { completionTheme, highlight } from "../_lib/completion-theme";
 import { filterCompletion, type FilterColumn } from "../_lib/filter-completion";
+import { sqlDialectOf } from "../_lib/sql-dialect";
 
-/** O PostgreSQL é o banco de número 1; Db2 e Informix usam o SQL padrão (como no editor). */
-const dialectOf = (engine: Engine | undefined) => (engine === 1 ? PostgreSQL : StandardSQL);
+const dialectOf = sqlDialectOf;
 
 /** A troca do texto que veio de fora (o clique no cabeçalho, o "Filtrar" do menu, "Limpar"): não volta a quem a fez como digitação. */
 const external = Annotation.define<boolean>();

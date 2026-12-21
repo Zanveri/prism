@@ -58,11 +58,12 @@ public sealed class PublishTests
 
         Assert.That(exitCode, Is.Zero, log);
         Assert.That(File.Exists(Path.Combine(output, "Prism.Api.dll")), Is.True, "a API foi publicada");
-        Assert.That(File.Exists(Path.Combine(output, "Npgsql.dll")), Is.True, "o driver do PostgreSQL, de licença permissiva, vai no pacote");
+        Assert.That(File.Exists(Path.Combine(output, "Npgsql.dll")), Is.False, "o driver do PostgreSQL é sob demanda e não vai no pacote");
+        Assert.That(File.Exists(Path.Combine(output, "MySqlConnector.dll")), Is.False, "o driver do MySQL é sob demanda e não vai no pacote");
 
         var ibmFiles = IbmFilePatterns.SelectMany(pattern => Directory.EnumerateFileSystemEntries(output, pattern, new EnumerationOptions { RecurseSubdirectories = true, MatchCasing = MatchCasing.CaseInsensitive })).Select(path => Path.GetRelativePath(output, path)).ToArray();
         Assert.That(ibmFiles, Is.Empty, "nenhum arquivo do driver da IBM na pasta publicada");
-        Assert.That(await File.ReadAllTextAsync(Path.Combine(output, "Prism.Api.deps.json")), Does.Not.Contain("IBM.Data.Db2").And.Not.Contain("Net.IBM").And.Not.Contain("clidriver"), "o deps.json não pode citar o pacote da IBM: um arquivo listado e ausente impediria a API de subir");
+        Assert.That(await File.ReadAllTextAsync(Path.Combine(output, "Prism.Api.deps.json")), Does.Not.Contain("IBM.Data.Db2").And.Not.Contain("Net.IBM").And.Not.Contain("clidriver").And.Not.Contain("Npgsql").And.Not.Contain("MySqlConnector"), "o deps.json não pode citar drivers sob demanda: um arquivo listado e ausente impediria a API de subir");
         await TestContext.Out.WriteLineAsync($"{runtime}: {Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Count()} arquivos, {Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Sum(file => new FileInfo(file).Length)} bytes");
     }
 

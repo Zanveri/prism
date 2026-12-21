@@ -50,8 +50,10 @@ internal static partial class EditValues
     {
         var name = type.Trim().ToUpperInvariant();
         var bare = name.IndexOf('(') is var open and >= 0 ? name[..open].TrimEnd() : name;
+        if (dialect == ESqlDialect.MySql)
+            bare = string.Join(' ', bare.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(part => part is not ("UNSIGNED" or "SIGNED" or "ZEROFILL")));
 
-        if (kind == "binary" || bare is "BINARY" or "VARBINARY" or "BLOB" or "BYTE" or "BYTEA")
+        if (kind == "binary" || bare is "BINARY" or "VARBINARY" or "BLOB" or "TINYBLOB" or "MEDIUMBLOB" or "LONGBLOB" or "BYTE" or "BYTEA")
             return EEditType.Binary;
 
         if (dialect == ESqlDialect.PostgreSql)
@@ -62,16 +64,16 @@ internal static partial class EditValues
 
         return bare switch
         {
-            "CHARACTER" or "CHAR" or "VARCHAR" or "LONG VARCHAR" or "GRAPHIC" or "VARGRAPHIC" or "NCHAR" or "NVARCHAR" or "LVARCHAR" or "CLOB" or "DBCLOB" or "NCLOB" or "TEXT" or "XML" or "JSON" or "JSONB" or "BSON" => EEditType.Text,
-            "SMALLINT" => EEditType.Int16,
-            "INTEGER" or "INT" or "SERIAL" => EEditType.Int32,
+            "CHARACTER" or "CHAR" or "VARCHAR" or "LONG VARCHAR" or "GRAPHIC" or "VARGRAPHIC" or "NCHAR" or "NVARCHAR" or "LVARCHAR" or "CLOB" or "DBCLOB" or "NCLOB" or "TEXT" or "TINYTEXT" or "MEDIUMTEXT" or "LONGTEXT" or "ENUM" or "SET" or "XML" or "JSON" or "JSONB" or "BSON" => EEditType.Text,
+            "TINYINT" or "SMALLINT" or "YEAR" => EEditType.Int16,
+            "MEDIUMINT" or "INTEGER" or "INT" or "SERIAL" => EEditType.Int32,
             "BIGINT" or "INT8" or "SERIAL8" or "BIGSERIAL" => EEditType.Int64,
-            "DECIMAL" or "NUMERIC" or "DECFLOAT" or "MONEY" => EEditType.Decimal,
-            "REAL" or "DOUBLE" or "FLOAT" or "SMALLFLOAT" => EEditType.Float,
+            "DECIMAL" or "DEC" or "NUMERIC" or "DECFLOAT" or "MONEY" => EEditType.Decimal,
+            "REAL" or "DOUBLE" or "DOUBLE PRECISION" or "FLOAT" or "SMALLFLOAT" => EEditType.Float,
             "DATE" => EEditType.Date,
             "TIME" => EEditType.Time,
-            "TIMESTAMP" => EEditType.Timestamp,
-            "BOOLEAN" => EEditType.Boolean,
+            "TIMESTAMP" or "DATETIME" => EEditType.Timestamp,
+            "BOOLEAN" or "BOOL" or "BIT" => EEditType.Boolean,
             _ => EEditType.Unsupported
         };
     }
@@ -126,7 +128,7 @@ internal static partial class EditValues
             return dialect switch
             {
                 ESqlDialect.PostgreSql => $"decode('{System.Convert.ToHexString(bytes)}', 'hex')",
-                ESqlDialect.Db2 => $"X'{System.Convert.ToHexString(bytes)}'",
+                ESqlDialect.Db2 or ESqlDialect.MySql => $"X'{System.Convert.ToHexString(bytes)}'",
                 _ => null
             };
         }
@@ -138,14 +140,18 @@ internal static partial class EditValues
         if (dialect == ESqlDialect.PostgreSql)
             return kind == "number" && PlainNumber().IsMatch(text) ? text : text.Contains('\\') ? $"E{quoted.Replace(@"\", @"\\", StringComparison.Ordinal)}" : quoted;
 
+        if (dialect == ESqlDialect.MySql)
+            quoted = $"'{text.Replace("'", "''", StringComparison.Ordinal).Replace(@"\", @"\\", StringComparison.Ordinal)}'";
+
         return type switch
         {
             EEditType.Int16 or EEditType.Int32 or EEditType.Int64 or EEditType.Decimal or EEditType.Float when PlainNumber().IsMatch(text) => text,
             EEditType.Date when dialect == ESqlDialect.Db2 => $"DATE {quoted}",
             EEditType.Time when dialect == ESqlDialect.Db2 => $"TIME {quoted}",
             EEditType.Timestamp when dialect == ESqlDialect.Db2 => $"TIMESTAMP {quoted}",
+            EEditType.Timestamp when dialect == ESqlDialect.MySql => quoted,
             EEditType.Timestamp when Timestamp().Match(text) is { Success: true } match => $"DATETIME ({match.Groups[1].Value} {match.Groups[2].Value}.{match.Groups[3].Value.PadRight(5, '0')[..5]}) YEAR TO FRACTION(5)",
-            EEditType.Boolean when BooleanText(text) is { } flag => dialect == ESqlDialect.Db2 ? flag ? "TRUE" : "FALSE" : flag ? "'t'" : "'f'",
+            EEditType.Boolean when BooleanText(text) is { } flag => dialect is ESqlDialect.Db2 or ESqlDialect.MySql ? flag ? "TRUE" : "FALSE" : flag ? "'t'" : "'f'",
             _ => quoted
         };
     }
@@ -213,9 +219,9 @@ internal static partial class EditValues
     private static Result<EditParameter, string> BooleanOf(ESqlDialect dialect, string text)
     {
         if (BooleanText(text) is not { } flag)
-            return Texts.Get(dialect == ESqlDialect.Db2 ? "NotABooleanWords" : "NotABooleanNumbers", text);
+            return Texts.Get(dialect is ESqlDialect.Db2 or ESqlDialect.MySql ? "NotABooleanWords" : "NotABooleanNumbers", text);
 
-        return dialect == ESqlDialect.Db2 ? new EditParameter(flag) : new EditParameter(flag ? "t" : "f");
+        return dialect is ESqlDialect.Db2 or ESqlDialect.MySql ? new EditParameter(flag) : new EditParameter(flag ? "t" : "f");
     }
 
     private static bool? BooleanText(string text)

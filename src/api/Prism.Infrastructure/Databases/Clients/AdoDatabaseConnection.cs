@@ -218,11 +218,18 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
     public bool ManualCommit { get; set; }
 
-    public string IsolationLevel { get; private set; } = IsolationLevels.Default;
+    private string? _pendingIsolationLevel;
+
+    public string IsolationLevel { get; protected set; } = IsolationLevels.Default;
+
+    protected string EffectiveIsolationLevel => _pendingIsolationLevel ?? IsolationLevel;
+
+    /// <summary>RN-ISOL-004: no Informix sobre DRDA, trocar o isolamento reabre a conexão do driver com os atributos DRDA correspondentes.</summary>
+    protected virtual bool ReopensDriverForIsolation => false;
 
     public ETransactionState Transaction => _manualTransaction is null ? ETransactionState.None : _manualFailed ? ETransactionState.Failed : ETransactionState.Open;
 
-    private EDatabaseEngine Engine => QueryDialect switch
+    protected virtual EDatabaseEngine Engine => QueryDialect switch
     {
         ESqlDialect.PostgreSql => EDatabaseEngine.PostgreSql,
         ESqlDialect.Db2 => EDatabaseEngine.Db2,
@@ -235,6 +242,23 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// fecha antes do fim é cancelado e volta a ele, sem estragar a transação (RN-TX-011). Nos outros o banco desfaz só o comando que falhou.
     /// </summary>
     protected virtual bool ErrorsSpoilTheTransaction => false;
+
+    /// <summary>
+    /// RN-SQL-009: a mensagem de uma falha que não veio do servidor, com a causa quando ela diz mais: "Failed to connect to db.exemplo.invalid:5432: Connection refused".
+    /// Drivers repetem a causa na própria mensagem quando o nome do host não resolve; se uma das duas já contém a outra, fica a que diz mais; senão, as duas, a da exceção primeiro.
+    /// Fica na base (sem referência a nenhum driver específico) para que bancos com outro driver não precisem carregar o assembly do PostgreSQL.
+    /// </summary>
+    internal static string CauseText(Exception exception)
+    {
+        var message = exception.Message;
+        if (exception.InnerException?.Message is not { Length: > 0 } cause)
+            return message;
+
+        if (message.Contains(cause, StringComparison.Ordinal))
+            return message;
+
+        return cause.Contains(message, StringComparison.Ordinal) ? cause : $"{message}: {cause}";
+    }
 
     /// <summary>
     /// RN-TX-009: a falha é o banco dizendo que desfez a transação inteira, e não só o comando (no Db2, o SQLSTATE da classe 40; no Informix, a
@@ -375,6 +399,12 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
     /// <summary>Cria a conexão do driver, ainda fechada. Roda dentro do <see cref="Send{T}"/>: montar a string de conexão também pode lançar.</summary>
     protected abstract DbConnection CreateConnection();
+
+    /// <summary>Tempo limite dos comandos desta sessão em segundos (0 = sem limite).</summary>
+    protected virtual int CommandTimeoutSeconds => ConnectionTimeoutDefaults.CommandSeconds;
+
+    /// <summary>Tempo limite efetivo aplicado aos comandos ADO.NET desta conexão (nunca negativo).</summary>
+    protected int EffectiveCommandTimeout => Math.Max(0, CommandTimeoutSeconds);
 
     /// <summary>
     /// RN-EDIT-003 e 010: a consulta que acha a tabela do `FROM` no catálogo, com os parâmetros dela, e devolve uma linha com o esquema e o
@@ -757,7 +787,14 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
     public async Task<UnitResult<DatabaseFailure>> SetIsolationLevelAsync(string isolationLevel, CancellationToken cancellationToken)
     {
-        if (!IsolationLevels.IsKnown(isolationLevel) || !IsolationLevels.IsSupportedBy(Engine, isolationLevel))
+        if (!IsolationLevels.IsKnown(isolationLevel))
+            return new DatabaseFailure(EDatabaseFailure.IsolationLevelInvalid, Texts.Get("IsolationLevelInvalid", isolationLevel));
+
+        var normalized = IsolationLevels.Normalize(isolationLevel);
+        if (!HasTransactions && normalized != IsolationLevels.Default)
+            return new DatabaseFailure(EDatabaseFailure.TransactionsNotAvailable, Texts.Get("NoTransactionLogForIsolation"));
+
+        if (!IsolationLevels.IsSupportedBy(Engine, normalized))
             return new DatabaseFailure(EDatabaseFailure.IsolationLevelInvalid, Texts.Get("IsolationLevelInvalid", isolationLevel));
 
         if (_manualTransaction is not null)
@@ -772,25 +809,63 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
                 loggingMode = modes.Count > 0 ? modes[0].Trim() : null;
             }
 
-            if (Engine == EDatabaseEngine.Informix && !IsolationLevels.IsSupportedByInformixLogging(loggingMode, isolationLevel))
+            if (Engine == EDatabaseEngine.Informix && !IsolationLevels.IsSupportedByInformixLogging(loggingMode, normalized))
                 return UnitResult.Failure(new DatabaseFailure(EDatabaseFailure.TransactionsNotAvailable, Texts.Get("NoTransactionLogForIsolation")));
+
+            if (ReopensDriverForIsolation)
+                return await ReopenDriverForIsolationAsync(normalized, token);
 
             var sql = Engine switch
             {
-                EDatabaseEngine.PostgreSql => IsolationLevels.PostgresSessionSql(isolationLevel),
-                EDatabaseEngine.Db2 => IsolationLevels.Db2SessionSql(isolationLevel),
-                EDatabaseEngine.Informix => IsolationLevels.InformixSessionSql(isolationLevel, loggingMode),
-                _ => null,
+                EDatabaseEngine.PostgreSql => IsolationLevels.PostgresSessionSql(normalized),
+                EDatabaseEngine.Db2 => IsolationLevels.Db2SessionSql(normalized),
+                EDatabaseEngine.Informix => IsolationLevels.InformixSessionSql(normalized, loggingMode),
+                _ => IsolationLevels.ManagedSessionSql(Engine, normalized),
             };
 
             if (sql is not null)
                 await NonQueryAsync(sql, token);
 
-            IsolationLevel = isolationLevel;
+            IsolationLevel = normalized;
+            _executed = true;
             return UnitResult.Success<DatabaseFailure>();
         }, cancellationToken);
 
         return applied.IsFailure ? applied.Error : applied.Value;
+    }
+
+    private async Task<UnitResult<DatabaseFailure>> ReopenDriverForIsolationAsync(string normalized, CancellationToken cancellationToken)
+    {
+        if (IsolationLevel == normalized || _connection is not { } previousConnection)
+        {
+            IsolationLevel = normalized;
+            _executed = true;
+            return UnitResult.Success<DatabaseFailure>();
+        }
+
+        _pendingIsolationLevel = normalized;
+        var replacement = CreateConnection();
+        var opened = await Send(nameof(SetIsolationLevelAsync), EDatabaseFailure.ExecutionFailed, async () =>
+        {
+            await replacement.OpenAsync(cancellationToken);
+            return true;
+        });
+        _pendingIsolationLevel = null;
+
+        if (opened.IsFailure)
+        {
+            await TryAsync(nameof(SetIsolationLevelAsync), () => replacement.DisposeAsync().AsTask());
+            return opened.Error;
+        }
+
+        _connection = replacement;
+        ServerVersion = replacement.ServerVersion;
+        _readOnlyMode = null;
+        IsolationLevel = normalized;
+        _executed = true;
+        await TryAsync(nameof(SetIsolationLevelAsync), () => previousConnection.DisposeAsync().AsTask());
+
+        return UnitResult.Success<DatabaseFailure>();
     }
 
     /// <summary>
@@ -1073,6 +1148,224 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             return read.Error with { Position = null };
 
         return read.Value;
+    }
+
+    public async Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainAsync(string sql, ExplainOptions options, bool readOnly, IReadOnlyList<QueryParameter>? parameters, CancellationToken cancellationToken)
+    {
+        var built = ExecutionPlanBuilder.Build(Engine, sql, options);
+        if (built.IsFailure)
+            return built.Error;
+
+        if (Engine == EDatabaseEngine.Informix)
+            return await ExplainInformixAsync(built.Value.Sql, options, parameters, cancellationToken);
+
+        var (explainSql, format) = built.Value;
+        var started = Stopwatch.GetTimestamp();
+        var read = await RunAsync(nameof(ExplainAsync), EDatabaseFailure.ExecutionFailed, async token =>
+        {
+            await BeginSideReadAsync(readOnlyTransaction: readOnly, token);
+
+            return await ReadFullRowsAsync(await StartAsync(explainSql, [], userCommand: true, token, query: parameters), started, maxRows: null, token);
+        }, cancellationToken);
+
+        if (read.IsFailure)
+            return read.Error with { Position = null };
+
+        if (read.Value.IsFailure)
+            return read.Value.Error with { Position = null };
+
+        return ExecutionPlanBuilder.Parse(Engine, format, explainSql, ElapsedMs(started), read.Value.Value.Rows);
+    }
+
+    /// <summary>
+    /// Plano de execução no Informix em 3 camadas automáticas:
+    /// 1) <c>SET EXPLAIN FILE TO '/tmp/prism_explain_&lt;sid&gt;.out'</c> + <c>SET EXPLAIN ON [AVOID_EXECUTE]</c> + leitura via <c>FILETOCLOB</c>;
+    /// 2) Fallback para <c>sysmaster:syssqexplain</c> (<c>sqx_sqlstatementplan</c> no 14.10+ e contadores SMI em todas as versões);
+    /// 3) Sempre desliga <c>SET EXPLAIN OFF</c> no <c>finally</c> para nunca deixar a sessão gerando <c>sqexplain.out</c> em background.
+    /// </summary>
+    private async Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainInformixAsync(string statement, ExplainOptions options, IReadOnlyList<QueryParameter>? parameters, CancellationToken cancellationToken)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var explainDirective = options.Analyze ? "SET EXPLAIN ON" : "SET EXPLAIN ON AVOID_EXECUTE";
+        var executedLabel = $"{explainDirective}; {statement}; SET EXPLAIN OFF";
+
+        var outcome = await RunAsync(nameof(ExplainAsync), EDatabaseFailure.ExecutionFailed, async token =>
+        {
+            string? sessionId = null;
+            await TryAsync("InformixSessionId", async () =>
+            {
+                await using var cmd = _connection!.CreateCommand();
+                cmd.CommandText = "SELECT FIRST 1 DBINFO('sessionid') FROM systables WHERE tabid = 1";
+                cmd.CommandTimeout = EffectiveCommandTimeout;
+                cmd.Transaction = CommandTransaction;
+                var raw = await cmd.ExecuteScalarAsync(token);
+                var text = Convert.ToString(raw, CultureInfo.InvariantCulture)?.Trim();
+                if (!string.IsNullOrEmpty(text) && text.All(char.IsAsciiDigit))
+                    sessionId = text;
+            });
+
+            string? explainFile = null;
+            if (sessionId is not null)
+            {
+                var candidatePath = $"/tmp/prism_explain_{sessionId}.out";
+                if (await TryAsync("InformixSetExplainFile", () => NonQueryAsync($"SET EXPLAIN FILE TO '{candidatePath}'", token)))
+                    explainFile = candidatePath;
+            }
+
+            await NonQueryAsync(explainDirective, token);
+            try
+            {
+                var reader = await StartAsync(statement, [], userCommand: true, token, query: parameters);
+                if (options.Analyze)
+                {
+                    while (!_canceled && !token.IsCancellationRequested && await reader.ReadAsync(token))
+                    {
+                    }
+                }
+            }
+            finally
+            {
+                await DisposeCursorAsync();
+                await TryAsync("InformixSetExplainOff", () => NonQueryAsync("SET EXPLAIN OFF", CancellationToken.None));
+            }
+
+            // O driver da IBM encerra a leitura em silêncio ao cancelar (`CancelReturnsEmptyResult`): honra o cancelamento sem rodar as consultas finais.
+            if (_canceled || token.IsCancellationRequested)
+                throw new OperationCanceledException(token);
+
+            string? explainText = null;
+            if (explainFile is not null)
+            {
+                await TryAsync("InformixReadFileToClob", async () =>
+                {
+                    await using var cmd = _connection!.CreateCommand();
+                    cmd.CommandText = $"SELECT FIRST 1 FILETOCLOB('{explainFile}', 'server') FROM systables WHERE tabid = 1";
+                    cmd.CommandTimeout = EffectiveCommandTimeout;
+                    cmd.Transaction = CommandTransaction;
+                    await using var reader = await cmd.ExecuteReaderAsync(token);
+                    if (await reader.ReadAsync(token) && !await reader.IsDBNullAsync(0, token))
+                    {
+                        var text = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture);
+                        if (!string.IsNullOrWhiteSpace(text))
+                            explainText = text;
+                    }
+                });
+            }
+
+            if (string.IsNullOrWhiteSpace(explainText))
+            {
+                await TryAsync("InformixReadSysPlan", async () =>
+                {
+                    await using var cmd = _connection!.CreateCommand();
+                    cmd.CommandText = "SELECT FIRST 1 sqx_sqlstatementplan FROM sysmaster:syssqexplain WHERE sqx_sessionid = DBINFO('sessionid') ORDER BY sqx_sdbno DESC";
+                    cmd.CommandTimeout = EffectiveCommandTimeout;
+                    cmd.Transaction = CommandTransaction;
+                    await using var reader = await cmd.ExecuteReaderAsync(token);
+                    if (await reader.ReadAsync(token) && !await reader.IsDBNullAsync(0, token))
+                    {
+                        var text = Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture);
+                        if (!string.IsNullOrWhiteSpace(text))
+                            explainText = text;
+                    }
+                });
+            }
+
+            ExecutionPlanBuilder.InformixSysSqExplainRow? sysRow = null;
+            await TryAsync("InformixReadSysSqExplain", async () =>
+            {
+                await using var cmd = _connection!.CreateCommand();
+                cmd.CommandText = @"SELECT FIRST 1
+                                           sqx_estcost, sqx_estrows, sqx_seqscan, sqx_index, sqx_autoindex,
+                                           sqx_keyonly, sqx_srtscan, sqx_mrgjoin, sqx_dynhashjoin, sqx_tempfile,
+                                           sqx_tempview, sqx_remsql, sqx_secthreads, sqx_executions, sqx_cumtime,
+                                           sqx_bufreads, sqx_pagereads, sqx_bufwrites, sqx_pagewrites,
+                                           sqx_totsorts, sqx_dsksorts, sqx_sortspmax, sqx_selflag, sqx_sqlstatement
+                                      FROM sysmaster:syssqexplain
+                                     WHERE sqx_sessionid = DBINFO('sessionid')
+                                     ORDER BY sqx_sdbno DESC";
+                cmd.CommandTimeout = EffectiveCommandTimeout;
+                cmd.Transaction = CommandTransaction;
+                await using var reader = await cmd.ExecuteReaderAsync(token);
+                if (await reader.ReadAsync(token))
+                {
+                    static double? ReadDouble(DbDataReader r, int i) => r.IsDBNull(i) ? null : Convert.ToDouble(r.GetValue(i), CultureInfo.InvariantCulture);
+                    static long? ReadLong(DbDataReader r, int i) => r.IsDBNull(i) ? null : Convert.ToInt64(r.GetValue(i), CultureInfo.InvariantCulture);
+                    static int ReadInt(DbDataReader r, int i) => r.IsDBNull(i) ? 0 : Convert.ToInt32(r.GetValue(i), CultureInfo.InvariantCulture);
+                    static string? ReadStr(DbDataReader r, int i) => r.IsDBNull(i) ? null : Convert.ToString(r.GetValue(i), CultureInfo.InvariantCulture)?.Trim();
+
+                    sysRow = new ExecutionPlanBuilder.InformixSysSqExplainRow(
+                        EstimatedCost: ReadDouble(reader, 0),
+                        EstimatedRows: ReadLong(reader, 1),
+                        SequentialScans: ReadInt(reader, 2),
+                        IndexScans: ReadInt(reader, 3),
+                        AutoIndexScans: ReadInt(reader, 4),
+                        KeyOnlyScans: ReadInt(reader, 5),
+                        SortScans: ReadInt(reader, 6),
+                        MergeJoins: ReadInt(reader, 7),
+                        DynamicHashJoins: ReadInt(reader, 8),
+                        TempFiles: ReadInt(reader, 9),
+                        TempViews: ReadInt(reader, 10),
+                        RemoteSql: ReadInt(reader, 11),
+                        SecondaryThreads: ReadInt(reader, 12),
+                        Executions: ReadLong(reader, 13),
+                        CumulativeTimeSeconds: ReadDouble(reader, 14),
+                        BufferReads: ReadLong(reader, 15),
+                        PageReads: ReadLong(reader, 16),
+                        BufferWrites: ReadLong(reader, 17),
+                        PageWrites: ReadLong(reader, 18),
+                        TotalSorts: ReadLong(reader, 19),
+                        DiskSorts: ReadLong(reader, 20),
+                        MaxSortSpace: ReadLong(reader, 21),
+                        StatementFlag: ReadStr(reader, 22),
+                        SqlStatement: ReadStr(reader, 23));
+                }
+            });
+
+            if (!string.IsNullOrWhiteSpace(explainText))
+                return ExecutionPlanBuilder.ParseInformixExplain(explainText, executedLabel, ElapsedMs(started), sysRow);
+
+            if (sysRow is not null)
+            {
+                var note = explainFile is not null
+                    ? $"Plano detalhado gravado no servidor em '{explainFile}', mas FILETOCLOB não pôde lê-lo (ex.: sem sbspace padrão ou permissão). Exibindo métricas da sysmaster:syssqexplain; você também pode colar o conteúdo do arquivo em 'Colar sqexplain.out'."
+                    : "Exibindo métricas da sysmaster:syssqexplain. Para ver a árvore completa por tabela, você também pode colar o sqexplain.out do servidor.";
+                return ExecutionPlanBuilder.ParseInformixSysSqExplain(sysRow, executedLabel, ElapsedMs(started), note);
+            }
+
+            var targetFile = explainFile ?? "sqexplain.out";
+            var fallbackNote = $"O Informix executou '{explainDirective}' e gravou o plano no servidor ({targetFile}), mas esta sessão não tem permissão para ler via FILETOCLOB nem consultar sysmaster:syssqexplain. Use o botão 'Colar sqexplain.out' para analisar o arquivo visualmente aqui.";
+            var infoNode = new ExecutionPlanNode(
+                Id: "n1",
+                NodeType: "Informix SET EXPLAIN",
+                Entity: targetFile,
+                StartupCost: null,
+                TotalCost: null,
+                PlanRows: null,
+                ActualRows: null,
+                ActualLoops: null,
+                ActualStartupTimeMs: null,
+                ActualTotalTimeMs: null,
+                SelfTimeMs: null,
+                Condition: null,
+                Details:
+                [
+                    new ExecutionPlanProperty("Directive", explainDirective),
+                    new ExecutionPlanProperty("Server-File", targetFile),
+                    new ExecutionPlanProperty("Hint", fallbackNote)
+                ],
+                Children: []);
+            return new ExecutionPlanResult(
+                EDatabaseEngine.Informix,
+                "informix-file",
+                executedLabel,
+                ElapsedMs(started),
+                new ExecutionPlanSummary(null, null, null, null, null, null, null, null, null),
+                [infoNode],
+                [new ExecutionPlanInsight("INFORMIX_FILE_ONLY", "info", $"Plano gravado em {targetFile} no servidor", fallbackNote, "n1")],
+                fallbackNote);
+        }, cancellationToken);
+
+        return outcome.MapError(error => error with { Position = null });
     }
 
     public Task CloseCursorAsync()
@@ -1526,7 +1819,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             // Se ele lança, quem o descarta é o fim do cursor abandonado, como no "Salvar".
             var command = _connection!.CreateCommand();
             command.CommandText = $"DELETE FROM {QuotedName(schema)}.{QuotedName(table)}";
-            command.CommandTimeout = 0;
+            command.CommandTimeout = EffectiveCommandTimeout;
             command.Transaction = CommandTransaction;
             await ExecuteLoadCommandAsync(command, token);
             await command.DisposeAsync();
@@ -1769,7 +2062,13 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     }
 
     private static ColumnInfo ReadColumn(DbDataReader reader)
-        => new(Text(reader, 0), Text(reader, 1), Flag(reader, 2), Flag(reader, 3), Number(reader, 4), NullableText(reader, 5), NullableText(reader, 6));
+    {
+        var comment = reader.FieldCount > 7 ? NullableText(reader, 7) : null;
+        if (string.IsNullOrWhiteSpace(comment))
+            comment = null;
+
+        return new(Text(reader, 0), Text(reader, 1), Flag(reader, 2), Flag(reader, 3), Number(reader, 4), NullableText(reader, 5), NullableText(reader, 6), comment);
+    }
 
     private static string Text(DbDataReader reader, int ordinal)
         => Convert.ToString(reader.GetValue(ordinal), CultureInfo.InvariantCulture) ?? string.Empty;
@@ -1934,7 +2233,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     {
         var command = _connection!.CreateCommand();
         command.CommandText = edit.Sql;
-        command.CommandTimeout = 0;
+        command.CommandTimeout = EffectiveCommandTimeout;
         command.Transaction = CommandTransaction;
 
         foreach (var value in edit.Parameters)
@@ -1962,7 +2261,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     {
         var command = _connection!.CreateCommand();
         command.CommandText = edit.Sql;
-        command.CommandTimeout = 0;
+        command.CommandTimeout = EffectiveCommandTimeout;
         command.Transaction = CommandTransaction;
 
         foreach (var value in edit.Parameters)
@@ -2134,7 +2433,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         var sql = InsertSql(target, 1);
         var batch = _loadBatch = _connection!.CreateBatch();
         batch.Transaction = CommandTransaction;
-        batch.Timeout = 0;
+        batch.Timeout = EffectiveCommandTimeout;
         foreach (var row in rows)
         {
             var command = batch.CreateBatchCommand();
@@ -2172,7 +2471,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
             command = _connection!.CreateCommand();
             command.CommandText = sql;
-            command.CommandTimeout = 0;
+            command.CommandTimeout = EffectiveCommandTimeout;
         }
 
         command!.Transaction = CommandTransaction;
@@ -2524,6 +2823,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
         await using var command = _connection!.CreateCommand();
         command.CommandText = sql;
+        command.CommandTimeout = EffectiveCommandTimeout;
         command.Transaction = CommandTransaction;
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -2543,7 +2843,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         {
             var command = _connection!.CreateCommand();
             command.CommandText = sql;
-            command.CommandTimeout = 0;
+            command.CommandTimeout = EffectiveCommandTimeout;
             command.Transaction = CommandTransaction;
             ConfigureUserCommand(command);
             BindQueryParameters(command, parameters);
@@ -2614,9 +2914,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         command.CommandText = sql;
         command.Transaction = CommandTransaction;
 
-        // O padrão dos drivers é 30 segundos, e um comando do usuário pode levar horas.
-        if (userCommand)
-            command.CommandTimeout = 0;
+        // Aplica o tempo limite configurado para a conexão (0 = sem limite). Na consulta de verificação (`userText`) mantém prazo finito quando ilimitado.
+        command.CommandTimeout = userText
+            ? (EffectiveCommandTimeout > 0 ? EffectiveCommandTimeout : ConnectionTimeoutDefaults.ConnectSeconds)
+            : EffectiveCommandTimeout;
 
         if (userCommand || userText)
             ConfigureUserCommand(command);
@@ -2645,7 +2946,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     {
         var command = _connection!.CreateCommand();
         command.CommandText = sql;
-        command.CommandTimeout = 0;
+        command.CommandTimeout = EffectiveCommandTimeout;
         command.Transaction = CommandTransaction;
         ConfigureUserCommand(command);
         BindQueryParameters(command, parameters);

@@ -106,17 +106,34 @@ public sealed class ColumnValuesSqlTests
     }
 
     [Trait("ColumnValuesSql", "Values")]
-    [Fact(DisplayName = "OK fora dos três bancos não há texto")]
+    [Fact(DisplayName = "OK MySQL usa crase, LIMIT/OFFSET e LIKE com CAST AS CHAR")]
+    public void Values_MySql_ShouldUseBackticksAndLimitOffset()
+    {
+        //Act
+        var values = ColumnValuesSql.Values(EDatabaseEngine.MySql, "loja", "pedidos", Request("cliente", search: "ana", limit: 20, offset: 40));
+        var check = ColumnValuesSql.Check(EDatabaseEngine.MySql, "loja", "pedidos", Column("int"), Values("1", "2"));
+
+        //Assert
+        Assert.NotNull(values);
+        Assert.Equal("SELECT DISTINCT `cliente` FROM `loja`.`pedidos` WHERE `cliente` IS NOT NULL AND (LOWER(CAST(`cliente` AS CHAR)) LIKE LOWER(?) ESCAPE '!') ORDER BY `cliente` LIMIT 21 OFFSET 40", values.Value.Sql);
+        Assert.Equal([new QueryParameter(EQueryParameterType.Text, "%ana%")], values.Value.Parameters);
+        Assert.NotNull(check);
+        Assert.Contains("FROM `loja`.`pedidos`", check.Sql);
+    }
+
+    [Trait("ColumnValuesSql", "Values")]
+    [Fact(DisplayName = "OK fora dos bancos suportados não há texto")]
     public void Values_OutsideTheThreeEngines_ShouldBeNull()
     {
         //Act
         var values = ColumnValuesSql.Values(EDatabaseEngine.Sqlite, "s", "t", Request());
-        var check = ColumnValuesSql.Check(EDatabaseEngine.MySql, "s", "t", Column("int"), Values("1"));
+        var check = ColumnValuesSql.Check(EDatabaseEngine.SqlServer, "s", "t", Column("int"), Values("1"));
 
         //Assert
         Assert.Null(values);
         Assert.Null(check);
         Assert.False(ColumnValuesSql.IsAvailable(EDatabaseEngine.SqlServer));
+        Assert.True(ColumnValuesSql.IsAvailable(EDatabaseEngine.MySql));
     }
 
     [Trait("ColumnValuesSql", "LikePattern")]

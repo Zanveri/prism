@@ -224,11 +224,15 @@ describe("Resultados (RN-CONFIG-005)", () => {
     expect(autoLoad(html)).toContain("checked");
   });
 
-  it("'Linhas por busca' continua em breve, até a API: tem a etiqueta e o motivo, e nenhum campo (os campos são o do nulo, as caixas e o lugar do resultado das abas novas, RN-CONFIG-010)", () => {
+  it("'Linhas por busca' permite escolher de 50 a 1.000 linhas com padrão 200 (RN-SQL-016)", () => {
     const html = results(render("results").markup);
 
-    expect(html).toMatch(/Linhas por busca<\/p><p[^>]*><span[^>]*>Em breve<\/span><span[^>]*>A página tem 200 linhas/);
-    expect([...html.matchAll(/<input\b[^>]*>/g)].map((match) => /id="([^"]*)"/.exec(match[0])?.[1] ?? "(checkbox)")).toEqual(["cfg-nulo", "(checkbox)", "cfg-tipo-cabecalho", "(checkbox)", "(checkbox)"]);
+    expect(valueOf(html, "cfg-linhas-por-busca")).toBe("200");
+    expect(html).toContain("De 50 a 1.000 linhas por página");
+    expect([...html.matchAll(/<input\b[^>]*>/g)].map((match) => /id="([^"]*)"/.exec(match[0])?.[1] ?? "(checkbox)")).toEqual(["cfg-linhas-por-busca", "cfg-nulo", "(checkbox)", "cfg-tipo-cabecalho", "(checkbox)", "(checkbox)"]);
+
+    const custom = results(render("results", { results: { rowsPerPage: 500 } }).markup);
+    expect(valueOf(custom, "cfg-linhas-por-busca")).toBe("500");
   });
 });
 
@@ -322,6 +326,26 @@ describe("Editor SQL", () => {
       expect(html).not.toContain("Nunca consulta o banco");
       expect(html).toContain("esquemas, tabelas, visões e colunas");
       expect(html).toContain("o que você cola ficam como estão");
+    });
+
+    it("oferece a configuração única de esquema no autocompletar (Automático, Sempre ou Nunca), com Automático marcado por padrão", () => {
+      const radios = (html: string) =>
+        [...html.matchAll(/(<input type="radio"[^>]*name="cfg-esquema-autocompletar"[^>]*\/?>)<span>([^<]*)<\/span>/g)].map(([, input, label]) => [
+          /value="([^"]*)"/.exec(input)?.[1],
+          label,
+          / checked=""/.test(input),
+        ]);
+
+      const html = editor(render("editor").markup);
+      expect(html).toMatch(/<fieldset aria-describedby="cfg-esquema-autocompletar-dica"[^>]*><legend[^>]*>Esquema no autocompletar<\/legend>/);
+      expect(radios(html)).toEqual([
+        ["auto", "Automático (seguir o comando)", true],
+        ["always", "Sempre completar com o schema", false],
+        ["never", "Nunca completar com o schema", false],
+      ]);
+
+      const custom = editor(render("editor", { editor: { schemaCompletion: "always" } }).markup);
+      expect(radios(custom)).toContainEqual(["always", "Sempre completar com o schema", true]);
     });
   });
 
@@ -462,7 +486,7 @@ describe("Drivers (RN-NAV-006: a lista que era a tela de Drivers)", () => {
   it("é a lista de verdade, com a explicação da tela de Drivers, os grupos e a ação de cada linha; o atalho para a tela antiga saiu", () => {
     const html = drivers(render("drivers", {}, { drivers: [pg, ibm] }).markup);
 
-    expect(html).toContain("O Prism leva só o driver do PostgreSQL");
+    expect(html).toContain("O Prism baixa os drivers dos bancos sob demanda");
     expect([...html.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map((match) => match[1])).toEqual(["Instalados e embutidos", "Disponíveis para baixar"]);
     expect(html).toMatch(/<button[^>]*aria-label="Baixar o driver IBM Data Server"[^>]*>Baixar<\/button>/);
     expect(html).not.toContain("Abrir a tela de Drivers");
@@ -713,5 +737,63 @@ describe("Aparência: densidade do navegador (RN-NAV-011)", () => {
 
   it("aparece também fora do Electron: é preferência do usuário, e não do processo principal", () => {
     expect(radios(appearance(render("appearance", {}, { zoom: null }).markup))).toHaveLength(2);
+  });
+});
+
+describe("Aparência: colorização de dados por tipo e regras", () => {
+  const appearance = (markup: string) => sectionsOf(markup).find((section) => section.id === "cfg-aparencia")?.html ?? "";
+
+  it("vem desativada por padrão e oculta todas as opções de cores e regras até ser habilitada", () => {
+    const html = appearance(render("appearance").markup);
+
+    expect(html).toContain('id="cfg-cor-dados"');
+    expect(html).not.toMatch(/<input[^>]*id="cfg-cor-dados"[^>]*checked/);
+    expect(html).not.toContain("data-data-colors-panel");
+    expect(html).not.toContain("Cores por tipo de dado");
+    expect(html).not.toContain("Identificadores avançados");
+  });
+
+  it("quando habilitada, mostra o seletor de alvo (texto/célula), a prévia, as cores do tema e as regras avançadas", () => {
+    const html = appearance(
+      render("appearance", {
+        theme: "dracula",
+        dataColors: {
+          enabled: true,
+          target: "cell",
+          overrides: { number: { color: "#123456" } },
+          rules: [{ id: "r1", enabled: true, matchBy: "columnName", operator: "contains", pattern: "plc", color: "#ff5500", target: "cell" }],
+        },
+      }).markup,
+    );
+
+    expect(html).toMatch(/<input[^>]*id="cfg-cor-dados"[^>]*checked/);
+    expect(html).toContain("data-data-colors-panel");
+    expect(html).toContain("Apenas o texto");
+    expect(html).toContain("Célula inteira");
+    expect(html).toContain("Cores por tipo de dado");
+    expect(html).toContain("#123456");
+    expect(html).toContain("Identificadores avançados");
+    expect(html).toContain('value="plc"');
+  });
+});
+
+describe("Resultados: formatação de tipos de dados", () => {
+  const results = (markup: string) => sectionsOf(markup).find((section) => section.id === "cfg-resultados")?.html ?? "";
+
+  it("exibe todos os seletores de formatação com booleano como caixinha ([x] / [ ]) e os demais tipos sem formatação por padrão", () => {
+    const html = results(render("results").markup);
+
+    expect(html).toContain("data-data-format-section");
+    expect(html).toContain("Caixinha interativa ([x] / [ ])");
+    expect(html).toContain("[x] / [ ]");
+    expect(html).toContain("Sem formatação (8443528254)");
+    expect(html).toContain("Sem formatação (1234567.89)");
+  });
+
+  it("mostra exemplos atualizados quando o usuário escolhe formatação de inteiro com traço e decimal brasileiro", () => {
+    const html = results(render("results", { dataFormat: { integerGrouping: "dash", decimal: "br" } }).markup);
+
+    expect(html).toContain("8-443-528-254");
+    expect(html).toContain("1.234.567,89");
   });
 });

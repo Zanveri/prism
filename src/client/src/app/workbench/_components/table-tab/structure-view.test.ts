@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Engine } from "@/components/ui";
 
-import type { Column, ForeignKey, TableIndex } from "../../_lib/database-sessions.schema";
+import type { Column, ForeignKey, TableCheck, TableIndex } from "../../_lib/database-sessions.schema";
 import { structureSections, type StructureSection } from "../../_lib/structure-sections";
 
 // A vista Estrutura com os ganchos do React simulados (`createHookRuntime`, em `lib/testing/react-hooks.ts`: o vitest deste projeto não tem DOM). O que se confere
@@ -18,7 +18,7 @@ const rt = await vi.hoisted(async () => {
   return {
     ...createHookRuntime(),
     /** O catálogo: o que cada consulta devolve (`undefined` enquanto não chegou) e o que a vista pediu a `useQuery` em cada renderização. */
-    catalog: { columns: undefined as Column[] | undefined, foreignKeys: undefined as ForeignKey[] | undefined, indexes: undefined as TableIndex[] | undefined },
+    catalog: { columns: undefined as Column[] | undefined, foreignKeys: undefined as ForeignKey[] | undefined, indexes: undefined as TableIndex[] | undefined, checks: undefined as TableCheck[] | undefined },
     asked: [] as { queryKey: readonly unknown[]; enabled?: boolean }[],
     queryClient: {},
     toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
@@ -30,7 +30,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     rt.asked.push(options);
-    const level = options.queryKey[0] === "table-structure" ? (options.queryKey[4] as "columns" | "foreignKeys" | "indexes") : null;
+    const level = options.queryKey[0] === "table-structure" ? (options.queryKey[4] as "columns" | "foreignKeys" | "indexes" | "checks") : null;
     return { data: level === null ? undefined : rt.catalog[level], error: null, isError: false, isFetching: false };
   },
   useQueryClient: () => rt.queryClient,
@@ -73,6 +73,7 @@ beforeEach(() => {
   rt.catalog.columns = undefined;
   rt.catalog.foreignKeys = undefined;
   rt.catalog.indexes = undefined;
+  rt.catalog.checks = undefined;
   rt.asked.length = 0;
   // A memória das abas é de módulo: cada teste começa sem nada lembrado.
   forgetExcept(new Set());
@@ -148,7 +149,7 @@ describe("StructureView: escolher a seção não mexe nas consultas", () => {
     mount().show();
 
     const asked = levelsAsked();
-    expect([...new Set(asked.map((options) => options.level))].sort()).toEqual(["columns", "foreignKeys", "indexes"]);
+    expect([...new Set(asked.map((options) => options.level))].sort()).toEqual(["checks", "columns", "foreignKeys", "indexes"]);
     expect(asked.every((options) => options.enabled === true)).toBe(true);
   });
 

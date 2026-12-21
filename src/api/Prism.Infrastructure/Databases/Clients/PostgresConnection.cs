@@ -50,8 +50,8 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
         ["timestamp with time zone"] = "datetime"
     };
 
-    /// <summary>Uma por conexão, descartada com ela: `new NpgsqlConnection(texto)` guardaria a string de conexão, com a senha, num registro estático do driver até o processo acabar.</summary>
-    private NpgsqlDataSource? _dataSource;
+    /// <summary>Uma por conexão, descartada com ela: `new NpgsqlConnection(texto)` guardaria a string de conexão, com a senha, num registro estático do driver até o processo acabar. Tipado como <see cref="DbDataSource"/> para não exigir carga do assembly `Npgsql` durante varredura de tipos na partida.</summary>
+    private DbDataSource? _dataSource;
 
     /// <summary>RN-EXPORT-017: os caracteres de cada pedaço de um valor da exportação.</summary>
     private const int ExportChunkChars = 64 * 1024;
@@ -70,6 +70,8 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
 
     /// <summary>RN-CONN-013.</summary>
     protected override ConnectionSettings? TunnelSettings => settings;
+
+    protected override int CommandTimeoutSeconds => settings.CommandTimeoutSeconds;
 
     protected override string PingSql => "SELECT 1";
 
@@ -107,7 +109,8 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
                                                      pg_catalog.pg_get_expr(pg_attrdef.adbin, pg_attrdef.adrelid, TRUE) AS default_value,
                                                      CASE WHEN pg_attribute.attidentity = 'a' OR pg_attribute.attgenerated IN ('s', 'v') THEN '{ColumnGeneration.Always}'
                                                           WHEN pg_attribute.attidentity = 'd' THEN '{ColumnGeneration.ByDefault}'
-                                                      END AS generated
+                                                      END AS generated,
+                                                     pg_catalog.col_description(pg_attribute.attrelid, pg_attribute.attnum) AS comment
                                                 FROM pg_catalog.pg_attribute
                                                 JOIN pg_catalog.pg_class ON pg_class.oid = pg_attribute.attrelid
                                                 JOIN pg_catalog.pg_namespace ON pg_namespace.oid = pg_class.relnamespace
@@ -261,7 +264,7 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
         var began = false;
         var passed = await TryAsync(nameof(ProbeTransactionAsync), async () =>
         {
-            await using var probe = await ((NpgsqlConnection)connection).BeginTransactionAsync();
+            await using var probe = await connection.BeginTransactionAsync();
             began = true;
             await probe.RollbackAsync();
         });
@@ -284,7 +287,19 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
     /// catálogo (com ele, abriria outra conexão para buscar o resto).
     /// </summary>
     protected override IReadOnlyList<ColumnOrigin?> ColumnOrigins(DbDataReader reader)
-        => [.. ((NpgsqlDataReader)reader).GetColumnSchema().Select(column => column.TableOID == 0 ? null : new ColumnOrigin(column.TableOID, column.ColumnAttributeNumber ?? 0))];
+    {
+        // Loop explícito (sem lambda sobre NpgsqlDbColumn) para não gerar campo estático `Func<NpgsqlDbColumn, ...>` em `<>c`,
+        // o que dispararia ReflectionTypeLoadException na partida quando o driver Npgsql ainda não estiver instalado.
+        var schema = ((NpgsqlDataReader)reader).GetColumnSchema();
+        var origins = new ColumnOrigin?[schema.Count];
+        for (var i = 0; i < schema.Count; i++)
+        {
+            var column = schema[i];
+            origins[i] = column.TableOID == 0 ? null : new ColumnOrigin(column.TableOID, column.ColumnAttributeNumber ?? 0);
+        }
+
+        return origins;
+    }
 
     /// <summary>
     /// RN-EDIT-006: quem converte é o banco. O texto vai num parâmetro sem tipo, e o servidor o lê pelo tipo da coluna, como leria um
@@ -492,7 +507,21 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
     /// </summary>
     protected override DbConnection CreateConnection()
     {
-        var builder = new NpgsqlConnectionStringBuilder { Host = EffectiveHost, Port = EffectivePort, Database = settings.Database, Username = settings.UserName, Password = settings.Password, Pooling = false, IncludeErrorDetail = true, IncludeFailedBatchedCommand = true };
+        var connectTimeout = Math.Clamp(settings.ConnectTimeoutSeconds, ConnectionTimeoutDefaults.ConnectMinSeconds, ConnectionTimeoutDefaults.ConnectMaxSeconds);
+        var commandTimeout = Math.Max(0, settings.CommandTimeoutSeconds);
+        var builder = new NpgsqlConnectionStringBuilder
+        {
+            Host = EffectiveHost,
+            Port = EffectivePort,
+            Database = settings.Database,
+            Username = settings.UserName,
+            Password = settings.Password,
+            Pooling = false,
+            Timeout = connectTimeout,
+            CommandTimeout = commandTimeout,
+            IncludeErrorDetail = true,
+            IncludeFailedBatchedCommand = true
+        };
         ApplySsl(builder, settings.Ssl);
         var dataSourceBuilder = new NpgsqlDataSourceBuilder(builder.ConnectionString);
         // Pelo túnel o driver conecta no loopback: o TLS confere o certificado (`verify-full`) e manda o SNI com o host do banco, como na conexão direta.
@@ -510,10 +539,12 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
             await _dataSource.DisposeAsync();
     }
 
-    private static void ApplySsl(NpgsqlConnectionStringBuilder builder, ConnectionSslSettings? ssl)
+    private static void ApplySsl(DbConnectionStringBuilder rawBuilder, ConnectionSslSettings? ssl)
     {
         if (ssl is null)
             return;
+
+        var builder = (NpgsqlConnectionStringBuilder)rawBuilder;
 
         if (!string.IsNullOrWhiteSpace(ssl.SslMode))
         {
@@ -622,17 +653,8 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
     /// repete a causa na própria mensagem quando o nome do host não resolve (a `NpgsqlException` e a `SocketException` por dentro dizem "Name or service not known"), e a tela
     /// mostrava a frase duas vezes. Se uma das duas já contém a outra, fica a que diz mais; senão, as duas, a da exceção primeiro.
     /// </summary>
-    internal static string CauseText(Exception exception)
-    {
-        var message = exception.Message;
-        if (exception.InnerException?.Message is not { Length: > 0 } cause)
-            return message;
-
-        if (message.Contains(cause, StringComparison.Ordinal))
-            return message;
-
-        return cause.Contains(message, StringComparison.Ordinal) ? cause : $"{message}: {cause}";
-    }
+    internal new static string CauseText(Exception exception)
+        => AdoDatabaseConnection.CauseText(exception);
 
     /// <summary>
     /// RN-CAT-002: a letra da regra de `pg_constraint` (`confdeltype`, `confupdtype`) na palavra da resposta. O PostgreSQL tem as cinco.

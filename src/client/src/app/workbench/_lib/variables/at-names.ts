@@ -10,12 +10,14 @@ import { limits } from "./variables.copy";
  */
 
 /**
- * Uma variável achada: `start` é a posição do `@` e `end` a do fim do nome. `field` é o `.campo` colado ao nome (`@p.campo`, RN-VAR-016) e `path` são todos os
- * `.campo` colados um ao outro (`@c.endereco.cidade`: `endereco` e `cidade`), o primeiro sendo `field`. Quantos deles são do valor só a troca sabe (`bind.ts`): o
- * caminho para onde o valor deixa de ser objeto, e o resto é SQL.
+ * Uma variável achada: `start` é a posição do `@` e `end` a do fim do nome. `field` é o `.campo` colado ao nome (`@p.campo`, RN-VAR-016), `path` são os `.campo`
+ * iniciais colados ao nome e `access` guarda a cadeia completa de acessos (`.campo` e `[índice]`, como `@integration[0].id` ou `@integration.id`).
  */
 export type AtField = { name: string; start: number; end: number };
-export type AtReference = { name: string; start: number; end: number; field: AtField | null; path: readonly AtField[] };
+export type AtAccess =
+  | { kind: "field"; name: string; start: number; end: number }
+  | { kind: "index"; index: number; start: number; end: number };
+export type AtReference = { name: string; start: number; end: number; field: AtField | null; path: readonly AtField[]; access: readonly AtAccess[] };
 
 /** Um `@nome` que está onde seria variável e não é: não declarado, ou declarado com outras maiúsculas (a dica do editor, RN-VAR-025). */
 export type AtHint = { kind: "undeclared" | "differentCase" | "operator"; name: string; start: number; end: number; suggestion?: string };
@@ -28,6 +30,7 @@ export type AtScan = {
 };
 
 const nameAt = /^[\p{ID_Start}_$][\p{ID_Continue}$]*/u;
+const indexAt = /^\[\s*(\d+)\s*\]/;
 
 const isWhitespace = /^\s$/u;
 const nameCharacter = /^[\p{L}\p{N}\p{M}_$#@]$/u;
@@ -88,13 +91,29 @@ export function findAtReferences(sql: string, engine: Engine | undefined, declar
     }
 
     const path: AtField[] = [];
-    for (let at = end; sql[at] === "." && path.length < limits.depth; ) {
-      const fieldMatch = nameAt.exec(sql.slice(at + 1, at + 1 + 200));
-      if (fieldMatch === null) break;
-      path.push({ name: fieldMatch[0].normalize("NFC"), start: at + 1, end: at + 1 + fieldMatch[0].length });
-      at += 1 + fieldMatch[0].length;
+    const access: AtAccess[] = [];
+    let leadingFields = true;
+    for (let at = end; access.length < limits.depth; ) {
+      if (sql[at] === ".") {
+        const fieldMatch = nameAt.exec(sql.slice(at + 1, at + 1 + 200));
+        if (fieldMatch === null) break;
+        const field: AtField = { name: fieldMatch[0].normalize("NFC"), start: at + 1, end: at + 1 + fieldMatch[0].length };
+        if (leadingFields) path.push(field);
+        access.push({ kind: "field", ...field });
+        at = field.end;
+      } else if (sql[at] === "[") {
+        const indexMatch = indexAt.exec(sql.slice(at, at + 32));
+        if (indexMatch === null) break;
+        const index = Number(indexMatch[1]);
+        if (!Number.isSafeInteger(index)) break;
+        leadingFields = false;
+        access.push({ kind: "index", index, start: at, end: at + indexMatch[0].length });
+        at += indexMatch[0].length;
+      } else {
+        break;
+      }
     }
-    references.push({ name, start: position, end, field: path[0] ?? null, path });
+    references.push({ name, start: position, end, field: path[0] ?? null, path, access });
   });
   return { references, hints, inBody: false };
 }

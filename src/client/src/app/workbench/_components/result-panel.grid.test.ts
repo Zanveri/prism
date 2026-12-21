@@ -18,7 +18,7 @@ vi.mock("./result-grid", () => ({
 }));
 
 // As preferências do usuário (RN-CONFIG-006): o que a área de resultado lê e entrega à grade.
-const prefs = vi.hoisted(() => ({ ui: { fontFamily: "IBM Plex Sans" }, results: { nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100 }, update: vi.fn() }));
+const prefs = vi.hoisted(() => ({ ui: { fontFamily: "IBM Plex Sans" }, results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: false, showColumnTypes: true, gridZoom: 100 }, update: vi.fn() }));
 vi.mock("@/app/settings/_lib/use-preferences", () => ({ usePreferences: () => ({ preferences: prefs, update: prefs.update }) }));
 
 import { ResultPanel } from "./result-panel";

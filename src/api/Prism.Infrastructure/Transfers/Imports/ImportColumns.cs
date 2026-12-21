@@ -197,12 +197,13 @@ public static partial class ImportColumns
 
     private static ImportTargetColumn Standard(string type)
     {
-        var (bare, arguments) = Split(type);
+        var (rawBare, arguments) = Split(type);
+        var bare = StripNumericAttributes(rawBare);
 
         return bare switch
         {
             "CHAR" or "CHARACTER" or "VARCHAR" or "VARCHAR2" or "NVARCHAR" or "NVARCHAR2" or "NCHAR" or "TEXT" or "NTEXT" or "TINYTEXT" or "MEDIUMTEXT" or "LONGTEXT" or "CLOB" or "NCLOB" or "STRING" or "FIXEDSTRING" or "UUID" or "UNIQUEIDENTIFIER" or "JSON" or "XML" or "ENUM" or "SET" => Shape(EImportClass.Text),
-            "TINYINT" or "SMALLINT" or "INT2" or "INT16" or "UINT8" or "UINT16" or "BYTEINT" => Shape(EImportClass.Number) with { Number = EImportNumber.Int16 },
+            "TINYINT" or "SMALLINT" or "INT2" or "INT16" or "UINT8" or "UINT16" or "BYTEINT" or "YEAR" => Shape(EImportClass.Number) with { Number = EImportNumber.Int16 },
             "INTEGER" or "INT" or "MEDIUMINT" or "INT4" or "INT32" or "UINT32" => Shape(EImportClass.Number) with { Number = EImportNumber.Int32 },
             "BIGINT" or "INT8" or "INT64" or "UINT64" or "HUGEINT" => Shape(EImportClass.Number) with { Number = EImportNumber.Int64 },
             "DECIMAL" or "DEC" or "NUMERIC" or "BIGNUMERIC" or "NUMBER" or "MONEY" or "SMALLMONEY" or "DECFLOAT" => Shape(EImportClass.Number) with { Number = EImportNumber.Decimal, Scale = arguments.Count > 1 ? arguments[1] : null },
@@ -215,6 +216,9 @@ public static partial class ImportColumns
             _ => Shape(EImportClass.Other)
         };
     }
+
+    private static string StripNumericAttributes(string bare)
+        => string.Join(' ', bare.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(part => part is not ("UNSIGNED" or "SIGNED" or "ZEROFILL")));
 
     private static ImportTargetColumn Shape(EImportClass importClass)
         => new(string.Empty, string.Empty, true, null, null, importClass, true, null);

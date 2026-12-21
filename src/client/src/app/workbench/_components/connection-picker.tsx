@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { ReadOnlyMark } from "@/app/connections/_components/read-only-mark";
 import { ShownEnvironmentPill } from "@/app/connections/_components/shown-environment-pill";
-import type { Connection } from "@/app/connections/_lib/connections.schema";
+import { isFileBasedEngine, type Connection } from "@/app/connections/_lib/connections.schema";
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
 import { environmentLookup, type EnvironmentLookup, type ShownEnvironment } from "@/app/connections/_lib/environment";
 import { readOnlyHintOf } from "@/app/connections/_lib/protections";
@@ -23,8 +23,8 @@ import { CheckDot } from "./connection-check";
 
 const copy = workbenchCopy.editor.connection;
 
-/** A largura da lista e o espaço até o botão; a altura máxima é a do `Select` com a busca e o "Mostrar no navegador". */
-const panelWidth = 400;
+/** A largura mínima da lista e o espaço até o botão; a largura real acompanha o maior texto visível, limitada pela janela. */
+const minPanelWidth = 280;
 const gap = 6;
 const margin = 8;
 const maxPanelHeight = 400;
@@ -52,7 +52,12 @@ type ConnectionButtonViewProps = {
  */
 export function ConnectionButtonView({ connection, environment, readOnly = null, check = null, shortcut, open, panelId, buttonRef, onToggle }: ConnectionButtonViewProps) {
   const view = connection == null || check === null ? null : checkView(check);
-  const title = connection == null ? copy.noneTitle(shortcut.label) : copy.title(connection.host, connection.port, connection.userName, shortcut.label);
+  const title =
+    connection == null
+      ? copy.noneTitle(shortcut.label)
+      : isFileBasedEngine(connection.engine)
+        ? `${connection.database}\n${shortcut.label}`
+        : copy.title(connection.host, connection.port, connection.userName, shortcut.label);
   return (
     <button
       ref={buttonRef}
@@ -64,13 +69,13 @@ export function ConnectionButtonView({ connection, environment, readOnly = null,
       aria-controls={open ? panelId : undefined}
       aria-keyshortcuts={shortcut.aria}
       onClick={onToggle}
-      className={cn("flex h-8 max-w-80 min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border bg-raised px-2.5 text-sm text-ink hover:border-border-strong", open && "border-accent")}
+      className={cn("flex h-7 max-w-64 min-w-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-raised px-2 text-xs text-ink transition-colors hover:border-border-strong", open && "border-accent")}
     >
       {connection === undefined ? (
         <span className="text-muted">{copy.loading}</span>
       ) : connection === null ? (
         <>
-          <PlugIcon className="flex-none text-subtle" />
+          <PlugIcon className="size-3.5 flex-none text-subtle" />
           <span className="text-muted">{copy.none}</span>
         </>
       ) : (
@@ -82,7 +87,7 @@ export function ConnectionButtonView({ connection, environment, readOnly = null,
           {view === null ? null : <CheckDot view={view} />}
         </>
       )}
-      <ChevronIcon aria-hidden className="flex-none text-subtle" />
+      <ChevronIcon aria-hidden className="size-3.5 flex-none text-subtle" />
     </button>
   );
 }
@@ -131,17 +136,19 @@ export function ConnectionListView({ id, query, choices, total, active, current,
         role="option"
         aria-selected={selected}
         aria-disabled={busy || undefined}
-        title={`${connection.host}:${connection.port}`}
+        title={isFileBasedEngine(connection.engine) ? connection.database : `${connection.host}:${connection.port}`}
         onPointerEnter={() => onActive(index)}
         onClick={() => onChoose(choice)}
-        className={cn("flex min-w-0 items-center gap-2 rounded-sm px-2.5 py-1.5", busy ? "cursor-not-allowed opacity-60" : "cursor-pointer", index === active ? "bg-selected" : "bg-transparent", selected ? "font-semibold text-ink" : "text-body")}
+        className={cn("flex min-w-0 flex-col gap-0.5 rounded-sm px-2.5 py-1.5", busy ? "cursor-not-allowed opacity-60" : "cursor-pointer", index === active ? "bg-selected" : "bg-transparent", selected ? "font-semibold text-ink" : "text-body")}
       >
-        <EngineTag engine={connection.engine} />
-        <span className="min-w-0 truncate">{connection.name}</span>
-        <ShownEnvironmentPill environment={environments.connection(connection)} />
-        <ReadOnlyMark hint={readOnlyOf(connection)} />
-        <span className="ml-auto min-w-0 truncate pl-2 text-xs font-normal text-muted">{choice.path === "" ? copy.root : choice.path}</span>
-        {selected ? <CheckIcon aria-label={copy.current} className="flex-none text-accent" /> : null}
+        <div className="flex items-center gap-2 whitespace-nowrap">
+          <EngineTag engine={connection.engine} />
+          <span>{connection.name}</span>
+          <ShownEnvironmentPill environment={environments.connection(connection)} />
+          <ReadOnlyMark hint={readOnlyOf(connection)} />
+          {selected ? <CheckIcon aria-label={copy.current} className="ml-auto flex-none text-accent" /> : null}
+        </div>
+        <span className="pl-6 text-xs font-normal whitespace-nowrap text-muted">{choice.path === "" ? copy.root : choice.path}</span>
       </div>
     );
   };
@@ -279,7 +286,7 @@ export function ConnectionListPanel({ id, current, connections, environments, bu
   );
 }
 
-type PanelPosition = { left: number; width: number; maxHeight: number; top?: number; bottom?: number };
+type PanelPosition = { left: number; width: "max-content"; minWidth: number; maxWidth: number; maxHeight: number; top?: number; bottom?: number };
 
 /**
  * Devolve o foco a quem o tinha quando a lista abriu (o botão, ou o editor no Ctrl+9) e, se esse saiu da página, ao botão. Na hora, e não no quadro seguinte:
@@ -334,13 +341,16 @@ export function ConnectionPicker({ connectionId, busy, open, onOpenChange, onCho
     function place() {
       const rect = button.current?.getBoundingClientRect();
       if (rect === undefined) return;
-      const width = Math.min(panelWidth, window.innerWidth - 2 * margin);
-      const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
+      const maxWidth = Math.max(0, window.innerWidth - 2 * margin);
+      const minWidth = Math.min(Math.max(rect.right - rect.left, minPanelWidth), maxWidth);
+      const measured = panel.current?.getBoundingClientRect().width;
+      const effectiveWidth = measured !== undefined && measured > 0 ? Math.min(measured, maxWidth) : minWidth;
+      const left = Math.max(margin, Math.min(rect.left, window.innerWidth - effectiveWidth - margin));
       const below = window.innerHeight - rect.bottom - gap - margin;
       const above = rect.top - gap - margin;
       // Abre para cima quando não cabe embaixo e há mais espaço em cima.
       const dropUp = below < Math.min(maxPanelHeight, panel.current?.scrollHeight ?? maxPanelHeight) && above > below;
-      setPosition({ left, width, maxHeight: Math.max(0, Math.min(maxPanelHeight, dropUp ? above : below)), ...(dropUp ? { bottom: window.innerHeight - rect.top + gap } : { top: rect.bottom + gap }) });
+      setPosition({ left, width: "max-content", minWidth, maxWidth, maxHeight: Math.max(0, Math.min(maxPanelHeight, dropUp ? above : below)), ...(dropUp ? { bottom: window.innerHeight - rect.top + gap } : { top: rect.bottom + gap }) });
     }
 
     place();
@@ -352,6 +362,23 @@ export function ConnectionPicker({ connectionId, busy, open, onOpenChange, onCho
       setPosition(null);
     };
   }, [open]);
+
+  // Ajusta `left` assim que o painel monta e o navegador calcula sua largura dinâmica (`max-content`).
+  const panelMounted = position !== null;
+  useEffect(() => {
+    if (!open || !panelMounted || panel.current === null || typeof ResizeObserver === "undefined") return;
+    const node = panel.current;
+    const observer = new ResizeObserver(() => {
+      const rect = button.current?.getBoundingClientRect();
+      if (rect === undefined) return;
+      const maxWidth = Math.max(0, window.innerWidth - 2 * margin);
+      const measured = Math.min(node.getBoundingClientRect().width, maxWidth);
+      const nextLeft = Math.max(margin, Math.min(rect.left, window.innerWidth - measured - margin));
+      setPosition((current) => (current === null || Math.abs(current.left - nextLeft) < 1 ? current : { ...current, left: nextLeft }));
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [open, panelMounted]);
 
   // Fecha ao clicar fora, sem mexer no foco (o clique já o levou aonde a pessoa quis).
   useEffect(() => {

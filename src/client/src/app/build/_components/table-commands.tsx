@@ -1,3 +1,5 @@
+import { AlertIcon } from "@/components/ui";
+
 import { buildUiCopy } from "../_lib/build-ui.copy";
 
 const copy = buildUiCopy.tableCommands;
@@ -38,22 +40,7 @@ export function TableCommands({ ddl, removedColumnNames }: TableCommandsProps) {
 
       {removedColumnNames.length > 0 ? (
         <p className="m-0 flex items-start gap-2 text-xs leading-[18px] text-body">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            data-icon="alert"
-            className="mt-px shrink-0 text-accent"
-          >
-            <path d="M8 2.5l6 10.5H2z" />
-            <path d="M8 7v2.5M8 11.25v.01" />
-          </svg>
+          <AlertIcon className="mt-px shrink-0 text-accent" />
           <span>
             {copy.removedWarning.before}{" "}
             <span className="font-mono">{removedColumnNames[0]}</span>

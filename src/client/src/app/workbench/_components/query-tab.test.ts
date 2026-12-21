@@ -42,6 +42,7 @@ vi.mock("react", async (importOriginal) => ({ ...(await importOriginal<typeof im
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQueryClient: () => rt.queryClient,
+  useQuery: () => ({ data: undefined }),
   // As chaves estrangeiras de cada tabela de origem (RN-TABELA-007): o `rt.catalog` por nome da tabela; sem ele, o catálogo ainda não chegou.
   useQueries: ({ queries, combine }: { queries: { queryKey: readonly unknown[] }[]; combine: (results: unknown[]) => unknown }) => combine(queries.map((query) => ({ data: rt.catalog.get(String(query.queryKey.at(-2))) }))),
 }));

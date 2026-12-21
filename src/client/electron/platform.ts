@@ -67,7 +67,7 @@ export function isWaylandSession({ platform, ozonePlatform, ozoneHint, env }: { 
  * sistema a mede em pixels da tela, e a página, em pixels do zoom. A tela lê a altura de volta em `env(titlebar-area-height)`, já no zoom, e fica alinhada em
  * qualquer valor. A cor dos símbolos nasce a do tema escuro, o padrão, e a tela manda a do tema em uso antes de a janela aparecer (`prism:window-bar`).
  */
-export const windowBarHeight = 53;
+export const windowBarHeight = 36;
 
 export function hasWindowBar(platform: NodeJS.Platform): boolean {
   return platform === "win32";

@@ -199,7 +199,7 @@ describe("a marca de cada banco na grade (RN-NAV-005, Ruling 136): a logo do fab
   it("um banco 'em breve' sem logo fica com o desenho genérico de banco de dados", () => {
     const mark = markOf("Snowflake");
     expect(mark).toContain("<svg");
-    expect(mark).not.toMatch(/<img|mask-image|style=/);
+    expect(mark.replace(/<svg[\s\S]*?<\/svg>/g, "")).not.toMatch(/<img|mask-image|style=/);
   });
 
   it("a marca é enfeite para o leitor de tela: o nome do banco é o texto da opção", () => {

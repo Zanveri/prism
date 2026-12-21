@@ -40,4 +40,5 @@ public static class EditTableKind
 /// na coluna cujo padrão é `nextval(...)` (o `serial`), que o "Duplicar linha" não copia (RN-EDIT-016).
 /// </param>
 /// <param name="Type">O tipo da coluna no catálogo, que diz como o Prism converte o texto digitado no Db2 e no Informix (RN-EDIT-006). Não vai para a tela.</param>
-public sealed record EditColumn(int? Table, string? BaseColumn, bool Editable, string? Reason, bool Nullable, string? Generated, string? Type);
+/// <param name="Comment">Descrição/comentário da coluna no catálogo do banco, quando disponível.</param>
+public sealed record EditColumn(int? Table, string? BaseColumn, bool Editable, string? Reason, bool Nullable, string? Generated, string? Type, string? Comment = null);

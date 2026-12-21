@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { rememberedUserKey } from "./_lib/remembered-user";
 import { SignInPage } from "./page";
 
 // O `ToastProvider` desenha num portal em `document.body`, que o renderizador de servidor não tem: os formulários só
@@ -83,5 +84,39 @@ describe("tela de login: a própria área de rolagem", () => {
 
     // RN-JANELA-001: antes do conteúdo, a faixa que arrasta a janela (antes, para o que é clicável depois dela ser recortado da área de arrastar).
     expect(renderSignIn()).toMatch(/^<div class="h-full overflow-y-auto"><div aria-hidden="true" class="window-drag"><\/div><div class="flex min-h-full /);
+  });
+});
+
+describe("tela de login: salvar usuário", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("exibe o checkbox 'Salvar usuário' abaixo do botão Entrar e antes de 'Primeiro acesso? Criar usuário'", () => {
+    vi.stubGlobal("window", { prism: bridge("0.1.0") });
+    const markup = renderSignIn();
+
+    const submitPos = markup.indexOf(">Entrar</button>");
+    const rememberPos = markup.indexOf('id="sign-in-remember-user"');
+    const labelPos = markup.indexOf("Salvar usuário");
+    const firstAccessPos = markup.indexOf("Primeiro acesso?");
+
+    expect(submitPos).toBeGreaterThan(-1);
+    expect(rememberPos).toBeGreaterThan(submitPos);
+    expect(labelPos).toBeGreaterThan(rememberPos);
+    expect(firstAccessPos).toBeGreaterThan(labelPos);
+    expect(markup).not.toMatch(/<input[^>]*id="sign-in-remember-user"[^>]*checked/);
+  });
+
+  it("preenche o campo de usuário e deixa 'Salvar usuário' marcado quando há usuário salvo", () => {
+    vi.stubGlobal("window", { prism: bridge("0.1.0") });
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (key === rememberedUserKey ? "pedro.persch" : null),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+
+    const markup = renderSignIn();
+
+    expect(markup).toMatch(/<input[^>]*id="sign-in-user-name"[^>]*value="pedro\.persch"/);
+    expect(markup).toMatch(/<input[^>]*id="sign-in-remember-user"[^>]*checked/);
   });
 });

@@ -95,10 +95,10 @@ describe("isWaylandSession: o app no Wayland nativo, onde o ponteiro lido pelo p
 
 describe("a barra da janela (RN-JANELA-001)", () => {
   it("no Windows a barra do sistema sai e os botões dele ficam sobre a barra do app, transparentes, na altura dela vezes o zoom", () => {
-    expect(windowBarOptions("win32", 1)).toEqual({ titleBarStyle: "hidden", titleBarOverlay: { color: "rgba(0, 0, 0, 0)", symbolColor: "#b4bcc8", height: 53 } });
-    expect(windowBarOptions("win32", 2).titleBarOverlay).toMatchObject({ height: 106 });
-    expect(windowBarOverlayHeight(1.1)).toBe(58);
-    expect(windowBarOverlayHeight(0.67)).toBe(36);
+    expect(windowBarOptions("win32", 1)).toEqual({ titleBarStyle: "hidden", titleBarOverlay: { color: "rgba(0, 0, 0, 0)", symbolColor: "#b4bcc8", height: 36 } });
+    expect(windowBarOptions("win32", 2).titleBarOverlay).toMatchObject({ height: 72 });
+    expect(windowBarOverlayHeight(1.1)).toBe(40);
+    expect(windowBarOverlayHeight(0.67)).toBe(24);
   });
 
   it("no Linux e no macOS a janela mantém a barra nativa", () => {

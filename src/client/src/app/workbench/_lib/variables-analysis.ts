@@ -384,11 +384,34 @@ function readStatement(model: ScriptModel, item: ModelItem, analysis: EditorAnal
   for (const reference of scan.references) {
     const declared = model.declarations.get(reference.name);
     const isSql = declared?.annotation?.base === "sql";
-    // RN-VAR-040: a cor vai até o último campo que o tipo anotado tem (`@c.endereco.cidade`); o resto do caminho é SQL (`@p.e.x` é `$1.x`).
-    let depth = 0;
+    // RN-VAR-040: a cor vai até o último campo/índice válido (`@c.endereco.cidade`, `@integration[0].id`, `@integration.id`); o resto fica SQL.
+    let markEnd = reference.end;
     const annotation = declared?.annotation ?? null;
-    while (annotation !== null && depth < reference.path.length && membersAt(model, annotation, reference.path.slice(0, depth).map((field) => field.name))?.some((member) => member.name === reference.path[depth].name) === true) depth++;
-    marks.push({ from: item.start + reference.start, to: item.start + (depth === 0 ? reference.end : reference.path[depth - 1].end), kind: isSql ? "sqlVariable" : "variable", name: reference.name });
+    if (annotation !== null && reference.access.length > 0) {
+      const fieldPath: string[] = [];
+      const baseAnnotation = annotation.list ? { ...annotation, list: false } : annotation;
+      for (const segment of reference.access) {
+        if (segment.kind === "index") {
+          if (fieldPath.length === 0 && annotation.list) markEnd = segment.end;
+          else break;
+        } else {
+          const members = membersAt(model, baseAnnotation, fieldPath);
+          if (members?.some((member) => member.name === segment.name) === true) {
+            fieldPath.push(segment.name);
+            markEnd = segment.end;
+          } else {
+            break;
+          }
+        }
+      }
+    } else if (annotation === null && reference.access.length > 0) {
+      const declarationItem = declared === undefined ? undefined : model.items[declared.itemIndex];
+      const valueKind = declarationItem?.parsed?.kind === "declaration" ? declarationItem.parsed.value?.t : undefined;
+      if (valueKind === "list" || valueKind === "object" || valueKind === "query") {
+        markEnd = reference.access[reference.access.length - 1].end;
+      }
+    }
+    marks.push({ from: item.start + reference.start, to: item.start + markEnd, kind: isSql ? "sqlVariable" : "variable", name: reference.name });
     if (isSql) continue;
 
     const before = text.slice(Math.max(0, reference.start - 400), reference.start);
@@ -401,11 +424,11 @@ function readStatement(model: ScriptModel, item: ModelItem, analysis: EditorAnal
     if (clause !== null) hint(reference.start, reference.end, copy.hint.expectsName(reference.name, clause));
 
     const declaration = declared === undefined ? undefined : model.items[declared.itemIndex];
-    const closes = /^\s*\)/.test(text.slice(reference.end, reference.end + 20));
+    const closes = /^\s*\)/.test(text.slice(markEnd, markEnd + 20));
     if (closes && /\bnot\s+in\s*\(\s*$/i.test(before)) {
       if (mayBeNull(declaration)) hint(reference.start, reference.end, copy.hint.notInNull());
     }
-    if (closes && /\bin\s*\(\s*$/i.test(before) && declaration?.parsed?.kind === "declaration" && declaration.parsed.value?.t === "query" && declaration.parsed.annotation?.list !== true)
+    if (closes && reference.access.length === 0 && /\bin\s*\(\s*$/i.test(before) && declaration?.parsed?.kind === "declaration" && declaration.parsed.value?.t === "query" && declaration.parsed.annotation?.list !== true)
       hint(reference.start, reference.end, copy.hint.queryInList(reference.name));
   }
 

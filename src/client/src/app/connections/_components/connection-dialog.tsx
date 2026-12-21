@@ -15,6 +15,7 @@ import {
   editConnectionSchema,
   editWithoutPasswordSchema,
   engineOption,
+  isFileBasedEngine,
   networkFieldNames,
   parseConnectionNetworkFields,
   type Connection,
@@ -191,7 +192,11 @@ export function ConnectionDialog({ request, folders, openTabs, onClose, onSaved,
 
   function changeEngine(next: Engine) {
     // A porta sugerida acompanha o banco, mas só enquanto a pessoa não digitou outra (RN-CONN-012).
-    if (port.trim() === "" || (engine !== null && port === String(engineOption(engine).defaultPort))) setPort(String(engineOption(next).defaultPort));
+    if (isFileBasedEngine(next)) {
+      setPort("0");
+    } else if (port.trim() === "" || port === "0" || (engine !== null && port === String(engineOption(engine).defaultPort))) {
+      setPort(String(engineOption(next).defaultPort));
+    }
     setEngine(next);
   }
 
@@ -232,7 +237,9 @@ export function ConnectionDialog({ request, folders, openTabs, onClose, onSaved,
     setRefusal(null);
     setTestFailure(null);
 
-    const parsed = connection ? parseForm(form, purpose === "save" && !connection.hasPassword ? editWithoutPasswordSchema : editConnectionSchema) : parseForm(form, createConnectionSchema);
+    const parsed = connection
+      ? parseForm(form, purpose === "save" && !connection.hasPassword && !isFileBasedEngine(engine) ? editWithoutPasswordSchema : editConnectionSchema)
+      : parseForm(form, createConnectionSchema);
     const raw = typeof HTMLFormElement !== "undefined" && form instanceof HTMLFormElement ? Object.fromEntries(new FormData(form)) : null;
     const network = raw === null ? { ok: true as const, data: {} } : parseConnectionNetworkFields(raw);
 

@@ -565,6 +565,38 @@ public sealed class DriverInstallerTests
         Assert.That(Directory.EnumerateFileSystemEntries(installDirectory).Select(Path.GetFileName), Is.EquivalentTo(new[] { "IBM.Data.Db2.dll", "Lic_en.txt", "REDIST.txt", "clidriver", "install.json" }));
     }
 
+    [TestCase("postgresql", "npgsql", "10.0.3", "Npgsql.dll")]
+    [TestCase("mysql", "mysqlconnector", "2.6.2", "MySqlConnector.dll")]
+    public async Task Install_TheRealManagedPackageFromTheNuGetCache_MatchesTheRealCatalog(string driverID, string packageName, string version, string assemblyFile)
+    {
+        var cached = Path.Combine(Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages"), packageName, version, $"{packageName}.{version}.nupkg");
+        if (!File.Exists(cached))
+            Assert.Ignore($"O pacote {packageName} {version} não está no cache do NuGet desta máquina.");
+
+        var package = await File.ReadAllBytesAsync(cached);
+        Assert.That(DriverPackageFakers.Sha512(package), Is.EqualTo((await File.ReadAllTextAsync(cached + ".sha512")).Trim()), "o pacote do cache não é o que o NuGet conferiu");
+
+        var server = await StartServerAsync(PackageServer.Serve(package));
+        var provider = new ServiceCollection().AddInfrastructure(_dataDirectory).UseDriverSource(server.Address, platform: "win-x64").BuildServiceProvider();
+        _disposables.Add(provider);
+        var service = provider.GetRequiredService<IDriverService>();
+
+        var started = service.Install(driverID, acceptedLicense: true);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        while (service.List().Single(driver => driver.ID == driverID).State == EDriverState.Installing)
+            await Task.Delay(50, timeout.Token);
+        var driver = service.List().Single(item => item.ID == driverID);
+
+        var installDirectory = Path.Combine(_dataDirectory, "drivers", driverID, version);
+        Assert.That(started.IsSuccess, Is.True);
+        Assert.That(driver.Error, Is.Null, driver.Error?.Detail);
+        Assert.That(driver.State, Is.EqualTo(EDriverState.Installed));
+        Assert.That(driver.Version, Is.EqualTo(version));
+        Assert.That(driver.SizeBytes, Is.EqualTo(package.LongLength));
+        Assert.That(File.Exists(Path.Combine(installDirectory, assemblyFile)), Is.True);
+        Assert.That(File.Exists(Path.Combine(installDirectory, "install.json")), Is.True);
+    }
+
     /// <summary>O que o Serilog recebeu, já com os valores no texto.</summary>
     private sealed class CollectingSink : ILogEventSink
     {

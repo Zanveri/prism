@@ -462,6 +462,9 @@ internal sealed class JournalDatabaseClient(IOptions<VaultOptions> options, ILog
                 case JournalBatchItem.Update update:
                     ExecuteUpdate(connection, transaction, update.Id, update.End);
                     break;
+                case JournalBatchItem.AddRows addRows:
+                    ExecuteAddRows(connection, transaction, addRows.Id, addRows.Delta);
+                    break;
             }
         }
 
@@ -557,6 +560,16 @@ internal sealed class JournalDatabaseClient(IOptions<VaultOptions> options, ILog
         command.Parameters.AddWithValue("@errorMessage", (object?)errorMessage ?? DBNull.Value);
         command.Parameters.AddWithValue("@sqlState", (object?)end.SqlState ?? DBNull.Value);
         command.Parameters.AddWithValue("@extraSearch", extraSearch);
+        command.ExecuteNonQuery();
+    }
+
+    private static void ExecuteAddRows(SqliteConnection connection, SqliteTransaction transaction, long id, long delta)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "UPDATE entries SET row_count = COALESCE(row_count, 0) + @delta WHERE id = @id;";
+        command.Parameters.AddWithValue("@id", id);
+        command.Parameters.AddWithValue("@delta", delta);
         command.ExecuteNonQuery();
     }
 

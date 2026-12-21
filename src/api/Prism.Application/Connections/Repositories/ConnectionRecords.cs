@@ -24,8 +24,10 @@ internal static class ConnectionRecords
             UseInternalDescriptions: connection.UseInternalDescriptions,
             Ssh: connection.Ssh,
             Ssl: connection.Ssl,
-            Proxy: connection.Proxy);
+            Proxy: connection.Proxy,
+            ConnectTimeoutSeconds: connection.ConnectTimeoutSeconds,
+            CommandTimeoutSeconds: connection.CommandTimeoutSeconds);
 
     public static ConnectionSafeguards SafeguardsOf(VaultConnectionRecord record)
-        => new(record.ConfirmCommands, record.ReadOnly == true, record.VerificationEnabled ?? true, record.VerificationInterval ?? ConnectionRules.VerificationIntervalDefault, record.VerificationQuery, record.UseInternalDescriptions, record.Ssh, record.Ssl, record.Proxy);
+        => new(record.ConfirmCommands, record.ReadOnly == true, record.VerificationEnabled ?? true, record.VerificationInterval ?? ConnectionRules.VerificationIntervalDefault, record.VerificationQuery, record.UseInternalDescriptions, record.Ssh, record.Ssl, record.Proxy, record.ConnectTimeoutSeconds, record.CommandTimeoutSeconds);
 }

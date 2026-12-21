@@ -1,5 +1,7 @@
+using Microsoft.Extensions.DependencyInjection;
 using Prism.Infrastructure.Databases.Models;
 using Prism.IntegrationTesting.Configurations;
+using Prism.TestingCore.Extensions;
 
 namespace Prism.IntegrationTesting.Infrastructure.Databases;
 
@@ -18,6 +20,9 @@ public sealed class PostgresEditTests : DatabaseEditContractTests
     protected override string Schema => _schema;
 
     protected override string? GeneratedColumn => "dobro";
+
+    protected override async Task ConfigureAsync(IServiceCollection services)
+        => services.UseDriverSource(directory: await PostgresDriverSingleton.GetDirectoryAsync());
 
     protected override IEnumerable<string> Setup =>
     [

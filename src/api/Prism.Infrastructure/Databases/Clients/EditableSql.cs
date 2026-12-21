@@ -295,7 +295,7 @@ internal static class EditableSql
             return null;
 
         var schema = parts.Count == 2 ? parts[0] : null;
-        var written = string.Join('.', parts.Select(Quote));
+        var written = string.Join('.', parts.Select(part => Quote(part, dialect)));
 
         return new FromTable(new EditTableName(schema, parts[^1], written), alias);
     }
@@ -359,6 +359,7 @@ internal static class EditableSql
         {
             ESqlDialect.Db2 => token.Text.ToUpperInvariant(),
             ESqlDialect.Informix => token.Text.ToLowerInvariant(),
+            ESqlDialect.MySql => token.Text,
             _ => string.Create(token.Text.Length, token.Text, (characters, text) =>
             {
                 for (var index = 0; index < text.Length; index++)
@@ -367,8 +368,10 @@ internal static class EditableSql
         };
     }
 
-    private static string Quote(string name)
-        => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+    private static string Quote(string name, ESqlDialect dialect)
+        => dialect == ESqlDialect.MySql
+            ? $"`{name.Replace("`", "``", StringComparison.Ordinal)}`"
+            : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
     /// <summary>Os itens separados pelas vírgulas do nível de fora.</summary>
     private static IEnumerable<List<Token>> Split(List<Token> tokens)
@@ -425,15 +428,22 @@ internal static class EditableSql
             var start = position;
             if (character == '\'')
             {
-                position = SqlText.SkipQuoted(sql, position, backslashEscapes: false);
+                position = SqlText.SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.MySql);
                 yield return new Token(ETokenKind.Text, sql[start..position], string.Empty, start, position);
             }
             else if (character == '"')
             {
-                position = SqlText.SkipQuoted(sql, position, backslashEscapes: false);
+                position = SqlText.SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.MySql);
                 var closed = position - 1 > start && sql[position - 1] == '"';
                 var content = sql[(start + 1)..(closed ? position - 1 : position)];
                 yield return new Token(ETokenKind.Identifier, content.Replace("\"\"", "\"", StringComparison.Ordinal), string.Empty, start, position);
+            }
+            else if (dialect == ESqlDialect.MySql && character == '`')
+            {
+                position = SqlText.SkipQuoted(sql, position, backslashEscapes: false);
+                var closed = position - 1 > start && sql[position - 1] == '`';
+                var content = sql[(start + 1)..(closed ? position - 1 : position)];
+                yield return new Token(ETokenKind.Identifier, content.Replace("``", "`", StringComparison.Ordinal), string.Empty, start, position);
             }
             else if (dialect == ESqlDialect.PostgreSql && character == '$' && SqlText.SkipDollarQuoted(sql, position) is var afterDollar && afterDollar > position + 1)
             {

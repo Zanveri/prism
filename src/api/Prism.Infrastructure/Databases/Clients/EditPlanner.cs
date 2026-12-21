@@ -109,7 +109,7 @@ internal static class EditPlanner
             if (written.IsFailure)
                 return Invalid(written.Error, value.Column);
 
-            assigned.Add((Quote(column.BaseColumn!), written.Value));
+            assigned.Add((Quote(column.BaseColumn!, dialect), written.Value));
         }
 
         var conditions = new List<string>();
@@ -122,11 +122,11 @@ internal static class EditPlanner
                 if (written.IsFailure)
                     return Invalid(written.Error, keyColumn);
 
-                conditions.Add($"{Quote(target.Columns[keyColumn].BaseColumn!)} = {written.Value}");
+                conditions.Add($"{Quote(target.Columns[keyColumn].BaseColumn!, dialect)} = {written.Value}");
             }
         }
 
-        var name = $"{Quote(table.Schema)}.{Quote(table.Name)}";
+        var name = $"{Quote(table.Schema, dialect)}.{Quote(table.Name, dialect)}";
         var where = string.Join(" AND ", conditions);
         var sql = change.Kind switch
         {
@@ -140,6 +140,11 @@ internal static class EditPlanner
 
     internal static string Quote(string name)
         => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+    internal static string Quote(string name, ESqlDialect dialect)
+        => dialect == ESqlDialect.MySql
+            ? $"`{name.Replace("`", "``", StringComparison.Ordinal)}`"
+            : Quote(name);
 
     /// <summary>
     /// Escreve cada valor no lugar dele, na ordem do texto: no comando, o marcador do parâmetro (e o valor convertido vai para a lista);

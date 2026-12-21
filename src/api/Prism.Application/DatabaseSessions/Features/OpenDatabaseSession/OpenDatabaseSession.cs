@@ -25,6 +25,12 @@ public sealed record OpenDatabaseSessionCommand : IRequest<Result<DatabaseSessio
 
     /// <summary>RN-ISOL-001 e 002: o nível de isolamento inicial da aba (`default` quando não informado).</summary>
     public string? IsolationLevel { get; init; }
+
+    /// <summary>Tempo limite padrão do Prism para abrir a conexão (em segundos), usado quando a conexão não define o próprio.</summary>
+    public int? ConnectTimeoutSeconds { get; init; }
+
+    /// <summary>Tempo limite padrão do Prism para comandos (em segundos; 0 = sem limite), usado quando a conexão não define o próprio.</summary>
+    public int? CommandTimeoutSeconds { get; init; }
 }
 
 internal sealed class OpenDatabaseSessionHandler(IConnectionQueries connectionQueries, IDatabaseSessionService databaseSessionService, IVaultService vaultService, IUnsavedSecretsService? unsavedSecrets = null, IConnectionRepository? connectionRepository = null) : IRequestHandler<OpenDatabaseSessionCommand, Result<DatabaseSessionDto, ApiErrorDto>>
@@ -44,14 +50,13 @@ internal sealed class OpenDatabaseSessionHandler(IConnectionQueries connectionQu
         if (read.Value is not { } record)
             return Result.Failure<DatabaseSessionDto, ApiErrorDto>(ConnectionErrors.NotFound(request.ConnectionID));
 
-        // RN-TRANSF-016 e RN-SESSAO-003: a conexão que a importação trouxe sem usuário, ou com o usuário e sem a senha (RN-TRANSF-015), nem chega ao driver,
-        // que tentaria o usuário vazio (o do PostgreSQL usaria o do sistema operacional) e responderia uma mensagem que não diz o que fazer. A recusa vem antes
-        // da do driver não instalado, e vale para outro banco do servidor (RN-ARVORE-006), que usa as mesmas credenciais.
-        if (string.IsNullOrWhiteSpace(record.UserName) || string.IsNullOrEmpty(record.Password))
+        // RN-TRANSF-016 e RN-SESSAO-003: a conexão em rede que a importação trouxe sem usuário ou sem senha (RN-TRANSF-015) nem chega ao driver.
+        // Bancos de arquivo local (SQLite) não exigem usuário nem senha.
+        if (!ConnectionRules.IsFileBased(record.Engine) && (string.IsNullOrWhiteSpace(record.UserName) || string.IsNullOrEmpty(record.Password)))
             return Result.Failure<DatabaseSessionDto, ApiErrorDto>(ConnectionErrors.CredentialsMissingToConnect(userNameMissing: string.IsNullOrWhiteSpace(record.UserName)));
 
         // RN-ARVORE-006: o nome pedido entra só no lugar do banco; host, porta, usuário e senha são os da conexão gravada.
-        var settings = ConnectionRules.SettingsOf(record, request.Database, unsavedSecrets);
+        var settings = ConnectionRules.SettingsOf(record, request.Database, unsavedSecrets, request.ConnectTimeoutSeconds, request.CommandTimeoutSeconds);
 
         // RN-REDE-003: o túnel por senha ou o proxy com usuário sem o segredo ("Salvar credenciais" desmarcado, e nada digitado desde que o cofre abriu) também não chega
         // ao driver: a recusa diz onde informá-lo, e a tela abre o "Editar conexão" na aba dele.

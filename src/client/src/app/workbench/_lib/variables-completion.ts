@@ -4,6 +4,7 @@ import type { EditorState, Text } from "@codemirror/state";
 import type { Engine } from "@/components/ui/engine-tag";
 
 import { visitCode } from "./sql-statements";
+import type { Node } from "./variables/ast";
 import { allowedBefore } from "./variables/at-names";
 import { closedNames, namespaceMembers } from "./variables/catalog";
 import { methodNames } from "./variables/functions";
@@ -11,7 +12,7 @@ import { membersAt } from "./variables/named-types";
 import { readScript, type ModelItem, type ScriptModel } from "./variables/script";
 import { analysisMaxChars } from "./variables-analysis";
 import { variablesEditorCopy as copy } from "./variables-editor.copy";
-import type { VariableEntry } from "./variables-extension";
+import type { VariableEntry, VariableFieldInfo } from "./variables-extension";
 
 /*
  * O autocompletar das variáveis (RN-CONFIG-004 e RN-VAR-025). Depois de um `@` no SQL completa os nomes declarados acima do cursor; dentro das declarações, os nomes
@@ -128,11 +129,13 @@ const variable = (name: string, detail: string): Completion => ({ label: name, t
 
 const word = /^[\p{ID_Continue}$]*$/u;
 
-/** O caminho de campos antes do cursor num valor: `c.endereco.ci` → `{ root: "c", path: ["endereco"], partial: "ci" }`; nulo sem ponto. */
-const valueChain = /([\p{ID_Start}_$][\p{ID_Continue}$]*)((?:\.[\p{ID_Start}_$][\p{ID_Continue}$]*)*)\.([\p{ID_Continue}$]*)$/u;
+/** O caminho de campos (com índices `[0]` opcionais) antes do cursor num valor: `c[0].endereco.ci` → root + chain + partial; nulo sem ponto. */
+const valueChain = /([\p{ID_Start}_$][\p{ID_Continue}$]*)(?:\[\s*\d+\s*\])*((?:\.[\p{ID_Start}_$][\p{ID_Continue}$]*(?:\[\s*\d+\s*\])*)*)\.([\p{ID_Continue}$]*)$/u;
 
-/** O mesmo depois do `@` no SQL, colado ao nome como a troca o lê (RN-VAR-016): `@c.endereco.ci`. */
-const atChain = /@([\p{ID_Start}_$][\p{ID_Continue}$]*)((?:\.[\p{ID_Continue}$]*)+)$/u;
+/** O mesmo depois do `@` no SQL, colado ao nome como a troca o lê (RN-VAR-016): `@c.endereco.ci` ou `@integration[0].id`. */
+const atChain = /@([\p{ID_Start}_$][\p{ID_Continue}$]*)(?:\[\s*\d+\s*\])*((?:\.[\p{ID_Continue}$]*(?:\[\s*\d+\s*\])*)+)$/u;
+
+const stripIndex = (segment: string) => segment.replace(/\[\s*\d+\s*\]/g, "");
 
 export type VariablesCompletion = {
   /** As fontes que entram na lista do autocompletar. */
@@ -140,6 +143,147 @@ export type VariablesCompletion = {
   /** Se o cursor está onde o SQL não completa: dentro de uma declaração, ou logo depois do `@` de uma variável. As palavras-chave e os nomes da árvore se calam ali. */
   quietsSql: (state: EditorState, position: number) => boolean;
 };
+
+function inferredDetailOf(node: Node): string {
+  switch (node.t) {
+    case "number":
+      return "number";
+    case "string":
+    case "template":
+      return "string";
+    case "boolean":
+      return "boolean";
+    case "null":
+      return "null";
+    case "newDate":
+      return "Date";
+    case "list":
+      return "list";
+    case "object":
+      return "objeto";
+    case "query":
+      return "sql";
+    default:
+      return copy.completion.variable;
+  }
+}
+
+/**
+ * Extrai colunas/aliases de alto nível de um `SELECT ... FROM` simples em variáveis de consulta
+ * (`let row = (SELECT id, nome AS label FROM ...)`), permitindo sugerir campos antes mesmo da primeira execução.
+ */
+function extractSelectColumns(sqlText: string): string[] {
+  const cleaned = sqlText
+    .replace(/--[^\n]*/g, " ")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .trim();
+  const selectMatch = /^select\b/i.exec(cleaned);
+  if (selectMatch === null) return [];
+
+  let i = selectMatch[0].length;
+  let depth = 0;
+  let quote: string | null = null;
+  let fromIndex = -1;
+
+  for (; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (quote !== null) {
+      if (ch === quote) {
+        if (cleaned[i + 1] === quote) i++;
+        else quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === "(") {
+      depth++;
+      continue;
+    }
+    if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (depth === 0 && /\bfrom\b/i.test(cleaned.slice(i, i + 6)) && (i === 0 || !/[\w$]/.test(cleaned[i - 1])) && !/[\w$]/.test(cleaned[i + 4] ?? "")) {
+      fromIndex = i;
+      break;
+    }
+  }
+
+  let listText = (fromIndex < 0 ? cleaned.slice(selectMatch[0].length) : cleaned.slice(selectMatch[0].length, fromIndex)).trim();
+  listText = listText.replace(/^(?:distinct|all)\b\s*/i, "");
+  listText = listText.replace(/^(?:first|top)\s+\d+\s+/i, "");
+  if (listText === "") return [];
+
+  // Divide pelos `,` no nível 0 (fora de parênteses e aspas).
+  const parts: string[] = [];
+  let start = 0;
+  depth = 0;
+  quote = null;
+  for (let p = 0; p < listText.length; p++) {
+    const ch = listText[p];
+    if (quote !== null) {
+      if (ch === quote) {
+        if (listText[p + 1] === quote) p++;
+        else quote = null;
+      }
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (ch === "," && depth === 0) {
+      parts.push(listText.slice(start, p).trim());
+      start = p + 1;
+    }
+  }
+  parts.push(listText.slice(start).trim());
+
+  const seen = new Set<string>();
+  const columns: string[] = [];
+  for (const part of parts) {
+    if (part === "" || part === "*" || /\.\*$/.test(part)) continue;
+    const asMatch = /\bas\s+(?:"([^"]+)"|([\p{ID_Start}_$][\p{ID_Continue}$]*))\s*$/iu.exec(part);
+    const trailingAlias =
+      asMatch === null
+        ? /\s+(?:"([^"]+)"|([\p{ID_Start}_$][\p{ID_Continue}$]*))\s*$/u.exec(part)
+        : null;
+    const simpleCol =
+      asMatch === null && trailingAlias === null
+        ? /(?:^|\.)(?:"([^"]+)"|([\p{ID_Start}_$][\p{ID_Continue}$]*))\s*$/u.exec(part)
+        : null;
+
+    const name = asMatch?.[1] ?? asMatch?.[2] ?? trailingAlias?.[1] ?? trailingAlias?.[2] ?? simpleCol?.[1] ?? simpleCol?.[2];
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      columns.push(name);
+    }
+  }
+  return columns;
+}
+
+function fieldsFromRuntime(fields: ReadonlyMap<string, VariableFieldInfo> | undefined, path: readonly string[]): Completion[] | null {
+  let current = fields;
+  for (const segment of path) {
+    const next = current?.get(segment);
+    if (next === undefined) return null;
+    current = next.fields;
+  }
+  if (current === undefined || current.size === 0) return null;
+  return [...current.values()].map((field): Completion => ({ label: field.name, type: "property", detail: field.type }));
+}
+
+function latestAssignedNode(model: ScriptModel, name: string, beforeItemIndex: number): Node | null {
+  for (let i = Math.min(beforeItemIndex - 1, model.items.length - 1); i >= 0; i--) {
+    const parsed = model.items[i].parsed;
+    if (parsed === null || parsed.name !== name) continue;
+    if (parsed.value !== null) return parsed.value;
+  }
+  return null;
+}
 
 export function variablesCompletion(options: VariablesCompletionOptions): VariablesCompletion {
   const modelOf = createModelCache();
@@ -150,20 +294,93 @@ export function variablesCompletion(options: VariablesCompletionOptions): Variab
 
   const declaredAbove = (model: ScriptModel, item: ModelItem) => [...model.declarations.values()].filter((declaration) => declaration.itemIndex < item.index);
 
+  function fieldsFromNode(model: ScriptModel, node: Node, beforeItemIndex: number, path: readonly string[], seen: Set<string>): Completion[] | null {
+    if (node.t === "object") {
+      if (path.length === 0) {
+        const byKey = new Map<string, Node>();
+        for (const pair of node.pairs) byKey.set(pair.key, pair.value);
+        if (byKey.size === 0) return null;
+        return [...byKey.entries()].map(([key, value]): Completion => ({ label: key, type: "property", detail: inferredDetailOf(value) }));
+      }
+      let matched: Node | null = null;
+      for (const pair of node.pairs) if (pair.key === path[0]) matched = pair.value;
+      return matched === null ? null : fieldsFromNode(model, matched, beforeItemIndex, path.slice(1), seen);
+    }
+
+    if (node.t === "list") {
+      for (const entry of node.items) {
+        if (entry.spread) continue;
+        const fromItem = fieldsFromNode(model, entry.node, beforeItemIndex, path, seen);
+        if (fromItem !== null) return fromItem;
+      }
+      return null;
+    }
+
+    if (node.t === "index") {
+      return fieldsFromNode(model, node.object, beforeItemIndex, path, seen);
+    }
+
+    if (node.t === "name") {
+      return resolveFields(model, beforeItemIndex, node.name, path, seen);
+    }
+
+    if (node.t === "member") {
+      const chain: string[] = [node.name];
+      let root: Node = node.object;
+      while (root.t === "member") {
+        chain.unshift(root.name);
+        root = root.object;
+      }
+      return fieldsFromNode(model, root, beforeItemIndex, [...chain, ...path], seen);
+    }
+
+    if (node.t === "query" && path.length === 0) {
+      const cols = extractSelectColumns(node.sql);
+      return cols.length === 0 ? null : cols.map((col): Completion => ({ label: col, type: "property", detail: copy.completion.variable }));
+    }
+
+    return null;
+  }
+
+  function resolveFields(model: ScriptModel, beforeItemIndex: number, name: string, path: readonly string[], seen: Set<string>): Completion[] | null {
+    const key = `${name}:${path.join(".")}`;
+    if (seen.has(key)) return null;
+    seen.add(key);
+
+    const declaration = model.declarations.get(name);
+    if (declaration === undefined || declaration.itemIndex >= beforeItemIndex) return null;
+
+    // 1. Tipo anotado (`interface`, `type`, lista de objetos `Integration[]` ou objeto inline).
+    if (declaration.annotation !== null) {
+      const targetAnnotation = declaration.annotation.list ? { ...declaration.annotation, list: false } : declaration.annotation;
+      const members = membersAt(model, targetAnnotation, path);
+      if (members !== null && members.length > 0) {
+        return members.map((member): Completion => ({ label: member.name, type: "property", detail: member.type.text }));
+      }
+    }
+
+    // 2. Objeto literal / alias / projeção / SELECT estático na declaração ou reatribuição acima.
+    const assigned = latestAssignedNode(model, name, beforeItemIndex);
+    if (assigned !== null) {
+      const fromAst = fieldsFromNode(model, assigned, beforeItemIndex, path, seen);
+      if (fromAst !== null) return fromAst;
+    }
+
+    // 3. Campos reais avaliados em tempo de execução (ex.: resultado de consulta ou struct já executada).
+    return fieldsFromRuntime(options.values()?.get(name)?.fields, path);
+  }
+
   /**
-   * RN-VAR-025 e 040: os campos do tipo da variável declarada acima, no fim do caminho (`c.endereco.` → os de `Endereco`), pela anotação; nulo quando ela não é de
-   * objeto ali. ponytail: o objeto sem anotação (`let c = { id: 1 }`, a consulta) só se sabe na execução, e não completa.
+   * RN-VAR-025 e 040: os campos da struct/objeto declarada acima no fim do caminho (`@productionPlans.`,
+   * `c.endereco.`), resolvidos pela anotação, pelo literal de objeto no script ou pelo valor já avaliado.
    */
   function fieldOptions(model: ScriptModel, item: ModelItem, name: string, path: readonly string[]): Completion[] | null {
-    const declaration = model.declarations.get(name);
-    const annotation = declaration !== undefined && declaration.itemIndex < item.index ? declaration.annotation : null;
-    const members = annotation === null ? null : membersAt(model, annotation, path);
-    return members === null || members.length === 0 ? null : members.map((member): Completion => ({ label: member.name, type: "property", detail: member.type.text }));
+    return resolveFields(model, item.index, name, path, new Set<string>());
   }
 
   /** O `@nome` no SQL: os nomes declarados acima do comando. */
   function afterAt(context: CompletionContext, model: ScriptModel, item: ModelItem): CompletionResult | null {
-    const match = context.matchBefore(/@[\p{ID_Continue}$]*(?:\.[\p{ID_Continue}$]*)*/u);
+    const match = context.matchBefore(/@[\p{ID_Continue}$]*(?:\[\s*\d+\s*\])*(?:\.[\p{ID_Continue}$]*(?:\[\s*\d+\s*\])*)*/u);
     if (match === null || item.atScan === null || item.atScan.inBody) return null;
 
     // O `@` tem de ser SQL de verdade: dentro de um texto, de um comentário ou de um nome entre aspas ele não é variável.
@@ -174,11 +391,13 @@ export function variablesCompletion(options: VariablesCompletionOptions): Variab
     // E o caractere de antes tem de deixar o `@` ser variável: no PostgreSQL o `<@x` é o operador `<@` (RN-VAR-015), e ali não há nome a completar.
     if (!isCode || !allowedBefore(item.text, match.from - item.start, options.engine())) return null;
 
-    // `@c.` e `@c.endereco.`: os campos do tipo (RN-VAR-040).
-    const [name, ...path] = match.text.slice(1).split(".");
+    // `@c.`, `@c.endereco.`, `@integration.` e `@integration[0].`: os campos do tipo ou da lista de objetos (RN-VAR-040).
+    const rawParts = match.text.slice(1).split(".");
+    const name = stripIndex(rawParts[0]);
+    const path = rawParts.slice(1);
     if (path.length > 0) {
       const partial = path.pop() ?? "";
-      const fields = fieldOptions(model, item, name, path);
+      const fields = fieldOptions(model, item, name, path.map(stripIndex));
       return fields === null ? null : { from: match.to - partial.length, options: fields, validFor: word };
     }
 
@@ -194,9 +413,12 @@ export function variablesCompletion(options: VariablesCompletionOptions): Variab
     const { owner, partial } = memberContext(valueText);
     const from = context.pos - partial.length;
 
-    // `c.` e `c.endereco.` de uma variável anotada com um objeto: os campos do tipo.
+    // `c.`, `c.endereco.` e `integration[0].`: os campos do tipo ou objeto.
     const chain = valueChain.exec(valueText);
-    const fields = chain === null ? null : fieldOptions(model, item, chain[1], chain[2] === "" ? [] : chain[2].slice(1).split("."));
+    const fields =
+      chain === null
+        ? null
+        : fieldOptions(model, item, chain[1], chain[2] === "" ? [] : chain[2].slice(1).split(".").map(stripIndex));
     if (fields !== null) return { from, options: fields, validFor: word };
 
     if (owner !== null) {
@@ -239,9 +461,15 @@ export function variablesCompletion(options: VariablesCompletionOptions): Variab
     if (item === null) return false;
     if (item.kind !== "statement") return true;
 
-    // Depois de `@c.`, com campos a propor: o que vem é campo da variável, e não coluna (RN-VAR-040).
+    // Depois de `@c.`, `@integration.` ou `@integration[0].`, com campos a propor: o que vem é campo da variável, e não coluna (RN-VAR-040).
     const chain = atChain.exec(state.sliceDoc(Math.max(0, position - 400), position));
-    if (chain !== null && item.atScan?.inBody !== true && allowedBefore(item.text, position - chain[0].length - item.start, options.engine()) && fieldOptions(model, item, chain[1], chain[2].slice(1).split(".").slice(0, -1)) !== null) return true;
+    if (
+      chain !== null &&
+      item.atScan?.inBody !== true &&
+      allowedBefore(item.text, position - chain[0].length - item.start, options.engine()) &&
+      fieldOptions(model, item, chain[1], chain[2].slice(1).split(".").slice(0, -1).map(stripIndex)) !== null
+    )
+      return true;
 
     // Depois do `@`, com variáveis declaradas: o nome é de uma variável (sem variáveis, `@coluna` é o valor absoluto do PostgreSQL, e as colunas continuam a completar).
     const start = position - (/[\p{ID_Continue}$]*$/u.exec(state.sliceDoc(Math.max(0, position - 80), position))?.[0].length ?? 0);

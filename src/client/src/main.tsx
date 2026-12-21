@@ -3,6 +3,7 @@ import "@/lib/utils/zod-jitless";
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { MotionConfig } from "motion/react";
 
 // As fontes vão dentro do app (sem Google Fonts): os três pesos que o canvas usa.
 import "@fontsource/ibm-plex-sans/400.css";
@@ -24,6 +25,8 @@ installTooltips();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <MotionConfig reducedMotion="user">
+      <App />
+    </MotionConfig>
   </StrictMode>,
 );

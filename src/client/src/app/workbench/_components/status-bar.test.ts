@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { QueryTab } from "../_lib/workbench-model";
 
@@ -73,5 +73,18 @@ describe("StatusBar: a conexão conectada da aba (RN-VERIF-003)", () => {
     const found = elementsOf(StatusBar());
     expect(found.some((element) => element.type === StatusConnectionState)).toBe(false);
     expect(found.some((element) => element.props.children === copy.disconnected)).toBe(true);
+  });
+});
+
+describe("StatusBar: versão do app no rodapé", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("mostra a versão do app no lugar do aviso de cofre aberto", () => {
+    vi.stubGlobal("window", { prism: { version: "0.7.1-beta.1" } });
+    const found = elementsOf(StatusBar());
+    const versionEl = found.find((element) => element.props["data-app-version"] === true);
+
+    expect(versionEl?.props.children).toBe("versão 0.7.1-beta.1");
+    expect(found.some((element) => typeof element.props.children === "string" && element.props.children.includes("Cofre de"))).toBe(false);
   });
 });

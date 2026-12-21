@@ -1,3 +1,5 @@
+import { formatCellValue, type DataFormatPreferences } from "@/app/settings/_lib/data-format";
+
 import { monoGridText, type GridText } from "./grid-text";
 import type { QueryColumn, QueryRow } from "./query.schema";
 
@@ -43,16 +45,27 @@ function headerWidth(column: QueryColumn, { sortable, showType, mark = null }: {
  * A largura do texto de uma célula (o nulo conta com o texto que a pessoa escolheu para ele). Só interessa até o teto da coluna: o valor que passa dele não
  * custa mais que o que cabe (`limit`).
  */
-const valueWidth = (value: string | null, nullText: string, text: GridText, limit: number) => text.cell(value ?? nullText, limit);
+const valueWidth = (value: string | null, column: QueryColumn, nullText: string, text: GridText, limit: number, dataFormat?: DataFormatPreferences) => {
+  const display = value === null ? nullText : dataFormat === undefined ? value : formatCellValue(value, column, dataFormat);
+  return text.cell(display, limit);
+};
 
 /**
  * A largura de saída de cada coluna, pelo cabeçalho e pelos valores das linhas dadas (a grade passa a PRIMEIRA página: carregar mais não muda o que está na
  * tela). Valor mais largo que o teto termina em reticências. Sem o tipo no cabeçalho (RN-CONFIG-006) a coluna não reserva lugar para ele.
  */
-export function baseWidths(columns: readonly QueryColumn[], rows: readonly QueryRow[], nullText: string, showType = true, marks: readonly (string | null)[] | null = null, text: GridText = monoGridText): number[] {
+export function baseWidths(
+  columns: readonly QueryColumn[],
+  rows: readonly QueryRow[],
+  nullText: string,
+  showType = true,
+  marks: readonly (string | null)[] | null = null,
+  text: GridText = monoGridText,
+  dataFormat?: DataFormatPreferences,
+): number[] {
   return columns.map((column, index) => {
     let width = headerWidth(column, { sortable: false, showType, mark: marks?.[index] ?? null }, text);
-    for (const row of rows) width = Math.max(width, valueWidth(row[index] ?? null, nullText, text, maxBaseWidth - cellPadding));
+    for (const row of rows) width = Math.max(width, valueWidth(row[index] ?? null, column, nullText, text, maxBaseWidth - cellPadding, dataFormat));
     return Math.min(maxBaseWidth, Math.max(minBaseWidth, Math.ceil(width) + cellPadding));
   });
 }
@@ -61,9 +74,15 @@ export function baseWidths(columns: readonly QueryColumn[], rows: readonly Query
  * O ajuste ao conteúdo (o duplo clique na divisa, e o Enter com o foco nela): o maior valor entre TODAS as linhas carregadas e o cabeçalho, com a seta da
  * ordem quando ele ordena, até o teto do ajuste. O que passa do teto continua com reticências.
  */
-export function fitWidth(column: QueryColumn, index: number, rows: readonly QueryRow[], nullText: string, { sortable = false, showType = true, mark = null, text = monoGridText }: { sortable?: boolean; showType?: boolean; mark?: string | null; text?: GridText } = {}): number {
+export function fitWidth(
+  column: QueryColumn,
+  index: number,
+  rows: readonly QueryRow[],
+  nullText: string,
+  { sortable = false, showType = true, mark = null, text = monoGridText, dataFormat }: { sortable?: boolean; showType?: boolean; mark?: string | null; text?: GridText; dataFormat?: DataFormatPreferences } = {},
+): number {
   let width = headerWidth(column, { sortable, showType, mark }, text);
-  for (const row of rows) width = Math.max(width, valueWidth(row[index] ?? null, nullText, text, fitCap - cellPadding));
+  for (const row of rows) width = Math.max(width, valueWidth(row[index] ?? null, column, nullText, text, fitCap - cellPadding, dataFormat));
   return Math.min(fitCap, Math.max(minWidth, Math.ceil(width) + cellPadding));
 }
 

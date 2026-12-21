@@ -48,9 +48,9 @@ export function subscribeRootScheme(listener: () => void, sources: SchemeSources
  */
 export function PoweredByZanveriView({ scheme }: { scheme: Scheme }) {
   return (
-    <span className="hidden flex-none items-center gap-1.5 px-2 text-xs text-subtle min-[1280px]:flex">
+    <span className="flex flex-none items-center gap-1 text-[11px] leading-none text-subtle max-[1100px]:hidden">
       <span>powered by</span>
-      <img src={monogramOf[scheme]} alt="" draggable={false} className="block h-4 w-auto [object-view-box:inset(776px_268px_768px_240px)]" />
+      <img src={monogramOf[scheme]} alt="" draggable={false} className="block h-2.5 w-auto [object-view-box:inset(776px_268px_768px_240px)]" />
       <span className="font-semibold tracking-[0.01em] text-muted">Zanveri</span>
     </span>
   );

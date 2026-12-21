@@ -39,8 +39,10 @@ export function filterCompletionSource(columns: () => readonly FilterColumn[], e
     const node = syntaxTree(context.state).resolveInner(context.pos, -1);
     if (quiet.has(node.name)) return null;
 
-    if (node.name === "QuotedIdentifier" && context.state.sliceDoc(node.from, node.from + 1) === '"') {
-      const options = columns().map((column): Completion => ({ label: quoteIdentifier(column.name), type: "property", ...(column.type === undefined ? {} : { detail: column.type }) }));
+    const opening = context.state.sliceDoc(node.from, node.from + 1);
+    if (node.name === "QuotedIdentifier" && (opening === '"' || opening === "`")) {
+      const currentEngine = engine();
+      const options = columns().map((column): Completion => ({ label: quoteIdentifier(column.name, currentEngine), type: "property", ...(column.type === undefined ? {} : { detail: column.type }) }));
       return { from: node.from, to: context.pos, options, filter: true };
     }
 

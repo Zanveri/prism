@@ -38,6 +38,12 @@ public sealed record ConnectionDto
     public ConnectionSslSettings? Ssl { get; init; }
     public ConnectionProxyDto? Proxy { get; init; }
 
+    /// <summary>Tempo limite próprio de conexão em segundos (5 a 600); nulo usa o padrão do Prism.</summary>
+    public int? ConnectTimeoutSeconds { get; init; }
+
+    /// <summary>Tempo limite próprio de comando em segundos (0 = sem limite, até 86.400); nulo usa o padrão do Prism.</summary>
+    public int? CommandTimeoutSeconds { get; init; }
+
     /// <summary>RN-PROT-004: as proteções que valem, a própria e as das pastas acima, e de onde cada uma vem.</summary>
     public ProtectionsDto Protections { get; init; } = new();
     public DateTime CreatedAt { get; init; }

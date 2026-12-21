@@ -7,9 +7,11 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Serilog.Extensions.Hosting" Version="10.0.0" />
-		<PackageReference Include="Serilog.Settings.Configuration" Version="10.0.0" />
+		<PackageReference Include="Serilog.Extensions.Hosting" Version="11.0.0" />
+		<PackageReference Include="Serilog.Settings.Configuration" Version="11.0.0" />
 		<PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+		<!-- Sobrescreve dependência transitiva vulnerável (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89) -->
+		<PackageReference Include="System.Text.Json" Version="11.0.1" />
 	</ItemGroup>
 
 	<ItemGroup>

@@ -64,7 +64,8 @@ public sealed class DbeaverImportTests : IDisposable
         Assert.Equal(("usuario-inline", DbeaverWorkspace.InlinePassword), (ByName(document, "Com credenciais no arquivo").UserName, ByName(document, "Com credenciais no arquivo").Password));
         Assert.Equal(("usuario-pgpass", string.Empty), (ByName(document, "Com pgpass").UserName, ByName(document, "Com pgpass").Password));
         Assert.Equal(("usuario-nosave", string.Empty), (ByName(document, "Sem salvar senha").UserName, ByName(document, "Sem salvar senha").Password));
-        Assert.DoesNotContain(document.Connections, connection => connection.Name is "Legado MySQL" or "Com variável" or "URL que não casa" or "No backup esquecido");
+        Assert.Equal((EDatabaseEngine.MySql, "mysql.exemplo.invalid", 3306, "legado"), (ByName(document, "Legado MySQL").Engine, ByName(document, "Legado MySQL").Host, ByName(document, "Legado MySQL").Port, ByName(document, "Legado MySQL").Database));
+        Assert.DoesNotContain(document.Connections, connection => connection.Name is "Com variável" or "URL que não casa" or "No backup esquecido");
 
         // A pasta de cada projeto que não é o General, e a conexão do General na raiz.
         var vendas = document.Folders.Single(folder => folder.Name == "Vendas");

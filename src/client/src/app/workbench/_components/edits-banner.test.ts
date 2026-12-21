@@ -8,9 +8,9 @@ const noop = () => {};
 const render = (over: Partial<Parameters<typeof EditsBanner>[0]> = {}) =>
   renderToStaticMarkup(createElement(EditsBanner, { pending: 0, oneAtATime: false, saving: false, readOnly: null, notice: null, failure: null, fetching: false, onCancelFetch: noop, onViewSql: noop, onDiscard: noop, onSave: noop, ...over }));
 
-/** O cadeado (o retângulo dele) e o triângulo de atenção, pelos traços de `icons.tsx`. */
-const lock = '<rect x="3.5" y="7"';
-const alert = 'd="M8 2.5l6 10.5H2z"';
+/** O cadeado e o triângulo de atenção, pelo `data-icon` de `icons.tsx`. */
+const lock = 'data-icon="lock"';
+const alert = 'data-icon="alert"';
 
 describe("o recado da faixa da edição", () => {
   it("o motivo de só leitura e a conferência do catálogo vêm com o cadeado, como antes", () => {

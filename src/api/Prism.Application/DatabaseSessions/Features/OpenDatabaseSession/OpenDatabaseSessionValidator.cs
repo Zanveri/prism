@@ -33,5 +33,15 @@ public sealed class OpenDatabaseSessionValidator : AbstractValidator<OpenDatabas
             .Must(level => level is null || IsolationLevels.IsKnown(level))
             .WithMessage(_ => Texts.Get("IsolationLevelInvalid"))
             .WithErrorCode("ISOLATION_LEVEL_INVALID");
+
+        RuleFor(request => request.ConnectTimeoutSeconds)
+            .Must(Prism.Application.Connections.Models.ConnectionRules.ConnectTimeoutIsValid)
+            .WithMessage(_ => Prism.Application.Connections.Models.ConnectionRules.ConnectTimeoutMessage)
+            .WithErrorCode("CONNECTION_INVALID");
+
+        RuleFor(request => request.CommandTimeoutSeconds)
+            .Must(Prism.Application.Connections.Models.ConnectionRules.CommandTimeoutIsValid)
+            .WithMessage(_ => Prism.Application.Connections.Models.ConnectionRules.CommandTimeoutMessage)
+            .WithErrorCode("CONNECTION_INVALID");
     }
 }

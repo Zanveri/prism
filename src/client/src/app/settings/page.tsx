@@ -114,7 +114,7 @@ function SettingsScreen({ section }: { section: SettingsSection }) {
   return (
     <div className="flex h-full flex-col">
       {/* RN-JANELA-001: com a área de trabalho escondida, este cabeçalho é a barra da janela. Numa linha só, da altura da barra superior: quem encolhe é o nome do usuário. */}
-      <header className="window-bar flex min-h-12 flex-none items-center gap-x-4 border-b border-border bg-panel py-2 pl-6">
+      <header className="window-bar flex min-h-9 flex-none items-center gap-x-4 border-b border-border bg-panel py-1 pl-6">
         <h1 ref={title} tabIndex={-1} className="text-lg font-semibold">
           {copy.title}
         </h1>

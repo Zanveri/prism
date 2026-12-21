@@ -1,12 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
+import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import { Button, Dialog, ForeignKeyIcon, TableIcon, type Engine } from "@/components/ui";
+import { hasJoinLinkProviders, runJoinLinkProviders } from "@/lib/plugins/plugin-runtime";
+import type { PluginBundle } from "@/lib/plugins/plugins.schema";
+import { pluginBundlesKey, pluginBundlesQuery } from "@/lib/plugins/plugins.service";
 
 import type { ForeignKey, ObjectNames, ReferencingForeignKey } from "../_lib/database-sessions.schema";
-import { objectNamesKey, objectNamesQuery } from "../_lib/database-sessions.service";
+import { databaseSessionQuery, objectNamesKey, objectNamesQuery } from "../_lib/database-sessions.service";
 import { cachedLevels, sqlName } from "../_lib/sql-completion";
-import { linksOf } from "../_lib/sql-join";
+import { linksOf, type TableLink } from "../_lib/sql-join";
 import {
   analyzeStatementForJoinModal,
   buildSelectedJoins,
@@ -18,7 +22,7 @@ import {
   type JoinTreeNode,
   type JoinTreeRoot,
 } from "../_lib/sql-join-modal";
-import { resolveReference, type ResolvedReference } from "../_lib/sql-references";
+import { resolveReference, statementUsesSchema, type ResolvedReference } from "../_lib/sql-references";
 import { defaultSchemasOf, linkCatalog } from "../_lib/table-links";
 import { foreignKeysQuery, referencedByQuery } from "../_lib/table-structure.service";
 import { workbenchCopy } from "../_lib/workbench.copy";
@@ -33,11 +37,31 @@ export type JoinSuggestionsDialogProps = {
   userName: string | undefined;
   blankLines: boolean;
   uppercaseKeywords: boolean;
+  schemaCompletion?: SchemaCompletionMode;
   onClose: () => void;
   onApply: (replacement: { from: number; to: number; text: string }) => void;
 };
 
 const copy = workbenchCopy.editor.joinModal;
+
+function mergeJoinLinks(nativeLinks: TableLink[], pluginLinks: readonly TableLink[]): TableLink[] {
+  if (pluginLinks.length === 0) return nativeLinks;
+  const merged: TableLink[] = [...nativeLinks];
+  const seen = new Set<string>(
+    nativeLinks.map((link) => {
+      const pairs = link.own.map((col, idx) => `${col.toLowerCase()}=${(link.other[idx] ?? "").toLowerCase()}`).sort();
+      return `${link.table.schema.toLowerCase()}.${link.table.name.toLowerCase()}|${pairs.join("&")}`;
+    }),
+  );
+  for (const link of pluginLinks) {
+    const pairs = link.own.map((col, idx) => `${col.toLowerCase()}=${(link.other[idx] ?? "").toLowerCase()}`).sort();
+    const key = `${link.table.schema.toLowerCase()}.${link.table.name.toLowerCase()}|${pairs.join("&")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(link);
+  }
+  return merged;
+}
 
 export function JoinSuggestionsDialog({
   open,
@@ -49,6 +73,7 @@ export function JoinSuggestionsDialog({
   userName,
   blankLines,
   uppercaseKeywords,
+  schemaCompletion = "auto",
   onClose,
   onApply,
 }: JoinSuggestionsDialogProps) {
@@ -63,6 +88,10 @@ export function JoinSuggestionsDialog({
   }, [open, sql, cursorOffset, engine, blankLines]);
 
   const defaults = useMemo(() => defaultSchemasOf(engine, userName), [engine, userName]);
+  const statementQualified = useMemo(
+    () => (open ? statementUsesSchema(sql, cursorOffset, engine, blankLines) : false),
+    [open, sql, cursorOffset, engine, blankLines],
+  );
 
   const canLoad = open && connectionId !== null && plan !== null && plan.references.length > 0;
   const [wasOpen, setWasOpen] = useState(false);
@@ -111,17 +140,38 @@ export function JoinSuggestionsDialog({
           .map((ref) => (ref.schema !== null ? `${ref.schema}.${ref.name}` : ref.name));
         setUnresolvedNames(missing);
 
+        const bundles =
+          queryClient.getQueryData<PluginBundle[]>(pluginBundlesKey) ??
+          (await queryClient.fetchQuery({ ...pluginBundlesQuery, meta: { silent: true } }).catch((): PluginBundle[] => []));
+        const pluginJoinsActive = hasJoinLinkProviders(bundles, engine);
+        const sessionId = pluginJoinsActive
+          ? await queryClient
+              .ensureQueryData(databaseSessionQuery(connectionId, database))
+              .then((s) => s.id)
+              .catch(() => null)
+          : null;
+
         const loadedRoots: JoinTreeRoot[] = await Promise.all(
           resolvedList.map(async (resolved, index) => {
-            const [outgoing, incoming] = await Promise.all([
+            const [outgoing, incoming, pluginLinks] = await Promise.all([
               queryClient
                 .fetchQuery({ ...foreignKeysQuery(connectionId, resolved.schema, resolved.name, queryClient, true, database), meta: { silent: true } })
                 .catch((): ForeignKey[] => []),
               queryClient
                 .fetchQuery({ ...referencedByQuery(connectionId, resolved.schema, resolved.name, queryClient, true, database), meta: { silent: true } })
                 .catch((): ReferencingForeignKey[] => []),
+              sessionId
+                ? runJoinLinkProviders(bundles, {
+                    sessionId,
+                    connectionId,
+                    engine,
+                    database,
+                    mode: "join",
+                    table: { schema: resolved.schema, name: resolved.name },
+                  })
+                : Promise.resolve([]),
             ]);
-            const links = linksOf(outgoing, incoming);
+            const links = mergeJoinLinks(linksOf(outgoing, incoming), pluginLinks);
             const qualifier = resolved.reference.alias ?? sqlName(resolved.name, engine);
             const rootKey = `root:${index}:${resolved.schema}.${resolved.name}:${qualifier}`;
             return {
@@ -160,25 +210,46 @@ export function JoinSuggestionsDialog({
       engine,
       defaultSchemas: defaults,
       uppercaseKeywords,
+      schemaCompletion,
+      statementQualified,
     });
-  }, [roots, plan, engine, defaults, uppercaseKeywords]);
+  }, [roots, plan, engine, defaults, uppercaseKeywords, schemaCompletion, statementQualified]);
 
   function handleToggleNode(node: JoinTreeNode, nextChecked: boolean) {
     setRoots((prev) => toggleJoinNode(prev, node.id, nextChecked));
 
     if (nextChecked && !node.loaded && !node.loading && connectionId !== null) {
       setRoots((prev) => setJoinNodeLoading(prev, node.id, true));
-      void Promise.all([
-        queryClient
-          .fetchQuery({ ...foreignKeysQuery(connectionId, node.targetSchema, node.targetName, queryClient, true, database), meta: { silent: true } })
-          .catch((): ForeignKey[] => []),
-        queryClient
-          .fetchQuery({ ...referencedByQuery(connectionId, node.targetSchema, node.targetName, queryClient, true, database), meta: { silent: true } })
-          .catch((): ReferencingForeignKey[] => []),
-      ]).then(([outgoing, incoming]) => {
-        const links = linksOf(outgoing, incoming);
+      const bundles = queryClient.getQueryData<PluginBundle[]>(pluginBundlesKey) ?? [];
+      const pluginJoinsActive = hasJoinLinkProviders(bundles, engine);
+      void (async () => {
+        const sessionId = pluginJoinsActive
+          ? await queryClient
+              .ensureQueryData(databaseSessionQuery(connectionId, database))
+              .then((s) => s.id)
+              .catch(() => null)
+          : null;
+        const [outgoing, incoming, pluginLinks] = await Promise.all([
+          queryClient
+            .fetchQuery({ ...foreignKeysQuery(connectionId, node.targetSchema, node.targetName, queryClient, true, database), meta: { silent: true } })
+            .catch((): ForeignKey[] => []),
+          queryClient
+            .fetchQuery({ ...referencedByQuery(connectionId, node.targetSchema, node.targetName, queryClient, true, database), meta: { silent: true } })
+            .catch((): ReferencingForeignKey[] => []),
+          sessionId
+            ? runJoinLinkProviders(bundles, {
+                sessionId,
+                connectionId,
+                engine,
+                database,
+                mode: "join",
+                table: { schema: node.targetSchema, name: node.targetName },
+              })
+            : Promise.resolve([]),
+        ]);
+        const links = mergeJoinLinks(linksOf(outgoing, incoming), pluginLinks);
         setRoots((prev) => setJoinNodeChildren(prev, node.id, links));
-      });
+      })();
     }
   }
 
@@ -194,7 +265,12 @@ export function JoinSuggestionsDialog({
   }
 
   function renderNode(node: JoinTreeNode, rootQualified: boolean) {
-    const showSchema = rootQualified || node.targetSchema !== node.sourceSchema;
+    const showSchema =
+      schemaCompletion === "always"
+        ? true
+        : schemaCompletion === "never"
+          ? false
+          : statementQualified || rootQualified || node.targetSchema !== node.sourceSchema;
     const displayTable = showSchema ? `${node.targetSchema}.${node.targetName}` : node.targetName;
     const columnsDetail = `${node.targetName}.${node.targetColumns.join(", ")} = ${node.sourceName}.${node.sourceColumns.join(", ")}`;
 

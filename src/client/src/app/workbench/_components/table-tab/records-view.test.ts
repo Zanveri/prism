@@ -46,6 +46,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     const listed = JSON.stringify(options.queryKey);
     if (rt.lists.has(listed)) return { data: rt.lists.get(listed) };
+    if (options.queryKey.at(-1) === "columns") return { data: undefined };
     rt.catalog.asked.push(options);
     return { data: rt.catalog.data };
   },

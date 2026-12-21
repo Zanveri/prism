@@ -378,6 +378,9 @@ internal static class SqlText
                 && (HasSemicolonBesideAStatement(sent, asTheDriver: false) || HasSemicolonBesideAStatement(sent, asTheDriver: true));
         }
 
+        if (dialect == ESqlDialect.MySql)
+            return HasSeveralMySqlStatements(sql);
+
         // O cabeçalho: o que vem antes do primeiro `;`, sem os soltos da frente.
         var header = Tokens(sql, dialect).Select(token => token.Token).SkipWhile(token => token == ";").TakeWhile(token => token != ";").ToArray();
 
@@ -445,6 +448,50 @@ internal static class SqlText
         var tokens = Tokens(sent, ESqlDialect.Db2, asTheDriver).Select(token => token.Token).ToArray();
 
         return tokens.Contains(";") && tokens.Any(token => token != ";");
+    }
+
+    private static bool HasSeveralMySqlStatements(string sql)
+    {
+        var list = Tokens(sql, ESqlDialect.MySql).Select(token => token.Token).SkipWhile(token => token == ";").ToArray();
+        if (list.Length == 0)
+            return false;
+
+        var header = list.TakeWhile(token => token != ";").ToArray();
+        var isRoutine = header.Length >= 2 && header[0] == "CREATE" && header.Skip(1).Any(token => token is "PROCEDURE" or "FUNCTION" or "TRIGGER" or "EVENT");
+        var depth = 0;
+        var afterSemicolon = false;
+        var started = false;
+        var previous = string.Empty;
+
+        foreach (var token in list)
+        {
+            if (token == ";")
+            {
+                if (depth == 0)
+                    afterSemicolon = started;
+
+                previous = token;
+                continue;
+            }
+
+            if (afterSemicolon)
+                return true;
+
+            started = true;
+            if (isRoutine)
+            {
+                if (token == "BEGIN" && previous != "END")
+                    depth++;
+                else if (token is "CASE" or "IF" or "LOOP" or "REPEAT" or "WHILE" && depth > 0 && previous != "END")
+                    depth++;
+                else if (token == "END" && depth > 0)
+                    depth--;
+            }
+
+            previous = token;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -559,9 +606,9 @@ internal static class SqlText
         {
             var start = position;
 
-            if (sql[position] is '\'' or '"')
+            if (sql[position] is '\'' or '"' || (dialect == ESqlDialect.MySql && sql[position] == '`'))
             {
-                position = SkipQuoted(sql, position, backslashEscapes: false);
+                position = SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.MySql && sql[position] != '`');
 
                 yield return ("'", start, position);
             }
@@ -669,10 +716,13 @@ internal static class SqlText
     internal static int SkipComment(string sql, int position, ESqlDialect dialect, bool asTheDriver = false)
     {
         if (StartsAt(sql, position, "--"))
-            return (dialect == ESqlDialect.PostgreSql ? sql.IndexOfAny(['\r', '\n'], position) : sql.IndexOf('\n', position)) is var lineEnd and >= 0 ? lineEnd + 1 : sql.Length;
+            return (dialect is ESqlDialect.PostgreSql or ESqlDialect.MySql ? sql.IndexOfAny(['\r', '\n'], position) : sql.IndexOf('\n', position)) is var lineEnd and >= 0 ? lineEnd + 1 : sql.Length;
+
+        if (dialect == ESqlDialect.MySql && sql[position] == '#')
+            return sql.IndexOfAny(['\r', '\n'], position) is var hashEnd and >= 0 ? hashEnd + 1 : sql.Length;
 
         if (StartsAt(sql, position, "/*"))
-            return dialect == ESqlDialect.Informix || asTheDriver ? EndOf(sql, "*/", position + 2) : SkipBlockComment(sql, position);
+            return dialect is ESqlDialect.Informix or ESqlDialect.MySql || asTheDriver ? EndOf(sql, "*/", position + 2) : SkipBlockComment(sql, position);
 
         return dialect == ESqlDialect.Informix && sql[position] == '{' ? EndOf(sql, "}", position + 1) : position;
     }

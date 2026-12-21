@@ -8,5 +8,7 @@ public interface IJournalRecorder
 
     void Complete(long id, JournalEntryEnd end);
 
+    void AddRows(long id, long addedRows);
+
     void Record(JournalEntryStart start, JournalEntryEnd end);
 }

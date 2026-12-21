@@ -10,6 +10,7 @@ import { structureSections } from "../../_lib/structure-sections";
 import type { DdlState } from "../../_lib/table-ddl";
 import type { LevelView } from "../../_lib/table-structure";
 import { structureColumns, structureForeignKeys, structureIndexes } from "../../_lib/table-structure";
+import { workbenchCopy } from "../../_lib/workbench.copy";
 import { StructureSections } from "./structure-sections";
 
 const noop = () => {};
@@ -170,6 +171,55 @@ describe("a seção Colunas (RN-TABELA-003)", () => {
     expect(markup).toMatch(/<td[^>]*>id<\/td><td[^>]*>bigint<\/td><td[^>]*>não<\/td><td[^>]*><span[^>]*><span[^>]*>PK<\/span><\/span><\/td>/);
     expect(markup).toMatch(/<td[^>]*>ordem_id<\/td>[^]*?<span[^>]*>FK<\/span>/);
     expect(markup).toMatch(/<td[^>]*>observacao<\/td><td[^>]*>text<\/td><td[^>]*>sim<\/td>/);
+  });
+
+  it("quando o banco suporta comentários de coluna, mostra a coluna Descrição depois de Chave com o texto do catálogo", () => {
+    const commented = structureColumns(
+      [
+        { name: "id", type: "uuid", isNullable: false, isPrimaryKey: true, position: 1, comment: "Identificador único" },
+        { name: "not_nront", type: "int8", isNullable: false, isPrimaryKey: false, position: 2, comment: "Número da nota fiscal" },
+      ],
+      [],
+    );
+    const markup = withoutBreaks(
+      renderToStaticMarkup(
+        createElement(StructureSections, {
+          ...propsOf(),
+          columns: { view: ready, rows: commented },
+          showDescription: true,
+        }),
+      ),
+    );
+
+    expect(markup).toContain(">Descrição<");
+    expect(markup).toContain(">Identificador único<");
+    expect(markup).toContain(">Número da nota fiscal<");
+    expect(markup.indexOf(">Chave<")).toBeLessThan(markup.indexOf(">Descrição<"));
+  });
+
+  it("quando um plugin de enriquecimento já traz a coluna description, não duplica o cabeçalho Descrição e cai no comentário do catálogo quando a célula está vazia", () => {
+    const commented = structureColumns(
+      [
+        { name: "id", type: "uuid", isNullable: false, isPrimaryKey: true, position: 1, comment: "Identificador único" },
+      ],
+      [],
+    );
+    const markup = withoutBreaks(
+      renderToStaticMarkup(
+        createElement(StructureSections, {
+          ...propsOf(),
+          columns: { view: ready, rows: commented },
+          showDescription: true,
+          enrichment: {
+            extraColumns: [{ key: "description", label: "Descrição" }],
+            columnValues: {},
+          },
+        }),
+      ),
+    );
+
+    expect(markup.match(/>Descrição</g)).toHaveLength(1);
+    expect(markup).toContain(">Identificador único<");
   });
 });
 
@@ -377,7 +427,7 @@ describe("a seção DDL aproximado (RN-TABELA-008)", () => {
     const markup = ddlSection(ready_ddl);
 
     expect(markup).toMatch(/<h3[^>]*>DDL aproximado<\/h3>/);
-    expect(markup).toContain("e não é o DDL do banco: padrões, restrições de conferência e opções de armazenamento não aparecem.");
+    expect(markup).toContain(workbenchCopy.tableTab.structure.ddl.warning);
     expect(markup).toMatch(/<pre[^>]*tabindex="0"[^>]*aria-label="DDL aproximado da tabela"[^>]*aria-describedby="[^"]+"/);
     expect(markup).toContain("CREATE TABLE");
     // O aviso é o que descreve o bloco.

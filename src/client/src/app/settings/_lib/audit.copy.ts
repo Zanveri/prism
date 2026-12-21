@@ -118,6 +118,7 @@ const pt = {
     confirmation: "Confirmação",
     confirmedYes: "Passou pela confirmação",
     confirmedNo: "Não precisou de confirmação",
+    rows: "Linhas",
     outcome: "Resultado",
     session: "Sessão",
     script: "Script",

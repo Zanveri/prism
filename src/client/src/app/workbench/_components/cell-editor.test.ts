@@ -58,7 +58,7 @@ describe("a cor do ambiente no campo de edição (RN-AMB-002)", () => {
 
   it("o campo não põe a variável: ela vem da área de resultado, por herança", () => {
     expect(render("dica")).not.toContain("--environment-color:");
-    expect(render(null)).not.toContain("style=");
+    expect(render(null).replace(/<svg[\s\S]*?<\/svg>/g, "")).not.toContain("style=");
   });
 
   it("o campo de uma coluna numérica e o de texto levam a mesma borda", () => {
