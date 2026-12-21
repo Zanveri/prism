@@ -327,6 +327,26 @@ describe("Editor SQL", () => {
       expect(html).toContain("esquemas, tabelas, visões e colunas");
       expect(html).toContain("o que você cola ficam como estão");
     });
+
+    it("oferece a configuração única de esquema no autocompletar (Automático, Sempre ou Nunca), com Automático marcado por padrão", () => {
+      const radios = (html: string) =>
+        [...html.matchAll(/(<input type="radio"[^>]*name="cfg-esquema-autocompletar"[^>]*\/?>)<span>([^<]*)<\/span>/g)].map(([, input, label]) => [
+          /value="([^"]*)"/.exec(input)?.[1],
+          label,
+          / checked=""/.test(input),
+        ]);
+
+      const html = editor(render("editor").markup);
+      expect(html).toMatch(/<fieldset aria-describedby="cfg-esquema-autocompletar-dica"[^>]*><legend[^>]*>Esquema no autocompletar<\/legend>/);
+      expect(radios(html)).toEqual([
+        ["auto", "Automático (seguir o comando)", true],
+        ["always", "Sempre completar com o schema", false],
+        ["never", "Nunca completar com o schema", false],
+      ]);
+
+      const custom = editor(render("editor", { editor: { schemaCompletion: "always" } }).markup);
+      expect(radios(custom)).toContainEqual(["always", "Sempre completar com o schema", true]);
+    });
   });
 
   describe("a linha em branco separa os comandos (RN-SQL-018)", () => {

@@ -49,6 +49,8 @@ export type Analysis = {
   used: Set<string>;
   /** Algum apelido no comando: as tabelas novas ganham um, e as condições usam os apelidos. */
   usesAliases: boolean;
+  /** O comando atual já especificou algum esquema nas declarações (`FROM`/`JOIN`/`UPDATE`/`INTO` ou `SELECT` com `esquema.tabela.coluna` / `esquema.tabela.*`). */
+  usesSchema: boolean;
   /** Onde o comando começa no documento: o `from` do contexto é um deslocamento do documento (o que o CodeMirror pede), e o `start` das tabelas é do texto do comando. */
   offset: number;
   context: CursorContext;
@@ -185,6 +187,39 @@ function partialAt(before: string, engine: Engine | undefined): { from: number; 
   return { from: before.length - (/[\p{L}\p{N}_$]*$/u.exec(before)?.[0].length ?? 0), quoted: false };
 }
 
+/** Detecta expressões qualificadas com esquema em qualquer parte do comando (`esquema.tabela.coluna` ou `esquema.tabela.*`). */
+function hasQualifiedExpression(sql: string, tokens: readonly SqlToken[], engine: Engine | undefined): boolean {
+  for (let index = 0; index < tokens.length; index++) {
+    if (!isName(sql, tokens[index]) || nameOf(sql, tokens[index], engine) === null) continue;
+    let count = 1;
+    let last = index;
+    while (
+      isDot(tokens[last + 1]) &&
+      tokens[last + 1].start === tokens[last].end &&
+      isName(sql, tokens[last + 2]) &&
+      tokens[last + 2].start === tokens[last + 1].end &&
+      nameOf(sql, tokens[last + 2], engine) !== null
+    ) {
+      last += 2;
+      count++;
+    }
+    if (count >= 3) return true;
+    if (
+      count === 2 &&
+      isDot(tokens[last + 1]) &&
+      tokens[last + 1].start === tokens[last].end &&
+      tokens[last + 2] !== undefined &&
+      !tokens[last + 2].word &&
+      tokens[last + 2].text === "*" &&
+      tokens[last + 2].start === tokens[last + 1].end
+    ) {
+      return true;
+    }
+    index = last;
+  }
+  return false;
+}
+
 /**
  * Lê o comando em que o cursor (`position`) está: as tabelas do nível do cursor (a subconsulta em que ele está, ou o comando) e o que ele está pedindo. `null`
  * quando o cursor não tem comando, está depois de um `;` (num comando que ainda não existe) ou o comando é grande demais.
@@ -230,9 +265,20 @@ export function analyzeAt(sql: string, position: number, engine: Engine | undefi
 
   const used = new Set<string>([...derived, ...references.map((reference) => reference.alias ?? reference.name)].map((name) => name.toLowerCase()));
   const usesAliases = derived.length > 0 || references.some((reference) => reference.alias !== null);
+  const usesSchema =
+    references.some((reference) => reference.schema !== null) ||
+    outerReferences.some((outer) => outer.some((reference) => reference.schema !== null)) ||
+    hasQualifiedExpression(blank, tokens, engine);
 
   const context = contextAt(blank, tokens, items, references, before, partial, engine);
-  return { references, outerReferences, used, usesAliases, offset: statement.start, context: context.kind === "none" ? context : { ...context, from: context.from + statement.start } };
+  return { references, outerReferences, used, usesAliases, usesSchema, offset: statement.start, context: context.kind === "none" ? context : { ...context, from: context.from + statement.start } };
+}
+
+/**
+ * Indica se o comando atual já especificou algum esquema nas declarações (`SELECT` com `esquema.tabela.coluna` / `esquema.tabela.*` ou `FROM`/`JOIN`/`UPDATE`/`INTO` com `esquema.tabela`).
+ */
+export function statementUsesSchema(sql: string, position: number, engine: Engine | undefined, blankLines = false): boolean {
+  return analyzeAt(sql, position, engine, blankLines)?.usesSchema ?? false;
 }
 
 function contextAt(sql: string, tokens: readonly SqlToken[], items: readonly Item[], references: readonly Reference[], before: number, partial: { from: number; quoted: boolean }, engine: Engine | undefined): CursorContext {

@@ -191,4 +191,33 @@ describe("árvore recursiva de sugestões do modal (toggleJoinNode, setJoinNodeC
       "INNER JOIN usr_migration_stock_manager.orders_packings op ON op.order_id = o.id",
     ]);
   });
+
+  it("respeita schemaCompletion 'always' e 'never' no modal de junções", () => {
+    let unqualifiedRoots = initialRoots(false, false);
+    unqualifiedRoots = toggleJoinNode(unqualifiedRoots, unqualifiedRoots[0].nodes[0].id, true);
+    expect(
+      buildSelectedJoins(unqualifiedRoots, {
+        used: new Set(["orders"]),
+        usesAliases: false,
+        engine: postgres,
+        defaultSchemas: ["public"],
+        uppercaseKeywords: false,
+        schemaCompletion: "always",
+      }).map((j) => j.clause),
+    ).toEqual(["inner join usr_migration_stock_manager.orders_packings on orders_packings.order_id = orders.id"]);
+
+    let qualifiedRoots = initialRoots(true, true);
+    qualifiedRoots = toggleJoinNode(qualifiedRoots, qualifiedRoots[0].nodes[0].id, true);
+    expect(
+      buildSelectedJoins(qualifiedRoots, {
+        used: new Set(["o"]),
+        usesAliases: true,
+        engine: postgres,
+        defaultSchemas: ["public"],
+        uppercaseKeywords: true,
+        schemaCompletion: "never",
+        statementQualified: true,
+      }).map((j) => j.clause),
+    ).toEqual(["INNER JOIN orders_packings op ON op.order_id = o.id"]);
+  });
 });

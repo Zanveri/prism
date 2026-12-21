@@ -4,7 +4,7 @@ import { Decoration, EditorView, ViewPlugin, type DecorationSet } from "@codemir
 import type { Engine } from "@/components/ui";
 
 import { sqlTokens, type SqlToken } from "./sql-statements";
-import type { TableLink } from "./table-links";
+import { hasTableCandidateAt, type TableLink } from "./table-links";
 
 /** O que a extensão pergunta a quem a monta, na hora em que precisa: o link sob o caractere (com os pedaços do texto, que ela guarda) e o que fazer no clique. */
 export type TableLinkOptions = {
@@ -12,6 +12,10 @@ export type TableLinkOptions = {
   engine: () => Engine | undefined;
   find: (sql: string, offset: number, tokens: readonly SqlToken[]) => TableLink | null;
   open: (link: TableLink) => void;
+  /** Diz se o catálogo de nomes do banco da aba ainda não foi carregado (ex.: conexão ainda não conectada ou barra lateral fechada). */
+  needsCatalog?: () => boolean;
+  /** Carrega sob demanda o índice de nomes (`objectNames`) do banco selecionado no script, abrindo a sessão silenciosamente se necessário. */
+  ensureCatalog?: () => Promise<boolean>;
   /** No macOS o modificador é o ⌘; nos outros, o Ctrl. */
   mac: boolean;
 };
@@ -51,14 +55,23 @@ export function tableLinks(options: TableLinkOptions): Extension {
   };
 
   /** O caractere sob o ponteiro: `posAtCoords` dá a fronteira mais próxima, e o caractere é o da esquerda quando o ponteiro está antes dela. */
-  const linkAt = (view: EditorView, x: number, y: number): TableLink | null => {
+  const offsetAt = (view: EditorView, x: number, y: number): number | null => {
     const position = view.posAtCoords({ x, y });
     if (position === null) return null;
     const box = view.coordsAtPos(position);
     const offset = box !== null && x < box.left ? position - 1 : position;
-    if (offset < 0 || offset >= view.state.doc.length) return null;
-    const { sql, tokens } = readOf(view.state);
-    return options.find(sql, offset, tokens);
+    return offset < 0 || offset >= view.state.doc.length ? null : offset;
+  };
+
+  let inFlightEnsure: Promise<boolean> | null = null;
+  const triggerEnsure = (): Promise<boolean> => {
+    if (options.ensureCatalog === undefined) return Promise.resolve(false);
+    if (inFlightEnsure !== null) return inFlightEnsure;
+    const promise = options.ensureCatalog().finally(() => {
+      if (inFlightEnsure === promise) inFlightEnsure = null;
+    });
+    inFlightEnsure = promise;
+    return promise;
   };
 
   const modifierOf = (event: { ctrlKey: boolean; metaKey: boolean }) => (options.mac ? event.metaKey : event.ctrlKey);
@@ -67,16 +80,30 @@ export function tableLinks(options: TableLinkOptions): Extension {
     let pointer: { x: number; y: number } | null = null;
     let held = false;
     let shown: { from: number; to: number } | null = null;
+    let destroyed = false;
 
     const show = (range: { from: number; to: number } | null) => {
+      if (destroyed) return;
       if (shown?.from === range?.from && shown?.to === range?.to) return;
       shown = range;
       view.dispatch({ effects: setLink.of(range) });
     };
     const refresh = () => {
+      if (destroyed) return;
       if (!held || pointer === null) return show(null);
-      const link = linkAt(view, pointer.x, pointer.y);
-      show(link === null ? null : { from: link.from, to: link.to });
+      const offset = offsetAt(view, pointer.x, pointer.y);
+      if (offset === null) return show(null);
+      const { sql, tokens, engine } = readOf(view.state);
+      const link = options.find(sql, offset, tokens);
+      if (link !== null) return show({ from: link.from, to: link.to });
+
+      show(null);
+      // Quando a árvore ainda não foi expandida (ou a conexão da aba ainda está sem sessão de catálogo), busca o índice de nomes sob demanda ao passar com Ctrl.
+      if (options.ensureCatalog !== undefined && options.needsCatalog?.() === true && hasTableCandidateAt(sql, offset, engine, tokens)) {
+        void triggerEnsure().then((loaded) => {
+          if (loaded && !destroyed && held && pointer !== null) refresh();
+        });
+      }
     };
 
     const onKey = (event: KeyboardEvent) => {
@@ -99,9 +126,13 @@ export function tableLinks(options: TableLinkOptions): Extension {
         if (update.docChanged) shown = null;
       },
       destroy() {
+        destroyed = true;
         window.removeEventListener("keydown", onKey, true);
         window.removeEventListener("keyup", onKey, true);
         window.removeEventListener("blur", onBlur);
+      },
+      isDestroyed() {
+        return destroyed;
       },
       onPointer(event: MouseEvent | null) {
         pointer = event === null ? null : { x: event.clientX, y: event.clientY };
@@ -120,12 +151,35 @@ export function tableLinks(options: TableLinkOptions): Extension {
     },
     mousedown(event, view) {
       if (event.button !== 0 || !modifierOf(event)) return false;
-      const link = linkAt(view, event.clientX, event.clientY);
-      if (link === null) return false;
-      event.preventDefault();
-      view.plugin(plugin)?.onPointer(null);
-      options.open(link);
-      return true;
+      const offset = offsetAt(view, event.clientX, event.clientY);
+      if (offset === null) return false;
+      const { sql, tokens, engine } = readOf(view.state);
+      const link = options.find(sql, offset, tokens);
+      if (link !== null) {
+        event.preventDefault();
+        view.plugin(plugin)?.onPointer(null);
+        options.open(link);
+        return true;
+      }
+
+      // Ctrl+clique direto antes de o catálogo estar em cache: carrega o índice de nomes do banco selecionado na aba e abre a tabela assim que responder.
+      if (options.ensureCatalog !== undefined && options.needsCatalog?.() === true && hasTableCandidateAt(sql, offset, engine, tokens)) {
+        event.preventDefault();
+        const clickedDoc = view.state.doc;
+        void triggerEnsure().then((loaded) => {
+          const activePlugin = view.plugin(plugin);
+          if (!loaded || activePlugin?.isDestroyed() === true || view.state.doc !== clickedDoc) return;
+          const current = readOf(view.state);
+          const resolved = options.find(current.sql, offset, current.tokens);
+          if (resolved !== null) {
+            activePlugin?.onPointer(null);
+            options.open(resolved);
+          }
+        });
+        return true;
+      }
+
+      return false;
     },
   });
 

@@ -76,6 +76,10 @@ export const navigatorDensities = ["comfortable", "compact"] as const;
 export const sqlFormatStyles = ["river", "expanded", "tabular", "leadingComma", "compact", "modern"] as const;
 export type SqlFormatStyle = (typeof sqlFormatStyles)[number];
 
+/** Como o autocompletar inclui o esquema na frente dos nomes de tabelas e junções: automático (segue as declarações do SELECT ou FROM), sempre ou nunca. */
+export const schemaCompletionModes = ["auto", "always", "never"] as const;
+export type SchemaCompletionMode = (typeof schemaCompletionModes)[number];
+
 /**
  * RN-CONFIG-010: onde o resultado das abas de consulta novas aparece: no painel (o padrão), numa aba ou numa janela. Os mesmos três lugares da aba
  * (`resultPlaces`, em `workbench-model.ts`, RN-ABAS-011); a tela das abas é quem decide o que vale enquanto não há a janela do resultado (`newTabPlace`).
@@ -118,6 +122,8 @@ const fields = {
     tabSize: z.int().min(preferenceLimits.tabSize.min).max(preferenceLimits.tabSize.max),
     /** RN-CONFIG-004: autocompletar ao digitar. */
     autocomplete: z.boolean(),
+    /** Como o autocompletar escreve o esquema na frente de tabelas e junções: `auto` (segue SELECT/FROM), `always` ou `never`. */
+    schemaCompletion: z.enum(schemaCompletionModes),
     /** RN-CONFIG-004: converter palavra-chave para maiúsculas ao digitar. */
     uppercaseKeywords: z.boolean(),
     /** RN-SQL-018: sem seleção, a linha em branco também termina o comando do cursor. Desligada, só o `;`, como antes. */
@@ -196,6 +202,7 @@ export const defaultPreferences: Preferences = freeze({
     fontSize: 13,
     tabSize: 4,
     autocomplete: true,
+    schemaCompletion: "auto",
     uppercaseKeywords: false,
     blankLineSeparates: true,
     showVariableValues: true,

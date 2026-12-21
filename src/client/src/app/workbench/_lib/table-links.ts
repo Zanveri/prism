@@ -79,14 +79,10 @@ function tokenIndexAt(tokens: readonly SqlToken[], offset: number): number {
   return -1;
 }
 
-/**
- * RN-LINK-001: a tabela ou visão cujo nome cobre o caractere em `offset`, se o catálogo a conhece. O nome é `tabela` ou `esquema.tabela` (as partes coladas
- * pelo ponto), com ou sem aspas em cada parte, pelas regras de nome do banco; com três partes ou mais não é link (pode ser `banco.esquema.tabela` ou
- * `tabela.coluna` de outro esquema). Sem o esquema, vale o padrão da sessão (`defaultSchemasOf`; `null` é qualquer esquema). Texto entre aspas simples,
- * `$tag$ ... $tag$` e comentário não são pedaços de nome, e nada neles vira link. `tokens` é o resultado de `sqlTokens` para este texto, quando quem chama já o
- * tem (o editor o guarda enquanto o texto não muda).
- */
-export function tableLinkAt(sql: string, offset: number, engine: Engine | undefined, catalog: LinkCatalog, defaultSchemas: readonly string[] | null, tokens: readonly SqlToken[] = sqlTokens(sql, engine)): TableLink | null {
+type TableCandidate = { from: number; to: number; parts: [string] | [string, string] };
+
+/** O nome de 1 ou 2 partes (`tabela` ou `esquema.tabela`) sob `offset`, fora de strings/comentários e palavras reservadas. */
+function candidateAt(sql: string, offset: number, engine: Engine | undefined, tokens: readonly SqlToken[]): TableCandidate | null {
   let index = tokenIndexAt(tokens, offset);
   if (index < 0) return null;
   // O ponteiro no ponto entre o esquema e a tabela: o nome é o do lado esquerdo.
@@ -99,18 +95,41 @@ export function tableLinkAt(sql: string, offset: number, engine: Engine | undefi
   let last = index;
   while (isDot(tokens[last + 1]) && tokens[last + 1].start === tokens[last].end && isName(sql, tokens[last + 2]) && tokens[last + 2].start === tokens[last + 1].end) last += 2;
 
-  const parts = [];
-  for (let at = first; at <= last; at += 2) parts.push(nameOf(sql, tokens[at], engine));
-  if (parts.length > 2 || parts.some((part) => part === null)) return null;
+  const parts: string[] = [];
+  for (let at = first; at <= last; at += 2) {
+    const part = nameOf(sql, tokens[at], engine);
+    if (part === null) return null;
+    parts.push(part);
+  }
+  if (parts.length === 0 || parts.length > 2) return null;
 
-  const span = { from: tokens[first].start, to: tokens[last].end };
-  if (parts.length === 2) {
-    const [schema, name] = parts as [string, string];
+  return { from: tokens[first].start, to: tokens[last].end, parts: parts as [string] | [string, string] };
+}
+
+/** Diz se `offset` está sobre um nome candidato a tabela ou visão (`tabela` ou `esquema.tabela`), antes mesmo de o catálogo do banco ser buscado. */
+export function hasTableCandidateAt(sql: string, offset: number, engine: Engine | undefined, tokens: readonly SqlToken[] = sqlTokens(sql, engine)): boolean {
+  return candidateAt(sql, offset, engine, tokens) !== null;
+}
+
+/**
+ * RN-LINK-001: a tabela ou visão cujo nome cobre o caractere em `offset`, se o catálogo a conhece. O nome é `tabela` ou `esquema.tabela` (as partes coladas
+ * pelo ponto), com ou sem aspas em cada parte, pelas regras de nome do banco; com três partes ou mais não é link (pode ser `banco.esquema.tabela` ou
+ * `tabela.coluna` de outro esquema). Sem o esquema, vale o padrão da sessão (`defaultSchemasOf`; `null` é qualquer esquema). Texto entre aspas simples,
+ * `$tag$ ... $tag$` e comentário não são pedaços de nome, e nada neles vira link. `tokens` é o resultado de `sqlTokens` para este texto, quando quem chama já o
+ * tem (o editor o guarda enquanto o texto não muda).
+ */
+export function tableLinkAt(sql: string, offset: number, engine: Engine | undefined, catalog: LinkCatalog, defaultSchemas: readonly string[] | null, tokens: readonly SqlToken[] = sqlTokens(sql, engine)): TableLink | null {
+  const candidate = candidateAt(sql, offset, engine, tokens);
+  if (candidate === null) return null;
+
+  const span = { from: candidate.from, to: candidate.to };
+  if (candidate.parts.length === 2) {
+    const [schema, name] = candidate.parts;
     return catalog.get(schema)?.has(name) === true ? { ...span, schema, name } : null;
   }
 
-  const name = parts[0] as string;
+  const name = candidate.parts[0];
   const schemas = defaultSchemas ?? [...catalog.keys()];
-  const schema = schemas.find((candidate) => catalog.get(candidate)?.has(name) === true);
+  const schema = schemas.find((candidateSchema) => catalog.get(candidateSchema)?.has(name) === true);
   return schema === undefined ? null : { ...span, schema, name };
 }

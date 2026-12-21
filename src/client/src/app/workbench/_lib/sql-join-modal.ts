@@ -1,3 +1,4 @@
+import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import type { Engine } from "@/components/ui";
 
 import { sqlName } from "./sql-completion";
@@ -166,6 +167,8 @@ export type BuildJoinsOptions = {
   engine: Engine | undefined;
   defaultSchemas: readonly string[] | null;
   uppercaseKeywords: boolean;
+  schemaCompletion?: SchemaCompletionMode;
+  statementQualified?: boolean;
 };
 
 export type GeneratedJoin = {
@@ -185,7 +188,7 @@ export type GeneratedJoin = {
  * respeitando a preferência de maiúsculas (`uppercaseKeywords`) e se o usuário qualificou ou não o esquema na tabela de origem.
  */
 export function buildSelectedJoins(roots: readonly JoinTreeRoot[], options: BuildJoinsOptions): GeneratedJoin[] {
-  const { engine, defaultSchemas, uppercaseKeywords } = options;
+  const { engine, defaultSchemas, uppercaseKeywords, schemaCompletion = "auto", statementQualified } = options;
   const used = new Set<string>(options.used);
   const knownTables: { schema: string; name: string }[] = roots.map((root) => ({ schema: root.schema, name: root.name }));
   const result: GeneratedJoin[] = [];
@@ -199,7 +202,12 @@ export function buildSelectedJoins(roots: readonly JoinTreeRoot[], options: Buil
 
       const hasSameNameInOtherSchema = knownTables.some((table) => table.name === node.targetName && table.schema !== node.targetSchema);
       const inDefaultSchema = defaultSchemas !== null && defaultSchemas.includes(node.targetSchema);
-      const needsSchema = hasSameNameInOtherSchema || (parentQualified && !inDefaultSchema);
+      const needsSchema =
+        schemaCompletion === "always"
+          ? true
+          : schemaCompletion === "never"
+            ? false
+            : hasSameNameInOtherSchema || (statementQualified === true ? true : parentQualified && !inDefaultSchema);
 
       const plainTable = sqlName(node.targetName, engine);
       const writtenTable = needsSchema ? `${sqlName(node.targetSchema, engine)}.${plainTable}` : plainTable;

@@ -4,6 +4,7 @@ import { EditorState } from "@codemirror/state";
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import type { Engine } from "@/components/ui";
 import { freezeParseBudget } from "@/lib/testing/parse-budget";
 import { withoutCursor } from "@/lib/testing/text";
@@ -80,6 +81,7 @@ const failing = (code = "SQL_EXECUTION_FAILED") => {
 let queryClient: QueryClient;
 let blankLines = false;
 let uppercaseKeywords = true;
+let schemaCompletion: SchemaCompletionMode = "auto";
 
 /** Uma árvore com `public.pedidos`, `public.clientes`, `public.itens_pedido`, `erp.produtos` carregadas (só os nomes das tabelas). */
 function seedTree(client: QueryClient, connection = "c1") {
@@ -92,7 +94,7 @@ function seedTree(client: QueryClient, connection = "c1") {
 const openSession = (client: QueryClient, connection = "c1") => client.setQueryData(["database-session", connection], { id: "s1", database: "erp" });
 
 function build(engine: Engine = postgres) {
-  return catalogCompletion({ queryClient, engine: () => engine, connectionId: () => "c1", database: () => undefined, userName: () => undefined, blankLines: () => blankLines, uppercaseKeywords: () => uppercaseKeywords });
+  return catalogCompletion({ queryClient, engine: () => engine, connectionId: () => "c1", database: () => undefined, userName: () => undefined, blankLines: () => blankLines, uppercaseKeywords: () => uppercaseKeywords, schemaCompletion: () => schemaCompletion });
 }
 
 /** Roda uma fonte no texto, com o cursor onde está o `|`. */
@@ -112,6 +114,7 @@ beforeEach(() => {
   api.calls = [];
   blankLines = false;
   uppercaseKeywords = true;
+  schemaCompletion = "auto";
   configured.length = 0;
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   seedTree(queryClient);
@@ -417,9 +420,23 @@ describe("a junção (RN-SQL-025)", () => {
     const unqualified = await settled(ask(join, "select * from pedidos p join |").result);
     expect(labelsOf(unqualified)).toEqual(["produtos p2 ON p2.id = p.produto_id"]);
 
-    // Com esquema no FROM: sugere com esquema no JOIN quando a tabela é de outro esquema.
+    // Com esquema no FROM: sugere com esquema no JOIN.
     const qualified = await settled(ask(join, "select * from public.pedidos p join |").result);
     expect(labelsOf(qualified)).toEqual(["erp.produtos p2 ON p2.id = p.produto_id"]);
+
+    // Com esquema no SELECT (`esquema.tabela.coluna`): também sugere com esquema no JOIN.
+    const qualifiedSelect = await settled(ask(join, "select public.pedidos.id from pedidos p join |").result);
+    expect(labelsOf(qualifiedSelect)).toEqual(["erp.produtos p2 ON p2.id = p.produto_id"]);
+
+    // Modo 'always': sempre inclui o esquema mesmo sem esquema no SELECT/FROM.
+    schemaCompletion = "always";
+    const always = await settled(ask(join, "select * from pedidos p join |").result);
+    expect(labelsOf(always)).toEqual(["erp.produtos p2 ON p2.id = p.produto_id"]);
+
+    // Modo 'never': nunca inclui o esquema mesmo quando o usuário escreveu no FROM.
+    schemaCompletion = "never";
+    const never = await settled(ask(join, "select * from public.pedidos p join |").result);
+    expect(labelsOf(never)).toEqual(["produtos p2 ON p2.id = p.produto_id"]);
   });
 
   it("funciona sem a lista de tabelas aberta na barra lateral e sem informar o esquema no FROM", async () => {

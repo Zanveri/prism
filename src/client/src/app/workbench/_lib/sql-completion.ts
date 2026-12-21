@@ -3,13 +3,16 @@ import { keywordCompletionSource, schemaCompletionSource, type SQLDialect, type 
 import { EditorState, type Extension } from "@codemirror/state";
 import type { QueryClient } from "@tanstack/react-query";
 
+import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import type { Engine } from "@/components/ui";
 
+import type { ObjectNames } from "./database-sessions.schema";
 import { databaseOfKey } from "./database-sessions.service";
 import type { NavNode } from "./navigator-model";
 import { levelPathOf, type CachedLevel } from "./navigator-search";
 import { completionCopy as copy } from "./sql-completion.copy";
 import { uppercaseWords } from "./sql-keyword-case";
+import { statementUsesSchema } from "./sql-references";
 import { quoteIdentifier } from "./table-sql";
 
 const postgres: Engine = 1;
@@ -90,11 +93,11 @@ const escapeDots = (name: string) => name.replaceAll(".", "\\.");
 /**
  * A estrutura que o `lang-sql` completa (`esquema.tabela.coluna`) a partir dos níveis da árvore: cada esquema com as tabelas e visões dele, e
  * cada tabela com as colunas que já foram carregadas. Rotinas e índices não entram. Além disso, as tabelas e visões de TODOS os esquemas
- * carregados entram também no nível de cima, para `from cli` achar `clientes` sem o esquema: o nome do esquema padrão (`public`, no
- * PostgreSQL) entra como está, e o de qualquer outro entra com o esquema na frente (`erp.produtos`), que vale em qualquer banco. Se o mesmo nome
- * está em dois esquemas, vale o primeiro (o padrão, e depois a ordem da árvore).
+ * carregados entram também no nível de cima, para `from cli` achar `clientes` sem o esquema: com `qualifyTopLevel` falso (padrão no modo automático
+ * quando o comando ainda não especificou esquema, ou no modo "nunca"), entra só o nome da tabela; com `qualifyTopLevel` verdadeiro, entra com o
+ * esquema na frente (`esquema.tabela`). Se o mesmo nome está em dois esquemas, vale o primeiro (o padrão, e depois a ordem da árvore).
  */
-export function completionNamespace(levels: readonly CachedLevel[], engine: Engine | undefined): SQLNamespace {
+export function completionNamespace(levels: readonly CachedLevel[], engine: Engine | undefined, objectNames?: ObjectNames, qualifyTopLevel = false): SQLNamespace {
   const written = (name: string) => sqlName(name, engine);
   const schemas: string[] = [];
   const known = new Set<string>();
@@ -104,6 +107,21 @@ export function completionNamespace(levels: readonly CachedLevel[], engine: Engi
     schemas.push(schema);
   };
   const objects = new Map<string, Item[]>();
+  const seenObjects = new Map<string, Set<string>>();
+  const addObject = (schema: string, item: Item) => {
+    see(schema);
+    let bucket = seenObjects.get(schema);
+    if (bucket === undefined) {
+      bucket = new Set<string>();
+      seenObjects.set(schema, bucket);
+    }
+    const id = `${item.view ? "v" : "t"}:${item.name}`;
+    if (bucket.has(id)) return;
+    bucket.add(id);
+    const list = objects.get(schema) ?? [];
+    list.push(item);
+    objects.set(schema, list);
+  };
   const columns = new Map<string, Completion[]>();
 
   // A lista de esquemas primeiro: ela traz a ordem da árvore (os comuns antes dos de sistema).
@@ -112,11 +130,18 @@ export function completionNamespace(levels: readonly CachedLevel[], engine: Engi
   for (const { key, nodes } of levels) {
     const path = levelPathOf(key);
     if (path?.type === "objects" && (path.objects === "tables" || path.objects === "views")) {
-      see(path.schema);
-      objects.set(path.schema, [...(objects.get(path.schema) ?? []), ...nodes.map((node) => ({ name: node.label, view: path.objects === "views" }))]);
+      for (const node of nodes) addObject(path.schema, { name: node.label, view: path.objects === "views" });
     }
     if (path?.type === "tableLevel" && path.level === "columns") {
       columns.set(tableKey(path.schema, path.table), columnOptions(nodes, engine));
+    }
+  }
+
+  // Inclui também as tabelas e visões do índice de nomes do banco quando já buscado (mesmo sem expandir a barra lateral).
+  if (objectNames !== undefined) {
+    for (const schema of objectNames.schemas) {
+      for (const tableName of schema.tables) addObject(schema.name, { name: tableName, view: false });
+      for (const viewName of schema.views) addObject(schema.name, { name: viewName, view: true });
     }
   }
 
@@ -125,7 +150,7 @@ export function completionNamespace(levels: readonly CachedLevel[], engine: Engi
   const table = (schema: string, item: Item, completion: Completion): SQLNamespace => ({ self: completion, children: columns.get(tableKey(schema, item.name)) ?? [] });
   const nested = (schema: string, item: Item) => table(schema, item, named({ label: item.name, type: item.view ? "interface" : "class", detail: kind(item) }, written(item.name)));
   const topLevel = (schema: string, item: Item) => {
-    const prefix = schema === defaultSchema ? "" : `${written(schema)}.`;
+    const prefix = qualifyTopLevel ? `${written(schema)}.` : "";
     return table(schema, item, named({ label: item.name, type: item.view ? "interface" : "class", detail: copy.inSchema(schema, kind(item)) }, prefix + written(item.name), prefix));
   };
 
@@ -163,19 +188,46 @@ export const sameLevels = (a: readonly CachedLevel[], b: readonly CachedLevel[])
  * Os nomes da árvore, na hora de pedir a sugestão: lê o cache a cada pedido (o usuário abre nós da árvore enquanto escreve) e só refaz a
  * estrutura quando algum nível mudou. O TanStack guarda a MESMA lista enquanto o dado não muda, então comparar as listas por identidade basta.
  */
-export function namesSource(read: () => readonly CachedLevel[], dialect: SQLDialect, engine: Engine | undefined): CompletionSource {
-  let built: { levels: readonly CachedLevel[]; source: CompletionSource } | null = null;
+export function namesSource(
+  read: () => readonly CachedLevel[],
+  dialect: SQLDialect,
+  engine: Engine | undefined,
+  readObjectNames?: () => ObjectNames | undefined,
+  readSchemaCompletion?: () => SchemaCompletionMode,
+  readBlankLines?: () => boolean,
+): CompletionSource {
+  let built: {
+    levels: readonly CachedLevel[];
+    objectNames: ObjectNames | undefined;
+    plain: CompletionSource | null;
+    qualified: CompletionSource | null;
+  } | null = null;
 
   return (context) => {
     const levels = read();
-    if (built === null || !sameLevels(built.levels, levels)) built = { levels, source: schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine) }) };
+    const objectNames = readObjectNames?.();
+    if (built === null || built.objectNames !== objectNames || !sameLevels(built.levels, levels)) {
+      built = { levels, objectNames, plain: null, qualified: null };
+    }
+
+    const mode = readSchemaCompletion?.() ?? "auto";
+    const qualify =
+      mode === "always"
+        ? true
+        : mode === "never"
+          ? false
+          : statementUsesSchema(context.state.doc.toString(), context.pos, engine, readBlankLines?.() ?? false);
+
+    const source = qualify
+      ? (built.qualified ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, true) }))
+      : (built.plain ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, false) }));
 
     // A fonte do `lang-sql` é síncrona.
-    const result = built.source(context) as CompletionResult | null;
+    const result = source(context) as CompletionResult | null;
     if (result === null || context.state.sliceDoc(result.from, result.from + 1) !== '"') return result;
 
     // A pessoa já abriu as aspas: a biblioteca troca o rótulo por `"` + nome + `"` sem dobrar a aspa de dentro (`a"b` viraria `"a"b"`, e um nome com `;`
-    // sairia do nome) e deixa de lado o esquema do nível de cima. Cada sugestão volta a ser o nome como `quoteIdentifier` o escreve, com o esquema na frente.
+    // sairia do nome) e deixa de lado o esquema do nível de cima. Cada sugestão volta a ser o nome como `quoteIdentifier` o escreve, com o esquema na frente quando ativo.
     return { ...result, options: result.options.map(requoted) };
   };
 }
@@ -193,6 +245,12 @@ type SqlCompletionOptions = {
   engine: Engine | undefined;
   /** Os níveis da árvore da conexão da aba, lidos a cada pedido. */
   levels: () => readonly CachedLevel[];
+  /** Índice de nomes do banco da aba (`objectNamesKey`), quando já carregado (permite sugerir tabelas mesmo com a barra lateral fechada). */
+  objectNames?: () => ObjectNames | undefined;
+  /** Preferência de qualificação do esquema no autocompletar (`auto`, `always` ou `never`). Padrão: `auto`. */
+  schemaCompletion?: () => SchemaCompletionMode;
+  /** Se a linha em branco separa os comandos (RN-SQL-018), usada no modo `auto` para isolar o comando do cursor. */
+  blankLines?: () => boolean;
   /** As colunas de `nome.` e a junção (RN-SQL-025), que buscam no banco o que a árvore ainda não trouxe (`sql-catalog-completion.ts`); sem isto, só o que a árvore já carregou. */
   catalog?: { sources: readonly CompletionSource[]; owns: (context: CompletionContext) => boolean };
   /**
@@ -233,9 +291,9 @@ function keywordsSource(dialect: SQLDialect): CompletionSource {
  * pessoa descer com as setas até uma sugestão; Esc fecha a lista, e Ctrl+Espaço a abre. Sem ícones: o texto da sugestão (esquema, tabela, tipo
  * da coluna) já diz o que é, e o leitor de tela o lê.
  */
-export function sqlCompletion({ dialect, engine, levels, catalog, variables }: SqlCompletionOptions): Extension {
+export function sqlCompletion({ dialect, engine, levels, objectNames, schemaCompletion, blankLines, catalog, variables }: SqlCompletionOptions): Extension {
   // Onde a fonte das colunas completa `nome.`, a de nomes se cala: as colunas do cache saem de lá, com o tipo, e não duas vezes.
-  const names = namesSource(levels, dialect, engine);
+  const names = namesSource(levels, dialect, engine, objectNames, schemaCompletion, blankLines);
   const sql = [keywordsSource(dialect), catalog === undefined ? names : unlessOwned(names, catalog.owns), ...(catalog?.sources ?? [])];
 
   return [

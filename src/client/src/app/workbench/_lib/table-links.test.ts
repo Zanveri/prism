@@ -5,7 +5,7 @@ import type { Engine } from "@/components/ui";
 import { treeKey } from "./database-sessions.service";
 import type { NavNode } from "./navigator-model";
 import type { CachedLevel } from "./navigator-search";
-import { defaultSchemasOf, linkCatalog, tableLinkAt } from "./table-links";
+import { defaultSchemasOf, hasTableCandidateAt, linkCatalog, tableLinkAt } from "./table-links";
 
 const postgres: Engine = 1;
 const db2: Engine = 2;
@@ -100,5 +100,23 @@ describe("defaultSchemasOf: o esquema padrão da sessão em cada banco", () => {
     expect(defaultSchemasOf(informix, "informix")).toBeNull();
     expect(defaultSchemasOf(postgres, undefined)).toEqual(["public"]);
     expect(defaultSchemasOf(db2, undefined)).toEqual([]);
+  });
+});
+
+describe("hasTableCandidateAt: identifica nomes candidatos antes de o catálogo estar em cache", () => {
+  it("reconhece tabela simples ou esquema.tabela e ignora palavras reservadas, strings, comentários e nomes com 3 partes", () => {
+    const check = (marked: string, engine: Engine = informix) => {
+      const offset = marked.indexOf("|");
+      const sql = marked.slice(0, offset) + marked.slice(offset + 1);
+      return hasTableCandidateAt(sql, offset, engine);
+    };
+
+    expect(check("select * from it|ems")).toBe(true);
+    expect(check("select * from usr_migration.it|ems")).toBe(true);
+    expect(check('select * from "Meu |Nome"')).toBe(true);
+    expect(check("sel|ect * from items")).toBe(false);
+    expect(check("select 'it|ems' from t")).toBe(false);
+    expect(check("select 1 -- it|ems")).toBe(false);
+    expect(check("select * from db.esquema.it|ems")).toBe(false);
   });
 });

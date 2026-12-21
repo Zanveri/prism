@@ -28,8 +28,9 @@ import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import { ContextMenu, ForeignKeyIcon, type Engine } from "@/components/ui";
 import { isMacPlatform } from "@/lib/utils/platform";
 
+import { hasFailedList, markFailedList } from "../_lib/catalog-fetch-failures";
 import type { ObjectNames } from "../_lib/database-sessions.schema";
-import { objectNamesKey } from "../_lib/database-sessions.service";
+import { databaseSessionKey, isSessionLost, objectNamesKey, objectNamesQuery, reopenDatabaseSession } from "../_lib/database-sessions.service";
 import type { CachedLevel } from "../_lib/navigator-search";
 import { completionTheme, highlight } from "../_lib/completion-theme";
 import { catalogCompletion, type CatalogCompletion } from "../_lib/sql-catalog-completion";
@@ -434,7 +435,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
   // Com "seguir o sistema", o esquema vem do sistema, e muda com o app aberto.
   const systemIsLight = useSyncExternalStore(subscribeSystemScheme, systemPrefersLight, () => false);
   const dark = resolveScheme(preferences.theme, systemIsLight) === "dark";
-  const { fontFamily, fontSize, tabSize, autocomplete, uppercaseKeywords, formatStyle, blankLineSeparates, showVariableValues } = preferences.editor;
+  const { fontFamily, fontSize, tabSize, autocomplete, schemaCompletion, uppercaseKeywords, formatStyle, blankLineSeparates, showVariableValues } = preferences.editor;
   // Os nomes sugeridos são os da árvore da conexão DESTA aba, que ela passa por propriedade: as abas ficam todas montadas, e ler a aba ativa
   // daria ao editor de uma aba os nomes da conexão de outra.
   const queryClient = useQueryClient();
@@ -446,6 +447,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
   const engineNow = useRef(engine);
   // RN-SQL-018: a linha em branco separa os comandos? Lida na hora de executar: não muda nada no editor, e não precisa de compartimento.
   const blankLinesNow = useRef(blankLineSeparates);
+  const schemaCompletionNow = useRef(schemaCompletion);
   const uppercaseKeywordsNow = useRef(uppercaseKeywords);
   const formatStyleNow = useRef(formatStyle);
   const tabSizeNow = useRef(tabSize);
@@ -626,6 +628,46 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
     return tableLinkAt(sql, offset, engineNow.current, catalogCache.current.catalog, defaultSchemasOf(engineNow.current, userName), tokens);
   });
   const openLink = useEffectEvent((link: TableLink) => onOpenTable?.({ schema: link.schema, name: link.name }));
+  const needsLinkCatalog = useEffectEvent(() => {
+    if (connectionId === null || onOpenTable === undefined) return false;
+    const key = objectNamesKey(connectionId, database);
+    const state = queryClient.getQueryState<ObjectNames>(key);
+    if (state?.data !== undefined && !state.isInvalidated) return false;
+    const sessionKey = queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id ?? "auto";
+    return !hasFailedList(queryClient, connectionId, sessionKey, key);
+  });
+  const ensureLinkCatalog = useEffectEvent(async (): Promise<boolean> => {
+    if (connectionId === null || onOpenTable === undefined) return false;
+    const key = objectNamesKey(connectionId, database);
+    const existing = queryClient.getQueryState<ObjectNames>(key);
+    if (existing?.data !== undefined && !existing.isInvalidated) return false;
+    const sessionBefore = queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id ?? "auto";
+    if (hasFailedList(queryClient, connectionId, sessionBefore, key)) return false;
+    try {
+      await queryClient.fetchQuery(objectNamesQuery(connectionId, database, queryClient, true));
+      return true;
+    } catch (error) {
+      if (isSessionLost(error)) {
+        try {
+          const reopened = await reopenDatabaseSession(queryClient, connectionId, database);
+          if (reopened) {
+            await queryClient.fetchQuery(objectNamesQuery(connectionId, database, queryClient, true));
+            return true;
+          }
+        } catch {
+          // Segue para marcar a falha da sessão abaixo.
+        }
+      }
+      const sessionAfter = queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id ?? sessionBefore;
+      markFailedList(queryClient, connectionId, sessionAfter, key);
+      if (existing?.data === undefined) {
+        if (queryClient.getQueryCache().find({ queryKey: key, exact: true })?.getObserversCount() === 0) {
+          queryClient.removeQueries({ queryKey: key, exact: true });
+        }
+      }
+      return false;
+    }
+  });
   // RN-SQL-025: as colunas de `nome.` e a junção buscam no banco o que a árvore ainda não trouxe, só com a sessão da árvore aberta. Uma por editor, criada na primeira vez.
   const catalogCompletionRef = useRef<CatalogCompletion | null>(null);
   const connectionNow = useEffectEvent(() => connectionId);
@@ -693,9 +735,19 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
       userName: () => userNameNow(),
       blankLines: () => blankLinesNow.current,
       uppercaseKeywords: () => uppercaseKeywordsNow.current,
+      schemaCompletion: () => schemaCompletionNow.current,
       autoConnect: () => true,
     });
-    return sqlCompletion({ dialect: dialectOf(engineNow.current), engine: engineNow.current, levels: () => readLevels(), catalog: catalogCompletionRef.current, variables: variableCompletion.current });
+    return sqlCompletion({
+      dialect: dialectOf(engineNow.current),
+      engine: engineNow.current,
+      levels: () => readLevels(),
+      objectNames: () => readObjectNames(),
+      schemaCompletion: () => schemaCompletionNow.current,
+      blankLines: () => blankLinesNow.current,
+      catalog: catalogCompletionRef.current,
+      variables: variableCompletion.current,
+    });
   });
 
   useEffect(() => {
@@ -826,7 +878,14 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
           variablesEditor({ engine: () => engineNow.current, blankLines: () => blankLinesNow.current }),
           runFlash,
           scriptMark,
-          tableLinks({ engine: () => engineNow.current, find: (sql, offset, tokens) => findLink(sql, offset, tokens), open: (link) => openLink(link), mac: isMac }),
+          tableLinks({
+            engine: () => engineNow.current,
+            find: (sql, offset, tokens) => findLink(sql, offset, tokens),
+            open: (link) => openLink(link),
+            needsCatalog: () => needsLinkCatalog(),
+            ensureCatalog: () => ensureLinkCatalog(),
+            mac: isMac,
+          }),
           // À frente do mapa padrão: preserva o Ctrl+Enter (Executar SQL), o Ctrl+. (menu do editor) e adiciona os atalhos de edição/busca do VS Code.
           Prec.highest(
             keymap.of([
@@ -982,6 +1041,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
 
   // Autocompletar e maiúsculas ligam e desligam no editor que já existe. Efeito à parte: ligar uma caixa não refaz o tema.
   useEffect(() => {
+    schemaCompletionNow.current = schemaCompletion;
     uppercaseKeywordsNow.current = uppercaseKeywords;
     formatStyleNow.current = formatStyle;
     tabSizeNow.current = tabSize;
@@ -991,7 +1051,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
 
     appliedToggles.current = key;
     editor.dispatch({ effects: [completionSlot.reconfigure(autocomplete ? completionFor() : []), caseSlot.reconfigure(uppercaseKeywords ? keywordCase(engineNow.current, () => blankLinesNow.current) : [])] });
-  }, [autocomplete, uppercaseKeywords, formatStyle, tabSize]);
+  }, [autocomplete, schemaCompletion, uppercaseKeywords, formatStyle, tabSize]);
 
   // O banco mudou com o editor montado: a gramática, as maiúsculas e o completar passam a ser os dele, e "há o que executar?" é refeito pelas regras dele.
   useEffect(() => {
@@ -1242,6 +1302,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
         userName={currentUserName}
         blankLines={blankLineSeparates}
         uppercaseKeywords={uppercaseKeywords}
+        schemaCompletion={schemaCompletion}
         onClose={() => {
           setJoinModalState(null);
           view.current?.focus();

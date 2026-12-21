@@ -168,6 +168,13 @@ export const settingsCopyEn: SettingsCopy = {
     },
     autocomplete: "Autocomplete while typing",
     autocompleteHint: "Suggests the database keywords for the tab and the names the tree has already loaded: schemas, tables, views and columns. With the connection open, it also fetches the columns of a table you start to write (table. or alias.) and the foreign keys that complete the JOIN; otherwise it does not query the database. The arrows pick a suggestion, and only then does Enter accept it.",
+    schemaCompletion: {
+      label: "Schema in autocomplete",
+      hint: "Controls whether autocomplete prepends the schema to tables and joins. In Automatic mode, it only completes with the schema when you already specified it in the initial SELECT or FROM declarations.",
+      auto: "Automatic (follow the statement)",
+      always: "Always complete with schema",
+      never: "Never complete with schema",
+    },
     uppercaseKeywords: "Convert keywords to uppercase",
     uppercaseKeywordsHint: "Only reserved words (SELECT, FROM, WHERE…), when you finish them with a space, comma, parenthesis or Enter. Column names, quoted text, comments and what you paste stay as they are.",
     blankLineSeparates: "A blank line separates statements",

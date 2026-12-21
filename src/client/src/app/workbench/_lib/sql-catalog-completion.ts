@@ -2,6 +2,7 @@ import type { Completion, CompletionContext, CompletionResult, CompletionSource 
 import type { Text } from "@codemirror/state";
 import type { QueryClient } from "@tanstack/react-query";
 
+import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import type { Engine } from "@/components/ui";
 
 import { hasFailedList, markFailedList } from "./catalog-fetch-failures";
@@ -40,6 +41,8 @@ export type CatalogCompletionEnv = {
   blankLines: () => boolean;
   /** A preferência de palavras-chave em maiúsculas (RN-CONFIG-004), respeitada no `ON` e no `AND` da junção. */
   uppercaseKeywords?: () => boolean;
+  /** A preferência de qualificação do esquema no autocompletar (`auto`, `always` ou `never`). */
+  schemaCompletion?: () => SchemaCompletionMode;
   /** Quando `true`, abre a sessão do catálogo se a aba está conectada a um banco mesmo sem a árvore expandida na barra lateral. */
   autoConnect?: () => boolean;
 };
@@ -308,9 +311,20 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
       const tables = wanted.map((table, index) => statementTable(table, linksOf(lists[index][0] ?? undefined, lists[index][1] ?? undefined)));
       const engine = env.engine();
       const uppercaseKeywords = env.uppercaseKeywords?.() ?? true;
+      const schemaCompletion = env.schemaCompletion?.() ?? "auto";
       let suggestions: LinkSuggestion[];
-      if (joined === undefined) suggestions = joinSuggestions({ tables, used: analysis.used, usesAliases: analysis.usesAliases, engine, defaultSchemas: schemas, uppercaseKeywords });
-      else {
+      if (joined === undefined) {
+        suggestions = joinSuggestions({
+          tables,
+          used: analysis.used,
+          usesAliases: analysis.usesAliases,
+          engine,
+          defaultSchemas: schemas,
+          uppercaseKeywords,
+          schemaCompletion,
+          statementQualified: analysis.usesSchema,
+        });
+      } else {
         const others = resolved.map((table) => statementTable(table, []));
         suggestions = onSuggestions(tables[0], others, engine, uppercaseKeywords);
       }

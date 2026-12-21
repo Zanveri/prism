@@ -183,6 +183,13 @@ const pt = {
     // RN-CONFIG-004: os dois rótulos são os do canvas; as dicas dizem o que o editor faz de fato.
     autocomplete: "Autocompletar ao digitar",
     autocompleteHint: "Sugere as palavras-chave do banco da aba e os nomes que a árvore já carregou: esquemas, tabelas, visões e colunas. Com a conexão aberta, também busca as colunas de uma tabela que você começa a escrever (tabela. ou apelido.) e as chaves estrangeiras que completam o JOIN; fora isso, não consulta o banco. As setas escolhem uma sugestão, e só então o Enter a aceita.",
+    schemaCompletion: {
+      label: "Esquema no autocompletar",
+      hint: "Define se o autocompletar coloca o esquema na frente das tabelas e junções. No modo Automático, só completa com o esquema quando você já o especificou nas primeiras declarações do SELECT ou do FROM.",
+      auto: "Automático (seguir o comando)",
+      always: "Sempre completar com o schema",
+      never: "Nunca completar com o schema",
+    },
     uppercaseKeywords: "Converter palavras-chave para maiúsculas",
     uppercaseKeywordsHint: "Só as palavras reservadas (SELECT, FROM, WHERE…), quando você as termina com espaço, vírgula, parêntese ou Enter. Nomes de colunas, texto entre aspas, comentários e o que você cola ficam como estão.",
     // RN-SQL-018 (issue #7): como o "Smart" do DBeaver, com o cuidado de não executar metade de um comando.

@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
+import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import { Button, Dialog, ForeignKeyIcon, TableIcon, type Engine } from "@/components/ui";
 
 import type { ForeignKey, ObjectNames, ReferencingForeignKey } from "../_lib/database-sessions.schema";
@@ -18,7 +19,7 @@ import {
   type JoinTreeNode,
   type JoinTreeRoot,
 } from "../_lib/sql-join-modal";
-import { resolveReference, type ResolvedReference } from "../_lib/sql-references";
+import { resolveReference, statementUsesSchema, type ResolvedReference } from "../_lib/sql-references";
 import { defaultSchemasOf, linkCatalog } from "../_lib/table-links";
 import { foreignKeysQuery, referencedByQuery } from "../_lib/table-structure.service";
 import { workbenchCopy } from "../_lib/workbench.copy";
@@ -33,6 +34,7 @@ export type JoinSuggestionsDialogProps = {
   userName: string | undefined;
   blankLines: boolean;
   uppercaseKeywords: boolean;
+  schemaCompletion?: SchemaCompletionMode;
   onClose: () => void;
   onApply: (replacement: { from: number; to: number; text: string }) => void;
 };
@@ -49,6 +51,7 @@ export function JoinSuggestionsDialog({
   userName,
   blankLines,
   uppercaseKeywords,
+  schemaCompletion = "auto",
   onClose,
   onApply,
 }: JoinSuggestionsDialogProps) {
@@ -63,6 +66,10 @@ export function JoinSuggestionsDialog({
   }, [open, sql, cursorOffset, engine, blankLines]);
 
   const defaults = useMemo(() => defaultSchemasOf(engine, userName), [engine, userName]);
+  const statementQualified = useMemo(
+    () => (open ? statementUsesSchema(sql, cursorOffset, engine, blankLines) : false),
+    [open, sql, cursorOffset, engine, blankLines],
+  );
 
   const canLoad = open && connectionId !== null && plan !== null && plan.references.length > 0;
   const [wasOpen, setWasOpen] = useState(false);
@@ -160,8 +167,10 @@ export function JoinSuggestionsDialog({
       engine,
       defaultSchemas: defaults,
       uppercaseKeywords,
+      schemaCompletion,
+      statementQualified,
     });
-  }, [roots, plan, engine, defaults, uppercaseKeywords]);
+  }, [roots, plan, engine, defaults, uppercaseKeywords, schemaCompletion, statementQualified]);
 
   function handleToggleNode(node: JoinTreeNode, nextChecked: boolean) {
     setRoots((prev) => toggleJoinNode(prev, node.id, nextChecked));
@@ -194,7 +203,12 @@ export function JoinSuggestionsDialog({
   }
 
   function renderNode(node: JoinTreeNode, rootQualified: boolean) {
-    const showSchema = rootQualified || node.targetSchema !== node.sourceSchema;
+    const showSchema =
+      schemaCompletion === "always"
+        ? true
+        : schemaCompletion === "never"
+          ? false
+          : statementQualified || rootQualified || node.targetSchema !== node.sourceSchema;
     const displayTable = showSchema ? `${node.targetSchema}.${node.targetName}` : node.targetName;
     const columnsDetail = `${node.targetName}.${node.targetColumns.join(", ")} = ${node.sourceName}.${node.sourceColumns.join(", ")}`;
 

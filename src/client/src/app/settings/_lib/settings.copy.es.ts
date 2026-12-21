@@ -168,6 +168,13 @@ export const settingsCopyEs: SettingsCopy = {
     },
     autocomplete: "Autocompletar al escribir",
     autocompleteHint: "Sugiere las palabras clave de la base de datos de la pestaña y los nombres que el árbol ya cargó: esquemas, tablas, vistas y columnas. Con la conexión abierta, también busca las columnas de una tabla que empiezas a escribir (tabla. o alias.) y las claves foráneas que completan el JOIN; fuera de eso, no consulta la base de datos. Las flechas eligen una sugerencia, y solo entonces Enter la acepta.",
+    schemaCompletion: {
+      label: "Esquema en el autocompletado",
+      hint: "Define si el autocompletado antepone el esquema a tablas y uniones. En modo Automático, solo completa con el esquema cuando ya lo especificaste en las primeras declaraciones de SELECT o FROM.",
+      auto: "Automático (seguir la sentencia)",
+      always: "Completar siempre con el esquema",
+      never: "Nunca completar con el esquema",
+    },
     uppercaseKeywords: "Convertir palabras clave a mayúsculas",
     uppercaseKeywordsHint: "Solo las palabras reservadas (SELECT, FROM, WHERE…), cuando las terminas con espacio, coma, paréntesis o Enter. Los nombres de columnas, el texto entre comillas, los comentarios y lo que pegas quedan como están.",
     blankLineSeparates: "La línea en blanco separa las sentencias",
