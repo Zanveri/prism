@@ -16,6 +16,7 @@ import {
   lineNumbers,
   rectangularSelection,
   scrollPastEnd,
+  WidgetType,
   type DecorationSet,
 } from "@codemirror/view";
 import { useQueryClient } from "@tanstack/react-query";
@@ -36,6 +37,7 @@ import { cachedLevels, sqlCompletion } from "../_lib/sql-completion";
 import { tableLinks } from "../_lib/table-link-extension";
 import { defaultSchemasOf, linkCatalog, tableLinkAt, type LinkCatalog, type TableLink } from "../_lib/table-links";
 import { liveEditors } from "../_lib/live-editors";
+import { sqlEditorDropTargets } from "../_lib/sql-editor-drop";
 import { flashRun, runFlash } from "../_lib/run-flash";
 import { scriptMark, scriptMarkEffects } from "../_lib/script-mark";
 import { formatSql, type SqlFormatOptions } from "../_lib/sql-format";
@@ -163,6 +165,30 @@ const wrapSlot = new Compartment();
 const tabSettings = (tabSize: number) => [EditorState.tabSize.of(tabSize), indentUnit.of(" ".repeat(tabSize))];
 
 const setErrorMark = StateEffect.define<number | null>();
+const setColumnDropPos = StateEffect.define<number | null>();
+
+class ColumnDropCaretWidget extends WidgetType {
+  toDOM() {
+    const marker = document.createElement("span");
+    marker.className = "cm-column-drop-caret";
+    marker.style.cssText = "display:inline-block;width:2px;height:1.15em;vertical-align:text-bottom;background:var(--color-accent);margin:0 -1px;pointer-events:none;border-radius:1px;";
+    return marker;
+  }
+}
+
+const columnDropMark = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(marks, transaction) {
+    for (const effect of transaction.effects) {
+      if (!effect.is(setColumnDropPos)) continue;
+      if (effect.value === null) return Decoration.none;
+      const pos = Math.min(Math.max(0, effect.value), transaction.state.doc.length);
+      return Decoration.set(Decoration.widget({ widget: new ColumnDropCaretWidget(), side: 1 }).range(pos));
+    }
+    return transaction.docChanged ? Decoration.none : marks;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 /** O trecho que o banco apontou (RN-SQL-009): a palavra que começa na posição do erro, ou um caractere quando não há palavra ali. */
 function errorRange(state: EditorState, position: number): { from: number; to: number } | null {
@@ -796,6 +822,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
           caseSlot.of(initial.uppercaseKeywords ? keywordCase(initial.engine, () => blankLinesNow.current) : []),
           wrapSlot.of([]),
           errorMark,
+          columnDropMark,
           variablesEditor({ engine: () => engineNow.current, blankLines: () => blankLinesNow.current }),
           runFlash,
           scriptMark,
@@ -880,8 +907,41 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
     emitRunnable((runnable = isRunnable(editor.state, engineNow.current)));
     if (initial.selection !== null) editor.dispatch({ effects: EditorView.scrollIntoView(editor.state.selection.main.head, { y: "center" }) });
     const unregister = initial.tabId === undefined ? () => {} : liveEditors.register(initial.tabId, () => ({ sql: editor.state.doc.toString(), anchor: editor.state.selection.main.anchor, head: editor.state.selection.main.head }));
+    const dropPosOf = (point: { x: number; y: number }) => {
+      const exact = editor.posAtCoords(point, false);
+      if (exact !== null) return exact;
+      return editor.state.selection.main.head;
+    };
+    let lastDropPos: number | null = null;
+    const unregisterDrop = sqlEditorDropTargets.register({
+      dom: () => host.current,
+      previewDrop: (point) => {
+        const pos = dropPosOf(point);
+        if (pos === lastDropPos) return;
+        lastDropPos = pos;
+        editor.dispatch({ effects: setColumnDropPos.of(pos) });
+      },
+      clearDrop: () => {
+        if (lastDropPos === null) return;
+        lastDropPos = null;
+        editor.dispatch({ effects: setColumnDropPos.of(null) });
+      },
+      dropText: (point, text) => {
+        const pos = dropPosOf(point);
+        lastDropPos = null;
+        editor.dispatch({
+          changes: { from: pos, to: pos, insert: text },
+          selection: EditorSelection.cursor(pos + text.length),
+          effects: setColumnDropPos.of(null),
+          scrollIntoView: true,
+        });
+        editor.focus();
+        return true;
+      },
+    });
 
     return () => {
+      unregisterDrop();
       unregister();
       // Sair da área de trabalho desmonta o editor: o texto vai antes para quem o guarda.
       flush();

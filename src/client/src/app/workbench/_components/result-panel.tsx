@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
 import { locale } from "@/lib/i18n";
 import { InstallDriverLink } from "@/app/drivers/_components/install-driver-link";
+import { appliedTheme, subscribeSystemScheme, systemPrefersLight } from "@/app/settings/_lib/theme";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
-import { Button, DownloadIcon, RefreshIcon, StopIcon, UploadIcon } from "@/components/ui";
+import { Button, DownloadIcon, RefreshIcon, StopIcon, UndoIcon, UploadIcon } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
 import type { GridZoom } from "@/app/settings/_lib/preferences";
 
 import type { ColumnLink } from "../_lib/foreign-key-links";
+import { identityOrder, isReordered, noOrdering, orderingFor, type ColumnOrdering } from "../_lib/grid-column-order";
 import type { GridEditing } from "../_lib/grid-editing";
 import { noSizing, sizingFor, withWidth, type ColumnSizing } from "../_lib/grid-columns";
 import { dataExportCopy } from "../_lib/data-export/data-export.copy";
@@ -313,6 +315,8 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   const rows = statistics === undefined && shown?.status === "rows" ? shown : null;
   // O que a grade mostra por gosto do usuário, lido aqui e não passado por quem usa a área: vale nas duas grades (a da consulta e a dos Registros), na hora.
   const { preferences, update } = usePreferences();
+  const systemIsLight = useSyncExternalStore(subscribeSystemScheme, systemPrefersLight, () => false);
+  const activeTheme = appliedTheme(preferences.theme, systemIsLight);
   // O zoom da grade (RN-GRADE-010): uma preferência só, a mesma para as duas grades, que os botões da barra e o Ctrl+roda sobre a grade mudam.
   const zoom = preferences.results.gridZoom;
   const zoomTo = useCallback((next: GridZoom) => update({ results: { gridZoom: next } }), [update]);
@@ -329,6 +333,21 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   }, [tabId, sizing]);
   // Identidade estável: a grade é memorizada.
   const resize = useCallback((index: number, width: number) => setSizing((held) => withWidth(held, index, width)), []);
+
+  // Ordem visual das colunas arrastadas pelo usuário: preservada enquanto as colunas forem as mesmas.
+  const [ordering, setOrdering] = useState<ColumnOrdering>(() => (tabId === undefined ? undefined : recall(tabId, "gridOrder")) ?? noOrdering);
+  const currentOrder = rows === null ? ordering : orderingFor(ordering, rows.columns);
+  if (currentOrder !== ordering) setOrdering(currentOrder);
+  useEffect(() => {
+    if (tabId !== undefined) remember(tabId, "gridOrder", ordering);
+  }, [tabId, ordering]);
+  const reorderColumns = useCallback((nextOrder: readonly number[]) => {
+    setOrdering((held) => ({ key: held.key, order: nextOrder }));
+  }, []);
+  const resetColumnOrder = useCallback(() => {
+    setOrdering((held) => ({ key: held.key, order: identityOrder(held.order.length) }));
+  }, []);
+  const columnsReordered = rows !== null && isReordered(currentOrder.order);
   // "Carregar mais" e a contagem também ocupam a sessão (RN-SESSAO-002) e se cancelam (RN-SQL-010). A execução da atualização automática (RN-GRADE-014) não
   // ocupa a área para a pessoa: "Atualizar" não vira "Cancelar" e "Exportar CSV" segue valendo (o comando dela toma o lugar). O botão de ordenar do cabeçalho
   // é da edição (`editing.sort`, RN-GRADE-021), que diz quando ele não vale.
@@ -430,6 +449,11 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
         ) : null}
         {records || kept !== undefined || statistics !== undefined ? null : (autoRefresh ?? null)}
         {/* Os controles do zoom só existem com a grade no corpo da área (as linhas, inclusive esmaecidas enquanto outro comando roda) e a área aberta. */}
+        {columnsReordered && !collapsed ? (
+          <Button type="button" variant="secondary" size="compact" title={copy.resetColumnOrder} aria-label={copy.resetColumnOrder} onClick={resetColumnOrder} className={cn("px-2 text-xs", controlHeight[barSize])}>
+            <UndoIcon className="size-3.5" />
+          </Button>
+        ) : null}
         {rows !== null && !collapsed ? <GridZoomControls zoom={zoom} onZoom={zoomTo} size={barSize} /> : null}
         {/* RN-VAR-018: o resultado de um comando que levou variáveis mostra o SQL enviado, com os valores. */}
         {records || onViewSent === undefined || rows?.target.sent === undefined ? null : <SentSqlButton onClick={onViewSent} />}
@@ -474,10 +498,15 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 linkable={(records ?? follow)?.linkable}
                 widths={current.widths}
                 onResize={resize}
+                columnOrder={currentOrder.order}
+                onReorderColumns={reorderColumns}
                 showTypes={preferences.results.showColumnTypes}
                 zoom={zoom}
                 font={preferences.ui.fontFamily}
                 onZoom={zoomTo}
+                dataColors={preferences.dataColors}
+                dataFormat={preferences.dataFormat}
+                themeId={activeTheme}
                 editing={editing}
               />
             </div>

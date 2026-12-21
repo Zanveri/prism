@@ -719,3 +719,61 @@ describe("Aparência: densidade do navegador (RN-NAV-011)", () => {
     expect(radios(appearance(render("appearance", {}, { zoom: null }).markup))).toHaveLength(2);
   });
 });
+
+describe("Aparência: colorização de dados por tipo e regras", () => {
+  const appearance = (markup: string) => sectionsOf(markup).find((section) => section.id === "cfg-aparencia")?.html ?? "";
+
+  it("vem desativada por padrão e oculta todas as opções de cores e regras até ser habilitada", () => {
+    const html = appearance(render("appearance").markup);
+
+    expect(html).toContain('id="cfg-cor-dados"');
+    expect(html).not.toMatch(/<input[^>]*id="cfg-cor-dados"[^>]*checked/);
+    expect(html).not.toContain("data-data-colors-panel");
+    expect(html).not.toContain("Cores por tipo de dado");
+    expect(html).not.toContain("Identificadores avançados");
+  });
+
+  it("quando habilitada, mostra o seletor de alvo (texto/célula), a prévia, as cores do tema e as regras avançadas", () => {
+    const html = appearance(
+      render("appearance", {
+        theme: "dracula",
+        dataColors: {
+          enabled: true,
+          target: "cell",
+          overrides: { number: { color: "#123456" } },
+          rules: [{ id: "r1", enabled: true, matchBy: "columnName", operator: "contains", pattern: "plc", color: "#ff5500", target: "cell" }],
+        },
+      }).markup,
+    );
+
+    expect(html).toMatch(/<input[^>]*id="cfg-cor-dados"[^>]*checked/);
+    expect(html).toContain("data-data-colors-panel");
+    expect(html).toContain("Apenas o texto");
+    expect(html).toContain("Célula inteira");
+    expect(html).toContain("Cores por tipo de dado");
+    expect(html).toContain("#123456");
+    expect(html).toContain("Identificadores avançados");
+    expect(html).toContain('value="plc"');
+  });
+});
+
+describe("Resultados: formatação de tipos de dados", () => {
+  const results = (markup: string) => sectionsOf(markup).find((section) => section.id === "cfg-resultados")?.html ?? "";
+
+  it("exibe todos os seletores de formatação com booleano como caixinha ([x] / [ ]) e os demais tipos sem formatação por padrão", () => {
+    const html = results(render("results").markup);
+
+    expect(html).toContain("data-data-format-section");
+    expect(html).toContain("Caixinha interativa ([x] / [ ])");
+    expect(html).toContain("[x] / [ ]");
+    expect(html).toContain("Sem formatação (8443528254)");
+    expect(html).toContain("Sem formatação (1234567.89)");
+  });
+
+  it("mostra exemplos atualizados quando o usuário escolhe formatação de inteiro com traço e decimal brasileiro", () => {
+    const html = results(render("results", { dataFormat: { integerGrouping: "dash", decimal: "br" } }).markup);
+
+    expect(html).toContain("8-443-528-254");
+    expect(html).toContain("1.234.567,89");
+  });
+});

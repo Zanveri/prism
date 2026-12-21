@@ -116,6 +116,8 @@ export type GridEditing = {
   onActivate: (cell: GridCell) => void;
   /** Abrir o campo na célula: duplo clique, F2, Enter, ou começar a digitar (`initial` substitui o valor). */
   onEdit: (cell: GridCell, initial?: string) => void;
+  /** Alternar valor booleano na célula (Espaço / clique na caixinha `[x]` / `[ ]`), respeitando permissões e seleção. */
+  onToggleBoolean?: (cell: GridCell) => void;
   onDraft: (text: string) => void;
   /** Confirmar o campo (Enter, o botão, sair dele); com Tab e Shift+Tab, passar à próxima célula editável. */
   onCommit: (move?: 1 | -1) => void;

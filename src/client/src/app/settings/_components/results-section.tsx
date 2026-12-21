@@ -7,6 +7,7 @@ import { parseNullText, preferenceLimits } from "../_lib/preferences";
 import { settingsCopy } from "../_lib/settings.copy";
 import { useDraft } from "../_lib/use-draft";
 import { usePreferences } from "../_lib/use-preferences";
+import { DataFormatSection } from "./data-format-section";
 import { NumberField } from "./number-field";
 import { SettingsCard } from "./settings-card";
 
@@ -74,6 +75,8 @@ export function ResultsSection({ anchor }: { anchor: string }) {
           {resultPlaceCopy.settings.hint}
         </p>
       </fieldset>
+
+      <DataFormatSection />
     </SettingsCard>
   );
 }

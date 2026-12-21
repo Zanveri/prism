@@ -22,7 +22,7 @@ const columns = [
 const layout: GridLayout = { read: 3, added: [], columns: 2 };
 
 function editingWith(selection: GridSelection) {
-  const calls = { deleteRows: vi.fn(), deleteRow: vi.fn(), edit: vi.fn(), toggleValueViewer: vi.fn() };
+  const calls = { deleteRows: vi.fn(), deleteRow: vi.fn(), edit: vi.fn(), toggleBoolean: vi.fn(), toggleValueViewer: vi.fn() };
   const editing = {
     rows: [["1", "Ana"], ["2", "Bia"], ["3", "Caio"]],
     selection,
@@ -39,6 +39,7 @@ function editingWith(selection: GridSelection) {
     columnPending: new Map(),
     onActivate: vi.fn(),
     onEdit: calls.edit,
+    onToggleBoolean: calls.toggleBoolean,
     onDraft: vi.fn(),
     onCommit: vi.fn(),
     onCancel: vi.fn(),
@@ -159,5 +160,30 @@ describe("abrir o campo de edição pela grade (RN-EDIT-001)", () => {
 
     view.key({ key: "F7" });
     expect(calls.toggleValueViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it("Espaço em coluna booleana (modo caixinha padrão) chama onToggleBoolean em vez de abrir o editor de texto", () => {
+    const boolColumns = [
+      { name: "id", type: "int4", kind: "number" as const },
+      { name: "deleted", type: "boolean", kind: "boolean" as const },
+    ];
+    const { editing, calls } = editingWith(cell(1, 1));
+    rt.unmount();
+    const tree = rt.render(() =>
+      (ResultGrid as unknown as { type: (props: object) => ReturnType<typeof ResultGrid> }).type({
+        columns: boolColumns,
+        rows: [],
+        truncated: new Map(),
+        editing,
+      }),
+    );
+    const grid = elementsOf(tree).find((element): element is Found => element.props.role === "grid")!;
+    const target = {};
+    const event = { key: " ", altKey: false, ctrlKey: false, shiftKey: false, metaKey: false, target, currentTarget: target, preventDefault: vi.fn() };
+    (grid.props.onKeyDown as (e: unknown) => void)(event);
+
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(calls.toggleBoolean).toHaveBeenCalledExactlyOnceWith({ row: 1, column: 1 });
+    expect(calls.edit).not.toHaveBeenCalled();
   });
 });

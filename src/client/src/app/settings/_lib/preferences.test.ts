@@ -19,6 +19,23 @@ const saved = {
   results: { nullText: "∅", rowsPerPage: 500, autoLoadMore: true, showColumnTypes: false, gridZoom: 125, resultPlace: "tab" },
   transactions: { mode: "manual", isolationLevel: "serializable" },
   security: { lockEnabled: false, lockAfterMinutes: 45 },
+  dataColors: {
+    enabled: true,
+    target: "cell",
+    overrides: { number: { color: "#123456", target: "text" } },
+    rules: [{ id: "r1", enabled: true, matchBy: "columnName", operator: "contains", pattern: "status", color: "#ff0000", target: "cell" }],
+  },
+  dataFormat: {
+    boolean: "oneZero",
+    integerGrouping: "dot",
+    integerGroupSize: 3,
+    decimal: "br",
+    decimalPlaces: 2,
+    date: "br",
+    timestamp: "brMs",
+    time: "24h",
+    binary: "hexUpper",
+  },
 };
 
 describe("o padrão das preferências", () => {
@@ -30,12 +47,14 @@ describe("o padrão das preferências", () => {
       results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
       transactions: { mode: "autoCommit", isolationLevel: "default" },
       security: { lockEnabled: true, lockAfterMinutes: 10 },
+      dataColors: { enabled: false, target: "text", overrides: {}, rules: [] },
+      dataFormat: { boolean: "checkbox", integerGrouping: "none", integerGroupSize: 3, decimal: "none", decimalPlaces: null, date: "none", timestamp: "none", time: "none", binary: "none" },
     });
   });
 
   it("não se altera por engano: o padrão é compartilhado por todo mundo que ainda não escolheu nada", () => {
     expect(Object.isFrozen(defaultPreferences)).toBe(true);
-    for (const group of [defaultPreferences.ui, defaultPreferences.editor, defaultPreferences.results, defaultPreferences.transactions, defaultPreferences.security]) expect(Object.isFrozen(group)).toBe(true);
+    for (const group of [defaultPreferences.ui, defaultPreferences.editor, defaultPreferences.results, defaultPreferences.transactions, defaultPreferences.security, defaultPreferences.dataColors, defaultPreferences.dataFormat]) expect(Object.isFrozen(group)).toBe(true);
   });
 });
 
@@ -149,7 +168,7 @@ describe("a leitura tolerante", () => {
     const parsed = parsePreferences(JSON.stringify({ theme: "system", senha: "segredo", extra: { a: 1 }, results: { nullText: "—", token: "x" } }));
 
     expect(parsed).toEqual({ ...defaultPreferences, theme: "system", results: { ...defaultPreferences.results, nullText: "—" } });
-    expect(Object.keys(parsed).sort()).toEqual(["editor", "results", "security", "theme", "transactions", "ui"]);
+    expect(Object.keys(parsed).sort()).toEqual(["dataColors", "dataFormat", "editor", "results", "security", "theme", "transactions", "ui"]);
     expect(Object.keys(parsed.results).sort()).toEqual(["autoLoadMore", "gridZoom", "nullText", "resultPlace", "rowsPerPage", "showColumnTypes"]);
   });
 

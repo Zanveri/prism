@@ -330,6 +330,8 @@ const pt = {
     recordsDisconnectedHint: "Use Atualizar para conectar e carregar os registros.",
     unnamedVariable: "a variável",
     refresh: "Atualizar",
+    resetColumnOrder: "Restaurar ordem das colunas",
+    dropColumnsToSql: (count: number) => (count === 1 ? "Soltar coluna no editor SQL" : `Soltar ${count} colunas no editor SQL`),
   },
 
   // RN-TABELA-001 a 004: a aba de uma tabela.

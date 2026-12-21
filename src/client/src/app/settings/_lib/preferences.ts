@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { isolationLevels, transactionModes } from "@/app/workbench/_lib/transaction";
 
+import { dataColorsFields, defaultDataColors } from "./data-colors";
+import { dataFormatFields, defaultDataFormat } from "./data-format";
 import { appFonts, fontNameSchema } from "./fonts";
 
 /**
@@ -150,6 +152,10 @@ const fields = {
     lockEnabled: z.boolean(),
     lockAfterMinutes: z.int().min(preferenceLimits.lockMinutes.min).max(preferenceLimits.lockMinutes.max),
   },
+  /** Colorização de células e valores da grade por tipo de dado ou regra avançada (Aparência). */
+  dataColors: dataColorsFields,
+  /** Formatação visual dos tipos de dados na grade de resultados (Resultados). */
+  dataFormat: dataFormatFields,
 };
 
 const strict = z.object({
@@ -159,6 +165,8 @@ const strict = z.object({
   results: z.object(fields.results),
   transactions: z.object(fields.transactions),
   security: z.object(fields.security),
+  dataColors: z.object(fields.dataColors),
+  dataFormat: z.object(fields.dataFormat),
 });
 
 export type Preferences = z.infer<typeof strict>;
@@ -196,6 +204,8 @@ export const defaultPreferences: Preferences = freeze({
   results: { rowsPerPage: 200, nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
   transactions: { mode: "autoCommit", isolationLevel: "default" },
   security: { lockEnabled: true, lockAfterMinutes: 10 },
+  dataColors: defaultDataColors,
+  dataFormat: defaultDataFormat,
 } as const satisfies Preferences);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -253,6 +263,8 @@ export function parsePreferences(raw: string | null): Preferences {
     results: readGroup(fields.results, defaultPreferences.results, source.results),
     transactions: readGroup(fields.transactions, defaultPreferences.transactions, source.transactions),
     security: readGroup(fields.security, defaultPreferences.security, source.security),
+    dataColors: readGroup(fields.dataColors, defaultPreferences.dataColors, source.dataColors),
+    dataFormat: readGroup(fields.dataFormat, defaultPreferences.dataFormat, source.dataFormat),
   };
 }
 
@@ -282,6 +294,9 @@ function merge(current: Preferences, patch: PreferencesPatch): Record<string, un
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => sameValue(item, b[index]));
+  }
   if (!isRecord(a) || !isRecord(b)) return a === b;
 
   const keys = Object.keys(a);

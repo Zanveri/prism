@@ -281,6 +281,8 @@ export const workbenchCopyEs: WorkbenchCopy = {
     recordsDisconnectedHint: "Usa Actualizar para conectar y cargar los registros.",
     unnamedVariable: "la variable",
     refresh: "Actualizar",
+    resetColumnOrder: "Restablecer orden de columnas",
+    dropColumnsToSql: (count: number) => (count === 1 ? "Soltar columna en el editor SQL" : `Soltar ${count} columnas en el editor SQL`),
   },
 
   tableTab: {
