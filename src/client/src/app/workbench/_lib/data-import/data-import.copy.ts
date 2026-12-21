@@ -169,6 +169,40 @@ const pt = {
     checksPostgres: "A prévia confere a conversão dos valores. O tamanho, as restrições e as chaves, o banco confere ao gravar, e o número ou a hora com mais casas que a coluna, ele arredonda.",
     checksIbm: "A prévia confere a conversão dos valores. O tamanho, as restrições e as chaves, o banco confere ao gravar.",
     rowProblem: "Problema da linha",
+    missingColumns: {
+      title: (count: number, schema: string, table: string) =>
+        count === 1
+          ? `1 coluna da origem não existe em ${schema}.${table}`
+          : `${formatCount(count)} colunas da origem não existem em ${schema}.${table}`,
+      hint: "Selecione uma, várias ou todas para criá-las na tabela de destino (anuláveis) e mapeá-las automaticamente.",
+      selectAll: "Selecionar todas",
+      deselectAll: "Desmarcar todas",
+      showSql: "Ver SQL",
+      hideSql: "Ocultar SQL",
+      typeLabel: (name: string) => `Tipo SQL para ${name}`,
+      sourceType: (type: string) => `origem: ${type}`,
+      createOne: "Criar",
+      createOneLabel: (name: string) => `Criar coluna ${name}`,
+      createSelected: (selected: number, total: number) =>
+        selected === total && total > 1
+          ? `Criar todas (${formatCount(total)})`
+          : selected === 1
+            ? "Criar 1 coluna"
+            : `Criar ${formatCount(selected)} colunas`,
+      creating: "Criando colunas…",
+      created: (count: number) =>
+        count === 1 ? "1 coluna criada no destino e mapeada." : `${formatCount(count)} colunas criadas no destino e mapeadas.`,
+      invalidType: (name: string) => `Informe um tipo SQL válido para ${name}.`,
+      failed: (column: string, message: string) => `Não foi possível criar ${column}: ${message}`,
+      partialFailed: (created: number, total: number, column: string, message: string) =>
+        `${formatCount(created)} de ${formatCount(total)} colunas criadas antes do erro em ${column}: ${message}`,
+      confirmTitle: (count: number) => (count === 1 ? "Criar coluna no destino?" : "Criar colunas no destino?"),
+      confirmDoes: (names: readonly string[], schema: string, table: string) =>
+        names.length === 1
+          ? `Adiciona a coluna ${names[0]} na tabela ${schema}.${table}.`
+          : `Adiciona as colunas ${listOf(names)} na tabela ${schema}.${table}.`,
+      confirmButton: "Criar mesmo assim",
+    },
   },
 
   // RN-IMPORT-022 e 023: o destino "Banco de dados" no "Exportar dados" e a etapa "Tabela de destino".

@@ -7,11 +7,12 @@ const rt = await vi.hoisted(async () => ({
   data: new Map<string, unknown>(),
   enabled: new Map<string, boolean>(),
   preview: vi.fn(),
+  execute: vi.fn(),
 }));
 vi.mock("react", async (importOriginal) => ({ ...(await importOriginal<typeof import("react")>()), ...rt.hooks }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQueryClient: () => ({}),
+  useQueryClient: () => ({ invalidateQueries: vi.fn(), fetchQuery: vi.fn() }),
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     const key = JSON.stringify(options.queryKey);
     rt.enabled.set(key, options.enabled !== false);
@@ -21,6 +22,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
 }));
 vi.mock("@/lib/api/mutation-cache", () => ({ throughMutationCache: (_client: unknown, work: () => Promise<unknown>) => work() }));
 vi.mock("../../_lib/data-import/imports.service", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../_lib/data-import/imports.service")>()), previewCopy: rt.preview }));
+vi.mock("../../_lib/query.service", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../_lib/query.service")>()), executeQuery: rt.execute }));
 
 import { newVerification, unprotected, type Connection } from "@/app/connections/_lib/connections.schema";
 
@@ -92,14 +94,15 @@ function lists({ connections = [connection("loja"), connection("dw", { host: "19
   rt.data.set(key(["tree", "dw", "schema", "dw", "objects", "tables"]), [node("pedido_hist", "table")]);
 }
 
-const hook = (step: WizardStep = "target", input: { columns?: typeof chosen; source?: ExportSource; engine?: 1 | 2 | 3 } = {}) =>
-  rt.render(() => useCopyWizard({ source: input.source ?? source, sourceEngine: input.engine ?? 1, sourceColumns, chosen: input.columns ?? chosen, active: true, step }));
+const hook = (step: WizardStep = "target", input: { columns?: typeof chosen; sourceColumns?: typeof sourceColumns; source?: ExportSource; engine?: 1 | 2 | 3 } = {}) =>
+  rt.render(() => useCopyWizard({ source: input.source ?? source, sourceEngine: input.engine ?? 1, sourceColumns: input.sourceColumns ?? sourceColumns, chosen: input.columns ?? chosen, active: true, step }));
 
 beforeEach(() => {
   rt.unmount();
   rt.data.clear();
   rt.enabled.clear();
   rt.preview.mockReset();
+  rt.execute.mockReset();
   lists();
 });
 
@@ -200,6 +203,101 @@ describe("useCopyWizard: o mapeamento (RN-IMPORT-024)", () => {
     const refused = hook("mapping");
     expect(refused.preview).toMatchObject({ status: "refused", message: "A tabela dw.pedido_hist não existe mais.", retry: false });
     expect(refused.mappingProblem).toBe("A tabela dw.pedido_hist não existe mais.");
+  });
+
+  it("detecta colunas da origem ausentes no destino, cria as escolhidas via ALTER TABLE e as mapeia automaticamente após recarregar a prévia", async () => {
+    const extraCols = [...sourceColumns, { name: "barcode", type: "varchar(64)" }, { name: "ativo", type: "boolean" }];
+    const extraChosen = [...chosen, { position: 3, name: "barcode" }, { position: 4, name: "ativo" }];
+    rt.preview.mockResolvedValueOnce({
+      ok: true,
+      data: { table, mapping: [{ source: 0, target: "id" }, { source: 2, target: "total" }] },
+    });
+
+    hook("target", { sourceColumns: extraCols, columns: extraChosen }).chooseConnection("dw");
+    hook("target", { sourceColumns: extraCols, columns: extraChosen }).chooseSchema("dw");
+    hook("target", { sourceColumns: extraCols, columns: extraChosen }).chooseTable("pedido_hist");
+    await hook("mapping", { sourceColumns: extraCols, columns: extraChosen }).loadPreview();
+
+    const before = hook("mapping", { sourceColumns: extraCols, columns: extraChosen });
+    expect(before.missingColumns).toEqual([
+      { index: 3, name: "barcode", sourceType: "varchar(64)", suggestedType: "varchar(64)" },
+      { index: 4, name: "ativo", sourceType: "boolean", suggestedType: "boolean" },
+    ]);
+
+    rt.execute.mockResolvedValue({ ok: true, data: { kind: "nonQuery", affectedRows: 0, elapsedMs: 5 } });
+    const updatedTable: ImportTable = {
+      ...table,
+      columns: [
+        ...table.columns,
+        { name: "barcode", type: "varchar(64)", nullable: true, defaultValue: null, generated: null, class: "text", importable: true, reason: null },
+        { name: "ativo", type: "boolean", nullable: true, defaultValue: null, generated: null, class: "boolean", importable: true, reason: null },
+      ],
+    };
+    rt.preview.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        table: updatedTable,
+        mapping: [
+          { source: 0, target: "id" },
+          { source: 2, target: "total" },
+          { source: 3, target: "barcode" },
+          { source: 4, target: "ativo" },
+        ],
+      },
+    });
+
+    const ok = await before.createMissingColumns([
+      { name: "barcode", type: "varchar(64)" },
+      { name: "ativo", type: "boolean" },
+    ]);
+
+    expect(ok).toBe(true);
+    expect(rt.execute).toHaveBeenNthCalledWith(1, "s-dw", 'ALTER TABLE "dw"."pedido_hist" ADD COLUMN "barcode" varchar(64)', undefined, [], [], { origin: "other", confirmed: false });
+    expect(rt.execute).toHaveBeenNthCalledWith(2, "s-dw", 'ALTER TABLE "dw"."pedido_hist" ADD COLUMN "ativo" boolean', undefined, [], [], { origin: "other", confirmed: false });
+
+    const after = hook("mapping", { sourceColumns: extraCols, columns: extraChosen });
+    expect(after.missingColumns).toEqual([]);
+    expect(after.targets).toEqual(["id", null, "total", "barcode", "ativo"]);
+    expect(after.moved).toBe("2 colunas criadas no destino e mapeadas.");
+    expect(after.createColumnsError).toBeNull();
+  });
+
+  it("exibe o erro do banco ao falhar criando coluna faltante e mantém as já criadas mapeadas", async () => {
+    const extraCols = [...sourceColumns, { name: "barcode", type: "varchar(64)" }, { name: "bad_col", type: "invalid_type" }];
+    const extraChosen = [...chosen, { position: 3, name: "barcode" }, { position: 4, name: "bad_col" }];
+    rt.preview.mockResolvedValueOnce({
+      ok: true,
+      data: { table, mapping: [{ source: 0, target: "id" }, { source: 2, target: "total" }] },
+    });
+
+    hook("target", { sourceColumns: extraCols, columns: extraChosen }).chooseConnection("dw");
+    hook("target", { sourceColumns: extraCols, columns: extraChosen }).chooseSchema("dw");
+    hook("target", { sourceColumns: extraCols, columns: extraChosen }).chooseTable("pedido_hist");
+    await hook("mapping", { sourceColumns: extraCols, columns: extraChosen }).loadPreview();
+
+    rt.execute
+      .mockResolvedValueOnce({ ok: true, data: { kind: "nonQuery", affectedRows: 0, elapsedMs: 5 } })
+      .mockResolvedValueOnce({ ok: false, error: { status: 422, code: "SQL_EXECUTION_FAILED", title: "Erro", detail: 'type "invalid_type" does not exist', errors: null, extensions: {} } });
+
+    const partialTable: ImportTable = {
+      ...table,
+      columns: [...table.columns, { name: "barcode", type: "varchar(64)", nullable: true, defaultValue: null, generated: null, class: "text", importable: true, reason: null }],
+    };
+    rt.preview.mockResolvedValueOnce({
+      ok: true,
+      data: { table: partialTable, mapping: [{ source: 0, target: "id" }, { source: 2, target: "total" }, { source: 3, target: "barcode" }] },
+    });
+
+    const ok = await hook("mapping", { sourceColumns: extraCols, columns: extraChosen }).createMissingColumns([
+      { name: "barcode", type: "varchar(64)" },
+      { name: "bad_col", type: "invalid_type" },
+    ]);
+
+    expect(ok).toBe(false);
+    const after = hook("mapping", { sourceColumns: extraCols, columns: extraChosen });
+    expect(after.targets).toEqual(["id", null, "total", "barcode", null]);
+    expect(after.missingColumns.map((col) => col.name)).toEqual(["bad_col"]);
+    expect(after.createColumnsError).toBe('1 de 2 colunas criadas antes do erro em bad_col: type "invalid_type" does not exist');
   });
 });
 

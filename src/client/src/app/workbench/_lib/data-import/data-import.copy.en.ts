@@ -147,6 +147,40 @@ export const dataImportCopyEn: DataImportCopy = {
     checksPostgres: "The preview checks the conversion of the values. The database checks size, constraints and keys when writing, and it rounds a number or time with more places than the column.",
     checksIbm: "The preview checks the conversion of the values. The database checks size, constraints and keys when writing.",
     rowProblem: "Row problem",
+    missingColumns: {
+      title: (count: number, schema: string, table: string) =>
+        count === 1
+          ? `1 source column does not exist in ${schema}.${table}`
+          : `${formatCount(count)} source columns do not exist in ${schema}.${table}`,
+      hint: "Select one, several, or all to create them on the target table (nullable) and map them automatically.",
+      selectAll: "Select all",
+      deselectAll: "Deselect all",
+      showSql: "View SQL",
+      hideSql: "Hide SQL",
+      typeLabel: (name: string) => `SQL type for ${name}`,
+      sourceType: (type: string) => `source: ${type}`,
+      createOne: "Create",
+      createOneLabel: (name: string) => `Create column ${name}`,
+      createSelected: (selected: number, total: number) =>
+        selected === total && total > 1
+          ? `Create all (${formatCount(total)})`
+          : selected === 1
+            ? "Create 1 column"
+            : `Create ${formatCount(selected)} columns`,
+      creating: "Creating columns…",
+      created: (count: number) =>
+        count === 1 ? "1 column created on the target and mapped." : `${formatCount(count)} columns created on the target and mapped.`,
+      invalidType: (name: string) => `Enter a valid SQL type for ${name}.`,
+      failed: (column: string, message: string) => `Could not create ${column}: ${message}`,
+      partialFailed: (created: number, total: number, column: string, message: string) =>
+        `${formatCount(created)} of ${formatCount(total)} columns created before failing on ${column}: ${message}`,
+      confirmTitle: (count: number) => (count === 1 ? "Create column on target?" : "Create columns on target?"),
+      confirmDoes: (names: readonly string[], schema: string, table: string) =>
+        names.length === 1
+          ? `Adds column ${names[0]} to ${schema}.${table}.`
+          : `Adds columns ${listOf(names)} to ${schema}.${table}.`,
+      confirmButton: "Create anyway",
+    },
   },
 
   copyTarget: {

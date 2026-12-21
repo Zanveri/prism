@@ -13,6 +13,7 @@ import { informixNote, loadWarnings } from "../../_lib/data-import/import-load";
 import { columnBlocker, columnMark, columnNote, markLabel, previewSummary, previewSummaryText, stayingDefaults, type Targets } from "../../_lib/data-import/import-mapping";
 import { importEncodings, type ImportFormat, type ImportPreview, type ImportRead, type ImportTable, type ImportValues, type TableColumn } from "../../_lib/data-import/imports.schema";
 import { CheckboxRow, ChoiceField, TextOption } from "../data-export/export-wizard-steps";
+import { MissingColumnsPanel, type MissingColumnsPanelProps } from "./missing-columns-panel";
 
 /**
  * As etapas do assistente "Importar dados" (RN-IMPORT-003 a 013), só de propriedades: quem tem o estado é o `createImportFlow` (`import-flow.ts`), que o
@@ -411,6 +412,8 @@ export type MappingStepProps = {
   onByName: () => void;
   onNone: () => void;
   onRetry: () => void;
+  /** Na cópia: colunas da origem ausentes na tabela de destino, para sugerir criá-las. */
+  missingColumns?: Omit<MissingColumnsPanelProps, "place" | "engine">;
   /** A prévia convertida, só na importação. */
   preview?: ReactNode;
 };
@@ -564,6 +567,10 @@ export function MappingStep(props: MappingStepProps) {
         </ul>
         <FieldError id={problemId}>{props.problem ?? undefined}</FieldError>
       </section>
+
+      {props.missingColumns === undefined || props.missingColumns.columns.length === 0 ? null : (
+        <MissingColumnsPanel place={props.place} engine={props.engine} {...props.missingColumns} />
+      )}
 
       {staying.length === 0 ? null : (
         <section className="flex flex-col gap-1">

@@ -32,12 +32,15 @@ import {
   type CopyTarget,
 } from "../../_lib/data-import/copy-wizard";
 import { dataImportCopy } from "../../_lib/data-import/data-import.copy";
-import { autoTargets, carryTargets, chooseTarget, movedText, noneMappedProblem, targetsOf, type Targets } from "../../_lib/data-import/import-mapping";
+import { autoTargets, carryTargets, chooseTarget, movedText, nameKey, noneMappedProblem, targetsOf, type Targets } from "../../_lib/data-import/import-mapping";
 import type { CopyPreview, ImportTable, TableColumn } from "../../_lib/data-import/imports.schema";
 import { copyPreviewRefusals, previewCopy } from "../../_lib/data-import/imports.service";
-import { databaseSessionQuery, errorCodeOf, errorDriverIdOf, isSessionLost, reopenDatabaseSession, treeQuery } from "../../_lib/database-sessions.service";
+import { addColumnSql, findMissingTargetColumns, isValidColumnType } from "../../_lib/data-import/missing-columns";
+import { databaseSessionQuery, errorCodeOf, errorDriverIdOf, isSessionLost, reopenDatabaseSession, treeKey, treeQuery } from "../../_lib/database-sessions.service";
 import { inDatabase } from "../../_lib/navigator-model";
+import { executeQuery } from "../../_lib/query.service";
 import { databaseChoices, databaseOfValue } from "../../_lib/tab-database";
+import { structurePrefix } from "../../_lib/table-structure.service";
 
 const t = dataImportCopy.copyTarget;
 const m = dataImportCopy.mapping;
@@ -186,8 +189,11 @@ export function useCopyWizard({ source, sourceEngine, sourceColumns, chosen, act
   /** As colunas e a tabela a que o mapeamento se refere: voltar à Extração e marcar outras colunas leva as escolhas pelo nome. */
   const mappedFor = useRef<{ names: readonly string[]; target: string } | null>(null);
   const [moved, setMoved] = useState<string | null>(null);
+  const [creatingColumns, setCreatingColumns] = useState(false);
+  const [createColumnsError, setCreateColumnsError] = useState<string | null>(null);
   const generation = useRef(0);
 
+  const sourceTypes = useMemo(() => chosen.map((column) => sourceColumns?.[column.position]?.type ?? ""), [chosen, sourceColumns]);
   const classes = useMemo(() => chosen.map((column) => sourceClassOf(sourceColumns?.[column.position] ?? { type: "" }, sourceEngine)), [chosen, sourceColumns, sourceEngine]);
   const pairBlocker = (index: number, column: TableColumn) => copyPairBlocker(classes[index] ?? "other", column);
   const pairNote = (index: number, column: TableColumn) =>
@@ -195,9 +201,22 @@ export function useCopyWizard({ source, sourceEngine, sourceColumns, chosen, act
 
   const table = preview.status === "done" || (preview.status === "loading" && preview.table !== null) ? preview.table : null;
   const ambiguous = useMemo(() => (table === null ? new Set<number>() : autoTargets(names, table, { byName: true, blocked: (index, column) => copyPairBlocker(classes[index] ?? "other", column) }).ambiguous), [table, names, classes]);
+  const missingColumns = useMemo(
+    () =>
+      table === null || targets === null
+        ? []
+        : findMissingTargetColumns(
+            names.map((name, index) => ({ name, type: sourceTypes[index] ?? "" })),
+            table,
+            targets,
+            sourceEngine,
+            targetEngine,
+          ),
+    [table, targets, names, sourceTypes, sourceEngine, targetEngine],
+  );
 
   /** A prévia, ao entrar no Mapeamento com outra tabela ou outras colunas (ou no "Tentar de novo"). A resposta de um pedido de antes não muda nada. */
-  async function loadPreview(force = false) {
+  async function loadPreview(force = false, autoMapNames?: ReadonlySet<string>, statusMessage?: string | null) {
     if (previewKey === null || apiTarget === null) return;
     if (!force && preview.status !== "idle" && preview.key === previewKey && preview.status !== "refused") return;
     const run = ++generation.current;
@@ -206,7 +225,8 @@ export function useCopyWizard({ source, sourceEngine, sourceColumns, chosen, act
     // A mesma tabela com outras colunas: as escolhas seguem pelo nome; outra tabela: o mapeamento sugerido.
     const carried = before !== null && before.target === targetKey && targets !== null ? carryTargets(before.names, names, targets, true) : null;
     setPreview({ status: "loading", key: previewKey, table: carried === null ? null : table });
-    setMoved(null);
+    if (statusMessage === undefined) setMoved(null);
+    if (autoMapNames === undefined) setCreateColumnsError(null);
     let result: ApiResult<CopyPreview>;
     try {
       // Sem o mapeamento: a API devolve a tabela e o sugerido, e o que a pessoa já tinha escolhido segue pelo nome (nunca uma recusa do mapeamento de antes).
@@ -225,15 +245,92 @@ export function useCopyWizard({ source, sourceEngine, sourceColumns, chosen, act
     }
     const read = result.data.table;
     const columns = new Map(read.columns.map((column) => [column.name, column]));
+    const byKey = new Map(read.columns.map((column) => [nameKey(column.name), column]));
     // O sugerido pela API (ou o que veio da escolha de antes), sem o par que a tela sabe que não vale (o binário de um lado só) nem a coluna que sumiu.
     const suggested = carried ?? targetsOf(result.data.mapping, names.length);
+    const taken = new Set(suggested.filter((name): name is string => name !== null));
     const allowed = suggested.map((name, index) => {
-      const column = name === null ? undefined : columns.get(name);
-      return column === undefined || copyPairBlocker(classes[index] ?? "other", column) !== null || column.generated === "always" || !column.importable ? null : name;
+      let chosenName = name;
+      if (chosenName === null && autoMapNames !== undefined && autoMapNames.has(names[index] ?? "")) {
+        const created = columns.get(names[index] ?? "") ?? byKey.get(nameKey(names[index] ?? ""));
+        if (created !== undefined && !taken.has(created.name)) {
+          chosenName = created.name;
+          taken.add(created.name);
+        }
+      }
+      const column = chosenName === null ? undefined : columns.get(chosenName);
+      return column === undefined || copyPairBlocker(classes[index] ?? "other", column) !== null || column.generated === "always" || !column.importable ? null : chosenName;
     });
     mappedFor.current = { names, target: targetKey };
     setTargets(allowed);
+    if (statusMessage !== undefined) setMoved(statusMessage);
     setPreview({ status: "done", key: previewKey, table: read });
+  }
+
+  /** Cria na tabela de destino as colunas selecionadas que faltam e recarrega a prévia mapeando-as automaticamente. */
+  async function createMissingColumns(items: readonly { name: string; type: string }[], confirmed = false): Promise<boolean> {
+    if (apiTarget === null || items.length === 0 || creatingColumns) return false;
+    const place = { schema: apiTarget.schema, table: apiTarget.table };
+    const invalid = items.find((item) => !isValidColumnType(place, item, targetEngine));
+    if (invalid !== undefined) {
+      setCreateColumnsError(m.missingColumns.invalidType(invalid.name));
+      return false;
+    }
+
+    setCreatingColumns(true);
+    setCreateColumnsError(null);
+
+    const resolveSessionId = async (): Promise<string> => {
+      if (session.data?.id !== undefined) return session.data.id;
+      const opened = await queryClient.fetchQuery(databaseSessionQuery(apiTarget.connectionID, apiTarget.database));
+      return opened.id;
+    };
+
+    const createdNames: string[] = [];
+    let failure: { column: string; message: string } | null = null;
+
+    try {
+      let sessionId = await resolveSessionId();
+      for (const item of items) {
+        const sql = addColumnSql(place, item, targetEngine);
+        let reply = await executeQuery(sessionId, sql, undefined, [], [], { origin: "other", confirmed });
+        if (!reply.ok && reply.error.code === "DATABASE_SESSION_NOT_FOUND") {
+          const reopened = await reopenDatabaseSession(queryClient, apiTarget.connectionID, apiTarget.database);
+          if (reopened) {
+            sessionId = (await queryClient.fetchQuery(databaseSessionQuery(apiTarget.connectionID, apiTarget.database))).id;
+            reply = await executeQuery(sessionId, sql, undefined, [], [], { origin: "other", confirmed });
+          }
+        }
+        if (!reply.ok) {
+          askNetworkSecretFor(reply.error);
+          failure = { column: item.name, message: reply.error.detail ?? reply.error.title };
+          break;
+        }
+        createdNames.push(item.name);
+      }
+    } catch (error) {
+      const columnName = items[createdNames.length]?.name ?? items[0]?.name ?? "";
+      failure = { column: columnName, message: failureMessage(error) };
+    }
+
+    if (createdNames.length > 0) {
+      void queryClient.invalidateQueries?.({ queryKey: structurePrefix(apiTarget.connectionID, apiTarget.schema, apiTarget.table, apiTarget.database) });
+      void queryClient.invalidateQueries?.({
+        queryKey: treeKey({ type: "tableLevel", connectionId: apiTarget.connectionID, ...inDatabase(apiTarget.database), schema: apiTarget.schema, table: apiTarget.table, level: "columns" }),
+      });
+      await loadPreview(true, new Set(createdNames), failure === null ? m.missingColumns.created(createdNames.length) : null);
+    }
+
+    if (failure !== null) {
+      setCreateColumnsError(
+        createdNames.length > 0
+          ? m.missingColumns.partialFailed(createdNames.length, items.length, failure.column, failure.message)
+          : m.missingColumns.failed(failure.column, failure.message),
+      );
+    }
+
+    setCreatingColumns(false);
+    return failure === null;
   }
 
   const mappingProblem = (() => {
@@ -268,10 +365,14 @@ export function useCopyWizard({ source, sourceEngine, sourceColumns, chosen, act
     chooseTable,
     // O mapeamento.
     names,
-    sourceTypes: chosen.map((column) => sourceColumns?.[column.position]?.type ?? ""),
+    sourceTypes,
     table,
     targets,
     ambiguous,
+    missingColumns,
+    creatingColumns,
+    createColumnsError,
+    createMissingColumns,
     moved,
     preview,
     mappingProblem,

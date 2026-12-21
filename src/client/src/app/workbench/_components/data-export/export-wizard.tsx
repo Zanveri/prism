@@ -49,6 +49,7 @@ import { commitProblem, loadSummary, loadWarnings } from "../../_lib/data-import
 import { columnsSummary, deletePreview, insertPreview, mappingWarnings, noneMappedProblem } from "../../_lib/data-import/import-mapping";
 import { importRequestBytes, maxImportRequestBytes } from "../../_lib/data-import/import-request";
 import { copyStartRefusals, startCopy } from "../../_lib/data-import/imports.service";
+import { addColumnSql } from "../../_lib/data-import/missing-columns";
 import { inDatabase } from "../../_lib/navigator-model";
 import { columnsQuery } from "../../_lib/table-structure.service";
 import { unsavedEdits } from "../../_lib/unsaved-edits";
@@ -133,7 +134,7 @@ export function ExportWizard({ request }: { request: ExportWizardRequest }) {
   const [asking, setAsking] = useState(false);
   // RN-EXPORT-015: o "SQL enviado" do comando com variáveis, aberto pela Origem da Confirmação.
   const [sentOpen, setSentOpen] = useState(false);
-  const busy = exporting || asking;
+  const busy = exporting || asking || copy.creatingColumns;
   const { tabs } = useWorkbench();
 
   /** Toda mudança nas escolhas tira as recusas que vieram da API: elas eram do pedido de antes. */
@@ -177,6 +178,38 @@ export function ExportWizard({ request }: { request: ExportWizardRequest }) {
     // A prévia da cópia é pedida ao entrar no Mapeamento; a caixa do esvaziamento vem desmarcada cada vez que a Confirmação abre (RN-IMPORT-013 e 025).
     if (database && next === "mapping") void copy.loadPreview();
     if (database && next === "confirmation") copy.resetUnderstood();
+  }
+
+  /** Cria colunas faltantes na tabela de destino, passando pela confirmação da conexão (RN-PROT-001) quando ativa. */
+  function createMissingColumns(items: readonly { name: string; type: string }[]) {
+    if (busy || copy.apiTarget === null || items.length === 0) return;
+    const place = { schema: copy.apiTarget.schema, table: copy.apiTarget.table };
+    const mc = dataImportCopy.mapping.missingColumns;
+    const commands = items.map((item) => addColumnSql(place, item, copy.targetEngine));
+    let asked = false;
+    setAsking(true);
+    confirmation.confirm(
+      (protections) => {
+        const question = loadQuestion(protections, {
+          empty: false,
+          title: mc.confirmTitle(items.length),
+          does: mc.confirmDoes(
+            items.map((item) => item.name),
+            place.schema,
+            place.table,
+          ),
+          commands,
+          confirm: mc.confirmButton,
+        });
+        asked = question !== null;
+        return question;
+      },
+      () => {
+        setAsking(false);
+        void copy.createMissingColumns(items, asked);
+      },
+      () => setAsking(false),
+    );
   }
 
   /**
@@ -455,13 +488,19 @@ export function ExportWizard({ request }: { request: ExportWizardRequest }) {
             loading={copy.preview.status === "loading" ? copy.mappingProblem : null}
             refusal={refusal === null ? null : { message: refusal.message, retry: refusal.retry, ...(refusal.driverID === undefined ? {} : { driverID: refusal.driverID }) }}
             moved={copy.moved}
-            busy={copy.preview.status === "loading"}
+            busy={copy.preview.status === "loading" || copy.creatingColumns}
             warnings={copy.table === null ? [] : mappingWarnings(copy.table, copy.targetsNow(), { engine: copy.targetEngine, copy: true })}
             problem={copy.targets === null || copy.preview.status !== "done" ? null : noneMappedProblem(copy.targets)}
             onTarget={copy.setTarget}
             onByName={copy.mapByName}
             onNone={copy.mapNone}
             onRetry={() => void copy.loadPreview(true)}
+            missingColumns={{
+              columns: copy.missingColumns,
+              creating: copy.creatingColumns,
+              error: copy.createColumnsError,
+              onCreate: createMissingColumns,
+            }}
           />
         );
       }

@@ -241,6 +241,31 @@ describe("o Mapeamento (RN-IMPORT-009 a 011)", () => {
     expect(html).toContain("Tentar de novo");
   });
 
+  it("na cópia com colunas faltantes no destino, sugere criar uma, várias ou todas com tipo editável e botão individual", () => {
+    const html = markup(
+      createElement(MappingStep, {
+        ...mappingProps,
+        copy: true,
+        missingColumns: {
+          columns: [
+            { index: 1, name: "barcode", sourceType: "varchar(64)", suggestedType: "VARCHAR(64)" },
+            { index: 2, name: "ativo", sourceType: "boolean", suggestedType: "BOOLEAN" },
+          ],
+          creating: false,
+          error: null,
+          onCreate: noop,
+        },
+      }),
+    );
+
+    expect(html).toContain("2 colunas da origem não existem em estoque.pedido");
+    expect(html).toContain("Desmarcar todas");
+    expect(html).toContain("Criar todas (2)");
+    expect(html).toContain('aria-label="Tipo SQL para barcode"');
+    expect(html).toContain('aria-label="Criar coluna barcode"');
+    expect(html).toContain('aria-label="Criar coluna ativo"');
+  });
+
   it("a prévia convertida: o resumo, o que ela confere, a célula que não converte no tom de erro com o motivo, e a linha com problema marcada inteira", () => {
     const preview: ImportPreview = {
       table,

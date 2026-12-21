@@ -147,6 +147,40 @@ export const dataImportCopyEs: DataImportCopy = {
     checksPostgres: "La vista previa comprueba la conversión de los valores. El tamaño, las restricciones y las claves, los comprueba la base de datos al escribir, y el número o la hora con más decimales que la columna, los redondea.",
     checksIbm: "La vista previa comprueba la conversión de los valores. El tamaño, las restricciones y las claves, los comprueba la base de datos al escribir.",
     rowProblem: "Problema de la fila",
+    missingColumns: {
+      title: (count: number, schema: string, table: string) =>
+        count === 1
+          ? `1 columna del origen no existe en ${schema}.${table}`
+          : `${formatCount(count)} columnas del origen no existen en ${schema}.${table}`,
+      hint: "Selecciona una, varias o todas para crearlas en la tabla de destino (anulables) y mapearlas automáticamente.",
+      selectAll: "Seleccionar todas",
+      deselectAll: "Desmarcar todas",
+      showSql: "Ver SQL",
+      hideSql: "Ocultar SQL",
+      typeLabel: (name: string) => `Tipo SQL para ${name}`,
+      sourceType: (type: string) => `origen: ${type}`,
+      createOne: "Crear",
+      createOneLabel: (name: string) => `Crear columna ${name}`,
+      createSelected: (selected: number, total: number) =>
+        selected === total && total > 1
+          ? `Crear todas (${formatCount(total)})`
+          : selected === 1
+            ? "Crear 1 columna"
+            : `Crear ${formatCount(selected)} columnas`,
+      creating: "Creando columnas…",
+      created: (count: number) =>
+        count === 1 ? "1 columna creada en el destino y mapeada." : `${formatCount(count)} columnas creadas en el destino y mapeadas.`,
+      invalidType: (name: string) => `Indica un tipo SQL válido para ${name}.`,
+      failed: (column: string, message: string) => `No se pudo crear ${column}: ${message}`,
+      partialFailed: (created: number, total: number, column: string, message: string) =>
+        `${formatCount(created)} de ${formatCount(total)} columnas creadas antes del error en ${column}: ${message}`,
+      confirmTitle: (count: number) => (count === 1 ? "¿Crear columna en el destino?" : "¿Crear columnas en el destino?"),
+      confirmDoes: (names: readonly string[], schema: string, table: string) =>
+        names.length === 1
+          ? `Agrega la columna ${names[0]} en ${schema}.${table}.`
+          : `Agrega las columnas ${listOf(names)} en ${schema}.${table}.`,
+      confirmButton: "Crear de todas formas",
+    },
   },
 
   copyTarget: {
