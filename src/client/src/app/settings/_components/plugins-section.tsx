@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertIcon, Button, Dialog, Field, FieldLabel, FormMessage, Input, PackageIcon, RefreshIcon, Segmented, segmentedItem, StatusBadge, TrashIcon } from "@/components/ui";
 import { choosePluginFolder } from "@/lib/api/bridge";
 import { ApiRequestError, unwrap } from "@/lib/api/prism-api";
+import { clearPluginBundleCache } from "@/lib/plugins/plugin-runtime";
 import { type PluginItem, type PluginSourceKind } from "@/lib/plugins/plugins.schema";
 import {
   installPlugin,
@@ -39,10 +40,12 @@ export function PluginsSection({ anchor }: { anchor: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
 
   async function invalidatePlugins() {
+    clearPluginBundleCache();
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: pluginsKey }),
       queryClient.invalidateQueries({ queryKey: pluginBundlesKey }),
       queryClient.invalidateQueries({ queryKey: ["plugin-table-enrichment"] }),
+      queryClient.invalidateQueries({ queryKey: ["plugin-boolean-detection"] }),
     ]);
   }
 

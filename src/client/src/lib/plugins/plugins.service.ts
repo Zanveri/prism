@@ -3,6 +3,8 @@ import { queryOptions } from "@tanstack/react-query";
 import { apiRequest, unwrap, type ApiResult } from "@/lib/api/prism-api";
 import { prismEndpoints } from "@/lib/api/prism-endpoints";
 
+import { preloadPluginBundles } from "./plugin-runtime";
+
 import {
   pluginBundlesSchema,
   pluginItemSchema,
@@ -66,6 +68,10 @@ export const pluginsQuery = queryOptions({
 
 export const pluginBundlesQuery = queryOptions({
   queryKey: pluginBundlesKey,
-  queryFn: async ({ signal }) => unwrap(await getPluginBundles(signal)),
+  queryFn: async ({ signal }) => {
+    const bundles = unwrap(await getPluginBundles(signal));
+    await preloadPluginBundles(bundles);
+    return bundles;
+  },
   staleTime: 30_000,
 });

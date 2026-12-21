@@ -201,6 +201,7 @@ export function StructureSections({
   // Um id por Estrutura montada: com duas abas de tabela montadas, ids fixos fariam o painel da segunda ser nomeado pela entrada da primeira.
   const idBase = useId();
   const list = useRef<HTMLDivElement>(null);
+  const tableContainer = useRef<HTMLDivElement>(null);
   const orientation = useNavOrientation(list);
 
   const marks: Record<StructureSection, EntryMark> = {
@@ -242,11 +243,53 @@ export function StructureSections({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         onSelectColumn(null);
+        return;
+      }
+
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") {
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="tablist"], [role="tab"]')) {
+        return;
+      }
+
+      const rows = columns.rows;
+      if (rows.length === 0) return;
+
+      const currentIndex = rows.findIndex((row) => row.name.toLowerCase() === activeColName.toLowerCase());
+      if (currentIndex < 0) return;
+
+      let nextIndex = currentIndex;
+      if (event.key === "ArrowDown") nextIndex = Math.min(rows.length - 1, currentIndex + 1);
+      else if (event.key === "ArrowUp") nextIndex = Math.max(0, currentIndex - 1);
+      else if (event.key === "Home") nextIndex = 0;
+      else if (event.key === "End") nextIndex = rows.length - 1;
+
+      if (nextIndex !== currentIndex) {
+        event.preventDefault();
+        const nextRow = rows[nextIndex];
+        if (nextRow) {
+          onSelectColumn(nextRow.name);
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeColName, onSelectColumn]);
+  }, [activeColName, columns.rows, onSelectColumn]);
+
+  useEffect(() => {
+    if (!activeColName || !tableContainer.current) return;
+    const rows = tableContainer.current.querySelectorAll<HTMLTableRowElement>("tbody tr[data-column-name]");
+    const targetLower = activeColName.toLowerCase();
+    for (const rowEl of rows) {
+      if (rowEl.dataset.columnName === targetLower) {
+        rowEl.scrollIntoView?.({ block: "nearest" });
+        break;
+      }
+    }
+  }, [activeColName]);
 
   function body(): ReactNode {
     switch (section) {
@@ -288,8 +331,20 @@ export function StructureSections({
                 return (
                   <tr
                     key={row.position}
+                    data-column-name={colKey}
+                    tabIndex={clickable ? 0 : undefined}
                     onClick={clickable ? () => onSelectColumn?.(isSelected ? null : row.name) : undefined}
-                    className={clickable ? cn("cursor-pointer transition-colors hover:bg-selected/40", isSelected && "bg-selected/60") : undefined}
+                    onKeyDown={
+                      clickable
+                        ? (event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              onSelectColumn?.(isSelected ? null : row.name);
+                            }
+                          }
+                        : undefined
+                    }
+                    className={clickable ? cn("cursor-pointer transition-colors hover:bg-selected/40 focus:outline-none focus-visible:bg-selected/50", isSelected && "bg-selected/60") : undefined}
                     aria-selected={clickable ? isSelected : undefined}
                   >
                     <td className={cn(cell, "text-right whitespace-nowrap text-subtle")}>{row.position}</td>
@@ -435,7 +490,7 @@ export function StructureSections({
 
           {/* A rolagem é só da seção: o cabeçalho acima, com os botões, não sai da vista. O drawer do atributo cobre a lateral direita abaixo do cabeçalho da tabela. */}
           <div className="relative min-h-0 flex-1 overflow-hidden">
-            <div className="h-full overflow-y-auto">{body()}</div>
+            <div ref={tableContainer} className="h-full overflow-y-auto">{body()}</div>
             {activeColName ? (
               <aside
                 role="complementary"

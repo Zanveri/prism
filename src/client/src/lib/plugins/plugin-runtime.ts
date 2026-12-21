@@ -359,34 +359,24 @@ function matchesEngine(allowed: ReadonlyArray<string | number> | undefined, engi
 }
 
 const defaultRegistrationCache = new Map<string, { code: string; registrations: PluginRegistrations }>();
+const pendingBundleLoads = new Map<string, Promise<PluginRegistrations>>();
 
-function loadRegistrationsFromBundle(
-  bundle: PluginBundle,
+export function clearPluginBundleCache(): void {
+  defaultRegistrationCache.clear();
+  pendingBundleLoads.clear();
+}
+
+function createPluginApi(
+  registrations: PluginRegistrations,
   executors?: PluginCatalogExecutors,
-): PluginRegistrations {
-  const usesDefaults = executors === undefined;
-  const cacheKey = `${bundle.id}@${bundle.version}`;
-
-  if (usesDefaults) {
-    const cached = defaultRegistrationCache.get(cacheKey);
-    if (cached && cached.code === bundle.code) {
-      return cached.registrations;
-    }
-  }
-
-  const registrations: PluginRegistrations = {
-    structureEnrichers: [],
-    joinProviders: [],
-    booleanDetectors: [],
-  };
-
+): PrismPluginApi {
   const queryFn = executors?.query ?? defaultPluginQueryExecutor;
   const getChecksFn = executors?.getChecks ?? defaultGetChecks;
   const getIndexesFn = executors?.getIndexes ?? defaultGetIndexes;
   const getColumnsFn = executors?.getColumns ?? defaultGetColumns;
   const activeLocale = executors?.locale ?? appLocale;
 
-  const prism: PrismPluginApi = {
+  return {
     locale: activeLocale,
     db: {
       query: (sessionId, sql, params) => queryFn(sessionId, sql, params),
@@ -428,44 +418,183 @@ function loadRegistrationsFromBundle(
       },
     },
   };
+}
+
+function invokeBundleFactory(
+  factory: (prismApi: PrismPluginApi, mod: { exports: unknown }, exp: unknown) => unknown,
+  prism: PrismPluginApi,
+): void {
+  const moduleObj: { exports: unknown } = { exports: {} };
+  const returned = factory(prism, moduleObj, moduleObj.exports);
+  const exported = moduleObj.exports ?? returned;
+
+  if (typeof exported === "function") {
+    (exported as (api: PrismPluginApi) => void)(prism);
+  } else if (
+    exported &&
+    typeof exported === "object" &&
+    "activate" in exported &&
+    typeof (exported as { activate: unknown }).activate === "function"
+  ) {
+    (exported as { activate: (api: PrismPluginApi) => void }).activate(prism);
+  }
+}
+
+function canUseBlobModuleImport(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof Blob !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function"
+  );
+}
+
+async function loadFactoryViaBlob(
+  code: string,
+): Promise<(prismApi: PrismPluginApi, mod: { exports: unknown }, exp: unknown) => unknown> {
+  const esmSource = `export default function __prismPluginFactory(prism, module, exports) {\n${code}\n}\n`;
+  const blob = new Blob([esmSource], { type: "text/javascript" });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    const mod = (await import(/* @vite-ignore */ blobUrl)) as {
+      default?: (prismApi: PrismPluginApi, mod: { exports: unknown }, exp: unknown) => unknown;
+    };
+    if (typeof mod.default !== "function") {
+      throw new Error("Plugin bundle did not export factory.");
+    }
+    return mod.default;
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
+function loadRegistrationsSync(
+  bundle: PluginBundle,
+  executors?: PluginCatalogExecutors,
+): PluginRegistrations {
+  const usesDefaults = executors === undefined;
+  const cacheKey = `${bundle.id}@${bundle.version}`;
+
+  if (usesDefaults) {
+    const cached = defaultRegistrationCache.get(cacheKey);
+    if (cached && cached.code === bundle.code) {
+      return cached.registrations;
+    }
+  }
+
+  const registrations: PluginRegistrations = {
+    structureEnrichers: [],
+    joinProviders: [],
+    booleanDetectors: [],
+  };
+
+  const prism = createPluginApi(registrations, executors);
 
   try {
-    const moduleObj: { exports: unknown } = { exports: {} };
     const factory = new Function("prism", "module", "exports", bundle.code) as (
       prismApi: PrismPluginApi,
       mod: { exports: unknown },
       exp: unknown,
     ) => unknown;
-
-    const returned = factory(prism, moduleObj, moduleObj.exports);
-    const exported = moduleObj.exports ?? returned;
-
-    if (typeof exported === "function") {
-      (exported as (api: PrismPluginApi) => void)(prism);
-    } else if (
-      exported &&
-      typeof exported === "object" &&
-      "activate" in exported &&
-      typeof (exported as { activate: unknown }).activate === "function"
-    ) {
-      (exported as { activate: (api: PrismPluginApi) => void }).activate(prism);
+    invokeBundleFactory(factory, prism);
+    if (usesDefaults) {
+      defaultRegistrationCache.set(cacheKey, { code: bundle.code, registrations });
     }
   } catch {
-    // Isola falhas de sintaxe ou inicialização de plugins de terceiros para nunca interromper o Prism.
-  }
-
-  if (usesDefaults) {
-    defaultRegistrationCache.set(cacheKey, { code: bundle.code, registrations });
+    // Em Electron sob CSP sem 'unsafe-eval', `new Function` é bloqueado e o carregamento assíncrono via Blob assume.
   }
 
   return registrations;
+}
+
+async function loadRegistrationsFromBundleAsync(
+  bundle: PluginBundle,
+  executors?: PluginCatalogExecutors,
+): Promise<PluginRegistrations> {
+  const usesDefaults = executors === undefined;
+  const cacheKey = `${bundle.id}@${bundle.version}`;
+
+  if (usesDefaults) {
+    const cached = defaultRegistrationCache.get(cacheKey);
+    if (cached && cached.code === bundle.code) {
+      return cached.registrations;
+    }
+    const inflightKey = `${cacheKey}:${bundle.code.length}`;
+    const inflight = pendingBundleLoads.get(inflightKey);
+    if (inflight) return inflight;
+
+    const promise = executeBundleAsync(bundle, undefined).then((registrations) => {
+      defaultRegistrationCache.set(cacheKey, { code: bundle.code, registrations });
+      pendingBundleLoads.delete(inflightKey);
+      return registrations;
+    });
+    pendingBundleLoads.set(inflightKey, promise);
+    return promise;
+  }
+
+  return executeBundleAsync(bundle, executors);
+}
+
+async function executeBundleAsync(
+  bundle: PluginBundle,
+  executors?: PluginCatalogExecutors,
+): Promise<PluginRegistrations> {
+  const registrations: PluginRegistrations = {
+    structureEnrichers: [],
+    joinProviders: [],
+    booleanDetectors: [],
+  };
+  const prism = createPluginApi(registrations, executors);
+
+  if (canUseBlobModuleImport()) {
+    try {
+      const factory = await loadFactoryViaBlob(bundle.code);
+      invokeBundleFactory(factory, prism);
+      return registrations;
+    } catch (blobError) {
+      // Fallback para ambientes onde `import(blob:)` não está disponível (ex.: jsdom/testes)
+      try {
+        const factory = new Function("prism", "module", "exports", bundle.code) as (
+          prismApi: PrismPluginApi,
+          mod: { exports: unknown },
+          exp: unknown,
+        ) => unknown;
+        invokeBundleFactory(factory, prism);
+        return registrations;
+      } catch {
+        console.warn(`[prism] falha ao carregar plugin "${bundle.id}":`, blobError);
+        return registrations;
+      }
+    }
+  }
+
+  try {
+    const factory = new Function("prism", "module", "exports", bundle.code) as (
+      prismApi: PrismPluginApi,
+      mod: { exports: unknown },
+      exp: unknown,
+    ) => unknown;
+    invokeBundleFactory(factory, prism);
+  } catch (error) {
+    console.warn(`[prism] falha ao carregar plugin "${bundle.id}":`, error);
+  }
+
+  return registrations;
+}
+
+/**
+ * Pré-carrega os pacotes de plugins ativos via módulo Blob (compatível com CSP `script-src 'self' blob:`, sem `'unsafe-eval'`)
+ * para que os registros fiquem imediatamente disponíveis em memória para a Estrutura, o autocompletar de JOIN e o detector de boolean.
+ */
+export async function preloadPluginBundles(bundles: readonly PluginBundle[]): Promise<void> {
+  await Promise.all(bundles.map((bundle) => loadRegistrationsFromBundleAsync(bundle)));
 }
 
 export function loadEnrichersFromBundle(
   bundle: PluginBundle,
   queryExecutor?: PluginQueryExecutor,
 ): TableStructureEnricher[] {
-  return loadRegistrationsFromBundle(
+  return loadRegistrationsSync(
     bundle,
     queryExecutor ? { query: queryExecutor } : undefined,
   ).structureEnrichers;
@@ -478,7 +607,7 @@ export function hasJoinLinkProviders(
 ): boolean {
   for (const bundle of bundles) {
     if (!matchesEngine(bundle.engines, engine)) continue;
-    const { joinProviders } = loadRegistrationsFromBundle(bundle, executors);
+    const { joinProviders } = loadRegistrationsSync(bundle, executors);
     if (joinProviders.some((provider) => matchesEngine(provider.engines, engine))) {
       return true;
     }
@@ -493,7 +622,7 @@ export function hasBooleanDetectors(
 ): boolean {
   for (const bundle of bundles) {
     if (!matchesEngine(bundle.engines, engine)) continue;
-    const { booleanDetectors } = loadRegistrationsFromBundle(bundle, executors);
+    const { booleanDetectors } = loadRegistrationsSync(bundle, executors);
     if (booleanDetectors.some((detector) => matchesEngine(detector.engines, engine))) {
       return true;
     }
@@ -520,7 +649,7 @@ export async function runTableStructureEnrichers(
   for (const bundle of bundles) {
     if (!matchesEngine(bundle.engines, context.engine)) continue;
 
-    const { structureEnrichers } = loadRegistrationsFromBundle(bundle, executors);
+    const { structureEnrichers } = await loadRegistrationsFromBundleAsync(bundle, executors);
     for (const enricher of structureEnrichers) {
       if (!matchesEngine(enricher.engines, context.engine)) continue;
 
@@ -611,7 +740,7 @@ export async function runJoinLinkProviders(
   for (const bundle of bundles) {
     if (!matchesEngine(bundle.engines, context.engine)) continue;
 
-    const { joinProviders } = loadRegistrationsFromBundle(bundle, executors);
+    const { joinProviders } = await loadRegistrationsFromBundleAsync(bundle, executors);
     for (const provider of joinProviders) {
       if (!matchesEngine(provider.engines, context.engine)) continue;
 
@@ -660,7 +789,7 @@ export async function runBooleanColumnDetectors(
   for (const bundle of bundles) {
     if (!matchesEngine(bundle.engines, context.engine)) continue;
 
-    const { booleanDetectors } = loadRegistrationsFromBundle(bundle, executors);
+    const { booleanDetectors } = await loadRegistrationsFromBundleAsync(bundle, executors);
     for (const detector of booleanDetectors) {
       if (!matchesEngine(detector.engines, context.engine)) continue;
 
