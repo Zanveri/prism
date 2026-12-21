@@ -37,6 +37,8 @@ internal sealed class Connection
     public ConnectionSshSettings? Ssh { get; private set; }
     public ConnectionSslSettings? Ssl { get; private set; }
     public ConnectionProxySettings? Proxy { get; private set; }
+    public int? ConnectTimeoutSeconds { get; private set; }
+    public int? CommandTimeoutSeconds { get; private set; }
     public DateTime CreatedAt { get; }
     public DateTime UpdatedAt { get; private set; }
 
@@ -62,13 +64,15 @@ internal sealed class Connection
         Ssh = safeguards.Ssh;
         Ssl = safeguards.Ssl;
         Proxy = safeguards.Proxy;
+        ConnectTimeoutSeconds = safeguards.ConnectTimeoutSeconds;
+        CommandTimeoutSeconds = safeguards.CommandTimeoutSeconds;
         CreatedAt = createdAt;
         UpdatedAt = updatedAt;
     }
 
     /// <summary>As proteções e a verificação, como a conexão as guarda: o que vem do pedido passa antes pelo <see cref="ConnectionSafeguards.Normalize"/>.</summary>
     public ConnectionSafeguards Safeguards
-        => new(ConfirmCommands, ReadOnly, VerificationEnabled, VerificationInterval, VerificationQuery, UseInternalDescriptions, Ssh, Ssl, Proxy);
+        => new(ConfirmCommands, ReadOnly, VerificationEnabled, VerificationInterval, VerificationQuery, UseInternalDescriptions, Ssh, Ssl, Proxy, ConnectTimeoutSeconds, CommandTimeoutSeconds);
 
     public static Connection Create(Guid? folderID, string name, EDatabaseEngine engine, string host, int port, string database, string userName, string password, string? environmentName, string? environmentColor, ConnectionSafeguards safeguards, DateTime createdAt)
         => new(Guid.CreateVersion7(), folderID, name.NormalizeName(), engine, host.Trim(), port, database.Trim(), userName.Trim(), password, EnvironmentRules.NormalizeName(environmentName), EnvironmentRules.NormalizeColor(environmentColor), safeguards.Normalize(), createdAt, createdAt);
@@ -108,6 +112,8 @@ internal sealed class Connection
         Ssh = normalized.Ssh;
         Ssl = normalized.Ssl;
         Proxy = normalized.Proxy;
+        ConnectTimeoutSeconds = normalized.ConnectTimeoutSeconds;
+        CommandTimeoutSeconds = normalized.CommandTimeoutSeconds;
         UpdatedAt = updatedAt;
     }
 
@@ -134,7 +140,9 @@ internal sealed record ConnectionSafeguards(
     bool? UseInternalDescriptions = null,
     ConnectionSshSettings? Ssh = null,
     ConnectionSslSettings? Ssl = null,
-    ConnectionProxySettings? Proxy = null)
+    ConnectionProxySettings? Proxy = null,
+    int? ConnectTimeoutSeconds = null,
+    int? CommandTimeoutSeconds = null)
 {
     /// <summary>O que veio do pedido (nulo é o padrão), já normalizado.</summary>
     public static ConnectionSafeguards From(
@@ -146,8 +154,10 @@ internal sealed record ConnectionSafeguards(
         bool? useInternalDescriptions = null,
         ConnectionSshSettings? ssh = null,
         ConnectionSslSettings? ssl = null,
-        ConnectionProxySettings? proxy = null)
-        => new ConnectionSafeguards(confirmCommands, readOnly, verificationEnabled ?? true, verificationInterval ?? ConnectionRules.VerificationIntervalDefault, verificationQuery, useInternalDescriptions, ssh, ssl, proxy).Normalize();
+        ConnectionProxySettings? proxy = null,
+        int? connectTimeoutSeconds = null,
+        int? commandTimeoutSeconds = null)
+        => new ConnectionSafeguards(confirmCommands, readOnly, verificationEnabled ?? true, verificationInterval ?? ConnectionRules.VerificationIntervalDefault, verificationQuery, useInternalDescriptions, ssh, ssl, proxy, connectTimeoutSeconds, commandTimeoutSeconds).Normalize();
 
     /// <summary>"Não" e a consulta em branco se guardam nulos (uma forma só); a consulta é aparada, e vai ao banco como ficou.</summary>
     public ConnectionSafeguards Normalize()

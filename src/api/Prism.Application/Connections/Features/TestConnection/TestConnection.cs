@@ -34,6 +34,8 @@ public sealed record TestConnectionCommand : IRequest<UnitResult<ApiErrorDto>>
     public ConnectionSshInputDto? Ssh { get; init; }
     public ConnectionSslSettings? Ssl { get; init; }
     public ConnectionProxyInputDto? Proxy { get; init; }
+    public int? ConnectTimeoutSeconds { get; init; }
+    public int? CommandTimeoutSeconds { get; init; }
 
     /// <summary>RN-LOG-001: o `ToString()` gerado de um record imprime todas as propriedades, e esta é a senha do banco (e o host e o usuário vão junto).</summary>
     public override string ToString() => nameof(TestConnectionCommand);
@@ -48,28 +50,36 @@ internal sealed class TestConnectionHandler(IConnectionQueries connectionQueries
         var password = request.Password;
         VaultConnectionRecord? record = null;
 
-        // Sem senha no pedido o validator garante que há `ID`, e a senha é a do cofre. Cofre fechado é 401; só um sucesso com `null` é "não existe" (404).
+        var fileBased = ConnectionRules.IsFileBased(request.Engine);
+
+        // Sem senha no pedido o validator garante que há `ID` (exceto no SQLite, em que a senha é opcional), e a senha é a do cofre. Cofre fechado é 401; só um sucesso com `null` é "não existe" (404).
         if (password is null)
         {
-            var id = request.ID.GetValueOrDefault();
-            var read = await connectionQueries.GetRecordByID(id, cancellationToken);
-            if (read.IsFailure)
-                return UnitResult.Failure(VaultErrors.From(read.Error));
+            if (fileBased && request.ID is null)
+            {
+                password = string.Empty;
+            }
+            else
+            {
+                var id = request.ID.GetValueOrDefault();
+                var read = await connectionQueries.GetRecordByID(id, cancellationToken);
+                if (read.IsFailure)
+                    return UnitResult.Failure(VaultErrors.From(read.Error));
 
-            if (read.Value is not { } existing)
-                return UnitResult.Failure(ConnectionErrors.NotFound(id));
+                if (read.Value is not { } existing)
+                    return UnitResult.Failure(ConnectionErrors.NotFound(id));
 
-            // RN-TRANSF-016: a conexão que a importação trouxe sem a senha (RN-TRANSF-015) não é testada com a senha vazia: a recusa diz, no campo da
-            // senha, que é preciso informá-la. Vem antes da do servidor: sem senha gravada não há o que a RN-CONN-004 proteger, e a resposta que resolve é a mesma.
-            if (string.IsNullOrEmpty(existing.Password))
-                return UnitResult.Failure(ConnectionErrors.CredentialsMissingToTest());
+                // RN-TRANSF-016: a conexão que a importação trouxe sem a senha (RN-TRANSF-015) não é testada com a senha vazia (exceto no SQLite, onde a senha é opcional).
+                if (!fileBased && string.IsNullOrEmpty(existing.Password))
+                    return UnitResult.Failure(ConnectionErrors.CredentialsMissingToTest());
 
-            // RN-CONN-013 com a RN-CONN-004: a senha gravada só vai ao servidor para o qual foi gravada. A recusa vem antes de qualquer conexão.
-            if (!ConnectionRules.SameServer(existing.Host, existing.Port, request.Host, request.Port))
-                return UnitResult.Failure(ConnectionErrors.PasswordRequiredToTestOtherServer());
+                // RN-CONN-013 com a RN-CONN-004: a senha gravada só vai ao servidor para o qual foi gravada. A recusa vem antes de qualquer conexão.
+                if (!fileBased && !ConnectionRules.SameServer(existing.Host, existing.Port, request.Host, request.Port))
+                    return UnitResult.Failure(ConnectionErrors.PasswordRequiredToTestOtherServer());
 
-            record = existing;
-            password = existing.Password;
+                record = existing;
+                password = existing.Password;
+            }
         }
         else if (request.ID is { } existingId && (request.Ssh is { Secret: null or "" } || request.Proxy is { Password: null or "" }))
         {
@@ -93,7 +103,18 @@ internal sealed class TestConnectionHandler(IConnectionQueries connectionQueries
             return UnitResult.Failure(ConnectionErrors.NetworkSecretMissingToTest(secretField));
 
         // Aparados como o domínio os grava (`Connection.Create`): testar e gravar o mesmo formulário conecta da mesma forma.
-        var settings = new ConnectionSettings(request.Engine, request.Host.Trim(), request.Port, request.Database.Trim(), request.UserName.Trim(), password, Ssh: ssh, Ssl: ssl, Proxy: proxy);
+        var settings = new ConnectionSettings(
+            request.Engine,
+            request.Host.Trim(),
+            request.Port,
+            request.Database.Trim(),
+            request.UserName.Trim(),
+            password,
+            Ssh: ssh,
+            Ssl: ssl,
+            Proxy: proxy,
+            ConnectTimeoutSeconds: ConnectionRules.ResolveConnectTimeout(request.ConnectTimeoutSeconds),
+            CommandTimeoutSeconds: ConnectionRules.ResolveCommandTimeout(request.CommandTimeoutSeconds));
         var tested = await databaseSessionService.TestAsync(settings, ConnectionRules.NormalizeVerificationQuery(request.VerificationQuery), cancellationToken);
         if (tested.IsFailure)
             return UnitResult.Failure(DatabaseSessionErrors.From(tested.Error));

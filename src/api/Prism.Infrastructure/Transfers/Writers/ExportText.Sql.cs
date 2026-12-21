@@ -31,9 +31,17 @@ internal static partial class ExportText
     public static string QuoteIdentifier(string name)
         => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
+    public static string QuoteIdentifier(EDatabaseEngine engine, string name)
+        => engine is EDatabaseEngine.MySql or EDatabaseEngine.MariaDb
+            ? $"`{name.Replace("`", "``", StringComparison.Ordinal)}`"
+            : QuoteIdentifier(name);
+
     /// <summary>A tabela de destino: o esquema e a tabela entre aspas; sem esquema (vazio, ou "Omitir o esquema"), só a tabela (`qualifiedTable` da tela).</summary>
     public static string QualifiedTable(string? schema, string table)
         => string.IsNullOrEmpty(schema) ? QuoteIdentifier(table) : $"{QuoteIdentifier(schema)}.{QuoteIdentifier(table)}";
+
+    public static string QualifiedTable(EDatabaseEngine engine, string? schema, string table)
+        => string.IsNullOrEmpty(schema) ? QuoteIdentifier(engine, table) : $"{QuoteIdentifier(engine, schema)}.{QuoteIdentifier(engine, table)}";
 
     /// <summary>
     /// O literal de uma linha só, o do campo de filtro (`sqlLiteral` da tela), ou nulo. Nulo com qualquer caractere de controle (abaixo de U+0020, e o DEL).
@@ -55,6 +63,9 @@ internal static partial class ExportText
 
         var quoted = value.Replace("'", "''", StringComparison.Ordinal);
 
+        if (engine is EDatabaseEngine.MySql or EDatabaseEngine.MariaDb)
+            return $"'{quoted.Replace(@"\", @"\\", StringComparison.Ordinal)}'";
+
         return engine == EDatabaseEngine.PostgreSql && value.Contains('\\') ? $"E'{quoted.Replace(@"\", @"\\", StringComparison.Ordinal)}'" : $"'{quoted}'";
     }
 
@@ -72,6 +83,9 @@ internal static partial class ExportText
 
         if (engine == EDatabaseEngine.PostgreSql && value.Contains('\r'))
             return PostgreSqlEscapeLiteral(value);
+
+        if (engine is EDatabaseEngine.MySql or EDatabaseEngine.MariaDb)
+            return MySqlEscapeLiteral(value);
 
         var informix = engine == EDatabaseEngine.Informix;
         var parts = new List<string>();
@@ -127,6 +141,34 @@ internal static partial class ExportText
         return literal.Append('\'').ToString();
     }
 
+    private static string? MySqlEscapeLiteral(string value)
+    {
+        if (value.Any(IsOtherControl))
+            return null;
+
+        var literal = new StringBuilder(value.Length + 8).Append('\'');
+        foreach (var character in value)
+        {
+            switch (character)
+            {
+                case '\\':
+                    literal.Append(@"\\");
+                    break;
+                case '\'':
+                    literal.Append("''");
+                    break;
+                case '\r':
+                    literal.Append(@"\r");
+                    break;
+                default:
+                    literal.Append(character);
+                    break;
+            }
+        }
+
+        return literal.Append('\'').ToString();
+    }
+
     /// <summary>
     /// RN-EXPORT-011: o literal do binário, que o "Gerar SQL" não escreve. No PostgreSQL, `decode('DEADBEEF', 'hex')`, que vale qualquer que seja o
     /// `standard_conforming_strings`. No Db2, pelo tipo da coluna: `BINARY` e `VARBINARY` com a constante binária, `BX'DEADBEEF'`; `BLOB` com
@@ -139,6 +181,9 @@ internal static partial class ExportText
     {
         if (engine == EDatabaseEngine.PostgreSql)
             return $"decode('{Convert.ToHexString(bytes)}', 'hex')";
+
+        if (engine is EDatabaseEngine.MySql or EDatabaseEngine.MariaDb)
+            return $"X'{Convert.ToHexString(bytes)}'";
 
         if (engine != EDatabaseEngine.Db2)
             return null;

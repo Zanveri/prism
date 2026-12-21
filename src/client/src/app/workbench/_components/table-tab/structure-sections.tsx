@@ -165,6 +165,8 @@ type StructureSectionsProps = {
   onRetry: () => void;
   /** Nome da tabela para exibir em maiúsculas (ex.: PCAORD) quando houver enriquecimento de informações/descrições. */
   tableName?: string;
+  /** Mostra a coluna "Descrição" do catálogo (em bancos que suportam comentários de coluna, como PostgreSQL, Db2 e MySQL). */
+  showDescription?: boolean;
   /** Enriquecimento de plugins de terceiros ou descrições internas (descrição da tabela, colunas extras e detalhes do atributo). */
   enrichment?: TableStructureEnrichment | null;
   selectedColumn?: string | null;
@@ -194,6 +196,7 @@ export function StructureSections({
   onOpenDiagram,
   onRetry,
   tableName,
+  showDescription = false,
   enrichment,
   selectedColumn,
   onSelectColumn,
@@ -295,6 +298,8 @@ export function StructureSections({
     switch (section) {
       case "columns": {
         const clickable = hasEnrichment && Boolean(onSelectColumn);
+        const hasExtraDescription = extraColumns.some((extra) => extra.key === "description" || extra.label.toLowerCase() === text.columns.description.toLowerCase());
+        const showCatalogDescription = !hasExtraDescription && (showDescription || columns.rows.some((row) => Boolean(row.comment?.trim())));
 
         const tableEl = (
           <table className={tableClass}>
@@ -320,6 +325,11 @@ export function StructureSections({
                 <th scope="col" className={headerCell}>
                   {text.columns.key}
                 </th>
+                {showCatalogDescription ? (
+                  <th scope="col" className={headerCell}>
+                    {text.columns.description}
+                  </th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -352,7 +362,8 @@ export function StructureSections({
                       <Breakable text={row.name} />
                     </td>
                     {extraColumns.map((extra) => {
-                      const rawValue = extraRow?.[extra.key] ?? "";
+                      const fallbackComment = extra.key === "description" || extra.label.toLowerCase() === text.columns.description.toLowerCase() ? (row.comment ?? "") : "";
+                      const rawValue = extraRow?.[extra.key] || fallbackComment;
                       const preview = formatExtraCellPreview(rawValue);
                       return (
                         <td key={extra.key} className={cn(textCell, extra.monospace ? mono : undefined, "text-body")}>
@@ -365,6 +376,9 @@ export function StructureSections({
                     <td className={cn(cell, "whitespace-nowrap")}>
                       <Keys keys={row.keys} />
                     </td>
+                    {showCatalogDescription ? (
+                      <td className={cn(textCell, "text-body")}>{row.comment ?? ""}</td>
+                    ) : null}
                   </tr>
                 );
               })}

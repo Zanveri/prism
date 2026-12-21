@@ -1,5 +1,7 @@
+using Microsoft.Extensions.DependencyInjection;
 using Prism.Infrastructure.Databases.Models;
 using Prism.IntegrationTesting.Configurations;
+using Prism.TestingCore.Extensions;
 
 namespace Prism.IntegrationTesting.Infrastructure.Databases;
 
@@ -29,6 +31,9 @@ public sealed class PostgresLoadTests : DatabaseLoadContractTests
 
     protected override Task<ConnectionSettings> StartDatabaseAsync()
         => PostgresSingleton.GetSettingsAsync();
+
+    protected override async Task ConfigureAsync(IServiceCollection services)
+        => services.UseDriverSource(directory: await PostgresDriverSingleton.GetDirectoryAsync());
 
     protected override string Name(string name)
         => name;

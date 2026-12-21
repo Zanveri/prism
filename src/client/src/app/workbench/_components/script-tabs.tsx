@@ -4,6 +4,7 @@ import { Button, useHost } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
 import { environmentAccent } from "../_lib/environment-accent";
+import { executionPlanCopy } from "../_lib/execution-plan.copy";
 import { commandHead, commandHint, entryAt, scriptTabKeyTarget, scriptTabsOf, type ScriptRun, type ScriptTab } from "../_lib/script-run";
 import { scriptRunCopy } from "../_lib/script-run.copy";
 import { revealOffset } from "../_lib/tab-strip";
@@ -138,21 +139,27 @@ export function ScriptTabs({ run, shown, idPrefix, panelId, variables = false, o
   );
 }
 
+export type PlainResultTab = "result" | "variables" | "plan";
+
 type ResultTabsProps = {
   /** A aba à frente. */
-  shown: "result" | "variables";
+  shown: PlainResultTab;
   idPrefix: string;
   panelId: string;
-  onChoose: (tab: "result" | "variables") => void;
+  /** Mostra a aba "Variáveis" (padrão `true` para manter compatibilidade). */
+  showVariables?: boolean;
+  /** Mostra a aba "Plano de execução" quando há um plano gerado ou em andamento. */
+  showPlan?: boolean;
+  onChoose: (tab: PlainResultTab) => void;
 };
 
 /**
- * RN-VAR-024: sem script, mas com variáveis avaliadas (depois de um Ctrl+Enter numa declaração), a área ganha as abas "Resultado" e "Variáveis", no lugar do
- * título "Resultado". É uma lista de abas, como a do script: só a escolhida entra no Tab, e as setas, Home e End escolhem a outra.
+ * RN-VAR-024: sem script, mas com variáveis avaliadas ou plano de execução aberto, a área ganha abas ("Resultado", "Variáveis" e/ou "Plano de execução"),
+ * no lugar do título "Resultado". É uma lista de abas: só a escolhida entra no Tab, e as setas, Home e End escolhem a outra.
  */
-export function ResultTabs({ shown, idPrefix, panelId, onChoose }: ResultTabsProps) {
+export function ResultTabs({ shown, idPrefix, panelId, showVariables = true, showPlan = false, onChoose }: ResultTabsProps) {
   const list = useRef<HTMLDivElement>(null);
-  const items = ["result", "variables"] as const;
+  const items: PlainResultTab[] = ["result", ...(showVariables ? (["variables"] as const) : []), ...(showPlan ? (["plan"] as const) : [])];
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const next = scriptTabKeyTarget(event.key, items, shown);
@@ -161,6 +168,9 @@ export function ResultTabs({ shown, idPrefix, panelId, onChoose }: ResultTabsPro
     onChoose(next);
     list.current?.querySelector<HTMLElement>(`[data-result-tab="${next}"]`)?.focus();
   }
+
+  const labelOf = (item: PlainResultTab) =>
+    item === "result" ? variablesPanelCopy.result : item === "variables" ? variablesPanelCopy.tab : executionPlanCopy.tab;
 
   return (
     <div ref={list} role="tablist" aria-label={variablesPanelCopy.tabsLabel} onKeyDown={onKeyDown} className="mr-auto flex min-w-0 flex-1">
@@ -179,7 +189,7 @@ export function ResultTabs({ shown, idPrefix, panelId, onChoose }: ResultTabsPro
             onClick={() => onChoose(item)}
             className={cn("flex h-7 flex-none cursor-pointer items-center border-b-2 px-2 whitespace-nowrap", selected ? `${environmentAccent.border} font-semibold text-ink` : "border-transparent text-muted hover:text-ink")}
           >
-            {item === "result" ? variablesPanelCopy.result : variablesPanelCopy.tab}
+            {labelOf(item)}
           </button>
         );
       })}

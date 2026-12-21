@@ -64,9 +64,12 @@ internal sealed class ConnectionRepository(IVaultService vaultService) : IConnec
             if (existing is null)
                 return ConnectionErrors.NotFound(connection.ID);
 
+            var fileBased = ConnectionRules.IsFileBased(connection.Engine);
+            var bothFileBased = fileBased && ConnectionRules.IsFileBased(existing.Engine);
+
             // RN-TRANSF-015: o usuário vazio só passa na conexão gravada já sem usuário (a que a importação trouxe sem ele: o "Renomear" e o "Mover" mandam o
-            // que ela tem). Tirar o usuário de uma conexão que tem um continua sendo a recusa do formulário. Decidido aqui, contra o documento mais recente.
-            if (string.IsNullOrWhiteSpace(connection.UserName) && !string.IsNullOrWhiteSpace(existing.UserName))
+            // que ela tem), ou em bancos de arquivo local (SQLite). Tirar o usuário de uma conexão em rede que tem um continua sendo a recusa do formulário.
+            if (!fileBased && string.IsNullOrWhiteSpace(connection.UserName) && !string.IsNullOrWhiteSpace(existing.UserName))
                 return ConnectionErrors.UserNameRequired();
 
             if (connection.FolderID is { } folderID && !VaultFolders.ExistsByID(document, folderID))
@@ -76,9 +79,8 @@ internal sealed class ConnectionRepository(IVaultService vaultService) : IConnec
             if (NameIsTaken(document, connection))
                 return ConnectionErrors.AlreadyExists(connection.Name);
 
-            // RN-CONN-004: sem a senha, host e porta não mudam. A senha gravada só é enviada ao servidor para o qual foi gravada, e é aqui, com o
-            // documento mais recente, que se sabe qual é o servidor gravado: a leitura do handler pode ser de antes de outra alteração.
-            if (password is null && !ConnectionRules.SameServer(existing.Host, existing.Port, connection.Host, connection.Port))
+            // RN-CONN-004: sem a senha, host e porta não mudam nos bancos em rede. A senha gravada só é enviada ao servidor para o qual foi gravada.
+            if (!bothFileBased && password is null && !ConnectionRules.SameServer(existing.Host, existing.Port, connection.Host, connection.Port))
                 return ConnectionErrors.PasswordRequiredToChangeServer();
 
             // RN-CONN-004: senha omitida mantém a do documento que esta função recebeu, e não a que o handler leu: com duas alterações

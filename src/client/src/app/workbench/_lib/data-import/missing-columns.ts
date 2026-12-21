@@ -190,8 +190,8 @@ export function findMissingTargetColumns(
  * usando identificadores delimitados (`quoteIdentifier`, RN-TABELA-002) nos três bancos.
  */
 export function addColumnSql(target: { schema: string; table: string }, column: { name: string; type: string }, targetEngine: Engine | undefined): string {
-  const qualifiedTable = `${quoteIdentifier(target.schema)}.${quoteIdentifier(target.table)}`;
-  const quotedColumn = quoteIdentifier(column.name);
+  const qualifiedTable = `${quoteIdentifier(target.schema, targetEngine)}.${quoteIdentifier(target.table, targetEngine)}`;
+  const quotedColumn = quoteIdentifier(column.name, targetEngine);
   const type = column.type.trim();
   if (targetEngine === informix) {
     return `ALTER TABLE ${qualifiedTable} ADD (${quotedColumn} ${type})`;

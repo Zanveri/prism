@@ -55,6 +55,8 @@ public sealed record UpdateConnectionCommand : IRequest<Result<ConnectionDto, Ap
     public ConnectionSshInputDto? Ssh { get; init; }
     public ConnectionSslSettings? Ssl { get; init; }
     public ConnectionProxyInputDto? Proxy { get; init; }
+    public int? ConnectTimeoutSeconds { get; init; }
+    public int? CommandTimeoutSeconds { get; init; }
 
     /// <summary>RN-PROT-003: a senha do usuário do Prism, e não a do banco.</summary>
     public string? UserPassword { get; init; }
@@ -96,7 +98,9 @@ internal sealed class UpdateConnectionHandler(IConnectionQueries connectionQueri
             request.UseInternalDescriptions,
             ConnectionRules.NormalizeSsh(request.Ssh, record.Ssh),
             ConnectionRules.NormalizeSsl(request.Ssl),
-            ConnectionRules.NormalizeProxy(request.Proxy, record.Proxy));
+            ConnectionRules.NormalizeProxy(request.Proxy, record.Proxy),
+            request.ConnectTimeoutSeconds,
+            request.CommandTimeoutSeconds);
         connection.Update(request.FolderID, request.Name, request.Engine, request.Host, request.Port, request.Database, request.UserName, request.Password, request.EnvironmentName, request.EnvironmentColor, safeguards, startedAt.UtcDateTime);
 
         var updated = await connectionRepository.Update(connection, request.Password, request.UserPassword, cancellationToken);

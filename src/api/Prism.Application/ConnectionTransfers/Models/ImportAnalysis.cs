@@ -212,17 +212,29 @@ internal sealed class ImportAnalysis
         if (EngineRefusal(connection.Engine, out var engine) is { } engineRefusal)
             return engineRefusal;
 
-        if (TextRule(connection.Host, Label("Host"), required: true, ConnectionRules.HostRefusal, out var host) is { } hostRefusal)
+        var fileBased = ConnectionRules.IsFileBased(engine);
+
+        if (TextRule(connection.Host, Label("Host"), required: !fileBased, value => ConnectionRules.HostRefusal(value, engine), out var host) is { } hostRefusal)
             return hostRefusal;
 
+        int port;
         if (connection.Port.IsMissing)
-            return Missing(Label("Port"));
+        {
+            if (!fileBased)
+                return Missing(Label("Port"));
 
-        // A porta é um inteiro de 1 a 65535: o texto, o número com casas e o negativo dão a frase da regra.
-        if (connection.Port.Integer is not { } port || ConnectionRules.PortRefusal(port) is not null)
+            port = 0;
+        }
+        else if (connection.Port.Integer is not { } parsedPort || ConnectionRules.PortRefusal(parsedPort, engine) is not null)
+        {
             return ConnectionRules.PortRefusal(0);
+        }
+        else
+        {
+            port = parsedPort;
+        }
 
-        if (TextRule(connection.Database, Label("Database"), required: true, ConnectionRules.DatabaseRefusal, out var database) is { } databaseRefusal)
+        if (TextRule(connection.Database, Label("Database"), required: true, value => ConnectionRules.DatabaseRefusal(value, engine), out var database) is { } databaseRefusal)
             return databaseRefusal;
 
         if (TextRule(connection.UserName, Label("UserName"), required: false, userName => ConnectionRules.UserNameRefusal(userName, required: false), out var userName) is { } userRefusal)
@@ -231,8 +243,8 @@ internal sealed class ImportAnalysis
         if (TextRule(connection.Password, Label("Password"), required: false, ConnectionRules.PasswordRefusal, out var password) is { } passwordRefusal)
             return passwordRefusal;
 
-        // RN-TRANSF-007: o `password` só vem com o `userName`.
-        if (!string.IsNullOrEmpty(password) && string.IsNullOrWhiteSpace(userName))
+        // RN-TRANSF-007: o `password` só vem com o `userName` (exceto no SQLite, onde a senha opcional do SQLCipher não tem usuário).
+        if (!fileBased && !string.IsNullOrEmpty(password) && string.IsNullOrWhiteSpace(userName))
             return Texts.Get("PasswordWithoutUser");
 
         if (Environment(connection.EnvironmentName, connection.EnvironmentColor, "Connection", out var environmentName, out var environmentColor) is { } environmentRefusal)
@@ -268,7 +280,7 @@ internal sealed class ImportAnalysis
             return networkRefusal;
 
         candidate = new ConnectionCandidate(
-            name.NormalizeName(), engine, host!.Trim(), port, database!.Trim(), userName?.Trim() ?? string.Empty, password ?? string.Empty, environmentName, environmentColor,
+            name.NormalizeName(), engine, (host ?? string.Empty).Trim(), port, database!.Trim(), userName?.Trim() ?? string.Empty, password ?? string.Empty, environmentName, environmentColor,
             ProtectionRules.NormalizeConfirmation(confirm), readOnly, verificationEnabled, interval, ConnectionRules.NormalizeVerificationQuery(query),
             effective.ReadOnly, effective.ConfirmCommands, effective.EnvironmentName, effective.EnvironmentColor, ssh, ssl, proxy);
 

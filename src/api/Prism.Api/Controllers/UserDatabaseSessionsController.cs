@@ -11,6 +11,7 @@ using Prism.Application.DatabaseSessions.Features.CountWholeColumn;
 using Prism.Application.DatabaseSessions.Features.EndTransaction;
 using Prism.Application.DatabaseSessions.Features.ExecuteQuery;
 using Prism.Application.DatabaseSessions.Features.ExecuteVariableQuery;
+using Prism.Application.DatabaseSessions.Features.ExplainQuery;
 using Prism.Application.DatabaseSessions.Features.FetchNextPage;
 using Prism.Application.DatabaseSessions.Features.GetColumnValues;
 using Prism.Application.DatabaseSessions.Features.GetDatabases;
@@ -231,6 +232,17 @@ public sealed class UserDatabaseSessionsController(IMediator mediator) : Control
     /// <summary>O corpo leva `sql` e, se quiser, `pageSize` (RN-SQL-016). Devolve a primeira página, ou as linhas afetadas quando o comando não devolve linhas.</summary>
     [HttpPost("{id:guid}/queries")]
     public async Task<IActionResult> ExecuteQuery(Guid id, [FromBody] ExecuteQueryCommand command, CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(command with { SessionID = id }, cancellationToken);
+        if (result.IsFailure)
+            return result.ToIActionResult();
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>Gera o plano de execução (<c>EXPLAIN</c>) do comando informado na sessão.</summary>
+    [HttpPost("{id:guid}/explain")]
+    public async Task<IActionResult> ExplainQuery(Guid id, [FromBody] ExplainQueryCommand command, CancellationToken cancellationToken)
     {
         var result = await mediator.Send(command with { SessionID = id }, cancellationToken);
         if (result.IsFailure)

@@ -69,7 +69,7 @@ describe("engineOptions (RN-CONN-012)", () => {
       [1, "PostgreSQL", "PG", 5432, "SELECT 1"],
       [2, "Db2", "DB2", 50000, "SELECT 1 FROM SYSIBM.SYSDUMMY1"],
       [3, "Informix", "IFX", 9089, "SELECT 1 FROM systables WHERE tabid = 1"],
-      [4, "SQLite", "SQLITE", 1, "SELECT 1"],
+      [4, "SQLite", "SQLITE", 0, "SELECT 1"],
       [5, "MySQL", "MYSQL", 3306, "SELECT 1"],
       [6, "MariaDB", "MARIA", 3306, "SELECT 1"],
       [7, "Microsoft SQL Server", "MSSQL", 1433, "SELECT 1"],
@@ -274,6 +274,36 @@ describe("os tetos e os caracteres de controle e de direção do texto (RN-CONN-
       expect(schema.safeParse({ ...form, password: " ".repeat(1024) }).success).toBe(true);
       expect(fieldErrors(schema, { ...form, password: `${"s".repeat(1024)} ` })).toEqual({ password: ["A senha do banco pode ter até 1.024 caracteres."] });
     }
+  });
+
+  it("SQLite: aceita host, usuário e senha vazios, porta 0 e caminho de até 1.024 caracteres, mas exige o caminho do arquivo", () => {
+    const sqliteForm = {
+      ...form,
+      engine: "4",
+      host: "",
+      port: "0",
+      database: `C:\\dados\\${"a".repeat(1000)}.db`,
+      userName: "",
+      password: "",
+    };
+
+    const created = createConnectionSchema.safeParse(sqliteForm);
+    expect(created.success).toBe(true);
+    if (created.success) {
+      expect(created.data.engine).toBe(4);
+      expect(created.data.host).toBe("");
+      expect(created.data.port).toBe(0);
+      expect(created.data.userName).toBe("");
+      expect(created.data.password).toBe("");
+    }
+
+    expect(editConnectionSchema.safeParse(sqliteForm).success).toBe(true);
+    expect(fieldErrors(createConnectionSchema, { ...sqliteForm, database: "   " })).toEqual({
+      database: ["Informe o arquivo do banco SQLite."],
+    });
+    expect(fieldErrors(createConnectionSchema, { ...sqliteForm, database: "a".repeat(1025) })).toEqual({
+      database: ["O caminho do arquivo do banco pode ter até 1.024 caracteres."],
+    });
   });
 });
 

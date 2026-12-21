@@ -92,6 +92,8 @@ export const preferenceLimits = {
   rowsPerPage: { min: 50, max: 1000 },
   nullText: { max: 12 },
   lockMinutes: { min: 1, max: 240 },
+  connectTimeoutSeconds: { min: 5, max: 600 },
+  commandTimeoutSeconds: { min: 0, max: 86400 },
 } as const;
 
 /**
@@ -153,6 +155,12 @@ const fields = {
     /** RN-ISOL-006: o nível de isolamento padrão das abas novas. */
     isolationLevel: z.enum(isolationLevels),
   },
+  timeouts: {
+    /** Tempo limite padrão (em segundos) para abrir uma conexão com o banco (5 a 600; padrão 30). */
+    connectSeconds: z.int().min(preferenceLimits.connectTimeoutSeconds.min).max(preferenceLimits.connectTimeoutSeconds.max),
+    /** Tempo limite padrão (em segundos) para execução de comandos e planos (0 = sem limite, até 86.400; padrão 0). */
+    commandSeconds: z.int().min(preferenceLimits.commandTimeoutSeconds.min).max(preferenceLimits.commandTimeoutSeconds.max),
+  },
   security: {
     /** RN-SEG-001: bloquear o Prism depois de um tempo sem uso. */
     lockEnabled: z.boolean(),
@@ -170,6 +178,7 @@ const strict = z.object({
   editor: z.object(fields.editor),
   results: z.object(fields.results),
   transactions: z.object(fields.transactions),
+  timeouts: z.object(fields.timeouts),
   security: z.object(fields.security),
   dataColors: z.object(fields.dataColors),
   dataFormat: z.object(fields.dataFormat),
@@ -210,6 +219,7 @@ export const defaultPreferences: Preferences = freeze({
   },
   results: { rowsPerPage: 200, nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
   transactions: { mode: "autoCommit", isolationLevel: "default" },
+  timeouts: { connectSeconds: 30, commandSeconds: 0 },
   security: { lockEnabled: true, lockAfterMinutes: 10 },
   dataColors: defaultDataColors,
   dataFormat: defaultDataFormat,
@@ -269,6 +279,7 @@ export function parsePreferences(raw: string | null): Preferences {
     editor: readGroup(fields.editor, defaultPreferences.editor, source.editor),
     results: readGroup(fields.results, defaultPreferences.results, source.results),
     transactions: readGroup(fields.transactions, defaultPreferences.transactions, source.transactions),
+    timeouts: readGroup(fields.timeouts, defaultPreferences.timeouts, source.timeouts),
     security: readGroup(fields.security, defaultPreferences.security, source.security),
     dataColors: readGroup(fields.dataColors, defaultPreferences.dataColors, source.dataColors),
     dataFormat: readGroup(fields.dataFormat, defaultPreferences.dataFormat, source.dataFormat),
@@ -319,6 +330,7 @@ function sameValue(a: unknown, b: unknown): boolean {
 export function createPreferencesStore(getStorage: () => PreferencesStorage | null) {
   const cache = new Map<string, Preferences>();
   const listeners = new Set<() => void>();
+  let activeUserName: string | null = null;
 
   function storage() {
     try {
@@ -329,6 +341,7 @@ export function createPreferencesStore(getStorage: () => PreferencesStorage | nu
   }
 
   function get(userName: string): Preferences {
+    activeUserName = userName;
     const key = preferencesKey(userName);
     let preferences = cache.get(key);
 
@@ -384,7 +397,11 @@ export function createPreferencesStore(getStorage: () => PreferencesStorage | nu
     for (const listener of listeners) listener();
   }
 
-  return { get, set, subscribe, refresh };
+  function getActive(): Preferences {
+    return activeUserName === null ? defaultPreferences : get(activeUserName);
+  }
+
+  return { get, set, subscribe, refresh, getActive };
 }
 
 function browserStorage(): PreferencesStorage | null {

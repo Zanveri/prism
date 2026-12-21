@@ -2,7 +2,7 @@ import type { DriversCopy } from "./drivers.copy";
 
 export const driversCopyEn: DriversCopy = {
   title: "Drivers",
-  subtitle: "Prism ships only the PostgreSQL driver. You download the drivers for the other databases when you need them, accepting the vendor's license.",
+  subtitle: "Prism downloads database drivers on demand to keep the package lightweight and enable only what you use (only SQLite is bundled).",
   loading: "Loading drivers…",
   loadFailed: "Could not load the drivers.",
   retry: "Try again",

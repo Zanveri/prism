@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Prism.Infrastructure.Databases.Models;
 using Prism.IntegrationTesting.Configurations;
 using Prism.TestingCore.Extensions;
@@ -21,6 +22,9 @@ public sealed class PostgresCatalogTests : CatalogContractTests
     protected override EDatabaseEngine Engine => EDatabaseEngine.PostgreSql;
 
     protected override string Schema => _schema;
+
+    protected override async Task ConfigureAsync(IServiceCollection services)
+        => services.UseDriverSource(directory: await PostgresDriverSingleton.GetDirectoryAsync());
 
     protected override IEnumerable<string> Setup =>
     [

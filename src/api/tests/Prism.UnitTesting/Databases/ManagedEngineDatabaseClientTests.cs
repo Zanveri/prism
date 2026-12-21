@@ -24,15 +24,32 @@ public sealed class ManagedEngineDatabaseClientTests
     {
         //Act & Assert
         Assert.Equal("Data Source=estoque;Mode=ReadWriteCreate;Pooling=False;Password=segredo", Build(EDatabaseEngine.Sqlite));
-        Assert.Equal("Server=db.exemplo.local;Port=3306;Database=estoque;User ID=analista;Password=segredo;Pooling=False;ConnectionTimeout=15;AllowUserVariables=True", Build(EDatabaseEngine.MySql));
-        Assert.Equal("Server=db.exemplo.local;Port=3306;Database=estoque;User ID=analista;Password=segredo;Pooling=False;ConnectionTimeout=15;AllowUserVariables=True", Build(EDatabaseEngine.MariaDb));
-        Assert.Equal("Data Source=db.exemplo.local,1433;Initial Catalog=estoque;User ID=analista;Password=segredo;Pooling=False;Connect Timeout=15;TrustServerCertificate=True", Build(EDatabaseEngine.SqlServer, port: 1433));
-        Assert.Equal("Data Source=//db.exemplo.local:1521/estoque;User Id=analista;Password=segredo;Pooling=False;Connection Timeout=15", Build(EDatabaseEngine.Oracle, port: 1521));
-        Assert.Equal("DataSource=db.exemplo.local;Port=3050;Database=estoque;UserID=analista;Password=segredo;Pooling=False;ConnectionTimeout=15;Charset=UTF8", Build(EDatabaseEngine.Firebird, port: 3050));
+        Assert.Equal("Server=db.exemplo.local;Port=3306;Database=estoque;User ID=analista;Password=segredo;Pooling=False;ConnectionTimeout=30;DefaultCommandTimeout=0;AllowUserVariables=True", Build(EDatabaseEngine.MySql));
+        Assert.Equal("Server=db.exemplo.local;Port=3306;Database=estoque;User ID=analista;Password=segredo;Pooling=False;ConnectionTimeout=30;DefaultCommandTimeout=0;AllowUserVariables=True", Build(EDatabaseEngine.MariaDb));
+        Assert.Equal("Data Source=db.exemplo.local,1433;Initial Catalog=estoque;User ID=analista;Password=segredo;Pooling=False;Connect Timeout=30;TrustServerCertificate=True", Build(EDatabaseEngine.SqlServer, port: 1433));
+        Assert.Equal("Data Source=//db.exemplo.local:1521/estoque;User Id=analista;Password=segredo;Pooling=False;Connection Timeout=30", Build(EDatabaseEngine.Oracle, port: 1521));
+        Assert.Equal("DataSource=db.exemplo.local;Port=3050;Database=estoque;UserID=analista;Password=segredo;Pooling=False;ConnectionTimeout=30;Charset=UTF8", Build(EDatabaseEngine.Firebird, port: 3050));
         Assert.Equal("Data Source=estoque", Build(EDatabaseEngine.DuckDb));
         Assert.Equal("Host=db.exemplo.local;Port=8123;Database=estoque;Username=analista;Password=segredo", Build(EDatabaseEngine.ClickHouse, port: 8123));
         Assert.Equal("Driver=\"{Google BigQuery}\";Host=db.exemplo.local;Port=443;Catalog=estoque;UID=analista;PWD=segredo", Build(EDatabaseEngine.BigQuery, port: 443));
         Assert.Equal("Driver=\"{Simba Spark ODBC Driver}\";Host=db.exemplo.local;Port=443;Schema=estoque;UID=analista;PWD=segredo;AuthMech=3;SSL=1;ThriftTransport=2", Build(EDatabaseEngine.Databricks, port: 443));
+    }
+
+    [Trait("ManagedEngineDatabaseConnection", "BuildConnectionString")]
+    [Fact(DisplayName = "OK aplica tempos limite configurados na conexão na string gerada")]
+    public void BuildConnectionString_CustomTimeouts_ShouldBeApplied()
+    {
+        var mysql = new ManagedEngineDatabaseConnection(
+            EDatabaseEngine.MySql,
+            new ConnectionSettings(EDatabaseEngine.MySql, "db.exemplo.local", 3306, "estoque", "analista", "segredo", ConnectTimeoutSeconds: 90, CommandTimeoutSeconds: 600),
+            Logger.None).BuildConnectionString();
+        var sqlServer = new ManagedEngineDatabaseConnection(
+            EDatabaseEngine.SqlServer,
+            new ConnectionSettings(EDatabaseEngine.SqlServer, "db.exemplo.local", 1433, "estoque", "analista", "segredo", ConnectTimeoutSeconds: 120, CommandTimeoutSeconds: 300),
+            Logger.None).BuildConnectionString();
+
+        Assert.Contains("ConnectionTimeout=90;DefaultCommandTimeout=600", mysql);
+        Assert.Contains("Connect Timeout=120", sqlServer);
     }
 
     [Trait("ManagedEngineDatabaseConnection", "BuildConnectionString")]

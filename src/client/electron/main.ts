@@ -1061,6 +1061,21 @@ ipcMain.handle("prism:plugin-folder", async (event) => {
   return result.canceled ? null : (result.filePaths[0] ?? null);
 });
 
+// Abre o seletor nativo de arquivo do sistema operacional para escolher um arquivo de banco SQLite no diálogo de conexão.
+ipcMain.handle("prism:sqlite-file", async (event) => {
+  assertFromApp(event);
+  const window = BrowserWindow.fromWebContents(event.sender);
+  const settings = {
+    properties: ["openFile", "showHiddenFiles"] as ("openFile" | "showHiddenFiles")[],
+    filters: [
+      { name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "s3db", "sl3"] },
+      { name: "*", extensions: ["*"] },
+    ],
+  };
+  const result = window === null || window.isDestroyed() ? await dialog.showOpenDialog(settings) : await dialog.showOpenDialog(window, settings);
+  return result.canceled ? null : (result.filePaths[0] ?? null);
+});
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

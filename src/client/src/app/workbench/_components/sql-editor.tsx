@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { PostgreSQL, sql, StandardSQL } from "@codemirror/lang-sql";
+import { sql } from "@codemirror/lang-sql";
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, type Text } from "@codemirror/state";
 import {
@@ -43,6 +43,7 @@ import { flashRun, runFlash } from "../_lib/run-flash";
 import { scriptMark, scriptMarkEffects } from "../_lib/script-mark";
 import { formatSql, type SqlFormatOptions } from "../_lib/sql-format";
 import { keywordCase } from "../_lib/sql-keyword-case";
+import { sqlDialectOf } from "../_lib/sql-dialect";
 import { hasStatement, scriptStatements, statementAt } from "../_lib/sql-statements";
 import type { RunTarget } from "../_lib/use-query-runner";
 import { variablesCompletion, type VariablesCompletion } from "../_lib/variables-completion";
@@ -74,9 +75,7 @@ import { SqlEditorFindBar, type EditorOverlayMode } from "./sql-editor-find-bar"
 /** Quanto o editor espera, depois da última tecla, para entregar o texto a quem o guarda. */
 const changeDelayMs = 400;
 
-/** O PostgreSQL é o banco de número 1 (`engineOptions`); Db2 e Informix usam o SQL padrão. */
-const postgres: Engine = 1;
-const dialectOf = (engine: Engine | undefined) => (engine === postgres ? PostgreSQL : StandardSQL);
+const dialectOf = sqlDialectOf;
 
 /** Quantas linhas do começo do texto bastam, quase sempre, para saber que há um comando nele. */
 const headLines = 50;
@@ -364,6 +363,8 @@ export type SqlEditorHandle = {
   /** RN-SQL-019: "Executar script" (o botão e o Alt+X): os comandos da seleção ou do texto inteiro (`scriptTargets`), e o foco volta ao editor. */
   runScript: () => void;
   focus: () => void;
+  /** Lê o comando selecionado ou o comando no cursor sem executá-lo (usado pelo plano de execução / EXPLAIN). */
+  readTarget?: () => RunTarget;
   /** RN-HIST-006: insere o comando na posição do cursor (ou substitui a seleção), numa única ação de desfazer. */
   insertText: (text: string) => void;
 };
@@ -1108,6 +1109,10 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
         editor.focus();
       },
       focus: () => view.current?.focus(),
+      readTarget: () => {
+        const editor = view.current;
+        return editor === null ? { sql: "", offset: 0, engine: engineNow.current } : runTarget(editor.state, engineNow.current, blankLinesNow.current);
+      },
       insertText: (text: string) => {
         const editor = view.current;
         if (editor === null) return;

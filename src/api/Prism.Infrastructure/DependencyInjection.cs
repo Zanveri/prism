@@ -55,15 +55,17 @@ public static class DependencyInjection
         services.AddTransient<IConnectionFileClient, ConnectionFileClient>();
         services.AddSingleton<IConnectionFileService>(provider => new ConnectionFileService(provider.GetRequiredService<IConnectionFileClient>(), provider.GetRequiredService<IOptions<ConnectionFileOptions>>(), VaultCrypto.DeriveKey));
 
-        // Um client por banco, sem estado: o registro de sessões escolhe pelo `Engine` da conexão. Os do Db2 e do Informix só existem
-        // nas plataformas para as quais a IBM publica o driver (RN-ABERTO-006); nas outras o registro de sessões responde que o Prism
-        // daquela plataforma ainda não conecta nesses bancos.
-        services.AddTransient<IDatabaseClient, PostgresClient>();
-        foreach (var engine in new[] { EDatabaseEngine.Sqlite, EDatabaseEngine.MySql, EDatabaseEngine.MariaDb, EDatabaseEngine.SqlServer, EDatabaseEngine.Oracle, EDatabaseEngine.Firebird, EDatabaseEngine.DuckDb, EDatabaseEngine.ClickHouse, EDatabaseEngine.BigQuery, EDatabaseEngine.Databricks })
-            services.AddTransient(provider => IbmClient(provider, engine, logger => new ManagedEngineDatabaseClient(engine, logger)));
+        // Um client por banco, sem estado: o registro de sessões escolhe pelo `Engine` da conexão. Todos os bancos de
+        // servidor (incluindo PostgreSQL e MySQL) usam driver sob demanda, instalado pelo usuário pela tela de Drivers;
+        // só o SQLite vem pronto porque o próprio diário cifrado do Prism já carrega o runtime dele.
+        services.AddTransient(provider => OnDemandClient(provider, EDatabaseEngine.PostgreSql, logger => new PostgresClient(logger)));
+        services.AddTransient(provider => OnDemandClient(provider, EDatabaseEngine.MySql, logger => new MySqlClient(logger)));
+        services.AddTransient<IDatabaseClient>(provider => new ManagedEngineDatabaseClient(EDatabaseEngine.Sqlite, provider.GetRequiredService<ILogger>()));
+        foreach (var engine in new[] { EDatabaseEngine.MariaDb, EDatabaseEngine.SqlServer, EDatabaseEngine.Oracle, EDatabaseEngine.Firebird, EDatabaseEngine.DuckDb, EDatabaseEngine.ClickHouse, EDatabaseEngine.BigQuery, EDatabaseEngine.Databricks })
+            services.AddTransient(provider => OnDemandClient(provider, engine, logger => new ManagedEngineDatabaseClient(engine, logger)));
 #if PRISM_IBM_DRIVER
-        services.AddTransient(provider => IbmClient(provider, EDatabaseEngine.Db2, logger => new Db2Client(logger)));
-        services.AddTransient(provider => IbmClient(provider, EDatabaseEngine.Informix, logger => new InformixClient(logger)));
+        services.AddTransient(provider => OnDemandClient(provider, EDatabaseEngine.Db2, logger => new Db2Client(logger)));
+        services.AddTransient(provider => OnDemandClient(provider, EDatabaseEngine.Informix, logger => new InformixClient(logger)));
 #endif
 
         // O relógio do temporizador do cursor ocioso (RN-SQL-007). TryAdd: o `AddApplication` registra o mesmo, e o host de teste que
@@ -114,7 +116,7 @@ public static class DependencyInjection
     /// da partida aprovou o driver instalado, que é o que esta execução carrega. Sem isso entra o client que só responde a recusa
     /// (`DRIVER_NOT_INSTALLED`). O `create` só é chamado no primeiro caso, e é ele quem menciona a classe do client.
     /// </summary>
-    private static IDatabaseClient IbmClient(IServiceProvider provider, EDatabaseEngine engine, Func<ILogger, IDatabaseClient> create)
+    private static IDatabaseClient OnDemandClient(IServiceProvider provider, EDatabaseEngine engine, Func<ILogger, IDatabaseClient> create)
     {
         var drivers = provider.GetRequiredService<IDriverService>();
 

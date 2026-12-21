@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { preferencesStore } from "@/app/settings/_lib/preferences";
 import { FieldError, type Engine } from "@/components/ui";
 import { controlClassName } from "@/components/ui/field";
 import { cn } from "@/lib/utils/cn";
@@ -22,6 +23,10 @@ export type SessionSectionProps = {
   onVerifyingChange: (verifying: boolean) => void;
   /** O indicador da última verificação da conexão aberta, à direita da linha, como no canvas; sem ele, nada. */
   indicator?: ReactNode;
+  /** Tempo limite próprio de conexão em segundos (5 a 600); nulo usa o padrão do Prism. */
+  connectTimeoutSeconds?: number | null;
+  /** Tempo limite próprio de comando em segundos (0 = sem limite, até 86.400); nulo usa o padrão do Prism. */
+  commandTimeoutSeconds?: number | null;
   errors: FieldErrors;
 };
 
@@ -34,11 +39,14 @@ export type SessionSectionProps = {
  * campo escondido, como o somente leitura. As recusas da API (o intervalo fora da faixa, a consulta que não é uma leitura só, com o motivo) aparecem embaixo
  * de cada campo.
  */
-export function SessionSection({ idPrefix, engine, saved, verifying, onVerifyingChange, indicator, errors }: SessionSectionProps) {
+export function SessionSection({ idPrefix, engine, saved, verifying, onVerifyingChange, indicator, connectTimeoutSeconds = null, commandTimeoutSeconds = null, errors }: SessionSectionProps) {
   const intervalId = `${idPrefix}-verification-interval`;
   const queryId = `${idPrefix}-verification-query`;
   const queryHintId = `${queryId}-hint`;
   const queryAria = fieldAria(queryId, errors.verificationQuery);
+  const connectTimeoutId = `${idPrefix}-connect-timeout`;
+  const commandTimeoutId = `${idPrefix}-command-timeout`;
+  const defaultTimeouts = preferencesStore.getActive().timeouts;
 
   return (
     <section aria-labelledby={`${idPrefix}-session-title`} className="flex flex-col gap-3 rounded-lg border border-border bg-panel p-4">
@@ -97,6 +105,46 @@ export function SessionSection({ idPrefix, engine, saved, verifying, onVerifying
         <p id={queryHintId} className="text-xs leading-[18px] text-muted">
           {copy.queryHint}
         </p>
+      </div>
+
+      <div className="flex flex-col gap-2 border-t border-border pt-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-3">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={connectTimeoutId} className="text-sm text-muted">
+              {copy.connectTimeout}
+            </label>
+            <input
+              id={connectTimeoutId}
+              name="connectTimeoutSeconds"
+              type="text"
+              inputMode="numeric"
+              defaultValue={connectTimeoutSeconds === null ? "" : String(connectTimeoutSeconds)}
+              placeholder={copy.timeoutDefaultPlaceholder(defaultTimeouts.connectSeconds)}
+              autoComplete="off"
+              {...fieldAria(connectTimeoutId, errors.connectTimeoutSeconds)}
+              className={cn(controlClassName, "h-9 px-2.5 font-mono text-sm")}
+            />
+            <FieldError id={`${connectTimeoutId}-error`}>{errors.connectTimeoutSeconds}</FieldError>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={commandTimeoutId} className="text-sm text-muted">
+              {copy.commandTimeout}
+            </label>
+            <input
+              id={commandTimeoutId}
+              name="commandTimeoutSeconds"
+              type="text"
+              inputMode="numeric"
+              defaultValue={commandTimeoutSeconds === null ? "" : String(commandTimeoutSeconds)}
+              placeholder={copy.timeoutDefaultPlaceholder(defaultTimeouts.commandSeconds)}
+              autoComplete="off"
+              {...fieldAria(commandTimeoutId, errors.commandTimeoutSeconds)}
+              className={cn(controlClassName, "h-9 px-2.5 font-mono text-sm")}
+            />
+            <FieldError id={`${commandTimeoutId}-error`}>{errors.commandTimeoutSeconds}</FieldError>
+          </div>
+        </div>
+        <p className="text-xs leading-[18px] text-muted">{copy.timeoutHint}</p>
       </div>
     </section>
   );

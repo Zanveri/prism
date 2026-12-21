@@ -395,7 +395,13 @@ public sealed class DriversTests
         await using var host = await ApiHost.StartAsync();
         await host.CreateUserAsync("marina.costa", UserFakers.RandomPassword());
 
-        foreach (var engine in new[] { EDatabaseEngine.Db2, EDatabaseEngine.Informix })
+        foreach (var (engine, expectedDriverName, expectedDriverID) in new[]
+        {
+            (EDatabaseEngine.PostgreSql, "PostgreSQL", "postgresql"),
+            (EDatabaseEngine.MySql, "MySQL", "mysql"),
+            (EDatabaseEngine.Db2, "IBM Data Server", "ibm-data-server"),
+            (EDatabaseEngine.Informix, "IBM Data Server", "ibm-data-server"),
+        })
         {
             var settings = new ConnectionSettings(engine, "127.0.0.1", database.Port, "banco", "usuario", $"senha-{Guid.NewGuid():N}");
 
@@ -410,8 +416,8 @@ public sealed class DriversTests
                 Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity), body.ToString());
                 Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/problem+json"));
                 Assert.That(body.GetProperty("type").GetString(), Is.EqualTo("DRIVER_NOT_INSTALLED"));
-                Assert.That(body.GetProperty("detail").GetString(), Does.Contain("IBM Data Server"));
-                Assert.That(body.GetProperty("driverID").GetString(), Is.EqualTo("ibm-data-server"));
+                Assert.That(body.GetProperty("detail").GetString(), Does.Contain(expectedDriverName));
+                Assert.That(body.GetProperty("driverID").GetString(), Is.EqualTo(expectedDriverID));
             }
         }
 

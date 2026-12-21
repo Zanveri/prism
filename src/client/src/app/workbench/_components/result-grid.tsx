@@ -298,6 +298,8 @@ type GridHeaderCellProps = {
   showType?: boolean;
   /** O zoom como fator (RN-GRADE-010): o arrasto da divisa anda na escala dele. */
   scale?: number;
+  /** Descrição/comentário da coluna no catálogo do banco, exibida na dica do cabeçalho logo abaixo do nome e do tipo. */
+  description?: string | null;
   /** RN-EDIT-002: por que a coluna não se edita (ou, numa junção, o que a editável altera), na dica do cabeçalho, quando o catálogo já respondeu. */
   hint?: string | null;
   /** RN-EDIT-002: a coluna não se edita, e o cabeçalho diz "somente leitura" depois do tipo, como no canvas (na aba de consulta). */
@@ -332,7 +334,7 @@ function SortArrow({ direction }: { direction: SortDirection | null }) {
  *
  * O nome do cabeçalho para o leitor de tela é o da coluna e o tipo (`aria-label`), e não o que se juntaria dos botões e da divisa que moram dentro dele.
  */
-export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort, choosable = false, onChoose, width = item.size, last = false, onResize, onFit, showType = true, scale = 1, hint = null, readOnlyMark = false, selected = false, whole = false, mac = false, pendingHint = null }: GridHeaderCellProps) {
+export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort, choosable = false, onChoose, width = item.size, last = false, onResize, onFit, showType = true, scale = 1, description = null, hint = null, readOnlyMark = false, selected = false, whole = false, mac = false, pendingHint = null }: GridHeaderCellProps) {
   const colIdx = dataIndex ?? item.index;
   const describedBy = useId();
   // A largura de saída da coluna é medida sem o botão de ordenar (`baseWidths`, em `grid-columns.ts`). O espaço dele é sempre reservado, e quem cede os px
@@ -354,7 +356,8 @@ export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort
   const position = { left: item.start, width: item.size };
   // O nome para o leitor de tela é o que se vê; a dica do cabeçalho diz o tipo mesmo com ele escondido.
   const name = `${showType ? `${column.name} ${column.type}` : column.name}${readOnlyMark ? `, ${editCopy.readOnlyMark}` : ""}${pendingHint === null ? "" : `, ${multiEditCopy.headerMark}`}`;
-  const about = [`${column.name} · ${column.type}`, hint, pendingHint].filter((part) => part !== null).join("\n");
+  const trimmedDescription = description?.trim() ? description.trim() : null;
+  const about = [`${column.name} · ${column.type}`, trimmedDescription, hint, pendingHint].filter((part) => part !== null).join("\n");
   const resizer = onResize === undefined ? null : <ColumnResizer name={column.name} width={width} zoom={scale} last={last} onResize={onResize} onFit={onFit ?? (() => {})} />;
   const direction = sort?.direction ?? null;
   const ariaSort = sort === undefined ? {} : { "aria-sort": direction === "asc" ? ("ascending" as const) : direction === "desc" ? ("descending" as const) : ("none" as const) };
@@ -475,6 +478,8 @@ type ResultGridProps = {
   dataFormat?: DataFormatPreferences;
   /** Tema aplicado agora, usado pela paleta padrão da colorização por tipo. */
   themeId?: ThemeId;
+  /** Descrições das colunas vindas do catálogo do banco (exibidas na dica do cabeçalho abaixo de nome e tipo). */
+  columnDescriptions?: readonly (string | null)[] | null;
   /** RN-EDIT-001 a 004: a edição das células (Registros e aba de consulta). Com ela a grade é editável (`grid`), com as linhas novas depois das lidas. */
   editing?: GridEditing;
 };
@@ -509,7 +514,7 @@ type ColumnDragState = {
 /** Distância mínima (em px) antes de um clique no cabeçalho virar arraste de reordenação ou soltura no editor SQL. */
 const columnDragThresholdPx = 5;
 
-export const ResultGrid = memo(function ResultGrid({ columns, rows: read, truncated, generated, nullText = copy.null, onReachEnd, links, onFollow, linkable, widths: chosen = noWidths, onResize, columnOrder, onReorderColumns, showTypes = true, zoom = 100, font = appFonts.ui, onZoom, dataColors = defaultDataColors, dataFormat = defaultDataFormat, themeId = "dark", editing }: ResultGridProps) {
+export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions, rows: read, truncated, generated, nullText = copy.null, onReachEnd, links, onFollow, linkable, widths: chosen = noWidths, onResize, columnOrder, onReorderColumns, showTypes = true, zoom = 100, font = appFonts.ui, onZoom, dataColors = defaultDataColors, dataFormat = defaultDataFormat, themeId = "dark", editing }: ResultGridProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const [columnDrag, setColumnDrag] = useState<ColumnDragState | null>(null);
   // As linhas que a grade desenha: com a edição, as lidas e, depois delas, as novas.
@@ -1170,6 +1175,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, rows: read, trunca
                 last={item.index === order.length - 1}
                 showType={showTypes}
                 scale={metrics.factor}
+                description={columnDescriptions?.[dataIndex] ?? editing?.columnDescriptions?.[dataIndex] ?? null}
                 hint={editing?.columnHints?.[dataIndex] ?? null}
                 readOnlyMark={editing?.columnReadOnly?.[dataIndex] === true}
                 selected={editing !== undefined && headerChosen(editing.selection, editing.layout, dataIndex)}

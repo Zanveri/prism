@@ -39,7 +39,7 @@ internal static partial class ColumnValuesSql
     private static partial Regex TimestampText();
 
     public static bool IsAvailable(EDatabaseEngine engine)
-        => engine is EDatabaseEngine.PostgreSql or EDatabaseEngine.Db2 or EDatabaseEngine.Informix;
+        => engine is EDatabaseEngine.PostgreSql or EDatabaseEngine.Db2 or EDatabaseEngine.Informix or EDatabaseEngine.MySql or EDatabaseEngine.MariaDb;
 
     /// <summary>
     /// A recusa pelo catálogo da sessão (as colunas que a rota de colunas devolve): sem coluna nenhuma, a tabela ou a visão não existe (`ValuesTableNotFound`); a
@@ -82,15 +82,15 @@ internal static partial class ColumnValuesSql
         if (!IsAvailable(engine))
             return null;
 
-        var column = Quote(request.Column);
-        var selected = request.Description is null ? column : $"{column}, {Quote(request.Description)}";
+        var column = Quote(request.Column, engine);
+        var selected = request.Description is null ? column : $"{column}, {Quote(request.Description, engine)}";
         var (search, parameters) = Search(engine, request);
-        var from = $"FROM {Quote(schema)}.{Quote(table)} WHERE {column} IS NOT NULL{search}";
+        var from = $"FROM {Quote(schema, engine)}.{Quote(table, engine)} WHERE {column} IS NOT NULL{search}";
         var rows = request.Limit + 1;
 
         var sql = engine switch
         {
-            EDatabaseEngine.PostgreSql => $"SELECT DISTINCT {selected} {from} ORDER BY {column} LIMIT {rows} OFFSET {request.Offset}",
+            EDatabaseEngine.PostgreSql or EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => $"SELECT DISTINCT {selected} {from} ORDER BY {column} LIMIT {rows} OFFSET {request.Offset}",
             EDatabaseEngine.Db2 => $"SELECT DISTINCT {selected} {from} ORDER BY {column} OFFSET {request.Offset} ROWS FETCH FIRST {rows} ROWS ONLY",
             _ => $"SELECT SKIP {request.Offset} FIRST {rows} DISTINCT {selected} {from} ORDER BY {column}"
         };
@@ -104,10 +104,10 @@ internal static partial class ColumnValuesSql
         if (!IsAvailable(engine))
             return null;
 
-        var column = Quote(request.Column);
+        var column = Quote(request.Column, engine);
         var (search, parameters) = Search(engine, request);
 
-        return ($"SELECT COUNT(DISTINCT {column}) FROM {Quote(schema)}.{Quote(table)} WHERE {column} IS NOT NULL{search}", parameters);
+        return ($"SELECT COUNT(DISTINCT {column}) FROM {Quote(schema, engine)}.{Quote(table, engine)} WHERE {column} IS NOT NULL{search}", parameters);
     }
 
     /// <summary>
@@ -179,10 +179,10 @@ internal static partial class ColumnValuesSql
         if (parameters.Count == 0)
             return new ColumnValuesCheck(kind, keys, null, []);
 
-        var quoted = Quote(column.Name);
+        var quoted = Quote(column.Name, engine);
         var markers = string.Join(", ", Enumerable.Range(1, parameters.Count).Select(position => engine == EDatabaseEngine.PostgreSql ? $"${position}" : "?"));
 
-        return new ColumnValuesCheck(kind, keys, $"SELECT DISTINCT {quoted} FROM {Quote(schema)}.{Quote(table)} WHERE {quoted} IN ({markers})", parameters);
+        return new ColumnValuesCheck(kind, keys, $"SELECT DISTINCT {quoted} FROM {Quote(schema, engine)}.{Quote(table, engine)} WHERE {quoted} IN ({markers})", parameters);
     }
 
     /// <summary>RN-VAR-035: os índices dos valores pedidos que não existem, na ordem: os sem chave e os cuja chave nenhum valor achado pelo banco tem.</summary>
@@ -206,8 +206,8 @@ internal static partial class ColumnValuesSql
     internal static EColumnValueClass ClassOf(string type, EDatabaseEngine engine)
         => BaseType(type) switch
         {
-            "SMALLINT" => EColumnValueClass.SmallInteger,
-            "INTEGER" or "INT" or "SERIAL" => EColumnValueClass.Integer,
+            "TINYINT" or "SMALLINT" => EColumnValueClass.SmallInteger,
+            "MEDIUMINT" or "INTEGER" or "INT" or "SERIAL" => EColumnValueClass.Integer,
             "BIGINT" or "INT8" or "SERIAL8" or "BIGSERIAL" => EColumnValueClass.BigInteger,
             "NUMERIC" or "DECIMAL" or "DECFLOAT" => EColumnValueClass.Decimal,
 
@@ -216,9 +216,9 @@ internal static partial class ColumnValuesSql
             "REAL" or "DOUBLE PRECISION" or "DOUBLE" or "FLOAT" or "SMALLFLOAT" => EColumnValueClass.Float,
             "CHARACTER" or "CHAR" or "NCHAR" or "GRAPHIC" => EColumnValueClass.FixedText,
             "DATE" or "DATETIME YEAR TO DAY" => EColumnValueClass.Date,
-            "TIMESTAMP" or "TIMESTAMP WITHOUT TIME ZONE" or "DATETIME YEAR TO HOUR" or "DATETIME YEAR TO MINUTE" or "DATETIME YEAR TO SECOND" or "DATETIME YEAR TO FRACTION" => EColumnValueClass.Timestamp,
+            "DATETIME" or "TIMESTAMP" or "TIMESTAMP WITHOUT TIME ZONE" or "DATETIME YEAR TO HOUR" or "DATETIME YEAR TO MINUTE" or "DATETIME YEAR TO SECOND" or "DATETIME YEAR TO FRACTION" => EColumnValueClass.Timestamp,
             "TIMESTAMP WITH TIME ZONE" => EColumnValueClass.TimestampWithZone,
-            "BOOLEAN" => EColumnValueClass.Boolean,
+            "BOOLEAN" or "BOOL" => EColumnValueClass.Boolean,
 
             // ponytail: o resto (uuid, intervalo, hora, json...) compara pelo texto da grade, e no PostgreSQL o valor que não converte (um uuid malformado) é a
             // recusa do banco, e não um valor que falta. Um tipo novo entra aqui com a chave dele quando a conferência dele importar.
@@ -283,9 +283,11 @@ internal static partial class ColumnValuesSql
             _ => new QueryParameter(EQueryParameterType.Text, text)
         };
 
-    /// <summary>RN-TABELA-002: o nome entre aspas duplas, com a aspa de dentro dobrada.</summary>
-    private static string Quote(string name)
-        => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+    /// <summary>RN-TABELA-002: o nome entre crases no MySQL/MariaDB e entre aspas duplas nos demais bancos.</summary>
+    private static string Quote(string name, EDatabaseEngine engine)
+        => engine is EDatabaseEngine.MySql or EDatabaseEngine.MariaDb
+            ? $"`{name.Replace("`", "``", StringComparison.Ordinal)}`"
+            : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
     /// <summary>A condição da busca e os parâmetros dela; sem busca, nada.</summary>
     private static (string Condition, IReadOnlyList<QueryParameter> Parameters) Search(EDatabaseEngine engine, ColumnValuesRequest request)
@@ -293,11 +295,12 @@ internal static partial class ColumnValuesSql
         if (string.IsNullOrEmpty(request.Search))
             return (string.Empty, []);
 
-        string[] names = request.Description is null ? [Quote(request.Column)] : [Quote(request.Column), Quote(request.Description)];
+        string[] names = request.Description is null ? [Quote(request.Column, engine)] : [Quote(request.Column, engine), Quote(request.Description, engine)];
         var conditions = names.Select(name => engine switch
         {
             EDatabaseEngine.PostgreSql => $"{name}::text ILIKE $1 ESCAPE '{LikeEscape}'",
             EDatabaseEngine.Db2 => $"LOWER(VARCHAR({name})) LIKE LOWER(?) ESCAPE '{LikeEscape}'",
+            EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => $"LOWER(CAST({name} AS CHAR)) LIKE LOWER(?) ESCAPE '{LikeEscape}'",
             _ => $"LOWER({name}::LVARCHAR) LIKE LOWER(?) ESCAPE '{LikeEscape}'"
         });
 
@@ -316,6 +319,7 @@ internal static partial class ColumnValuesSql
             (EDatabaseEngine.PostgreSql, "BYTEA") => true,
             (EDatabaseEngine.Db2, "BLOB" or "CLOB" or "DBCLOB" or "BINARY" or "VARBINARY") => true,
             (EDatabaseEngine.Informix, "BYTE" or "TEXT" or "BLOB" or "CLOB") => true,
+            (EDatabaseEngine.MySql or EDatabaseEngine.MariaDb, "BLOB" or "TINYBLOB" or "MEDIUMBLOB" or "LONGBLOB" or "BINARY" or "VARBINARY") => true,
             _ => false
         };
 

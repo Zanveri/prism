@@ -376,5 +376,11 @@ export const settingsCopyEn: SettingsCopy = {
     defaultMode: "Default mode in new tabs",
     defaultIsolation: "Default isolation level",
     note: "Applies to each new query or records tab. Tabs already open stay as they are; when the chosen level does not exist in the tab's database, it opens in Database default.",
+    timeouts: {
+      title: "Default timeouts",
+      connectLabel: "Connection timeout (seconds)",
+      commandLabel: "Command timeout (seconds)",
+      hint: "Connection: 5 to 600 s (default 30 s). Command: 0 to 86,400 s — use 0 for no limit (waits until finished or canceled). Individual connections can override these values in their settings.",
+    },
   },
 };

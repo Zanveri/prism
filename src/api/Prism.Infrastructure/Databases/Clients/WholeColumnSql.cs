@@ -46,9 +46,6 @@ internal static class WholeColumnSql
     public static string SampleReason => Texts.Get(nameof(SampleReason));
     public static string TooManyKeysReason => Texts.Get(nameof(TooManyKeysReason));
 
-    private const string QAlias = "\"q\"";
-    private const string UAlias = "\"u\"";
-
     /// <summary>O que encerra a condição da forma direta no nível de fora: o que vier, e não for a condição, leva à forma pela chave.</summary>
     private static readonly HashSet<string> NotInTheCondition = ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "FETCH", "FOR", "UNION", "INTERSECT", "EXCEPT", "MINUS", "WINDOW", "WITH", "INTO", "OPTIMIZE", "TABLESAMPLE", "ONLY", "QUALIFY", "SKIP", "FIRST"];
 
@@ -186,7 +183,7 @@ internal static class WholeColumnSql
 
         if (shape.Form == EForm.Batches)
         {
-            var keys = shape.Table.Key.Select(position => EditPlanner.Quote(target.Columns[position].BaseColumn!)).ToList();
+            var keys = shape.Table.Key.Select(position => EditPlanner.Quote(target.Columns[position].BaseColumn!, dialect)).ToList();
             var condition = keys.Count == 1 ? $"{keys[0]} IN (?, ?, …)" : $"({string.Join(" AND ", keys.Select(key => $"{key} = ?"))}) OR …";
 
             var reading = Literals(shape, 0, shape.Q.Length);
@@ -282,7 +279,7 @@ internal static class WholeColumnSql
             if (written.IsFailure)
                 return new DatabaseFailure(EDatabaseFailure.EditInvalid, written.Error, Change: index, Column: position);
 
-            assigned.Add($"{EditPlanner.Quote(column.BaseColumn!)} = {written.Value}");
+            assigned.Add($"{EditPlanner.Quote(column.BaseColumn!, shape.Dialect)} = {written.Value}");
         }
 
         return string.Join(", ", assigned);
@@ -309,17 +306,19 @@ internal static class WholeColumnSql
         }
 
         // A contagem leva o `<Q>` inteiro como está, com todos os valores; o `UPDATE`, o `<Q>` com os marcadores numerados depois dos do `SET`.
+        var qAlias = EditPlanner.Quote("q", shape.Dialect);
+        var uAlias = EditPlanner.Quote("u", shape.Dialect);
         var counted = preview ? Literals(shape, 0, shape.Q.Length) : new Numbering(shape.Q, shape.Parameters, []);
         var updated = preview ? counted : Numbered(shape, 0, shape.Q.Length, offset: setCount);
-        var countDerived = $"(\n{counted.Text}\n) AS {QAlias}";
-        var updateDerived = $"(\n{updated.Text}\n) AS {QAlias}";
+        var countDerived = $"(\n{counted.Text}\n) AS {qAlias}";
+        var updateDerived = $"(\n{updated.Text}\n) AS {qAlias}";
         var count = $"SELECT COUNT(*) FROM {countDerived}";
-        var keys = shape.Table.Key.Select(position => (Base: EditPlanner.Quote(shape.Target.Columns[position].BaseColumn!), Output: $"{QAlias}.{EditPlanner.Quote(shape.Columns[position].Name)}")).ToList();
+        var keys = shape.Table.Key.Select(position => (Base: EditPlanner.Quote(shape.Target.Columns[position].BaseColumn!, shape.Dialect), Output: $"{qAlias}.{EditPlanner.Quote(shape.Columns[position].Name, shape.Dialect)}")).ToList();
 
         if (keys.Count == 1)
             return new StatementSet(count, $"UPDATE {shape.Name} SET {assignments}\nWHERE {keys[0].Base} IN (SELECT {keys[0].Output} FROM {updateDerived})", counted.Values, updated.Values, counted.Unwritten, updated.Unwritten);
 
-        return new StatementSet(count, $"UPDATE {shape.Name} AS {UAlias} SET {assignments}\nWHERE EXISTS (SELECT 1 FROM {updateDerived} WHERE {string.Join(" AND ", keys.Select(key => $"{key.Output} = {UAlias}.{key.Base}"))})", counted.Values, updated.Values, counted.Unwritten, updated.Unwritten);
+        return new StatementSet(count, $"UPDATE {shape.Name} AS {uAlias} SET {assignments}\nWHERE EXISTS (SELECT 1 FROM {updateDerived} WHERE {string.Join(" AND ", keys.Select(key => $"{key.Output} = {uAlias}.{key.Base}"))})", counted.Values, updated.Values, counted.Unwritten, updated.Unwritten);
     }
 
     /// <summary>
@@ -369,7 +368,7 @@ internal static class WholeColumnSql
     private static Result<IReadOnlyList<WholeColumnBatch>, DatabaseFailure> Batches(ESqlDialect dialect, WholeColumnShape shape, IReadOnlyList<IReadOnlyList<string>> keys, int index)
     {
         var batches = new List<WholeColumnBatch>();
-        var names = shape.Table.Key.Select(position => EditPlanner.Quote(shape.Target.Columns[position].BaseColumn!)).ToList();
+        var names = shape.Table.Key.Select(position => EditPlanner.Quote(shape.Target.Columns[position].BaseColumn!, dialect)).ToList();
 
         foreach (var chunk in keys.Chunk(KeysPerBatch))
         {
@@ -627,7 +626,7 @@ internal static class WholeColumnSql
     /// <summary>A coluna inteira já conferida: a tabela, as colunas do `SET` (com a posição no resultado e o valor), o `<Q>` e a forma.</summary>
     private sealed record WholeColumnShape(ESqlDialect Dialect, EditTable Table, EditTarget Target, IReadOnlyList<QueryColumn> Columns, IReadOnlyList<(EditColumn Column, int Position, string? Value)> Set, string Q, EForm Form, string? Condition, int ConditionStart, IReadOnlyList<QueryParameter> Parameters, IReadOnlyList<ParameterMarker> Markers)
     {
-        public string Name => $"{EditPlanner.Quote(Table.Schema)}.{EditPlanner.Quote(Table.Name)}";
+        public string Name => $"{EditPlanner.Quote(Table.Schema, Dialect)}.{EditPlanner.Quote(Table.Name, Dialect)}";
 
         /// <summary>RN-LOG-001: o comando e os valores não se imprimem.</summary>
         public override string ToString()

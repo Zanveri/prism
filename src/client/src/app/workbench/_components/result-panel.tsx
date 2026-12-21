@@ -254,6 +254,8 @@ type ResultPanelProps = {
   statistics?: { body: ReactNode; summary: string };
   /** RN-VAR-024: o painel "Variáveis" no corpo, no lugar do resultado, como as Estatísticas; `summary` é o que a barra recolhida diz dele. */
   variables?: { body: ReactNode; summary: string };
+  /** Plano de execução (`EXPLAIN`) no corpo, no lugar do resultado; `summary` é o que a barra recolhida diz dele. */
+  plan?: { body: ReactNode; summary: string };
   /** RN-VAR-012: um erro da lista "Erros nas variáveis" leva o cursor do editor ao lugar dele (a posição no texto do editor). */
   onGoTo?: (offset: number) => void;
   /** RN-VAR-018: o botão "SQL enviado", na barra do resultado de um comando que levou variáveis; o clique abre o diálogo. */
@@ -274,6 +276,8 @@ type ResultPanelProps = {
   importer?: ImportEntry;
   /** Colunas com tipos enriquecidos por plugins ativos (ex.: `BooleanDetector` promovendo `SMALLINT` com constraint `(0, 1)` para `boolean`). */
   columns?: QueryColumn[];
+  /** Descrições das colunas vindas do catálogo do banco (exibidas na dica do cabeçalho abaixo de nome e tipo). */
+  columnDescriptions?: readonly (string | null)[] | null;
 };
 
 /**
@@ -304,9 +308,9 @@ export function VariableErrorsView({ state, onGoTo }: { state: VariableErrorsSta
  * do banco como ele veio. É estado da tela, e não aviso: fica até o próximo comando (RN-AVISO-005).
  * Tudo o que vem do banco entra como texto (RN-SHELL-002).
  */
-export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, onGoTo, onViewSent, kept, exporter, importer, columns: columnsOverride }: ResultPanelProps) {
-  // As Estatísticas e o painel Variáveis tomam o corpo da área da mesma forma: nem grade, nem resumo das linhas na barra.
-  const statistics = scriptStatistics ?? variables;
+export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, plan, onGoTo, onViewSent, kept, exporter, importer, columns: columnsOverride, columnDescriptions }: ResultPanelProps) {
+  // As Estatísticas, Variáveis e Plano de execução tomam o corpo da área da mesma forma: nem grade, nem resumo das linhas na barra.
+  const statistics = scriptStatistics ?? variables ?? plan;
   // O comando que a área mostra rodando ("Executando…", a grade esmaecida). A execução da atualização automática (RN-GRADE-014) não: a cada 5 s a grade
   // piscaria; o controle dela diz "atualizando…". Ela também não ocupa a área para a pessoa (`busy`, abaixo).
   const running = state.status === "running" && state.auto !== true;
@@ -491,6 +495,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
               <div key={rows.id} ref={watchGridFocus} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <ResultGrid
                   columns={columnsOverride ?? rows.columns}
+                  columnDescriptions={columnDescriptions}
                 rows={rows.rows}
                 truncated={rows.truncated}
                 generated={rows.generated}

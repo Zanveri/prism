@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { statementCount } from "./sql-statements";
-import { conditionOf, nextSort, quoteIdentifier, recordsRunPlan, recordsSql, selectAllSql, withOrder } from "./table-sql";
+import { conditionOf, equalsCondition, nextSort, quoteIdentifier, recordsRunPlan, recordsSql, selectAllSql, sortOf, sqlLiteral, withOrder } from "./table-sql";
+import { binaryLiteral, scriptLiteral } from "./grid-export/script-literal";
+import { splitStatements } from "./sql-statements";
 
 const postgres = 1;
 const db2 = 2;
@@ -282,5 +284,36 @@ describe("nextSort: clicar no cabeçalho (RN-TABELA-005)", () => {
 
   it("clicar em outra coluna começa crescente nela", () => {
     expect(nextSort({ column: "refugo", direction: "desc" }, "quantidade")).toEqual({ column: "quantidade", direction: "asc" });
+  });
+});
+
+describe("suporte a MySQL (engine 5): crases, escapes, binários e comentários #", () => {
+  const mysql = 5 as const;
+
+  it("delimita identificadores com crase, dobra crases internas e reconhece ordenação com crase", () => {
+    expect(quoteIdentifier("pedido", mysql)).toBe("`pedido`");
+    expect(quoteIdentifier("a`b", mysql)).toBe("`a``b`");
+    expect(recordsSql(mysql, "vendas", "pedidos", withOrder("ativo = 1", { column: "data pedido", direction: "desc" }, mysql))).toBe(
+      "SELECT * FROM `vendas`.`pedidos`\nWHERE ativo = 1 ORDER BY `data pedido` DESC",
+    );
+    expect(sortOf("ORDER BY `data pedido` DESC", [{ name: "data pedido" }], mysql)).toEqual({
+      column: "data pedido",
+      direction: "desc",
+    });
+  });
+
+  it("escapa barra invertida em literais, gera X'...' para binários e separa comandos respeitando # e rotinas", () => {
+    expect(sqlLiteral(mysql, "c:\\pasta\\it's", "text")).toBe("'c:\\\\pasta\\\\it''s'");
+    expect(equalsCondition(mysql, "caminho", "c:\\a", "text")).toBe("`caminho` = 'c:\\\\a'");
+    expect(scriptLiteral(mysql, "linha1\r\nlinha2\\x", "text")).toBe("'linha1\\r\nlinha2\\\\x'");
+    expect(binaryLiteral(mysql, "deadbeef", "blob")).toBe("X'DEADBEEF'");
+    expect(statementCount("# comentario; ignorado\nSELECT `col;1`, 'a\\';b' FROM `t`", mysql)).toBe(1);
+    expect(splitStatements("SELECT 1; # fim\nSELECT 2", mysql).map((s) => s.text)).toEqual(["SELECT 1", "# fim\nSELECT 2"]);
+    expect(
+      statementCount(
+        "CREATE PROCEDURE `p`() BEGIN IF 1 = 1 THEN SELECT 1; END IF; SELECT 2; END",
+        mysql,
+      ),
+    ).toBe(1);
   });
 });

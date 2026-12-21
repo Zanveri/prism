@@ -37,8 +37,8 @@ internal static class ParameterMarkers
 
             if (SqlText.SkipComment(sql, position, dialect) is var afterComment && afterComment > position)
                 position = afterComment;
-            else if (character == '\'' || character == '"')
-                position = SqlText.SkipQuoted(sql, position, backslashEscapes: false);
+            else if (character == '\'' || character == '"' || (dialect == ESqlDialect.MySql && character == '`'))
+                position = SqlText.SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.MySql && character != '`');
             else if (character == '?' && dialect != ESqlDialect.PostgreSql)
             {
                 markers.Add(new ParameterMarker(position, position + 1, 0, markers.Count));

@@ -33,7 +33,7 @@ public sealed class DbeaverPreviewTests : IDisposable
         Assert.Equal("standard", scan.Value.Where);
         var projects = scan.Value.Projects.ToDictionary(project => project.Name);
         Assert.Equal(["General", "Vendas", "Legado", "Seguro", "Senha"], scan.Value.Projects.Select(project => project.Name));
-        Assert.Equal((14, 11, 6), (projects["General"].Connections, projects["General"].Importable, projects["General"].WithPassword));
+        Assert.Equal((14, 12, 6), (projects["General"].Connections, projects["General"].Importable, projects["General"].WithPassword));
         Assert.Equal((4, 3, 2), (projects["Vendas"].Connections, projects["Vendas"].Importable, projects["Vendas"].WithPassword));
         Assert.Equal((1, 1, 0), (projects["Legado"].Connections, projects["Legado"].Importable, projects["Legado"].WithPassword));
         Assert.Equal((0, 0, true), (projects["Seguro"].Connections, projects["Seguro"].Importable, projects["Seguro"].Protected));
@@ -185,7 +185,8 @@ public sealed class DbeaverPreviewTests : IDisposable
         var preview = (await _fixtures.Preview(sourceId)).Value;
 
         //Assert
-        Assert.Equal("O Prism ainda não tem este banco (MySQL).", DbeaverImportFixtures.Connection(preview, "Legado MySQL").Invalid);
+        Assert.Null(DbeaverImportFixtures.Connection(preview, "Legado MySQL").Invalid);
+        Assert.Equal(EDatabaseEngine.MySql, DbeaverImportFixtures.Connection(preview, "Legado MySQL").Engine);
         Assert.Equal("A conexão usa variáveis do DBeaver (${…}), que o Prism não tem.", DbeaverImportFixtures.Connection(preview, "Com variável").Invalid);
         Assert.Equal("Não foi possível ler a URL JDBC desta conexão (jdbc:informix-sqli:…).", DbeaverImportFixtures.Connection(preview, "URL que não casa").Invalid);
         Assert.Equal(DbeaverProjects.DuplicatedIDMessage, preview.Connections.Single(connection => connection.Name == "No backup esquecido").Invalid);
@@ -228,7 +229,7 @@ public sealed class DbeaverPreviewTests : IDisposable
         Assert.Equal(["Senha"], notes.CredentialsProtected);
         Assert.Empty(notes.CredentialsUnreadable);
         Assert.Empty(notes.UnreadableFiles);
-        Assert.Equal(3, notes.WithoutSavedPassword);
+        Assert.Equal(4, notes.WithoutSavedPassword);
         Assert.Equal(3, notes.SavedPasswordMissing);
     }
 

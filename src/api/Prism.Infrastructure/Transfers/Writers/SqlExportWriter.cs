@@ -26,8 +26,8 @@ internal sealed class SqlExportWriter : TextExportWriter
         : base(context, output)
     {
         var options = (SqlExportOptions)context.Options;
-        var table = ExportText.QualifiedTable(options.OmitSchema ? null : options.Schema, options.Table);
-        _insert = $"INSERT INTO {table} ({string.Join(", ", context.Columns.Select(column => ExportText.QuoteIdentifier(column.Name)))}) VALUES";
+        var table = ExportText.QualifiedTable(context.Engine, options.OmitSchema ? null : options.Schema, options.Table);
+        _insert = $"INSERT INTO {table} ({string.Join(", ", context.Columns.Select(column => ExportText.QuoteIdentifier(context.Engine, column.Name)))}) VALUES";
 
         // O Informix não aceita várias linhas num `INSERT … VALUES`: quem começa a exportação já recusa mais de uma, e o escritor não as junta.
         _rowsPerStatement = context.Engine == EDatabaseEngine.Informix ? 1 : options.RowsPerStatement;

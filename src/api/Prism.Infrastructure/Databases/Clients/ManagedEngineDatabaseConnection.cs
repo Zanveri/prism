@@ -15,7 +15,9 @@ namespace Prism.Infrastructure.Databases.Clients;
 /// </summary>
 internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, ConnectionSettings settings, ILogger logger) : AdoDatabaseConnection(logger)
 {
-    private const int ConnectTimeoutSeconds = 15;
+    protected override int CommandTimeoutSeconds => settings.CommandTimeoutSeconds;
+
+    private int ConnectTimeoutSeconds => Math.Clamp(settings.ConnectTimeoutSeconds, ConnectionTimeoutDefaults.ConnectMinSeconds, ConnectionTimeoutDefaults.ConnectMaxSeconds);
 
     protected override EDatabaseEngine Engine => engine;
 
@@ -130,7 +132,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                       COLUMN_DEFAULT AS default_value,
                                                                       CASE WHEN EXTRA LIKE '%GENERATED%' THEN '{ColumnGeneration.Always}'
                                                                            WHEN EXTRA LIKE '%auto_increment%' THEN '{ColumnGeneration.ByDefault}'
-                                                                       END AS generated
+                                                                       END AS generated, NULLIF(COLUMN_COMMENT, '') AS comment
                                                                  FROM information_schema.COLUMNS
                                                                 WHERE TABLE_SCHEMA = ?
                                                                   AND TABLE_NAME = ?
@@ -146,7 +148,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                dc.definition AS default_value,
                                                CASE WHEN c.is_computed = 1 THEN '{ColumnGeneration.Always}'
                                                     WHEN c.is_identity = 1 THEN '{ColumnGeneration.ByDefault}'
-                                                END AS generated
+                                                END AS generated, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment
                                           FROM sys.columns AS c
                                           JOIN sys.objects AS o ON o.object_id = c.object_id
                                           JOIN sys.schemas AS s ON s.schema_id = o.schema_id
@@ -164,7 +166,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                WHERE cons.OWNER = c.OWNER AND cons.TABLE_NAME = c.TABLE_NAME AND cons.CONSTRAINT_TYPE = 'P' AND cols.COLUMN_NAME = c.COLUMN_NAME) THEN 1 ELSE 0 END AS is_primary_key,
                                             c.COLUMN_ID AS column_position,
                                             CAST(NULL AS VARCHAR2(1)) AS default_value,
-                                            CASE WHEN c.VIRTUAL_COLUMN = 'YES' THEN '{ColumnGeneration.Always}' END AS generated
+                                            CASE WHEN c.VIRTUAL_COLUMN = 'YES' THEN '{ColumnGeneration.Always}' END AS generated, (SELECT cc.COMMENTS FROM ALL_COL_COMMENTS cc WHERE cc.OWNER = c.OWNER AND cc.TABLE_NAME = c.TABLE_NAME AND cc.COLUMN_NAME = c.COLUMN_NAME) AS comment
                                        FROM ALL_TAB_COLUMNS c
                                       WHERE c.OWNER = ?
                                         AND c.TABLE_NAME = ?
@@ -196,7 +198,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                               CAST(NULL AS VARCHAR(1)) AS default_value,
                                               CASE WHEN f.RDB$COMPUTED_BLR IS NOT NULL THEN '{ColumnGeneration.Always}'
                                                    WHEN rf.RDB$IDENTITY_TYPE IS NOT NULL THEN '{ColumnGeneration.ByDefault}'
-                                               END AS generated
+                                               END AS generated, rf.RDB$DESCRIPTION AS comment
                                          FROM RDB$RELATION_FIELDS rf
                                          JOIN RDB$FIELDS f ON f.RDB$FIELD_NAME = rf.RDB$FIELD_SOURCE
                                         WHERE 'PUBLIC' = ?
@@ -208,7 +210,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                is_in_primary_key AS is_primary_key,
                                                position AS column_position,
                                                NULLIF(default_expression, '') AS default_value,
-                                               CAST(NULL AS Nullable(String)) AS generated
+                                               CAST(NULL AS Nullable(String)) AS generated, NULLIF(comment, '') AS comment
                                           FROM system.columns
                                          WHERE database = ?
                                            AND table = ?
@@ -883,7 +885,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
     {
         var sqlState = (exception as DbException ?? exception.InnerException as DbException)?.SqlState is { Length: > 0 } state ? state : null;
 
-        return new DatabaseFailure(kind, PostgresConnection.CauseText(exception), sqlState);
+        return new DatabaseFailure(kind, CauseText(exception), sqlState);
     }
 
     internal string BuildConnectionString()
@@ -913,6 +915,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                 builder["Password"] = settings.Password;
                 builder["Pooling"] = false;
                 builder["ConnectionTimeout"] = ConnectTimeoutSeconds;
+                builder["DefaultCommandTimeout"] = Math.Max(0, settings.CommandTimeoutSeconds);
                 builder["AllowUserVariables"] = true;
                 break;
 

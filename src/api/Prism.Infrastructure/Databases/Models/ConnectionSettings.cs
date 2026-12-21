@@ -2,8 +2,33 @@ using System.Text.Json.Serialization;
 
 namespace Prism.Infrastructure.Databases.Models;
 
+/// <summary>Limites e padrões de tempo limite de conexão e de execução de comandos compartilhados entre a API e os drivers.</summary>
+public static class ConnectionTimeoutDefaults
+{
+    public const int ConnectSeconds = 30;
+    public const int ConnectMinSeconds = 5;
+    public const int ConnectMaxSeconds = 600;
+
+    /// <summary>Zero significa sem limite de tempo (aguarda até concluir ou cancelar).</summary>
+    public const int CommandSeconds = 0;
+    public const int CommandMinSeconds = 0;
+    public const int CommandMaxSeconds = 86_400;
+}
+
 /// <summary>O que um driver precisa para abrir a conexão com um banco. Carrega a senha do banco: nunca vai a log.</summary>
-public sealed record ConnectionSettings(EDatabaseEngine Engine, string Host, int Port, string Database, string UserName, string Password, string IsolationLevel = IsolationLevels.Default, ConnectionSshSettings? Ssh = null, ConnectionSslSettings? Ssl = null, ConnectionProxySettings? Proxy = null)
+public sealed record ConnectionSettings(
+    EDatabaseEngine Engine,
+    string Host,
+    int Port,
+    string Database,
+    string UserName,
+    string Password,
+    string IsolationLevel = IsolationLevels.Default,
+    ConnectionSshSettings? Ssh = null,
+    ConnectionSslSettings? Ssl = null,
+    ConnectionProxySettings? Proxy = null,
+    int ConnectTimeoutSeconds = ConnectionTimeoutDefaults.ConnectSeconds,
+    int CommandTimeoutSeconds = ConnectionTimeoutDefaults.CommandSeconds)
 {
     /// <summary>O `ToString()` gerado de um record imprime todas as propriedades, e esta tem a senha (RN-LOG-001).</summary>
     public override string ToString()

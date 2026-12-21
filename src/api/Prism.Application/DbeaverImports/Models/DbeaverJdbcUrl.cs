@@ -14,6 +14,7 @@ internal static class DbeaverJdbcUrl
     private const string PostgreSql = "jdbc:postgresql://";
     private const string Db2 = "jdbc:db2://";
     private const string Informix = "jdbc:informix-sqli://";
+    private const string MySql = "jdbc:mysql://";
 
     /// <summary>
     /// Os campos de uma URL que casou: o host, a porta (nula quando a URL não a traz, e o padrão de cada banco é de quem chama), o banco de dados (nulo quando vazio)
@@ -37,6 +38,7 @@ internal static class DbeaverJdbcUrl
             EDatabaseEngine.PostgreSql => ParsePostgreSql(url),
             EDatabaseEngine.Db2 => ParseDb2(url),
             EDatabaseEngine.Informix => ParseInformix(url),
+            EDatabaseEngine.MySql => ParseHostPathUrl(url, MySql),
             _ => null
         };
 
@@ -113,11 +115,14 @@ internal static class DbeaverJdbcUrl
         => scheme.Length > 6 && scheme.StartsWith("jdbc:", StringComparison.OrdinalIgnoreCase) && scheme[^1] == ':' && scheme[5..^1].All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
 
     private static Parsed? ParsePostgreSql(string url)
+        => ParseHostPathUrl(url, PostgreSql);
+
+    private static Parsed? ParseHostPathUrl(string url, string prefix)
     {
-        if (!url.StartsWith(PostgreSql, StringComparison.OrdinalIgnoreCase))
+        if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             return null;
 
-        var rest = url[PostgreSql.Length..];
+        var rest = url[prefix.Length..];
         var end = rest.IndexOfAny(['/', '?']);
         var authority = end < 0 ? rest : rest[..end];
 

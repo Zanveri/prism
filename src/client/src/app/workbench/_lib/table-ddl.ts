@@ -22,12 +22,12 @@ export type DdlInput = {
 
 const sameNames = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((name, position) => name === b[position]);
 
-const nameList = (names: readonly string[]) => `(${names.map(quoteIdentifier).join(", ")})`;
+const nameList = (names: readonly string[], engine: Engine) => `(${names.map((name) => quoteIdentifier(name, engine)).join(", ")})`;
 
 /** O que a API devolveu para uma chave estrangeira, como cláusula da tabela. O Informix escreve o nome da restrição DEPOIS da definição. */
 function foreignKeyClause(engine: Engine, foreignKey: ForeignKey): string {
-  const definition = `FOREIGN KEY ${nameList(foreignKey.columns)} REFERENCES ${quoteIdentifier(foreignKey.referencedSchema)}.${quoteIdentifier(foreignKey.referencedTable)} ${nameList(foreignKey.referencedColumns)}`;
-  return engine === 3 ? `${definition} CONSTRAINT ${quoteIdentifier(foreignKey.name)}` : `CONSTRAINT ${quoteIdentifier(foreignKey.name)} ${definition}`;
+  const definition = `FOREIGN KEY ${nameList(foreignKey.columns, engine)} REFERENCES ${quoteIdentifier(foreignKey.referencedSchema, engine)}.${quoteIdentifier(foreignKey.referencedTable, engine)} ${nameList(foreignKey.referencedColumns, engine)}`;
+  return engine === 3 ? `${definition} CONSTRAINT ${quoteIdentifier(foreignKey.name, engine)}` : `CONSTRAINT ${quoteIdentifier(foreignKey.name, engine)} ${definition}`;
 }
 
 /** O que a API devolveu para uma restrição CHECK (RN-CAT-005). No Informix, o nome vem depois da definição (`CHECK (...) CONSTRAINT "nome"`). */
@@ -36,14 +36,14 @@ function checkClause(engine: Engine, check: TableCheck): string {
   const wrapped = expr.startsWith("(") && expr.endsWith(")") ? expr : `(${expr})`;
   const definition = `CHECK ${wrapped}`;
   if (check.name.trim() === "") return definition;
-  return engine === 3 ? `${definition} CONSTRAINT ${quoteIdentifier(check.name)}` : `CONSTRAINT ${quoteIdentifier(check.name)} ${definition}`;
+  return engine === 3 ? `${definition} CONSTRAINT ${quoteIdentifier(check.name, engine)}` : `CONSTRAINT ${quoteIdentifier(check.name, engine)} ${definition}`;
 }
 
-function columnClause(column: Column): string {
+function columnClause(column: Column, engine: Engine): string {
   const typePart = column.type === "" ? "" : ` ${column.type}`;
   const defaultPart = column.defaultValue != null && column.defaultValue.trim() !== "" ? ` DEFAULT ${column.defaultValue.trim()}` : "";
   const nullPart = column.isNullable ? "" : " NOT NULL";
-  return `${quoteIdentifier(column.name)}${typePart}${defaultPart}${nullPart}`;
+  return `${quoteIdentifier(column.name, engine)}${typePart}${defaultPart}${nullPart}`;
 }
 
 /**
@@ -60,18 +60,18 @@ export function approximateDdl({ engine, schema, name, kind, columns, foreignKey
 
   const ordered = [...columns].sort((a, b) => a.position - b.position);
   const primaryKey = ordered.filter((column) => column.isPrimaryKey).map((column) => column.name);
-  const table = `${quoteIdentifier(schema)}.${quoteIdentifier(name)}`;
+  const table = `${quoteIdentifier(schema, engine)}.${quoteIdentifier(name, engine)}`;
 
   const clauses = [
-    ...ordered.map(columnClause),
-    ...(primaryKey.length === 0 ? [] : [`PRIMARY KEY ${nameList(primaryKey)}`]),
+    ...ordered.map((column) => columnClause(column, engine)),
+    ...(primaryKey.length === 0 ? [] : [`PRIMARY KEY ${nameList(primaryKey, engine)}`]),
     ...foreignKeys.map((foreignKey) => foreignKeyClause(engine, foreignKey)),
     ...checks.filter((check) => check.expression.trim() !== "").map((check) => checkClause(engine, check)),
   ];
 
   const indexStatements = indexes
     .filter((index) => index.columns.length > 0 && !(index.isUnique && primaryKey.length > 0 && sameNames(index.columns, primaryKey)))
-    .map((index) => `CREATE${index.isUnique ? " UNIQUE" : ""} INDEX ${quoteIdentifier(index.name)} ON ${table} ${nameList(index.columns)};`);
+    .map((index) => `CREATE${index.isUnique ? " UNIQUE" : ""} INDEX ${quoteIdentifier(index.name, engine)} ON ${table} ${nameList(index.columns, engine)};`);
 
   return [`-- ${copy.warning}`, ...(kind === "unknown" ? [`-- ${copy.unknownLine}`] : []), `CREATE TABLE ${table} (`, `${clauses.map((clause) => `  ${clause}`).join(",\n")}`, ");", ...(indexStatements.length === 0 ? [] : ["", ...indexStatements])].join("\n");
 }

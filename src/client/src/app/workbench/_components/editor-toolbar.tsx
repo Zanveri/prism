@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 
-import { Button, HistoryIcon, PlayIcon, PlayScriptIcon, PlayValuesIcon, StopIcon } from "@/components/ui";
+import { Button, ChartIcon, HistoryIcon, PlayIcon, PlayScriptIcon, PlayValuesIcon, StopIcon } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
+
+import { executionPlanCopy } from "../_lib/execution-plan.copy";
 
 import { historyCopy } from "../_lib/history.copy";
 import { scriptRunCopy } from "../_lib/script-run.copy";
@@ -24,6 +26,9 @@ type EditorToolbarProps = {
   /** RN-VAR-026: o "Executar com valores…", só quando o texto do editor declara variáveis no topo; sem ele, o botão não aparece. */
   onRunWithValues?: () => void;
   valuesShortcut?: { label: string; aria: string };
+  /** Plano de execução / EXPLAIN (`Ctrl+Shift+E`): analisa a consulta selecionada ou no cursor. */
+  onExplain?: () => void;
+  explainShortcut?: string;
   /** RN-HIST-001: abre e fecha o painel do Histórico (`Ctrl+Shift+H`), depois de "Executar script". */
   historyOpen?: boolean;
   onToggleHistory?: () => void;
@@ -50,6 +55,8 @@ export function EditorToolbar({
   onCancel,
   onRunWithValues,
   valuesShortcut,
+  onExplain,
+  explainShortcut = "Ctrl+Shift+E",
   historyOpen = false,
   onToggleHistory,
   connection,
@@ -110,6 +117,21 @@ export function EditorToolbar({
                 className="size-7 border-border bg-raised/70 hover:border-border-strong"
               >
                 <PlayValuesIcon className="size-3.5" />
+              </Button>
+            )}
+            {onExplain === undefined ? null : (
+              <Button
+                type="button"
+                variant="secondary"
+                size="compact"
+                onClick={onExplain}
+                disabled={!runnable}
+                title={executionPlanCopy.toolbarTooltip(explainShortcut)}
+                aria-keyshortcuts="Control+Shift+E"
+                className="h-7 gap-1.5 border-border bg-raised/70 px-2.5 text-xs hover:border-border-strong"
+              >
+                <ChartIcon className="size-3.5" />
+                <span>{executionPlanCopy.toolbarButton}</span>
               </Button>
             )}
           </>

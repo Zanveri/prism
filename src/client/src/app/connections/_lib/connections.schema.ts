@@ -140,6 +140,8 @@ export const connectionSchema = z.object({
   ssh: connectionSshSchema.nullable().optional(),
   ssl: connectionSslSchema.nullable().optional(),
   proxy: connectionProxySchema.nullable().optional(),
+  connectTimeoutSeconds: z.number().int().nullable().optional(),
+  commandTimeoutSeconds: z.number().int().nullable().optional(),
   protections: protectionsSchema,
   createdAt: timestamp,
   updatedAt: timestamp,
@@ -180,7 +182,7 @@ export const engineOptions = [
   { value: 1, label: "PostgreSQL", tag: engineTags[1], defaultPort: 5432, verificationQuery: "SELECT 1" },
   { value: 2, label: "Db2", tag: engineTags[2], defaultPort: 50000, verificationQuery: "SELECT 1 FROM SYSIBM.SYSDUMMY1" },
   { value: 3, label: "Informix", tag: engineTags[3], defaultPort: 9089, verificationQuery: "SELECT 1 FROM systables WHERE tabid = 1" },
-  { value: 4, label: "SQLite", tag: engineTags[4], defaultPort: 1, verificationQuery: "SELECT 1" },
+  { value: 4, label: "SQLite", tag: engineTags[4], defaultPort: 0, verificationQuery: "SELECT 1" },
   { value: 5, label: "MySQL", tag: engineTags[5], defaultPort: 3306, verificationQuery: "SELECT 1" },
   { value: 6, label: "MariaDB", tag: engineTags[6], defaultPort: 3306, verificationQuery: "SELECT 1" },
   { value: 7, label: "Microsoft SQL Server", tag: engineTags[7], defaultPort: 1433, verificationQuery: "SELECT 1" },
@@ -191,6 +193,11 @@ export const engineOptions = [
   { value: 12, label: "Google BigQuery", tag: engineTags[12], defaultPort: 443, verificationQuery: "SELECT 1" },
   { value: 13, label: "Databricks", tag: engineTags[13], defaultPort: 443, verificationQuery: "SELECT 1" },
 ] as const;
+
+/** Bancos de arquivo local que não usam host, porta, usuário nem senha obrigatória (SQLite). */
+export function isFileBasedEngine(engine: Engine | null | undefined): boolean {
+  return engine === 4;
+}
 
 /** O rótulo, a etiqueta, a porta sugerida e a consulta de verificação de um banco. */
 export function engineOption(engine: Engine) {
@@ -289,30 +296,84 @@ const connectionFields = z.object({
     .max(80, validation.connectionNameMax)
     .refine((value) => withoutControl(value, true), controlMessage(validation.fields.connectionName)),
   folderID: z.string().transform(emptyToNull),
-  host: z.string().trim().min(1, validation.hostRequired).max(255, validation.hostMax).refine((value) => withoutControl(value), controlMessage(validation.fields.host)),
-  port: z.string().trim().regex(/^\d+$/, portMessage).transform(Number).pipe(z.number().min(1, portMessage).max(65535, portMessage)),
-  database: z.string().trim().min(1, validation.databaseRequired).max(128, validation.databaseMax).refine((value) => withoutControl(value), controlMessage(validation.fields.database)),
-  userName: z.string().trim().min(1, validation.userRequired).max(128, validation.userMax).refine((value) => withoutControl(value), controlMessage(validation.fields.databaseUser)),
+  host: z.string().trim().max(255, validation.hostMax).refine((value) => withoutControl(value), controlMessage(validation.fields.host)),
+  port: z.string().trim().transform((value) => (value === "" ? 0 : /^\d+$/.test(value) ? Number(value) : Number.NaN)),
+  database: z.string().trim(),
+  userName: z.string().trim().max(128, validation.userMax).refine((value) => withoutControl(value), controlMessage(validation.fields.databaseUser)),
   ...environmentFields,
   ...protectionFields,
   ...verificationFields,
+  connectTimeoutSeconds: z
+    .string()
+    .trim()
+    .refine((value) => value === "" || (/^\d+$/.test(value) && Number(value) >= 5 && Number(value) <= 600), validation.connectTimeout)
+    .transform((value) => (value === "" ? null : Number(value)))
+    .optional(),
+  commandTimeoutSeconds: z
+    .string()
+    .trim()
+    .refine((value) => value === "" || (/^\d+$/.test(value) && Number(value) >= 0 && Number(value) <= 86400), validation.commandTimeout)
+    .transform((value) => (value === "" ? null : Number(value)))
+    .optional(),
   useInternalDescriptions: z.enum(["true", "false", ""]).transform((value) => (value === "" ? null : value === "true")).optional(),
 });
+
+/** Regras por banco: bancos de arquivo local (SQLite) não exigem host, porta, usuário nem senha, e aceitam caminhos de até 1.024 caracteres no arquivo do banco. */
+function validateEngineFields(
+  data: { engine: Engine; host: string; port: number; database: string; userName: string; password: string | null },
+  ctx: z.RefinementCtx,
+  requirePassword: boolean,
+) {
+  const fileBased = isFileBasedEngine(data.engine);
+
+  if (!fileBased && data.host.length === 0) {
+    ctx.addIssue({ code: "custom", path: ["host"], message: validation.hostRequired });
+  }
+
+  const minPort = fileBased ? 0 : 1;
+  if (!Number.isInteger(data.port) || data.port < minPort || data.port > 65535) {
+    ctx.addIssue({ code: "custom", path: ["port"], message: portMessage });
+  }
+
+  if (data.database.length === 0) {
+    ctx.addIssue({ code: "custom", path: ["database"], message: fileBased ? validation.sqliteFileRequired : validation.databaseRequired });
+  } else if (fileBased && data.database.length > 1024) {
+    ctx.addIssue({ code: "custom", path: ["database"], message: validation.sqliteFileMax });
+  } else if (!fileBased && data.database.length > 128) {
+    ctx.addIssue({ code: "custom", path: ["database"], message: validation.databaseMax });
+  } else if (!withoutControl(data.database)) {
+    ctx.addIssue({ code: "custom", path: ["database"], message: controlMessage(fileBased ? validation.fields.sqliteFile : validation.fields.database) });
+  }
+
+  if (!fileBased && data.userName.length === 0) {
+    ctx.addIssue({ code: "custom", path: ["userName"], message: validation.userRequired });
+  }
+
+  if (requirePassword && !fileBased && (data.password === null || data.password.length === 0)) {
+    ctx.addIssue({ code: "custom", path: ["password"], message: validation.passwordRequired });
+  }
+}
 
 /** A senha do banco tem até 1.024 caracteres, contados como veio (RN-CONN-010): ela não é aparada. */
 const passwordMessage = validation.passwordMax;
 
-/** Na criação a senha é obrigatória. Não é aparada: espaço nas pontas faz parte dela. */
-export const createConnectionSchema = connectionFields.extend({ password: z.string().min(1, validation.passwordRequired).max(1024, passwordMessage) });
+/** Na criação a senha é obrigatória nos bancos em rede e opcional no SQLite. Não é aparada: espaço nas pontas faz parte dela. */
+export const createConnectionSchema = connectionFields
+  .extend({ password: z.string().max(1024, passwordMessage) })
+  .superRefine((data, ctx) => validateEngineFields(data, ctx, true));
 
 /** Na edição a senha vazia vira `null`, e a API mantém a gravada (RN-CONN-004). */
-export const editConnectionSchema = connectionFields.extend({ password: z.string().max(1024, passwordMessage).transform(emptyToNull) });
+export const editConnectionSchema = connectionFields
+  .extend({ password: z.string().max(1024, passwordMessage).transform(emptyToNull) })
+  .superRefine((data, ctx) => validateEngineFields(data, ctx, false));
 
 /**
- * RN-TRANSF-015: salvar a edição de uma conexão sem senha gravada (a que a importação trouxe sem ela) exige a senha: não há o que manter, e vazio é "Informe a
+ * RN-TRANSF-015: salvar a edição de uma conexão sem senha gravada (a que a importação trouxe sem ela) exige a senha (exceto no SQLite): não há o que manter, e vazio é "Informe a
  * senha do banco.". O "Testar conexão" usa o `editConnectionSchema`: a senha em branco vai à API, que responde que a conexão não tem senha gravada.
  */
-export const editWithoutPasswordSchema = connectionFields.extend({ password: z.string().min(1, validation.passwordRequired).max(1024, passwordMessage) });
+export const editWithoutPasswordSchema = connectionFields
+  .extend({ password: z.string().max(1024, passwordMessage) })
+  .superRefine((data, ctx) => validateEngineFields(data, ctx, true));
 
 /** RN-NAV-009: o diálogo de renomear conexão, só com o nome, na regra do formulário. */
 export const renameConnectionSchema = connectionFields.pick({ name: true });

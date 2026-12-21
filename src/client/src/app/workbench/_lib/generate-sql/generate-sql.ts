@@ -91,9 +91,11 @@ const copy = generateSqlCopy.sql;
 
 const comment = (text: string) => `-- ${text}`;
 
-/** O nome da tabela no comando: `"esquema"."tabela"` com "Nomes completos" e esquema; senão, só `"tabela"`. */
-export function tableName(table: SqlTable, qualified: boolean): string {
-  return qualified && table.schema !== "" ? `${quoteIdentifier(table.schema)}.${quoteIdentifier(table.name)}` : quoteIdentifier(table.name);
+/** O nome da tabela no comando: `"esquema"."tabela"` (ou crase no MySQL/MariaDB) com "Nomes completos" e esquema; senão, só o nome da tabela. */
+export function tableName(table: SqlTable, qualified: boolean, engine?: Engine): string {
+  return qualified && table.schema !== ""
+    ? `${quoteIdentifier(table.schema, engine)}.${quoteIdentifier(table.name, engine)}`
+    : quoteIdentifier(table.name, engine);
 }
 
 /** Os números das linhas num comentário: `3, 4, 20-23, 40` (três ou mais seguidas viram faixa). */
@@ -198,8 +200,9 @@ function literalsOf(plan: SqlPlan, row: SqlRow, needs: Needs): { values: Map<str
 /** As frases de um comando: sem "SQL compacto", uma cláusula por linha; com ela, numa linha só. O `;` vai no fim. */
 const statement = (clauses: readonly string[], compact: boolean) => `${clauses.join(compact ? " " : "\n")};`;
 
-/** A condição de uma coluna: `"coluna" = literal`, ou `"coluna" IS NULL` (o nulo nunca casa com `=`). */
-const equals = (name: string, literal: Literal) => (literal.isNull ? `${quoteIdentifier(name)} IS NULL` : `${quoteIdentifier(name)} = ${literal.sql}`);
+/** A condição `"coluna" = literal` (ou crase no MySQL/MariaDB), ou `IS NULL` (o nulo nunca casa com `=`). */
+const equals = (name: string, literal: Literal, engine?: Engine) =>
+  literal.isNull ? `${quoteIdentifier(name, engine)} IS NULL` : `${quoteIdentifier(name, engine)} = ${literal.sql}`;
 
 /** Os comentários do fim, um por motivo, com os números das linhas na grade. */
 function trailingComments(skipped: Record<Reason, number[]>): string[] {
@@ -227,7 +230,7 @@ const leadingOf = (plan: SqlPlan) => (plan.key.kind === "none" ? [comment(copy.n
 export function generateSql(item: RowSqlItem, plan: SqlPlan, rows: readonly SqlRow[], options: SqlOptions, stopAfter = Infinity): GeneratedSql {
   const table = plan.table ?? options.target ?? { schema: "", name: "" };
   // Na tabela que o Prism não conhece, o esquema e a tabela são os dos campos do diálogo, como foram escritos: "Nomes completos" não se aplica.
-  const name = tableName(table, plan.table === null ? true : options.qualified);
+  const name = tableName(table, plan.table === null ? true : options.qualified, plan.engine);
   const skipped: Record<Reason, number[]> = { truncated: [], binary: [], literal: [], generated: [] };
   const statements: string[] = [];
   const { compact } = options;
@@ -258,8 +261,9 @@ export function generateSql(item: RowSqlItem, plan: SqlPlan, rows: readonly SqlR
   const names = plan.columns.map((column) => column.name);
   const where = conditionColumns(plan);
   const conditionNeeds: Needs = where.map((index) => [index, "read"] as const);
-  const condition = (literal: (index: number, reading: Reading) => Literal) => where.map((index) => equals(names[index], literal(index, "read"))).join(" AND ");
-  const selectList = names.map(quoteIdentifier).join(", ");
+  const condition = (literal: (index: number, reading: Reading) => Literal) =>
+    where.map((index) => equals(names[index], literal(index, "read"), plan.engine)).join(" AND ");
+  const selectList = names.map((column) => quoteIdentifier(column, plan.engine)).join(", ");
 
   switch (item) {
     case "selectEquals":
@@ -272,7 +276,7 @@ export function generateSql(item: RowSqlItem, plan: SqlPlan, rows: readonly SqlR
 
     case "insert": {
       const columns = insertColumns(plan, options);
-      const list = columns.map((index) => quoteIdentifier(names[index])).join(", ");
+      const list = columns.map((index) => quoteIdentifier(names[index], plan.engine)).join(", ");
       const written = eachRow(
         columns.map((index) => [index, "shown"] as const),
         (literal) => statement([`INSERT INTO ${name} (${list})`, `VALUES (${columns.map((index) => literal(index, "shown").sql).join(", ")})`], compact),
@@ -288,7 +292,7 @@ export function generateSql(item: RowSqlItem, plan: SqlPlan, rows: readonly SqlR
       const needs: Needs = [...set.map((index) => [index, "shown"] as const), ...key.map((index) => [index, "shown"] as const), ...conditionNeeds];
       const written = eachRow(needs, (literal, row) => {
         const columns = plan.columns.flatMap((column, index) => (set.includes(index) || (key.includes(index) && row.changed.includes(column.at)) ? [index] : []));
-        const assignments = columns.map((index) => `${quoteIdentifier(names[index])} = ${literal(index, "shown").sql}`).join(", ");
+        const assignments = columns.map((index) => `${quoteIdentifier(names[index], plan.engine)} = ${literal(index, "shown").sql}`).join(", ");
         return statement([`UPDATE ${name}`, `SET ${assignments}`, `WHERE ${condition(literal)}`], compact);
       });
       if (!written) return tooLarge;
@@ -334,16 +338,16 @@ function selectIn(plan: SqlPlan, rows: readonly SqlRow[], name: string, options:
   const trailing = trailingComments(skipped);
   if (tuples.length === 0) return { text: trailing.join("\n"), skipped: left, rows: rows.length };
 
-  const head = [`SELECT ${names.map(quoteIdentifier).join(", ")}`, `FROM ${name}`];
+  const head = [`SELECT ${names.map((column) => quoteIdentifier(column, plan.engine)).join(", ")}`, `FROM ${name}`];
   let condition: string;
   if (plan.key.kind === "complete" && where.length === 1) {
-    condition = `WHERE ${quoteIdentifier(names[where[0]])} IN (${tuples.map(([literal]) => literal.sql).join(", ")})`;
+    condition = `WHERE ${quoteIdentifier(names[where[0]], plan.engine)} IN (${tuples.map(([literal]) => literal.sql).join(", ")})`;
   } else if (plan.key.kind === "complete" && plan.engine === 1) {
     const list = tuples.map((tuple) => `(${tuple.map((literal) => literal.sql).join(", ")})`);
-    const columns = `(${where.map((index) => quoteIdentifier(names[index])).join(", ")})`;
+    const columns = `(${where.map((index) => quoteIdentifier(names[index], plan.engine)).join(", ")})`;
     condition = compact ? `WHERE ${columns} IN (${list.join(", ")})` : `WHERE ${columns} IN (\n${list.map((entry) => `  ${entry}`).join(",\n")}\n)`;
   } else {
-    const terms = tuples.map((tuple) => `(${tuple.map((literal, position) => equals(names[where[position]], literal)).join(" AND ")})`);
+    const terms = tuples.map((tuple) => `(${tuple.map((literal, position) => equals(names[where[position]], literal, plan.engine)).join(" AND ")})`);
     condition = `WHERE ${terms.join(compact ? " OR " : "\n   OR ")}`;
   }
 

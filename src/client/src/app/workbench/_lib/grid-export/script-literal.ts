@@ -42,6 +42,11 @@ function postgresEscapeLiteral(value: string): string | null {
   return `E'${value.replaceAll("\\", "\\\\").replaceAll("'", "''").replaceAll("\r", "\\r")}'`;
 }
 
+function mysqlEscapeLiteral(value: string): string | null {
+  if (!fitsFilter(value.replace(/[\n\r\t]/g, ""))) return null;
+  return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "''").replaceAll("\r", "\\r")}'`;
+}
+
 /**
  * O valor de uma célula como literal de um SCRIPT gerado (RN-GRADE-006), ou `null` quando ele não vira literal. É o `sqlLiteral` (feito para o campo de
  * filtro, de uma linha só) em tudo o que ele resolve: a aspa dobrada, a barra invertida de cada banco (o `E'...'` do PostgreSQL; como está no Db2 e no
@@ -61,6 +66,7 @@ function postgresEscapeLiteral(value: string): string | null {
 export function scriptLiteral(engine: Engine, value: string, kind: QueryColumn["kind"]): string | null {
   if (!lineBreak.test(value)) return sqlLiteral(engine, value, kind);
   if (engine === 1 && value.includes("\r")) return postgresEscapeLiteral(value);
+  if ((engine === 5 || engine === 6) && value.includes("\r")) return mysqlEscapeLiteral(value);
 
   // Informix é o banco 3 (PostgreSQL 1, Db2 2). `split` com grupo devolve texto, caractere, texto, caractere… : os de índice ímpar são os caracteres.
   const informix = engine === 3;
@@ -91,6 +97,7 @@ export const db2HexPieceDigits = 32_672;
 export function binaryLiteral(engine: Engine, hex: string, type: string): string | null {
   const digits = hex.toUpperCase();
   if (engine === 1) return `decode('${digits}', 'hex')`;
+  if (engine === 4 || engine === 5 || engine === 6) return `X'${digits}'`;
   if (engine !== 2) return null;
 
   const name = type.trim().toUpperCase();

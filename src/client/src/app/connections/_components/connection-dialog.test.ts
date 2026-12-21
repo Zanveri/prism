@@ -209,4 +209,34 @@ describe("o diálogo de conexão sobre a área de trabalho (RN-NAV-004 e 005)", 
     expect(comRede).toContain('value="/certs/client.key"');
     expect(comRede).toContain('value="socks.exemplo.local"');
   });
+
+  it("SQLite mostra formulário simplificado: caminho do arquivo, botão Procurar e senha opcional, sem host, porta, usuário, sessão nem abas de rede", () => {
+    const sqlite: Connection = {
+      ...mes,
+      id: "7d2f9a10-aaaa-4bbb-8ccc-000000000004",
+      name: "Estoque local",
+      engine: 4,
+      host: "",
+      port: 0,
+      database: "C:\\dados\\estoque.db",
+      userName: "",
+      hasPassword: false,
+    };
+
+    const markup = render({ mode: "edit", connection: sqlite });
+
+    expect(markup).toContain("Arquivo do banco");
+    expect(markup).toContain("Procurar…");
+    expect(markup).toContain("Senha de criptografia (opcional)");
+    expect(markup).toContain('value="C:\\dados\\estoque.db"');
+    expect(markup).toContain('<input type="hidden" name="host" value=""/>');
+    expect(markup).toContain('<input type="hidden" name="port" value="0"/>');
+    expect(markup).toContain('<input type="hidden" name="userName" value=""/>');
+    expect(markup).not.toContain('id="cx-host"');
+    expect(markup).not.toContain('id="cx-port"');
+    expect(markup).not.toContain('id="cx-user"');
+    expect(markup).not.toContain('id="cx-session-title"');
+    expect(markup).not.toContain("SSH, SSL, ...");
+    expect(markup).not.toContain("Preencha para conectar.");
+  });
 });

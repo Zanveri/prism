@@ -515,4 +515,59 @@ public sealed class ConnectionValidatorsTests
         //Assert
         result.ShouldNotHaveAnyValidationErrors();
     }
+
+    [Trait("CreateConnectionValidator", "Sqlite")]
+    [Fact(DisplayName = "OK SQLite aceita host, usuário e senha vazios, porta 0 e caminho de até 1.024 caracteres")]
+    public void Sqlite_ShouldBeOK_WithoutNetworkFieldsOrPassword()
+    {
+        //Arrange
+        var longPath = @"C:\dados\" + new string('a', 1000) + ".db";
+        var create = ConnectionFakers.ReturnCreateConnectionCommandValid(
+            engine: EDatabaseEngine.Sqlite,
+            host: string.Empty,
+            port: 0,
+            database: longPath,
+            userName: string.Empty,
+            password: string.Empty);
+        var update = ConnectionFakers.ReturnUpdateConnectionCommandValid(
+            engine: EDatabaseEngine.Sqlite,
+            host: string.Empty,
+            port: 0,
+            database: ":memory:",
+            userName: string.Empty,
+            password: null);
+        var test = new Prism.Application.Connections.Features.TestConnection.TestConnectionCommand
+        {
+            Engine = EDatabaseEngine.Sqlite,
+            Host = string.Empty,
+            Port = 0,
+            Database = longPath,
+            UserName = string.Empty,
+            Password = string.Empty
+        };
+
+        //Act & Assert
+        CreateValidator.TestValidate(create).ShouldNotHaveAnyValidationErrors();
+        UpdateValidator.TestValidate(update).ShouldNotHaveAnyValidationErrors();
+        new Prism.Application.Connections.Features.TestConnection.TestConnectionValidator().TestValidate(test).ShouldNotHaveAnyValidationErrors();
+    }
+
+    [Trait("CreateConnectionValidator", "Sqlite")]
+    [Fact(DisplayName = "ERRO SQLite exige o caminho do arquivo e limita a 1.024 caracteres")]
+    public void Sqlite_ShouldBeError_WhenFilePathIsMissingOrTooLong()
+    {
+        //Arrange
+        var missing = ConnectionFakers.ReturnCreateConnectionCommandValid(
+            engine: EDatabaseEngine.Sqlite,
+            host: string.Empty,
+            port: 0,
+            database: "   ",
+            userName: string.Empty,
+            password: string.Empty);
+        var tooLong = missing with { Database = new string('a', 1025) };
+
+        //Act & Assert
+        CreateValidator.TestValidate(missing).ShouldHaveValidationErrorFor(nameof(CreateConnectionCommand.Database)).WithErrorCode("CONNECTION_INVALID");
+        CreateValidator.TestValidate(tooLong).ShouldHaveValidationErrorFor(nameof(CreateConnectionCommand.Database)).WithErrorCode("CONNECTION_INVALID");
+    }
 }

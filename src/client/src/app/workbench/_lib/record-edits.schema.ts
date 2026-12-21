@@ -20,7 +20,7 @@ const editTableSchema = z.object({ schema: z.string(), name: z.string(), key: z.
 /** RN-GRADE-020: o `kind` e o `keyColumns` de cada tabela, que a API sempre manda (a chave pelo nome: a da edição, ou a primeira candidata; vazia sem chave). */
 const sqlTableFields = { kind: z.enum(editTableKinds).catch("other"), keyColumns: z.array(z.string()) };
 
-const editColumnSchema = z.object({ table: z.number().int().nullable(), baseColumn: z.string().nullable(), editable: z.boolean(), reason: z.string().nullable(), nullable: z.boolean(), generated: z.string().nullable() });
+const editColumnSchema = z.object({ table: z.number().int().nullable(), baseColumn: z.string().nullable(), editable: z.boolean(), reason: z.string().nullable(), nullable: z.boolean(), generated: z.string().nullable(), comment: z.string().nullish().catch(null) });
 
 /**
  * O alvo como a edição o lê. O `kind` e o `keyColumns` (RN-GRADE-020) ficam quando vêm, para o "Gerar SQL" usar o alvo que a edição já pediu (RN-EDIT-010:

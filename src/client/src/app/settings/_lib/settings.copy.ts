@@ -402,6 +402,12 @@ const pt = {
     defaultMode: "Modo padrão nas novas abas",
     defaultIsolation: "Nível de isolamento padrão",
     note: "Vale para cada aba nova de consulta ou de registros. As abas já abertas continuam como estão; quando o nível escolhido não existe no banco da aba, ela abre em Padrão do banco.",
+    timeouts: {
+      title: "Tempos limite padrão (timeout)",
+      connectLabel: "Tempo limite de conexão (segundos)",
+      commandLabel: "Tempo limite de comando (segundos)",
+      hint: "Conexão: 5 a 600 s (padrão 30 s). Comando: 0 a 86.400 s — use 0 para sem limite (aguarda até concluir ou cancelar). Cada conexão pode sobrescrever esses valores nas propriedades dela.",
+    },
   },
 } as const;
 

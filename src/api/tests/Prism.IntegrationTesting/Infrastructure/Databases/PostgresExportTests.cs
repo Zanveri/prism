@@ -27,7 +27,8 @@ public sealed class PostgresExportTests
         _settings = await PostgresSingleton.GetSettingsAsync();
 
         // A pasta de dados é do cofre, que estes testes não abrem: nada é gravado nela.
-        _provider = new ServiceCollection().AddInfrastructure(Path.Combine(Path.GetTempPath(), "prism-tests-sem-cofre")).BuildServiceProvider();
+        var driversDirectory = await PostgresDriverSingleton.GetDirectoryAsync();
+        _provider = new ServiceCollection().AddInfrastructure(Path.Combine(Path.GetTempPath(), "prism-tests-sem-cofre")).UseDriverSource(directory: driversDirectory).BuildServiceProvider();
         _client = _provider.GetServices<IDatabaseClient>().Single(client => client.Engine == EDatabaseEngine.PostgreSql);
     }
 

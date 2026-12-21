@@ -1,6 +1,7 @@
 import { queryOptions, type Query, type QueryClient } from "@tanstack/react-query";
 
 import { driverIdOf } from "@/app/drivers/_lib/drivers.model";
+import { defaultPreferences, preferencesStore } from "@/app/settings/_lib/preferences";
 import { apiRequest, ApiRequestError, unwrap, type ApiResult } from "@/lib/api/prism-api";
 import { prismEndpoints } from "@/lib/api/prism-endpoints";
 
@@ -46,7 +47,12 @@ import type { IsolationLevel, TransactionMode } from "./transaction";
  * conexão (RN-ARVORE-006). Falha: 422 `DATABASE_CONNECTION_FAILED` com a mensagem do banco.
  */
 export function openDatabaseSession(connectionId: string, database?: string, transactionMode?: TransactionMode, isolationLevel?: IsolationLevel): Promise<ApiResult<DatabaseSession>> {
-  return apiRequest(prismEndpoints.userDatabaseSessions, { method: "POST", body: { connectionID: connectionId, ...inDatabase(database), ...(transactionMode === undefined ? {} : { transactionMode }), ...(isolationLevel === undefined || isolationLevel === "default" ? {} : { isolationLevel }) }, schema: databaseSessionSchema });
+  const timeouts = preferencesStore.getActive().timeouts;
+  const timeoutOverrides = {
+    ...(timeouts.connectSeconds !== defaultPreferences.timeouts.connectSeconds ? { connectTimeoutSeconds: timeouts.connectSeconds } : {}),
+    ...(timeouts.commandSeconds !== defaultPreferences.timeouts.commandSeconds ? { commandTimeoutSeconds: timeouts.commandSeconds } : {}),
+  };
+  return apiRequest(prismEndpoints.userDatabaseSessions, { method: "POST", body: { connectionID: connectionId, ...inDatabase(database), ...(transactionMode === undefined ? {} : { transactionMode }), ...(isolationLevel === undefined || isolationLevel === "default" ? {} : { isolationLevel }), ...timeoutOverrides }, schema: databaseSessionSchema });
 }
 
 /** RN-TX-001 e 005: o modo de transação da aba. Recusas: 409 `TRANSACTION_OPEN` (saindo do Commit manual com a transação aberta), 422 `TRANSACTIONS_NOT_AVAILABLE`. */

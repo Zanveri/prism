@@ -460,6 +460,33 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             return found.Map(rows => ColumnValuesSql.Missing(check, rows.Rows.Select(row => row[0])));
         }, cancellationToken);
 
+    public Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainAsync(Guid sessionID, string sql, ExplainOptions options, bool readOnly, IReadOnlyList<QueryParameter> parameters, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(ExplainAsync), waitsForTurn: false, async session =>
+        {
+            if (session.Connection.Transaction == ETransactionState.Failed)
+                return TransactionFailed(session);
+
+            var dialect = DialectOf(session);
+            sql = SqlText.RewriteDoubleQuotedLiterals(sql, dialect);
+
+            if (SqlText.HasSeveralStatements(sql, dialect))
+                return new DatabaseFailure(EDatabaseFailure.MultipleStatementsNotSupported, VariableSeveralStatementsMessage);
+
+            if (SqlText.IsTransactionControl(sql, dialect))
+                return new DatabaseFailure(EDatabaseFailure.TransactionControlNotSupported, "Comandos de controle de transação não têm plano de execução.");
+
+            if (QueryParameterRules.Refusal(sql, session.Info.Engine, parameters, "params") is { } invalid)
+                return invalid;
+
+            if (readOnly && options.Analyze && ReadOnlySql.Refusal(sql, session.Info.Engine) is { } reason)
+                return new DatabaseFailure(EDatabaseFailure.ConnectionReadOnly, ReadOnlySql.Message(reason));
+
+            return await InTheTransactionAsync(
+                session,
+                _ => false,
+                () => session.Connection.ExplainAsync(sql, options, readOnly || !options.Analyze, parameters, cancellationToken));
+        }, cancellationToken);
+
     public string? FilterRefusal(Guid sessionID, string? filter)
         => FilterRefusal(sessionID, filter, withParameters: false);
 

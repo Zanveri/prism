@@ -42,12 +42,19 @@ public sealed class DriverCatalogTests
         //Assert
         Assert.Equal(["postgresql", IbmDriverID, "sqlite", "mysql", "mariadb", "sql-server", "oracle", "firebird", "duckdb", "clickhouse", "bigquery", "databricks"], drivers.Select(driver => driver.ID));
         Assert.Equal(["PostgreSQL", "IBM Data Server", "SQLite", "MySQL", "MariaDB", "Microsoft SQL Server", "Oracle", "Firebird", "DuckDB", "ClickHouse", "Google BigQuery", "Databricks"], drivers.Select(driver => driver.Name));
-        Assert.Equal(EDriverKind.Bundled, drivers[0].Kind);
+        Assert.Equal(EDriverKind.Downloadable, drivers[0].Kind);
         Assert.Equal([EDatabaseEngine.PostgreSql], drivers[0].Engines);
+        Assert.Equal("Npgsql", drivers[0].Vendor);
         Assert.Equal(EDriverKind.Downloadable, drivers[1].Kind);
         Assert.Equal("IBM", drivers[1].Vendor);
         Assert.Equal([EDatabaseEngine.Db2, EDatabaseEngine.Informix], drivers[1].Engines);
-        Assert.All(drivers.Skip(2), driver =>
+        Assert.Equal(EDriverKind.Bundled, drivers[2].Kind);
+        Assert.Equal([EDatabaseEngine.Sqlite], drivers[2].Engines);
+        Assert.Equal("Microsoft.Data.Sqlite", drivers[2].Vendor);
+        Assert.Equal(EDriverKind.Downloadable, drivers[3].Kind);
+        Assert.Equal([EDatabaseEngine.MySql], drivers[3].Engines);
+        Assert.Equal("MySqlConnector", drivers[3].Vendor);
+        Assert.All(drivers.Where(driver => driver.ID != "sqlite"), driver =>
         {
             Assert.Equal(EDriverKind.Downloadable, driver.Kind);
             Assert.NotEmpty(driver.Engines!);
@@ -121,15 +128,37 @@ public sealed class DriverCatalogTests
     }
 
     [Trait("DriverCatalog", "LoadDefault")]
-    [Fact(DisplayName = "OK a versão do driver embutido do PostgreSQL é a do Npgsql referenciado")]
-    public void LoadDefault_PostgresVersion_IsTheNpgsqlReference()
+    [Fact(DisplayName = "OK a versão dos drivers sob demanda do PostgreSQL e do MySQL é a das referências de compilação")]
+    public void LoadDefault_PostgresAndMySqlVersions_MatchCompileReferences()
     {
         //Act
-        var reference = typeof(DriverCatalog).Assembly.GetReferencedAssemblies().Single(assembly => assembly.Name == "Npgsql");
+        var pg = Catalog.Find("postgresql")!;
+        var mysql = Catalog.Find("mysql")!;
+        var npgsqlRef = typeof(DriverCatalog).Assembly.GetReferencedAssemblies().Single(assembly => assembly.Name == "Npgsql");
+        var mysqlRef = typeof(DriverCatalog).Assembly.GetReferencedAssemblies().Single(assembly => assembly.Name == "MySqlConnector");
 
         //Assert
-        Assert.Equal(Catalog.Find("postgresql")!.Version, reference.Version!.ToString(3));
-        Assert.StartsWith("https://", Catalog.Find("postgresql")!.License!.Url);
+        Assert.Equal(EDriverKind.Downloadable, pg.Kind);
+        Assert.Equal(pg.Version, npgsqlRef.Version!.ToString(3));
+        Assert.Equal(["linux-x64", "osx-arm64", "osx-x64", "win-x64"], pg.Packages!.Keys.Order());
+        Assert.All(pg.Packages.Values, package =>
+        {
+            Assert.Equal("Npgsql", package.ID);
+            Assert.Equal("Npgsql.dll", package.ManagedAssembly);
+            Assert.StartsWith("https://", package.License.Url);
+        });
+
+        Assert.Equal(EDriverKind.Downloadable, mysql.Kind);
+        // MySqlConnector fixa AssemblyVersion em 2.0.0.0 para compatibilidade binária na linha 2.x; a versão do pacote NuGet é 2.6.2.
+        Assert.Equal(2, mysqlRef.Version!.Major);
+        Assert.Equal("2.6.2", mysql.Version);
+        Assert.Equal(["linux-x64", "osx-arm64", "osx-x64", "win-x64"], mysql.Packages!.Keys.Order());
+        Assert.All(mysql.Packages.Values, package =>
+        {
+            Assert.Equal("MySqlConnector", package.ID);
+            Assert.Equal("MySqlConnector.dll", package.ManagedAssembly);
+            Assert.StartsWith("https://", package.License.Url);
+        });
     }
 
     /// <summary>

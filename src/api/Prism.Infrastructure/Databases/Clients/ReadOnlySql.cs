@@ -89,6 +89,7 @@ public static class ReadOnlySql
             EDatabaseEngine.PostgreSql => ESqlDialect.PostgreSql,
             EDatabaseEngine.Db2 => ESqlDialect.Db2,
             EDatabaseEngine.Informix => ESqlDialect.Informix,
+            EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => ESqlDialect.MySql,
             _ => ESqlDialect.Db2
         };
 
@@ -130,19 +131,23 @@ public static class ReadOnlySql
 
         var first = tokens[start].Upper;
         var postgres = dialect == ESqlDialect.PostgreSql;
+        var mysql = dialect == ESqlDialect.MySql;
 
         // O `EXPLAIN` sem `ANALYZE` só planeja: não executa o comando, nem o de um `DELETE`. Com `ANALYZE` (também entre as opções, e na grafia
         // britânica), executa. No Db2 ele grava o plano nas tabelas de explicação.
-        if (first == "EXPLAIN" && postgres)
+        if (first == "EXPLAIN" && (postgres || mysql))
             return tokens.Any(token => token.IsWord("ANALYZE") || token.IsWord("ANALYSE")) ? ExplainAnalyzeMessage : null;
 
         if (first == "EXPLAIN" && dialect == ESqlDialect.Db2)
             return Db2ExplainMessage;
 
-        if (postgres && first == "SHOW")
+        if ((postgres || mysql) && first == "SHOW")
             return null;
 
-        if (first is not ("SELECT" or "WITH" or "VALUES") && !(postgres && first == "TABLE"))
+        if (mysql && first is "DESCRIBE" or "DESC")
+            return null;
+
+        if (first is not ("SELECT" or "WITH" or "VALUES") && !((postgres || mysql) && first == "TABLE"))
             return Texts.Get("NotARead", first);
 
         var words = tokens.Skip(start + 1).Where(token => token.Kind == ETokenKind.Word).Select(token => token.Upper).ToList();

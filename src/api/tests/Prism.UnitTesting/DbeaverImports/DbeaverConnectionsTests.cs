@@ -70,6 +70,8 @@ public sealed class DbeaverConnectionsTests
     [InlineData("postgresql", "postgresql", EDatabaseEngine.PostgreSql)]
     [InlineData("db2", "db2", EDatabaseEngine.Db2)]
     [InlineData("generic", "informix", EDatabaseEngine.Informix)]
+    [InlineData("mysql", "mysql8", EDatabaseEngine.MySql)]
+    [InlineData("mysql", "mysql5", EDatabaseEngine.MySql)]
     public void Map_Engine(string provider, string driver, EDatabaseEngine engine)
     {
         //Act
@@ -82,7 +84,6 @@ public sealed class DbeaverConnectionsTests
 
     [Trait("DbeaverConnections", "Map")]
     [Theory(DisplayName = "ERRO o banco que o Prism não tem fica de fora, com o nome dele")]
-    [InlineData("mysql", "mysql8", "MySQL")]
     [InlineData("mariadb", "mariaDB", "MariaDB")]
     [InlineData("oracle", "oracle_thin", "Oracle")]
     [InlineData("mssql", "microsoft", "SQL Server")]

@@ -105,6 +105,8 @@ export type GridEditing = {
    * editável altera; nulo enquanto o catálogo não respondeu.
    */
   columnHints: readonly (string | null)[] | null;
+  /** Descrição/comentário de cada coluna no catálogo do banco, para aparecer na dica do cabeçalho abaixo de nome e tipo. */
+  columnDescriptions?: readonly (string | null)[] | null;
   /** As colunas que não se editam, marcadas no cabeçalho ("somente leitura", como no canvas): só na aba de consulta, com o catálogo respondido. */
   columnReadOnly?: readonly boolean[] | null;
   /**

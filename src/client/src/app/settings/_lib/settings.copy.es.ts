@@ -376,5 +376,11 @@ export const settingsCopyEs: SettingsCopy = {
     defaultMode: "Modo predeterminado en las pestañas nuevas",
     defaultIsolation: "Nivel de aislamiento predeterminado",
     note: "Vale para cada pestaña nueva de consulta o de registros. Las pestañas ya abiertas siguen como están; cuando el nivel elegido no existe en la base de datos de la pestaña, se abre en Predeterminado de la base de datos.",
+    timeouts: {
+      title: "Tiempos límite predeterminados (timeout)",
+      connectLabel: "Tiempo límite de conexión (segundos)",
+      commandLabel: "Tiempo límite de comando (segundos)",
+      hint: "Conexión: 5 a 600 s (predeterminado 30 s). Comando: 0 a 86.400 s — usa 0 para sin límite (espera hasta terminar o cancelar). Cada conexión puede sobrescribir estos valores en sus propiedades.",
+    },
   },
 };

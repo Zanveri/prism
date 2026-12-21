@@ -171,4 +171,19 @@
   <data name="ProxyPasswordLength" xml:space="preserve">
     <value>La contraseña del proxy SOCKS puede tener hasta 1.024 caracteres.</value>
   </data>
+  <data name="SqliteFileRequired" xml:space="preserve">
+    <value>Indica el archivo de la base de datos SQLite.</value>
+  </data>
+  <data name="SqliteFileLength" xml:space="preserve">
+    <value>La ruta del archivo de la base de datos puede tener hasta 1.024 caracteres.</value>
+  </data>
+  <data name="SqliteFileControl" xml:space="preserve">
+    <value>La ruta del archivo de la base de datos no puede tener caracteres de control ni de dirección del texto.</value>
+  </data>
+  <data name="ConnectTimeoutRange" xml:space="preserve">
+    <value>El tiempo límite de conexión debe estar entre 5 y 600 segundos.</value>
+  </data>
+  <data name="CommandTimeoutRange" xml:space="preserve">
+    <value>El tiempo límite de comando debe estar entre 0 (sin límite) y 86.400 segundos.</value>
+  </data>
 </root>

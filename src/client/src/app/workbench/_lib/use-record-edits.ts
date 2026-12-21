@@ -613,6 +613,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const marks = useMemo(() => rowMarksOf(view, shown?.rows.length ?? 0, banner.failedRow), [view, shown, banner.failedRow]);
   const count = pendingCount(edits);
   const columnHints = useMemo(() => columnHintsOf(target), [target]);
+  const columnDescriptions = useMemo(() => (target === null ? null : target.columns.map((column) => column.comment ?? null)), [target]);
   // RN-EDIT-018: a coluna inteira pendente, por coluna, o mesmo mapa enquanto as pendências não mudam (a grade o passa a todas as linhas).
   const shownColumns = shown?.columns ?? null;
   const columnPending = useMemo(() => (shownColumns === null ? null : columnPendingOf(edits, shownColumns, engine)), [edits, shownColumns, engine]);
@@ -2328,6 +2329,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
           active,
           editor,
           columnHints,
+          columnDescriptions,
           columnReadOnly,
           columnPending,
           onActivate: setActive,

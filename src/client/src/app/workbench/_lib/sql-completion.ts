@@ -55,7 +55,7 @@ export function isReservedWord(word: string): boolean {
  */
 export function sqlName(name: string, engine: Engine | undefined): string {
   const simple = engine === db2 ? simpleUpper : simpleLower;
-  return simple.test(name) && !reservedWords.has(name.toLowerCase()) ? name : quoteIdentifier(name);
+  return simple.test(name) && !reservedWords.has(name.toLowerCase()) ? name : quoteIdentifier(name, engine);
 }
 
 /**
@@ -224,19 +224,20 @@ export function namesSource(
 
     // A fonte do `lang-sql` é síncrona.
     const result = source(context) as CompletionResult | null;
-    if (result === null || context.state.sliceDoc(result.from, result.from + 1) !== '"') return result;
+    const opening = result === null ? "" : context.state.sliceDoc(result.from, result.from + 1);
+    if (result === null || (opening !== '"' && opening !== "`")) return result;
 
     // A pessoa já abriu as aspas: a biblioteca troca o rótulo por `"` + nome + `"` sem dobrar a aspa de dentro (`a"b` viraria `"a"b"`, e um nome com `;`
     // sairia do nome) e deixa de lado o esquema do nível de cima. Cada sugestão volta a ser o nome como `quoteIdentifier` o escreve, com o esquema na frente quando ativo.
-    return { ...result, options: result.options.map(requoted) };
+    return { ...result, options: result.options.map((option) => requoted(option, engine)) };
   };
 }
 
-export function requoted(option: Completion): Completion {
+export function requoted(option: Completion, engine?: Engine): Completion {
   const { raw, prefix } = option as Partial<NameCompletion>;
   if (raw === undefined || prefix === undefined) return option;
 
-  const label = quoteIdentifier(raw);
+  const label = quoteIdentifier(raw, engine);
   return { ...option, label, apply: prefix === "" ? undefined : prefix + label };
 }
 

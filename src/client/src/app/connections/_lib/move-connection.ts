@@ -24,6 +24,8 @@ export function movedConnectionInput(connection: Connection, folderID: string | 
     ...(connection.ssh !== undefined ? { ssh: sshInputOf(connection.ssh) } : {}),
     ...(connection.ssl !== undefined ? { ssl: connection.ssl } : {}),
     ...(connection.proxy !== undefined ? { proxy: proxyInputOf(connection.proxy) } : {}),
+    ...(connection.connectTimeoutSeconds !== undefined ? { connectTimeoutSeconds: connection.connectTimeoutSeconds } : {}),
+    ...(connection.commandTimeoutSeconds !== undefined ? { commandTimeoutSeconds: connection.commandTimeoutSeconds } : {}),
     ...verificationOf(connection),
   };
 }

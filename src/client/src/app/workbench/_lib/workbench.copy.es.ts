@@ -316,7 +316,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
       attributeInfo: (name: string) => `Info. del atributo (${name})`,
       infoAndColumns: "Info y columnas",
       description: "Descripción",
-      columns: { title: "Columnas", empty: "La API no encontró columnas para esta tabla.", number: "#", name: "Nombre", type: "Tipo", nullable: "Acepta nulo", key: "Clave", yes: "sí", no: "no" },
+      columns: { title: "Columnas", empty: "La API no encontró columnas para esta tabla.", number: "#", name: "Nombre", type: "Tipo", nullable: "Acepta nulo", key: "Clave", description: "Descripción", yes: "sí", no: "no" },
       foreignKeys: { title: "Claves foráneas", empty: "Esta tabla no tiene claves foráneas.", name: "Nombre", columns: "Columnas", references: "Referencia" },
       indexes: { title: "Índices", empty: "Esta tabla no tiene índices.", name: "Nombre", columns: "Columnas", unique: "Único" },
       keys: { PK: "Clave primaria", FK: "Clave foránea" },

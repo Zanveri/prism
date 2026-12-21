@@ -28,7 +28,8 @@ internal sealed class DatabaseObserver : IAsyncDisposable
     public static async Task<DatabaseObserver> OpenAsync(ConnectionSettings settings)
     {
         // O cofre nunca é aberto aqui: só o client do PostgreSQL é usado, e a pasta de dados nem é criada.
-        var provider = new ServiceCollection().AddInfrastructure(Path.Combine(Path.GetTempPath(), "prism-tests-sem-cofre")).BuildServiceProvider();
+        var driversDirectory = await Configurations.PostgresDriverSingleton.GetDirectoryAsync();
+        var provider = new ServiceCollection().AddInfrastructure(Path.Combine(Path.GetTempPath(), "prism-tests-sem-cofre")).UseDriverSource(directory: driversDirectory).BuildServiceProvider();
         var opened = await provider.GetServices<IDatabaseClient>().Single(client => client.Engine == EDatabaseEngine.PostgreSql).OpenAsync(settings, CancellationToken.None);
         Assert.That(opened.IsSuccess, Is.True, opened.IsFailure ? opened.Error.Message : null);
 

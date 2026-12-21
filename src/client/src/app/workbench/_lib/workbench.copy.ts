@@ -375,7 +375,7 @@ const pt = {
       attributeInfo: (name: string) => `Inf. do atributo (${name})`,
       infoAndColumns: "Info. e Colunas",
       description: "Descrição",
-      columns: { title: "Colunas", empty: "A API não achou colunas para esta tabela.", number: "#", name: "Nome", type: "Tipo", nullable: "Aceita nulo", key: "Chave", yes: "sim", no: "não" },
+      columns: { title: "Colunas", empty: "A API não achou colunas para esta tabela.", number: "#", name: "Nome", type: "Tipo", nullable: "Aceita nulo", key: "Chave", description: "Descrição", yes: "sim", no: "não" },
       foreignKeys: { title: "Chaves estrangeiras", empty: "Esta tabela não tem chaves estrangeiras.", name: "Nome", columns: "Colunas", references: "Referência" },
       indexes: { title: "Índices", empty: "Esta tabela não tem índices.", name: "Nome", columns: "Colunas", unique: "Único" },
       keys: { PK: "Chave primária", FK: "Chave estrangeira" },

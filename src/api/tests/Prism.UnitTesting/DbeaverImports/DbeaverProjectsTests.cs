@@ -1,4 +1,5 @@
 using Prism.Application.DbeaverImports.Models;
+using Prism.Infrastructure.Databases.Models;
 using Prism.Infrastructure.DbeaverSources.Models;
 using Prism.TestingCore.Fakers.Dbeaver;
 
@@ -332,7 +333,8 @@ public sealed class DbeaverProjectsTests : IDisposable
         var connections = Read(sourceId).Projects[0].Connections.ToDictionary(connection => connection.ID);
 
         //Assert
-        Assert.Equal("O Prism ainda não tem este banco (MySQL).", connections[DbeaverWorkspace.MySql].Refusal);
+        Assert.Null(connections[DbeaverWorkspace.MySql].Refusal);
+        Assert.Equal(EDatabaseEngine.MySql, connections[DbeaverWorkspace.MySql].Engine);
         Assert.Equal("A conexão usa variáveis do DBeaver (${…}), que o Prism não tem.", connections[DbeaverWorkspace.Variable].Refusal);
         Assert.Equal("Não foi possível ler a URL JDBC desta conexão (jdbc:informix-sqli:…).", connections[DbeaverWorkspace.BadUrl].Refusal);
         Assert.DoesNotContain(DbeaverWorkspace.Mark, connections[DbeaverWorkspace.BadUrl].Refusal);

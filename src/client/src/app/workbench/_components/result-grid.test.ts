@@ -304,6 +304,18 @@ describe("o tipo de dado no cabeçalho é uma preferência (RN-CONFIG-006)", () 
   it("desligado, a dica do cabeçalho só de texto ainda diz o tipo, para quem quiser saber", () => {
     expect(renderHeader({ showType: false })).toContain('title="id · int4"');
   });
+
+  it("quando a coluna tem descrição no catálogo, ela aparece logo abaixo de nome · tipo e antes da dica de seleção", () => {
+    const withDesc = renderHeader({ choosable: true, description: "Número da nota fiscal" });
+    expect(withDesc).toContain('title="id · int4\nNúmero da nota fiscal\nClique para escolher a coluna inteira (Ctrl+Espaço)."');
+
+    const plainWithDesc = renderHeader({ description: "Número da nota fiscal" });
+    expect(plainWithDesc).toContain('title="id · int4\nNúmero da nota fiscal"');
+
+    // Descrição só com espaços não cria linha vazia na dica.
+    const blankDesc = renderHeader({ description: "   " });
+    expect(blankDesc).toContain('title="id · int4"');
+  });
 });
 
 describe("o zoom da grade (RN-GRADE-010)", () => {

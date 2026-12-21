@@ -62,14 +62,34 @@ internal static class ConnectionRules
         return TextRules.HasControlOrDirection(normalized) ? Texts.Get("NameControl") : null;
     }
 
+    /// <summary>Banco baseado em arquivo local (sem host, porta ou usuário obrigatórios): SQLite.</summary>
+    public static bool IsFileBased(EDatabaseEngine engine)
+        => engine == EDatabaseEngine.Sqlite;
+
     public static string? HostRefusal(string? host)
-        => Refusal(host, required: true, HostMaxLength, Texts.Get("HostRequired"), Texts.Get("HostLength"), Texts.Get("HostControl"));
+        => HostRefusal(host, required: true);
+
+    public static string? HostRefusal(string? host, EDatabaseEngine engine)
+        => HostRefusal(host, required: !IsFileBased(engine));
+
+    private static string? HostRefusal(string? host, bool required)
+        => Refusal(host, required, HostMaxLength, Texts.Get("HostRequired"), Texts.Get("HostLength"), Texts.Get("HostControl"));
 
     public static string? PortRefusal(int port)
         => port is >= 1 and <= 65535 ? null : Texts.Get("PortRange");
 
+    public static string? PortRefusal(int port, EDatabaseEngine engine)
+        => IsFileBased(engine)
+            ? (port is >= 0 and <= 65535 ? null : Texts.Get("PortRange"))
+            : PortRefusal(port);
+
     public static string? DatabaseRefusal(string? database)
         => Refusal(database, required: true, DatabaseMaxLength, Texts.Get("DatabaseRequired"), Texts.Get("DatabaseLength"), Texts.Get("DatabaseControl"));
+
+    public static string? DatabaseRefusal(string? database, EDatabaseEngine engine)
+        => IsFileBased(engine)
+            ? Refusal(database, required: true, PathMaxLength, Texts.Get("SqliteFileRequired"), Texts.Get("SqliteFileLength"), Texts.Get("SqliteFileControl"))
+            : DatabaseRefusal(database);
 
     /// <summary>
     /// `required` é o formulário de criar e o teste. No `PATCH` o usuário vazio passa aqui, e quem decide é a gravação: ele só fica vazio na conexão gravada
@@ -228,9 +248,24 @@ internal static class ConnectionRules
     /// RN-REDE-002: o que o driver recebe da conexão gravada: o banco pedido no lugar do dela (RN-ARVORE-006, `null` é o dela), e o túnel e o proxy com o segredo que a
     /// conexão não grava, quando a pessoa o digitou desde que o cofre abriu (<see cref="IUnsavedSecretsService"/>) e para o mesmo servidor (<see cref="SameServer"/>).
     /// </summary>
-    public static ConnectionSettings SettingsOf(VaultConnectionRecord record, string? database, IUnsavedSecretsService? unsavedSecrets)
+    public static ConnectionSettings SettingsOf(
+        VaultConnectionRecord record,
+        string? database,
+        IUnsavedSecretsService? unsavedSecrets,
+        int? defaultConnectTimeoutSeconds = null,
+        int? defaultCommandTimeoutSeconds = null)
         => new(record.Engine, record.Host, record.Port, database ?? record.Database, record.UserName, record.Password,
-            Ssh: WithRemembered(record.Ssh, unsavedSecrets?.Ssh(record.ID)), Ssl: record.Ssl, Proxy: WithRemembered(record.Proxy, unsavedSecrets?.Proxy(record.ID)));
+            Ssh: WithRemembered(record.Ssh, unsavedSecrets?.Ssh(record.ID)),
+            Ssl: record.Ssl,
+            Proxy: WithRemembered(record.Proxy, unsavedSecrets?.Proxy(record.ID)),
+            ConnectTimeoutSeconds: ResolveConnectTimeout(record.ConnectTimeoutSeconds, defaultConnectTimeoutSeconds),
+            CommandTimeoutSeconds: ResolveCommandTimeout(record.CommandTimeoutSeconds, defaultCommandTimeoutSeconds));
+
+    public static int ResolveConnectTimeout(int? connectionTimeoutSeconds, int? defaultTimeoutSeconds = null)
+        => connectionTimeoutSeconds ?? defaultTimeoutSeconds ?? ConnectionTimeoutDefaults.ConnectSeconds;
+
+    public static int ResolveCommandTimeout(int? connectionTimeoutSeconds, int? defaultTimeoutSeconds = null)
+        => connectionTimeoutSeconds ?? defaultTimeoutSeconds ?? ConnectionTimeoutDefaults.CommandSeconds;
 
     /// <summary>O túnel sem o segredo gravado, com o que a pessoa digitou para o mesmo servidor SSH; o gravado, quando há, vale antes.</summary>
     public static ConnectionSshSettings? WithRemembered(ConnectionSshSettings? ssh, ConnectionSshSettings? remembered)
@@ -301,6 +336,17 @@ internal static class ConnectionRules
     /// <summary>Opcional: ausente ou nulo é o padrão (30).</summary>
     public static bool VerificationIntervalIsValid(int? interval)
         => interval is null or (>= VerificationIntervalMin and <= VerificationIntervalMax);
+
+    public static string ConnectTimeoutMessage => Texts.Get("ConnectTimeoutRange");
+    public static string CommandTimeoutMessage => Texts.Get("CommandTimeoutRange");
+
+    /// <summary>Opcional: ausente ou nulo usa o padrão do Prism; preenchido, de 5 a 600 segundos.</summary>
+    public static bool ConnectTimeoutIsValid(int? seconds)
+        => seconds is null or (>= ConnectionTimeoutDefaults.ConnectMinSeconds and <= ConnectionTimeoutDefaults.ConnectMaxSeconds);
+
+    /// <summary>Opcional: ausente ou nulo usa o padrão do Prism; preenchido, de 0 (sem limite) a 86.400 segundos.</summary>
+    public static bool CommandTimeoutIsValid(int? seconds)
+        => seconds is null or (>= ConnectionTimeoutDefaults.CommandMinSeconds and <= ConnectionTimeoutDefaults.CommandMaxSeconds);
 
     /// <summary>Em branco é a consulta do banco (nula). O texto é aparado, e o resto vai ao banco como a pessoa escreveu.</summary>
     public static string? NormalizeVerificationQuery(string? query)

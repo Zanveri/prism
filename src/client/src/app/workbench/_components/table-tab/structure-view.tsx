@@ -9,7 +9,7 @@ import { firstSection, type StructureSection } from "../../_lib/structure-sectio
 import { useRefreshSlot, type RefreshSlot } from "../../_lib/tab-refresh";
 import { recall, remember } from "../../_lib/tab-memory";
 import { ddlState } from "../../_lib/table-ddl";
-import { levelView, structureColumns, structureForeignKeys, structureIndexes } from "../../_lib/table-structure";
+import { levelView, structureColumns, structureForeignKeys, structureIndexes, supportsColumnComments } from "../../_lib/table-structure";
 import { checksQuery, columnsQuery, foreignKeysQuery, indexesQuery } from "../../_lib/table-structure.service";
 import { treeQuery } from "../../_lib/database-sessions.service";
 import { useTableStructureEnrichment } from "../../_lib/use-table-structure-enrichment";
@@ -111,6 +111,7 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
       onRetry={() => void refresh(table)}
       onOpenDiagram={onOpenDiagram}
       tableName={name}
+      showDescription={supportsColumnComments(engine)}
       enrichment={enrichment}
       selectedColumn={selectedColumn}
       onSelectColumn={setSelectedColumn}

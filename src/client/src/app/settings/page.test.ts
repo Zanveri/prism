@@ -486,7 +486,7 @@ describe("Drivers (RN-NAV-006: a lista que era a tela de Drivers)", () => {
   it("é a lista de verdade, com a explicação da tela de Drivers, os grupos e a ação de cada linha; o atalho para a tela antiga saiu", () => {
     const html = drivers(render("drivers", {}, { drivers: [pg, ibm] }).markup);
 
-    expect(html).toContain("O Prism leva só o driver do PostgreSQL");
+    expect(html).toContain("O Prism baixa os drivers dos bancos sob demanda");
     expect([...html.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map((match) => match[1])).toEqual(["Instalados e embutidos", "Disponíveis para baixar"]);
     expect(html).toMatch(/<button[^>]*aria-label="Baixar o driver IBM Data Server"[^>]*>Baixar<\/button>/);
     expect(html).not.toContain("Abrir a tela de Drivers");

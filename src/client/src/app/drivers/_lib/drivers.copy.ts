@@ -6,7 +6,7 @@ import { driversCopyEs } from "./drivers.copy.es";
 /** Os textos da tela de drivers, num lugar só (RN-DRIVER-001 a 009, RN-AVISO-002 a 004). */
 const pt = {
   title: "Drivers",
-  subtitle: "O Prism leva só o driver do PostgreSQL. Os dos outros bancos você baixa quando precisar, aceitando a licença do fabricante.",
+  subtitle: "O Prism baixa os drivers dos bancos sob demanda, para manter o pacote leve e liberar só o que você usar (apenas o SQLite já vem embutido).",
   loading: "Carregando os drivers…",
   loadFailed: "Não foi possível carregar os drivers.",
   retry: "Tentar de novo",

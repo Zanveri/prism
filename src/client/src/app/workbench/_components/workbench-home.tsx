@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ShownEnvironmentPill } from "@/app/connections/_components/shown-environment-pill";
-import type { Connection } from "@/app/connections/_lib/connections.schema";
+import { isFileBasedEngine, type Connection } from "@/app/connections/_lib/connections.schema";
 import type { ShownEnvironment } from "@/app/connections/_lib/environment";
 import { PrismMark } from "@/components/layout/prism-mark";
 import { useToast } from "@/components/ui";
@@ -191,8 +191,14 @@ export function WorkbenchHome({ connections, scripts, environmentOf }: Workbench
                           {connection.readOnly ? <LockIcon className="size-3 flex-none text-subtle" /> : null}
                         </div>
                         <span className="block truncate font-mono text-[11px] text-subtle">
-                          {connection.database ? `${connection.database} · ` : ""}
-                          {connection.host}:{connection.port}
+                          {isFileBasedEngine(connection.engine) ? (
+                            connection.database
+                          ) : (
+                            <>
+                              {connection.database ? `${connection.database} · ` : ""}
+                              {connection.host}:{connection.port}
+                            </>
+                          )}
                         </span>
                       </div>
                       {connected ? (

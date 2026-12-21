@@ -18,6 +18,7 @@ const saved = {
   editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, schemaCompletion: "never", uppercaseKeywords: true, blankLineSeparates: false, showVariableValues: false, formatStyle: "river" },
   results: { nullText: "∅", rowsPerPage: 500, autoLoadMore: true, showColumnTypes: false, gridZoom: 125, resultPlace: "tab" },
   transactions: { mode: "manual", isolationLevel: "serializable" },
+  timeouts: { connectSeconds: 60, commandSeconds: 300 },
   security: { lockEnabled: false, lockAfterMinutes: 45 },
   dataColors: {
     enabled: true,
@@ -46,6 +47,7 @@ describe("o padrão das preferências", () => {
       editor: { fontFamily: "IBM Plex Mono", fontSize: 13, tabSize: 4, autocomplete: true, schemaCompletion: "auto", uppercaseKeywords: false, blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded" },
       results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
       transactions: { mode: "autoCommit", isolationLevel: "default" },
+      timeouts: { connectSeconds: 30, commandSeconds: 0 },
       security: { lockEnabled: true, lockAfterMinutes: 10 },
       dataColors: { enabled: false, target: "text", overrides: {}, rules: [] },
       dataFormat: { boolean: "checkbox", integerGrouping: "none", integerGroupSize: 3, decimal: "none", decimalPlaces: null, date: "none", timestamp: "none", time: "none", binary: "none" },
@@ -54,7 +56,7 @@ describe("o padrão das preferências", () => {
 
   it("não se altera por engano: o padrão é compartilhado por todo mundo que ainda não escolheu nada", () => {
     expect(Object.isFrozen(defaultPreferences)).toBe(true);
-    for (const group of [defaultPreferences.ui, defaultPreferences.editor, defaultPreferences.results, defaultPreferences.transactions, defaultPreferences.security, defaultPreferences.dataColors, defaultPreferences.dataFormat]) expect(Object.isFrozen(group)).toBe(true);
+    for (const group of [defaultPreferences.ui, defaultPreferences.editor, defaultPreferences.results, defaultPreferences.transactions, defaultPreferences.timeouts, defaultPreferences.security, defaultPreferences.dataColors, defaultPreferences.dataFormat]) expect(Object.isFrozen(group)).toBe(true);
   });
 });
 
@@ -170,13 +172,14 @@ describe("a leitura tolerante", () => {
     const parsed = parsePreferences(JSON.stringify({ theme: "system", senha: "segredo", extra: { a: 1 }, results: { nullText: "—", token: "x" } }));
 
     expect(parsed).toEqual({ ...defaultPreferences, theme: "system", results: { ...defaultPreferences.results, nullText: "—" } });
-    expect(Object.keys(parsed).sort()).toEqual(["dataColors", "dataFormat", "editor", "results", "security", "theme", "transactions", "ui"]);
+    expect(Object.keys(parsed).sort()).toEqual(["dataColors", "dataFormat", "editor", "results", "security", "theme", "timeouts", "transactions", "ui"]);
     expect(Object.keys(parsed.results).sort()).toEqual(["autoLoadMore", "gridZoom", "nullText", "resultPlace", "rowsPerPage", "showColumnTypes"]);
   });
 
   it("aceita os limites do esquema", () => {
-    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 10, tabSize: 1 }, results: { rowsPerPage: 50 }, security: { lockAfterMinutes: 1 } }))).toMatchObject({ editor: { fontSize: 10, tabSize: 1 }, results: { rowsPerPage: 50 }, security: { lockAfterMinutes: 1 } });
-    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 24, tabSize: 8 }, results: { rowsPerPage: 1000 }, security: { lockAfterMinutes: 240 } }))).toMatchObject({ editor: { fontSize: 24, tabSize: 8 }, results: { rowsPerPage: 1000 }, security: { lockAfterMinutes: 240 } });
+    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 10, tabSize: 1 }, results: { rowsPerPage: 50 }, security: { lockAfterMinutes: 1 }, timeouts: { connectSeconds: 5, commandSeconds: 0 } }))).toMatchObject({ editor: { fontSize: 10, tabSize: 1 }, results: { rowsPerPage: 50 }, security: { lockAfterMinutes: 1 }, timeouts: { connectSeconds: 5, commandSeconds: 0 } });
+    expect(parsePreferences(JSON.stringify({ editor: { fontSize: 24, tabSize: 8 }, results: { rowsPerPage: 1000 }, security: { lockAfterMinutes: 240 }, timeouts: { connectSeconds: 600, commandSeconds: 86400 } }))).toMatchObject({ editor: { fontSize: 24, tabSize: 8 }, results: { rowsPerPage: 1000 }, security: { lockAfterMinutes: 240 }, timeouts: { connectSeconds: 600, commandSeconds: 86400 } });
+    expect(parsePreferences(JSON.stringify({ timeouts: { connectSeconds: 1, commandSeconds: -5 } })).timeouts).toEqual(defaultPreferences.timeouts);
     expect(parsePreferences(JSON.stringify({ results: { nullText: "123456789012" } })).results.nullText).toBe("123456789012");
     expect(parsePreferences(JSON.stringify({ results: { nullText: "[NULL]" } })).results.nullText).toBe("[NULL]");
   });

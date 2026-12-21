@@ -68,6 +68,6 @@ public static class VaultFakers
         var faker = new Faker("pt_BR");
         var createdAt = faker.Date.Recent().ToUniversalTime();
 
-        return new VaultConnectionRecord(iD ?? Guid.CreateVersion7(), folderID, name ?? faker.Random.String2(length: 12), engine ?? faker.Random.Enum<EDatabaseEngine>(), host ?? faker.Internet.DomainName(), faker.Internet.Port(), database ?? faker.Random.String2(length: 8), userName ?? faker.Internet.UserName(), password ?? faker.Internet.Password(), environmentName, environmentColor, createdAt, createdAt, confirmCommands, readOnly);
+        return new VaultConnectionRecord(iD ?? Guid.CreateVersion7(), folderID, name ?? faker.Random.String2(length: 12), engine ?? faker.Random.Enum(EDatabaseEngine.Sqlite), host ?? faker.Internet.DomainName(), faker.Internet.Port(), database ?? faker.Random.String2(length: 8), userName ?? faker.Internet.UserName(), password ?? faker.Internet.Password(), environmentName, environmentColor, createdAt, createdAt, confirmCommands, readOnly);
     }
 }

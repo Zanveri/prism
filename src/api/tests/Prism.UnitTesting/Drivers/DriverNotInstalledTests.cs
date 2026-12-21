@@ -85,16 +85,18 @@ public sealed class DriverNotInstalledTests : IAsyncLifetime
         Assert.False(IbmAssemblyIsLoaded);
     }
 
-    /// <summary>Sem o driver, quem ocupa o lugar dos dois clients da IBM é o que só responde a recusa; o do PostgreSQL é o de verdade.</summary>
+    /// <summary>Sem o driver instalado, PostgreSQL, MySQL, Db2 e Informix usam o client que só responde a recusa; o SQLite (embutido) segue pronto.</summary>
     [Trait("DriverNotInstalled", "AddInfrastructure")]
-    [Fact(DisplayName = "OK sem o driver, os clients do Db2 e do Informix são os que só respondem a recusa")]
+    [Fact(DisplayName = "OK sem o driver, os clients sob demanda (PostgreSQL, MySQL, Db2 e Informix) são os que só respondem a recusa")]
     public void Clients_WithoutTheDriver_AreTheRefusingOnes()
     {
         //Act
         var clients = _provider.GetServices<IDatabaseClient>().ToDictionary(client => client.Engine);
 
         //Assert
-        Assert.IsType<PostgresClient>(clients[EDatabaseEngine.PostgreSql]);
+        Assert.IsType<ManagedEngineDatabaseClient>(clients[EDatabaseEngine.Sqlite]);
+        Assert.IsType<MissingDriverDatabaseClient>(clients[EDatabaseEngine.PostgreSql]);
+        Assert.IsType<MissingDriverDatabaseClient>(clients[EDatabaseEngine.MySql]);
 
         if (!PlatformHasIbmDriver)
             return;
@@ -102,6 +104,82 @@ public sealed class DriverNotInstalledTests : IAsyncLifetime
         Assert.IsType<MissingDriverDatabaseClient>(clients[EDatabaseEngine.Db2]);
         Assert.IsType<MissingDriverDatabaseClient>(clients[EDatabaseEngine.Informix]);
         Assert.False(IbmAssemblyIsLoaded);
+    }
+
+    [Trait("DriverNotInstalled", "TestAsync")]
+    [Fact(DisplayName = "Erro testar e abrir sessão de PostgreSQL e MySQL sem o driver: DriverNotInstalled com o identificador do driver")]
+    public async Task TestAndOpen_PostgresAndMySql_WithoutTheDriver_IsDriverNotInstalled()
+    {
+        var service = _provider.GetRequiredService<IDatabaseSessionService>();
+
+        var pgTest = await service.TestAsync(Settings(EDatabaseEngine.PostgreSql), CancellationToken.None);
+        var pgOpen = await service.OpenAsync(Guid.NewGuid(), Settings(EDatabaseEngine.PostgreSql), 0, CancellationToken.None);
+        var mysqlTest = await service.TestAsync(Settings(EDatabaseEngine.MySql), CancellationToken.None);
+        var mysqlOpen = await service.OpenAsync(Guid.NewGuid(), Settings(EDatabaseEngine.MySql), 0, CancellationToken.None);
+
+        foreach (var failure in new[] { pgTest.Error, pgOpen.Error })
+        {
+            Assert.Equal(EDatabaseFailure.DriverNotInstalled, failure.Kind);
+            Assert.Equal("postgresql", failure.DriverID);
+            Assert.Contains("PostgreSQL", failure.Message);
+        }
+
+        foreach (var failure in new[] { mysqlTest.Error, mysqlOpen.Error })
+        {
+            Assert.Equal(EDatabaseFailure.DriverNotInstalled, failure.Kind);
+            Assert.Equal("mysql", failure.DriverID);
+            Assert.Contains("MySQL", failure.Message);
+        }
+    }
+
+    /// <summary>
+    /// O ASP.NET Core chama `GetDefinedTypes()` sobre `Prism.Infrastructure` na partida (`ControllerFeatureProvider`).
+    /// Se qualquer classe (ou closure/máquina de estados `async` gerada pelo compilador) declarar campo, base ou interface
+    /// cujo tipo venha de um driver sob demanda (`Npgsql`, `MySqlConnector`, `IBM.Data.Db2`), a API falha ao subir sem o driver.
+    /// </summary>
+    [Trait("DriverNotInstalled", "Metadata")]
+    [Fact(DisplayName = "OK nenhum tipo da Prism.Infrastructure expõe campo, base ou interface de driver sob demanda na varredura de partida")]
+    public void InfrastructureTypes_DoNotExposeOnDemandDriverTypesInFieldsOrHierarchy()
+    {
+        var onDemandAssemblies = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Npgsql", "MySqlConnector", "IBM.Data.Db2" };
+
+        static bool MentionsOnDemand(Type? type, HashSet<string> assemblies)
+        {
+            if (type is null)
+                return false;
+
+            if (type.Assembly.GetName().Name is { } name && assemblies.Contains(name))
+                return true;
+
+            if (type.IsArray || type.IsByRef || type.IsPointer)
+                return MentionsOnDemand(type.GetElementType(), assemblies);
+
+            if (type.IsGenericType)
+                return type.GetGenericArguments().Any(arg => MentionsOnDemand(arg, assemblies));
+
+            return false;
+        }
+
+        var leaks = new List<string>();
+        foreach (var type in typeof(DependencyInjection).Assembly.DefinedTypes)
+        {
+            if (MentionsOnDemand(type.BaseType, onDemandAssemblies))
+                leaks.Add($"{type.FullName} : {type.BaseType}");
+
+            foreach (var iface in type.ImplementedInterfaces)
+            {
+                if (MentionsOnDemand(iface, onDemandAssemblies))
+                    leaks.Add($"{type.FullName} implements {iface}");
+            }
+
+            foreach (var field in type.DeclaredFields)
+            {
+                if (MentionsOnDemand(field.FieldType, onDemandAssemblies))
+                    leaks.Add($"{type.FullName}.{field.Name} ({field.FieldType})");
+            }
+        }
+
+        Assert.Empty(leaks);
     }
 
     private static void AssertRefusal(DatabaseFailure failure)

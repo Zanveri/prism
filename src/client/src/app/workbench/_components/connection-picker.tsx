@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { ReadOnlyMark } from "@/app/connections/_components/read-only-mark";
 import { ShownEnvironmentPill } from "@/app/connections/_components/shown-environment-pill";
-import type { Connection } from "@/app/connections/_lib/connections.schema";
+import { isFileBasedEngine, type Connection } from "@/app/connections/_lib/connections.schema";
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
 import { environmentLookup, type EnvironmentLookup, type ShownEnvironment } from "@/app/connections/_lib/environment";
 import { readOnlyHintOf } from "@/app/connections/_lib/protections";
@@ -52,7 +52,12 @@ type ConnectionButtonViewProps = {
  */
 export function ConnectionButtonView({ connection, environment, readOnly = null, check = null, shortcut, open, panelId, buttonRef, onToggle }: ConnectionButtonViewProps) {
   const view = connection == null || check === null ? null : checkView(check);
-  const title = connection == null ? copy.noneTitle(shortcut.label) : copy.title(connection.host, connection.port, connection.userName, shortcut.label);
+  const title =
+    connection == null
+      ? copy.noneTitle(shortcut.label)
+      : isFileBasedEngine(connection.engine)
+        ? `${connection.database}\n${shortcut.label}`
+        : copy.title(connection.host, connection.port, connection.userName, shortcut.label);
   return (
     <button
       ref={buttonRef}
@@ -131,7 +136,7 @@ export function ConnectionListView({ id, query, choices, total, active, current,
         role="option"
         aria-selected={selected}
         aria-disabled={busy || undefined}
-        title={`${connection.host}:${connection.port}`}
+        title={isFileBasedEngine(connection.engine) ? connection.database : `${connection.host}:${connection.port}`}
         onPointerEnter={() => onActive(index)}
         onClick={() => onChoose(choice)}
         className={cn("flex min-w-0 flex-col gap-0.5 rounded-sm px-2.5 py-1.5", busy ? "cursor-not-allowed opacity-60" : "cursor-pointer", index === active ? "bg-selected" : "bg-transparent", selected ? "font-semibold text-ink" : "text-body")}

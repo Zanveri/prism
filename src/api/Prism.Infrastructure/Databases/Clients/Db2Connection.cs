@@ -78,7 +78,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                                                       CASE WHEN GENERATED = 'A' AND TEXT IS NOT NULL THEN TRIM(SUBSTR(TEXT, LOCATE('(', TEXT) + 1, LENGTH(RTRIM(TEXT)) - LOCATE('(', TEXT) - 1))
                                                            ELSE ""DEFAULT""
                                                        END AS default_value,
-                                                      CASE GENERATED WHEN 'A' THEN '{ColumnGeneration.Always}' WHEN 'D' THEN '{ColumnGeneration.ByDefault}' END AS generated
+                                                      CASE GENERATED WHEN 'A' THEN '{ColumnGeneration.Always}' WHEN 'D' THEN '{ColumnGeneration.ByDefault}' END AS generated,
+                                                      REMARKS AS comment
                                                  FROM SYSCAT.COLUMNS
                                                 WHERE TABSCHEMA = ?
                                                   AND TABNAME = ?
