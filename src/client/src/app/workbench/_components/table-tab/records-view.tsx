@@ -29,6 +29,7 @@ import { foreignKeysQuery } from "../../_lib/table-structure.service";
 import { canClear, clearRecords, filterRecords, idleNotice, needsFirstRun, orderRecords, runRecords, settleHandoff, takeHandoff } from "../../_lib/table-view";
 import { saveQuestion, type WholeColumnQuestion } from "../../_lib/command-confirmation";
 import { useAutoRefresh } from "../../_lib/use-auto-refresh";
+import { useBooleanColumnDetection } from "../../_lib/use-boolean-column-detection";
 import { useCommandConfirmation } from "../../_lib/use-command-confirmation";
 import { isAutoRun, isPersonBusy, useQueryRunner, type QueryRunner } from "../../_lib/use-query-runner";
 import type { TableView } from "../../_lib/workbench-model";
@@ -110,6 +111,17 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
   const { preferences } = usePreferences();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const shownRows = state.status === "rows" ? state : state.status === "running" && state.previous?.status === "rows" ? state.previous : null;
+  const detectedColumns = useBooleanColumnDetection({
+    connectionId,
+    database,
+    engine,
+    schema,
+    table: name,
+    columns: shownRows?.columns,
+    rows: shownRows?.rows,
+    enabled: visible && !disconnected,
+  });
 
   const remembered = recall(tabId, "records");
   const [draft, setDraft] = useState(remembered?.draft ?? "");
@@ -403,6 +415,7 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
         environmentColor={environmentColor}
         // As larguras das colunas (RN-GRADE-009) ficam lembradas pela aba: esta vista desmonta ao trocar para a Estrutura ou o Diagrama.
         tabId={tabId}
+        columns={detectedColumns}
         records={{
           name: `${schema}.${name}`,
           onRefresh: refresh,

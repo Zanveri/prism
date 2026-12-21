@@ -248,6 +248,7 @@ export function getBridge(): PrismBridge {
       // RN-DBEAVER-003: fora do Electron não há quem procure o DBeaver nem copie os arquivos: as entradas ficam desabilitadas, com a dica.
       dbeaver: { available: false, source: () => Promise.reject(new Error(dbeaverOutsideElectron)), release: async () => {} },
       openExternalEditor: async () => false,
+      choosePluginFolder: async () => null,
     };
   }
 
@@ -685,5 +686,18 @@ export async function openExternalEditor(request: { content: string; extension: 
     return reply === true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Abre o explorador de arquivos nativo do SO para escolher a pasta de um plugin local (`prism:plugin-folder`).
+ * Nunca lança: devolve `null` quando cancelado ou fora do Electron.
+ */
+export async function choosePluginFolder(): Promise<string | null> {
+  try {
+    const parsed = dataFolderSchema.safeParse(await getBridge().choosePluginFolder?.());
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
   }
 }

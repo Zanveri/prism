@@ -50,7 +50,10 @@ type StructureViewProps = {
  */
 export function StructureView({ tabId, connectionId, database, engine, schema, name, visible, onOpenDiagram, refreshSlot }: StructureViewProps) {
   const [section, setSection] = useState<StructureSection>(() => recall(tabId, "structure") ?? firstSection);
-  const [selectedColumn, setSelectedColumn] = useState<string | null>(null);
+  const tableKey = `${schema}.${name}`;
+  const [selection, setSelection] = useState<{ tableKey: string; column: string | null }>({ tableKey, column: null });
+  const selectedColumn = selection.tableKey === tableKey ? selection.column : null;
+  const setSelectedColumn = useCallback((column: string | null) => setSelection({ tableKey, column }), [tableKey]);
   useEffect(() => remember(tabId, "structure", section), [tabId, section]);
 
   const queryClient = useQueryClient();

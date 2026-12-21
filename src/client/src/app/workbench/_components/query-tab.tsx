@@ -43,6 +43,7 @@ import { useRecordEdits, type GridFilterSource, type GridFollowSource, type Grid
 import { useResultLinks } from "../_lib/use-result-links";
 import { inDatabase } from "../_lib/navigator-model";
 import { useAutoRefresh } from "../_lib/use-auto-refresh";
+import { useBooleanColumnDetection } from "../_lib/use-boolean-column-detection";
 import { useCommandConfirmation } from "../_lib/use-command-confirmation";
 import { useValuesQuestion } from "../_lib/use-values-question";
 import { useConnectedIds } from "../_lib/use-connected-ids";
@@ -692,6 +693,16 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     },
     [tab.id, tab.connectionId, tab.database, place, onOpenTable, onFocusWindow],
   );
+  const activeRows = kept !== null ? kept.rows : shownRows;
+  const detectedColumns = useBooleanColumnDetection({
+    connectionId: tab.connectionId,
+    database: tab.database,
+    engine,
+    sql: activeRows?.target.sql,
+    columns: activeRows?.columns,
+    rows: activeRows?.rows,
+    enabled: resultShown && (onScreen || place === "window"),
+  });
   const resultLinks = useResultLinks({
     shown: kept !== null ? kept.rows : shownRows,
     connectionId: tab.connectionId,
@@ -933,6 +944,7 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
             id={resultId}
             environmentColor={environmentColor}
             state={kept === null ? state : kept.rows}
+            columns={detectedColumns}
             connected={kept === null && tab.sessionId !== null}
             collapsed={tab.execution === undefined && inPanel && layout.mode === "collapsed"}
             placeControl={onPlace === undefined || tab.execution !== undefined ? undefined : <ResultPlaceButton place={place} items={placeMenu(place, { moving })} onChoose={(next) => onPlace(tab.id, next)} />}

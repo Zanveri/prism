@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { TableStructureEnrichment } from "@/lib/plugins/plugin-runtime";
 
 import { structureColumns, structureForeignKeys, structureIndexes } from "../../_lib/table-structure";
-import { StructureSections } from "./structure-sections";
+import { formatExtraCellPreview, StructureSections } from "./structure-sections";
 
 const noop = () => {};
 
@@ -77,5 +77,67 @@ describe("enriquecimento da Estrutura (Info. e Colunas e descrições internas)"
     const markup = renderWithEnrichment("ordnum");
 
     expect(markup).toContain("Inf. do atributo (ordnum)");
+  });
+
+  it("não abre o drawer antes de clicar em uma linha", () => {
+    const markup = renderWithEnrichment(null);
+
+    expect(markup).not.toContain("Inf. do atributo (");
+  });
+
+  it("exibe reticências (...) quando a descrição tem quebras de linha e mostra o texto completo no drawer", () => {
+    const multilineEnrichment: TableStructureEnrichment = {
+      tableDescription: "tabela do cadastro das máquinas do mes",
+      extraColumns: [{ key: "description", label: "Descrição" }],
+      columnValues: {
+        ordemb: {
+          description:
+            "Indicador do status da máquina\n\nValores válidos\n----------------------------\nM - Parada\nO - Ociosa\nP - Produzindo",
+        },
+        ordnum: { description: "Código da máquina" },
+      },
+      attributeDetails: {
+        ordemb: [
+          { label: "Descrição", value: "Indicador do status da máquina" },
+          { label: "Valores válidos", value: "M - Parada\nO - Ociosa\nP - Produzindo" },
+        ],
+        ordnum: [{ label: "Descrição", value: "Código da máquina" }],
+      },
+    };
+
+    expect(formatExtraCellPreview(multilineEnrichment.columnValues?.ordemb?.description)).toEqual({
+      text: "Indicador do status da máquina...",
+      truncated: true,
+    });
+    expect(formatExtraCellPreview("Código da máquina")).toEqual({
+      text: "Código da máquina",
+      truncated: false,
+    });
+
+    const markup = renderToStaticMarkup(
+      createElement(StructureSections, {
+        section: "columns",
+        onSection: noop,
+        columns: { view: { kind: "ready" }, rows: columns },
+        foreignKeys: { view: { kind: "empty" }, rows: structureForeignKeys([], "informix") },
+        indexes: { view: { kind: "empty" }, rows: structureIndexes([]) },
+        ddl: { kind: "loading" },
+        onCopyDdl: noop,
+        fetching: false,
+        onRefresh: noop,
+        onOpenDiagram: noop,
+        onRetry: noop,
+        tableName: "aiamaq",
+        enrichment: multilineEnrichment,
+        selectedColumn: "ordemb",
+        onSelectColumn: noop,
+      }),
+    ).replaceAll("<wbr/>", "");
+
+    expect(markup).toContain(">Indicador do status da máquina...<");
+    expect(markup).toContain(">Código da máquina<");
+    expect(markup).toContain("Inf. do atributo (ordemb)");
+    expect(markup).toContain("M - Parada");
+    expect(markup).toContain("P - Produzindo");
   });
 });

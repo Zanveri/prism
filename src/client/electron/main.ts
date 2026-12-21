@@ -1052,6 +1052,15 @@ ipcMain.handle("prism:open-external-editor", (event, request: unknown) => {
   });
 });
 
+// Abre o seletor nativo de pasta do sistema operacional para vincular um plugin local em Configurações › Plugins.
+ipcMain.handle("prism:plugin-folder", async (event) => {
+  assertFromApp(event);
+  const window = BrowserWindow.fromWebContents(event.sender);
+  const settings = { properties: ["openDirectory", "showHiddenFiles"] as ("openDirectory" | "showHiddenFiles")[] };
+  const result = window === null || window.isDestroyed() ? await dialog.showOpenDialog(settings) : await dialog.showOpenDialog(window, settings);
+  return result.canceled ? null : (result.filePaths[0] ?? null);
+});
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

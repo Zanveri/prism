@@ -249,6 +249,7 @@ const pt = {
     localPlaceholder: "C:\\Projetos\\PrismPlugins\\SitDescriptions",
     gitHint: "Usa o Git instalado nesta máquina com as suas chaves SSH ou credenciais HTTPS.",
     localHint: "Lê o manifest.json e o main.js diretamente da pasta informada, ideal para desenvolvimento e plugins internos.",
+    browseFolderButton: "Abrir explorador de arquivos para escolher a pasta",
     installButton: "Instalar plugin",
     installingButton: "Instalando…",
     installedTitle: "Plugins instalados",

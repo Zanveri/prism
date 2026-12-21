@@ -16,6 +16,7 @@ import { noSizing, sizingFor, withWidth, type ColumnSizing } from "../_lib/grid-
 import { dataExportCopy } from "../_lib/data-export/data-export.copy";
 import { dataImportCopy } from "../_lib/data-import/data-import.copy";
 import { environmentAccent, environmentColorStyle } from "../_lib/environment-accent";
+import type { QueryColumn } from "../_lib/query.schema";
 import { controlHeight, iconControlSize, type ControlSize } from "../_lib/result-bar";
 import { autoLoadArmed } from "../_lib/result-paging";
 import { platformScriptShortcut } from "../_lib/script-run";
@@ -271,6 +272,8 @@ type ResultPanelProps = {
   exporter?: ExportEntry;
   /** RN-IMPORT-001: "Importar…", só nos Registros, no rodapé, logo depois de "Exportar…". */
   importer?: ImportEntry;
+  /** Colunas com tipos enriquecidos por plugins ativos (ex.: `BooleanDetector` promovendo `SMALLINT` com constraint `(0, 1)` para `boolean`). */
+  columns?: QueryColumn[];
 };
 
 /**
@@ -301,7 +304,7 @@ export function VariableErrorsView({ state, onGoTo }: { state: VariableErrorsSta
  * do banco como ele veio. É estado da tela, e não aviso: fica até o próximo comando (RN-AVISO-005).
  * Tudo o que vem do banco entra como texto (RN-SHELL-002).
  */
-export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, onGoTo, onViewSent, kept, exporter, importer }: ResultPanelProps) {
+export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, onGoTo, onViewSent, kept, exporter, importer, columns: columnsOverride }: ResultPanelProps) {
   // As Estatísticas e o painel Variáveis tomam o corpo da área da mesma forma: nem grade, nem resumo das linhas na barra.
   const statistics = scriptStatistics ?? variables;
   // O comando que a área mostra rodando ("Executando…", a grade esmaecida). A execução da atualização automática (RN-GRADE-014) não: a cada 5 s a grade
@@ -487,7 +490,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
             <div className={cn("flex min-h-0 flex-1 flex-row", running && "opacity-50")}>
               <div key={rows.id} ref={watchGridFocus} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <ResultGrid
-                  columns={rows.columns}
+                  columns={columnsOverride ?? rows.columns}
                 rows={rows.rows}
                 truncated={rows.truncated}
                 generated={rows.generated}

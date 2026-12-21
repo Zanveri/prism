@@ -4,14 +4,17 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import type { Engine } from "@/components/ui";
+import { hasJoinLinkProviders, runJoinLinkProviders } from "@/lib/plugins/plugin-runtime";
+import type { PluginBundle } from "@/lib/plugins/plugins.schema";
+import { pluginBundlesKey } from "@/lib/plugins/plugins.service";
 
 import { hasFailedList, markFailedList } from "./catalog-fetch-failures";
-import type { Column, ForeignKey, ObjectNames, ReferencingForeignKey } from "./database-sessions.schema";
-import { databaseSessionKey, objectNamesKey, objectNamesQuery, treeKey, type FetchedPath } from "./database-sessions.service";
+import type { Column, ForeignKey, ObjectNames, ReferencingForeignKey, TableIndex } from "./database-sessions.schema";
+import { databaseSessionKey, databaseSessionQuery, objectNamesKey, objectNamesQuery, treeKey, type FetchedPath } from "./database-sessions.service";
 import { columnNodes, inDatabase, type NavNode, type TableLevelPath } from "./navigator-model";
 import type { CachedLevel } from "./navigator-search";
 import { cachedLevels, columnOptions, requoted, sameLevels, sqlName } from "./sql-completion";
-import { joinSuggestions, linksOf, onSuggestions, type LinkSuggestion, type StatementTable } from "./sql-join";
+import { joinSuggestions, linksOf, onSuggestions, type LinkSuggestion, type StatementTable, type TableLink } from "./sql-join";
 import { analyzeAt, joinScope, maxAnalyzedLength, resolveQualifier, resolveReference, type Analysis, type Reference, type ResolvedReference } from "./sql-references";
 import { columnsQuery, foreignKeysQuery, referencedByQuery, structureKey } from "./table-structure.service";
 import { defaultSchemasOf, linkCatalog, type LinkCatalog } from "./table-links";
@@ -224,6 +227,66 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
     return listOf<ReferencingForeignKey[]>(structureKey(connectionId, table.schema, table.name, "referencedBy", env.database()), () => queryClient.fetchQuery({ ...referencedByQuery(connectionId, table.schema, table.name, queryClient, true, env.database()), meta: { silent: true } }));
   };
 
+  function activeJoinBundles(): PluginBundle[] {
+    const bundles = queryClient.getQueryData<PluginBundle[]>(pluginBundlesKey) ?? [];
+    return hasJoinLinkProviders(bundles, env.engine()) ? bundles : [];
+  }
+
+  function mergeLinks(nativeLinks: TableLink[], pluginLinks: readonly TableLink[]): TableLink[] {
+    if (pluginLinks.length === 0) return nativeLinks;
+    const merged: TableLink[] = [...nativeLinks];
+    const seen = new Set<string>(
+      nativeLinks.map((link) => {
+        const pairs = link.own.map((col, idx) => `${col.toLowerCase()}=${(link.other[idx] ?? "").toLowerCase()}`).sort();
+        return `${link.table.schema.toLowerCase()}.${link.table.name.toLowerCase()}|${pairs.join("&")}`;
+      }),
+    );
+    for (const link of pluginLinks) {
+      const pairs = link.own.map((col, idx) => `${col.toLowerCase()}=${(link.other[idx] ?? "").toLowerCase()}`).sort();
+      const key = `${link.table.schema.toLowerCase()}.${link.table.name.toLowerCase()}|${pairs.join("&")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(link);
+    }
+    return merged;
+  }
+
+  async function pluginLinksOf(
+    bundles: readonly PluginBundle[],
+    mode: "join" | "on",
+    table: ResolvedReference,
+    otherTables?: readonly ResolvedReference[],
+  ): Promise<TableLink[]> {
+    if (bundles.length === 0 || !canFetch()) return [];
+    const connectionId = env.connectionId();
+    if (connectionId === null) return [];
+
+    let sessionId = openSession();
+    if (sessionId === null && env.autoConnect?.() === true) {
+      try {
+        sessionId = (await queryClient.ensureQueryData(databaseSessionQuery(connectionId, env.database()))).id;
+      } catch {
+        return [];
+      }
+    }
+    if (sessionId === null) return [];
+
+    const cachedIndexes = peek<TableIndex[]>(structureKey(connectionId, table.schema, table.name, "indexes", env.database())).data;
+    const cachedCols = peek<Column[]>(structureColumnsKey(table)).data;
+
+    return runJoinLinkProviders(bundles, {
+      sessionId,
+      connectionId,
+      engine: env.engine(),
+      database: env.database(),
+      mode,
+      table: { schema: table.schema, name: table.name },
+      otherTables: otherTables?.map((item) => ({ schema: item.schema, name: item.name })),
+      indexes: cachedIndexes,
+      columns: cachedCols,
+    });
+  }
+
   /** O resultado de uma lista de sugestões que troca o texto da palavra (ou do nome entre aspas aberto) do cursor. */
   function replacing(context: CompletionContext, from: number, quoted: boolean, options: Completion[], validFor?: RegExp): CompletionResult | null {
     if (options.length === 0) return null;
@@ -301,14 +364,28 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
       return { resolved, joined, missing };
     };
 
-    const listsOf = (table: ResolvedReference) => Promise.all([foreignKeysOf(table), referencedByOf(table)]);
+    const joinBundles = activeJoinBundles();
+    const listsOf = async (
+      table: ResolvedReference,
+      mode: "join" | "on",
+      others?: readonly ResolvedReference[],
+    ): Promise<readonly [ForeignKey[] | null, ReferencingForeignKey[] | null, TableLink[]]> => {
+      const [outgoing, incoming, extra] = await Promise.all([
+        foreignKeysOf(table),
+        referencedByOf(table),
+        pluginLinksOf(joinBundles, mode, table, others),
+      ]);
+      return [outgoing, incoming, extra] as const;
+    };
     const answer = (
       resolved: readonly ResolvedReference[],
       joined: ResolvedReference | undefined,
       wanted: readonly ResolvedReference[],
-      lists: readonly (readonly [ForeignKey[] | null, ReferencingForeignKey[] | null])[],
+      lists: readonly (readonly [ForeignKey[] | null, ReferencingForeignKey[] | null, readonly TableLink[]])[],
     ): CompletionResult | null => {
-      const tables = wanted.map((table, index) => statementTable(table, linksOf(lists[index][0] ?? undefined, lists[index][1] ?? undefined)));
+      const tables = wanted.map((table, index) =>
+        statementTable(table, mergeLinks(linksOf(lists[index][0] ?? undefined, lists[index][1] ?? undefined), lists[index][2])),
+      );
       const engine = env.engine();
       const uppercaseKeywords = env.uppercaseKeywords?.() ?? true;
       const schemaCompletion = env.schemaCompletion?.() ?? "auto";
@@ -341,7 +418,8 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
         if (asked.kind === "on" && next.joined === undefined) return null;
         const wanted = next.joined === undefined ? next.resolved : [next.joined];
         if (wanted.length === 0) return null;
-        const lists = await Promise.all(wanted.map(listsOf));
+        const mode: "join" | "on" = next.joined === undefined ? "join" : "on";
+        const lists = await Promise.all(wanted.map((table) => listsOf(table, mode, next.joined === undefined ? undefined : next.resolved)));
         return context.aborted ? null : answer(next.resolved, next.joined, wanted, lists);
       });
     }
@@ -351,14 +429,17 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
     const wanted = initial.joined === undefined ? initial.resolved : [initial.joined];
     if (wanted.length === 0) return null;
 
-    // Tudo no cache e em dia: a resposta sai na hora, sem esperar uma promessa (a lista não pisca).
+    // Tudo no cache e em dia (e sem plugins de JOIN ativos): a resposta sai na hora, sem esperar uma promessa (a lista não pisca).
     const connectionId = env.connectionId() as string;
     const cachedLists = wanted.map((table) => [peek<ForeignKey[]>(structureKey(connectionId, table.schema, table.name, "foreignKeys", env.database())), peek<ReferencingForeignKey[]>(structureKey(connectionId, table.schema, table.name, "referencedBy", env.database()))] as const);
-    const asCached = () => cachedLists.map(([keys, referenced]) => [keys.data ?? null, referenced.data ?? null] as const);
-    if (cachedLists.every(([keys, referenced]) => keys.fresh && referenced.fresh)) return answer(initial.resolved, initial.joined, wanted, asCached());
+    const asCached = () => cachedLists.map(([keys, referenced]) => [keys.data ?? null, referenced.data ?? null, [] as const] as const);
+    if (joinBundles.length === 0 && cachedLists.every(([keys, referenced]) => keys.fresh && referenced.fresh)) return answer(initial.resolved, initial.joined, wanted, asCached());
     if (!canFetch()) return answer(initial.resolved, initial.joined, wanted, asCached());
 
-    return Promise.all(wanted.map(listsOf)).then((lists) => (context.aborted ? null : answer(initial.resolved, initial.joined, wanted, lists)));
+    const mode: "join" | "on" = initial.joined === undefined ? "join" : "on";
+    return Promise.all(wanted.map((table) => listsOf(table, mode, initial.joined === undefined ? undefined : initial.resolved))).then((lists) =>
+      context.aborted ? null : answer(initial.resolved, initial.joined, wanted, lists),
+    );
   };
 
   return { sources: [columnsSource, joinSource], owns: (context) => memberTable(context) !== null };

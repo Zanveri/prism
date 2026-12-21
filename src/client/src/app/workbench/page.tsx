@@ -11,6 +11,7 @@ import { dbeaverStateQuery, markInvited, scanDbeaver } from "@/app/connections/_
 import { TopBar } from "@/components/layout/top-bar";
 import { releaseDbeaverSource, requestDbeaverSource } from "@/lib/api/bridge";
 import { vaultLock } from "@/lib/api/vault-lock";
+import { pluginBundlesQuery } from "@/lib/plugins/plugins.service";
 
 import { ConnectionCheckLabel } from "./_components/connection-check";
 import { NetworkSecretDialog } from "./_components/network-secret-dialog";
@@ -107,6 +108,8 @@ export function WorkbenchPage() {
   const [quickOpen, setQuickOpen] = useState(false);
   const folders = useQuery(foldersQuery);
   const connections = useQuery(connectionsQuery);
+  // Mantém os pacotes de plugins ativos aquecidos na área de trabalho para o autocompletar de JOIN, detector de boolean e estrutura de tabelas.
+  useQuery({ ...pluginBundlesQuery, meta: { silent: true } });
   // Sem nenhuma conexão cadastrada (RN-NAV-007), a área das abas é o primeiro uso, com "Nova conexão" (exceto quando um script genérico foi aberto por Ctrl+N).
   const firstUse = connections.data !== undefined && connections.data.length === 0 && tabs.length === 0;
   const dbeaverState = useQuery(dbeaverStateQuery);

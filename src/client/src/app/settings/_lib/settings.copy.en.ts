@@ -229,6 +229,7 @@ export const settingsCopyEn: SettingsCopy = {
     localPlaceholder: "C:\\Projetos\\PrismPlugins\\SitDescriptions",
     gitHint: "Uses the Git installed on this machine with your SSH keys or HTTPS credentials.",
     localHint: "Reads manifest.json and main.js directly from the given folder, ideal for development and internal plugins.",
+    browseFolderButton: "Open file explorer to choose folder",
     installButton: "Install plugin",
     installingButton: "Installing…",
     installedTitle: "Installed plugins",

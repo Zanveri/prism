@@ -3,11 +3,14 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import { Button, Dialog, ForeignKeyIcon, TableIcon, type Engine } from "@/components/ui";
+import { hasJoinLinkProviders, runJoinLinkProviders } from "@/lib/plugins/plugin-runtime";
+import type { PluginBundle } from "@/lib/plugins/plugins.schema";
+import { pluginBundlesKey, pluginBundlesQuery } from "@/lib/plugins/plugins.service";
 
 import type { ForeignKey, ObjectNames, ReferencingForeignKey } from "../_lib/database-sessions.schema";
-import { objectNamesKey, objectNamesQuery } from "../_lib/database-sessions.service";
+import { databaseSessionQuery, objectNamesKey, objectNamesQuery } from "../_lib/database-sessions.service";
 import { cachedLevels, sqlName } from "../_lib/sql-completion";
-import { linksOf } from "../_lib/sql-join";
+import { linksOf, type TableLink } from "../_lib/sql-join";
 import {
   analyzeStatementForJoinModal,
   buildSelectedJoins,
@@ -40,6 +43,25 @@ export type JoinSuggestionsDialogProps = {
 };
 
 const copy = workbenchCopy.editor.joinModal;
+
+function mergeJoinLinks(nativeLinks: TableLink[], pluginLinks: readonly TableLink[]): TableLink[] {
+  if (pluginLinks.length === 0) return nativeLinks;
+  const merged: TableLink[] = [...nativeLinks];
+  const seen = new Set<string>(
+    nativeLinks.map((link) => {
+      const pairs = link.own.map((col, idx) => `${col.toLowerCase()}=${(link.other[idx] ?? "").toLowerCase()}`).sort();
+      return `${link.table.schema.toLowerCase()}.${link.table.name.toLowerCase()}|${pairs.join("&")}`;
+    }),
+  );
+  for (const link of pluginLinks) {
+    const pairs = link.own.map((col, idx) => `${col.toLowerCase()}=${(link.other[idx] ?? "").toLowerCase()}`).sort();
+    const key = `${link.table.schema.toLowerCase()}.${link.table.name.toLowerCase()}|${pairs.join("&")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(link);
+  }
+  return merged;
+}
 
 export function JoinSuggestionsDialog({
   open,
@@ -118,17 +140,38 @@ export function JoinSuggestionsDialog({
           .map((ref) => (ref.schema !== null ? `${ref.schema}.${ref.name}` : ref.name));
         setUnresolvedNames(missing);
 
+        const bundles =
+          queryClient.getQueryData<PluginBundle[]>(pluginBundlesKey) ??
+          (await queryClient.fetchQuery({ ...pluginBundlesQuery, meta: { silent: true } }).catch((): PluginBundle[] => []));
+        const pluginJoinsActive = hasJoinLinkProviders(bundles, engine);
+        const sessionId = pluginJoinsActive
+          ? await queryClient
+              .ensureQueryData(databaseSessionQuery(connectionId, database))
+              .then((s) => s.id)
+              .catch(() => null)
+          : null;
+
         const loadedRoots: JoinTreeRoot[] = await Promise.all(
           resolvedList.map(async (resolved, index) => {
-            const [outgoing, incoming] = await Promise.all([
+            const [outgoing, incoming, pluginLinks] = await Promise.all([
               queryClient
                 .fetchQuery({ ...foreignKeysQuery(connectionId, resolved.schema, resolved.name, queryClient, true, database), meta: { silent: true } })
                 .catch((): ForeignKey[] => []),
               queryClient
                 .fetchQuery({ ...referencedByQuery(connectionId, resolved.schema, resolved.name, queryClient, true, database), meta: { silent: true } })
                 .catch((): ReferencingForeignKey[] => []),
+              sessionId
+                ? runJoinLinkProviders(bundles, {
+                    sessionId,
+                    connectionId,
+                    engine,
+                    database,
+                    mode: "join",
+                    table: { schema: resolved.schema, name: resolved.name },
+                  })
+                : Promise.resolve([]),
             ]);
-            const links = linksOf(outgoing, incoming);
+            const links = mergeJoinLinks(linksOf(outgoing, incoming), pluginLinks);
             const qualifier = resolved.reference.alias ?? sqlName(resolved.name, engine);
             const rootKey = `root:${index}:${resolved.schema}.${resolved.name}:${qualifier}`;
             return {
@@ -177,17 +220,36 @@ export function JoinSuggestionsDialog({
 
     if (nextChecked && !node.loaded && !node.loading && connectionId !== null) {
       setRoots((prev) => setJoinNodeLoading(prev, node.id, true));
-      void Promise.all([
-        queryClient
-          .fetchQuery({ ...foreignKeysQuery(connectionId, node.targetSchema, node.targetName, queryClient, true, database), meta: { silent: true } })
-          .catch((): ForeignKey[] => []),
-        queryClient
-          .fetchQuery({ ...referencedByQuery(connectionId, node.targetSchema, node.targetName, queryClient, true, database), meta: { silent: true } })
-          .catch((): ReferencingForeignKey[] => []),
-      ]).then(([outgoing, incoming]) => {
-        const links = linksOf(outgoing, incoming);
+      const bundles = queryClient.getQueryData<PluginBundle[]>(pluginBundlesKey) ?? [];
+      const pluginJoinsActive = hasJoinLinkProviders(bundles, engine);
+      void (async () => {
+        const sessionId = pluginJoinsActive
+          ? await queryClient
+              .ensureQueryData(databaseSessionQuery(connectionId, database))
+              .then((s) => s.id)
+              .catch(() => null)
+          : null;
+        const [outgoing, incoming, pluginLinks] = await Promise.all([
+          queryClient
+            .fetchQuery({ ...foreignKeysQuery(connectionId, node.targetSchema, node.targetName, queryClient, true, database), meta: { silent: true } })
+            .catch((): ForeignKey[] => []),
+          queryClient
+            .fetchQuery({ ...referencedByQuery(connectionId, node.targetSchema, node.targetName, queryClient, true, database), meta: { silent: true } })
+            .catch((): ReferencingForeignKey[] => []),
+          sessionId
+            ? runJoinLinkProviders(bundles, {
+                sessionId,
+                connectionId,
+                engine,
+                database,
+                mode: "join",
+                table: { schema: node.targetSchema, name: node.targetName },
+              })
+            : Promise.resolve([]),
+        ]);
+        const links = mergeJoinLinks(linksOf(outgoing, incoming), pluginLinks);
         setRoots((prev) => setJoinNodeChildren(prev, node.id, links));
-      });
+      })();
     }
   }
 
