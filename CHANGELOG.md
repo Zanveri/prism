@@ -6,6 +6,31 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 
 ## Não lançado
 
+## [0.8.0] - 2026-12-21
+
+A 0.8.0 reúne todas as melhorias testadas nos betas desde a 0.7.0, adiciona suporte completo a MySQL, plano de execução (`EXPLAIN`) com inspetor estilo `F7`, tempos limite configuráveis e torna os drivers de PostgreSQL e MySQL opcionais sob demanda para reduzir o tamanho do pacote.
+
+### Adicionado
+
+- **Suporte a MySQL:** criação, edição, navegação de catálogo, execução SQL, edição de resultados, importação/exportação, descrições de colunas e `EXPLAIN` para conexões MySQL (além do formulário simplificado de SQLite, pedindo apenas arquivo do banco e senha opcional).
+- **Plano de execução (`EXPLAIN` / `Ctrl+Shift+E`):** árvore hierárquica de operadores, métricas de custo/linhas/tempo/buffers e dicas automáticas de otimização para PostgreSQL, Informix, MySQL, MariaDB, SQLite, DuckDB e ClickHouse.
+  - **Informix em 3 camadas:** captura automática via `SET EXPLAIN FILE TO` + `FILETOCLOB`, fallback automático para `sysmaster:syssqexplain` e opção **Colar `sqexplain.out`** usando o mesmo parser nativo.
+  - **Drawer de detalhes (`F7`):** painel lateral redimensionável com modos `Propriedades` (com filtro e cópia rápida) e `JSON` (`Nó`/`Plano`, `Formatado`/`Cru`, syntax highlighting, quebra de linha, salvar arquivo e abrir no editor externo).
+  - **Prévia instantânea, cronômetro ao vivo e cancelamento real:** ao rodar com `ANALYZE`, exibe primeiro o plano estimado em milissegundos enquanto o `ANALYZE` executa com cronômetro ao vivo e botão de cancelar que interrompe o comando no banco sem travar a sessão.
+- **Descrições de colunas:** exibidas abaixo do nome e do tipo na dica da grade de resultados e em uma nova coluna **Descrição** na aba Estrutura da tabela nos bancos compatíveis.
+- **Tempos limite (timeout) padrão e por conexão:** configuração global em **Configurações › Transações** (conexão: padrão 30 s; comando: padrão 0 = sem limite) e sobrescrita opcional em **Sessão da conexão**, aplicados em todos os drivers (incluindo `QueryTimeout` no Informix/Db2).
+- **Grade de resultados e formatação de dados:** colorização por tipo ou regras avançadas, reordenação de colunas, arraste de valores/colunas para o editor SQL, formatação visual de tipos e suporte a `DEFAULT` e constraints `CHECK` no DDL aproximado.
+- **Plugins e cópia entre bancos:** ganchos de `JOIN` por índices, detector de colunas booleanas, drawer de atributos, seletor nativo de pasta e sugestão/criação automática de colunas faltantes durante a cópia de tabelas.
+- **Produtividade no editor e na área de trabalho:** tela inicial, atalhos estilo VS Code, busca e substituição, realce de ocorrências iguais, modo de autocompletar com esquema, seletor de bancos pesquisável e linhas por busca configuráveis.
+
+### Alterado
+
+- **Drivers de PostgreSQL e MySQL sob demanda:** removidos do pacote embutido da API para reduzir o tamanho do instalador e baixados apenas quando o usuário utiliza esses bancos, seguindo o mesmo fluxo dos demais drivers opcionais.
+
+### Corrigido
+
+- Níveis de isolamento no Informix, sentinelas `NULL` do Informix, somatório de linhas paginadas (`FetchNextPage`) no histórico e na auditoria, execução de plugins via Blob ESM sob CSP, comando executado pelo `Ctrl+Enter` em linha em branco e atualizações de segurança (`System.Text.Json` e dependências transitivas do empacotador).
+
 ## [0.7.0] - 2026-11-06
 
 A 0.7.0 reúne tudo o que foi testado nos betas desde a 0.6.0. Os betas saíram só para Windows e Linux: no macOS, esta é a primeira
