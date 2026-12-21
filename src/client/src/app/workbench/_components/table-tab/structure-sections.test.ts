@@ -10,6 +10,7 @@ import { structureSections } from "../../_lib/structure-sections";
 import type { DdlState } from "../../_lib/table-ddl";
 import type { LevelView } from "../../_lib/table-structure";
 import { structureColumns, structureForeignKeys, structureIndexes } from "../../_lib/table-structure";
+import { workbenchCopy } from "../../_lib/workbench.copy";
 import { StructureSections } from "./structure-sections";
 
 const noop = () => {};
@@ -377,7 +378,7 @@ describe("a seção DDL aproximado (RN-TABELA-008)", () => {
     const markup = ddlSection(ready_ddl);
 
     expect(markup).toMatch(/<h3[^>]*>DDL aproximado<\/h3>/);
-    expect(markup).toContain("e não é o DDL do banco: padrões, restrições de conferência e opções de armazenamento não aparecem.");
+    expect(markup).toContain(workbenchCopy.tableTab.structure.ddl.warning);
     expect(markup).toMatch(/<pre[^>]*tabindex="0"[^>]*aria-label="DDL aproximado da tabela"[^>]*aria-describedby="[^"]+"/);
     expect(markup).toContain("CREATE TABLE");
     // O aviso é o que descreve o bloco.

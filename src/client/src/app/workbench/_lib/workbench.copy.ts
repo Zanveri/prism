@@ -385,7 +385,7 @@ const pt = {
         // O nome da entrada na lista lateral; o título da seção, abaixo, diz que o texto é aproximado.
         entry: "DDL",
         title: "DDL aproximado",
-        warning: "Montado pelo Prism a partir do catálogo, e não é o DDL do banco: padrões, restrições de conferência e opções de armazenamento não aparecem.",
+        warning: "Montado pelo Prism a partir do catálogo, e não é o DDL do banco: opções de armazenamento e gatilhos não aparecem.",
         label: "DDL aproximado da tabela",
         copy: "Copiar",
         copyLabel: "Copiar o DDL aproximado",

@@ -324,7 +324,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
       ddl: {
         entry: "DDL",
         title: "Approximate DDL",
-        warning: "Built by Prism from the catalog, and not the database’s DDL: defaults, check constraints and storage options do not appear.",
+        warning: "Built by Prism from the catalog, and not the database’s DDL: storage options and triggers do not appear.",
         label: "Approximate DDL of the table",
         copy: "Copy",
         copyLabel: "Copy the approximate DDL",

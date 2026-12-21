@@ -123,6 +123,47 @@ describe("approximateDdl: o DDL aproximado de uma tabela (RN-TABELA-008)", () =>
   it("um índice sem colunas (a API não o descreveu) não vira comando", () => {
     expect(approximateDdl({ ...apontamento, indexes: [index("vazio", [])] })).not.toContain("vazio");
   });
+
+  it("inclui valores padrão (DEFAULT) e restrições CHECK (com nome depois da definição no Informix e antes no PostgreSQL/Db2)", () => {
+    const informixDdl =
+      approximateDdl({
+        engine: 3,
+        kind: "table",
+        schema: "usr_migration_stock_manager",
+        name: "background_job_settings",
+        columns: [
+          column("id", 1, { type: "INTEGER", isPrimaryKey: true }),
+          column("description", 2, { type: "VARCHAR(100)" }),
+          column("users_can_modify", 3, { type: "SMALLINT", defaultValue: "0" }),
+          column("is_active", 4, { type: "SMALLINT", defaultValue: "1" }),
+        ],
+        foreignKeys: [],
+        indexes: [],
+        checks: [
+          { name: "ck_background_job_settings_users_can_modify_boolean", expression: "(users_can_modify IN (1, 0))" },
+          { name: "ck_background_job_settings_is_active_boolean", expression: "is_active IN (1, 0)" },
+        ],
+      }) ?? "";
+
+    expect(informixDdl).toContain('  "users_can_modify" SMALLINT DEFAULT 0 NOT NULL,');
+    expect(informixDdl).toContain('  "is_active" SMALLINT DEFAULT 1 NOT NULL,');
+    expect(informixDdl).toContain('  CHECK (users_can_modify IN (1, 0)) CONSTRAINT "ck_background_job_settings_users_can_modify_boolean",');
+    expect(informixDdl).toContain('  CHECK (is_active IN (1, 0)) CONSTRAINT "ck_background_job_settings_is_active_boolean"');
+
+    const pgDdl =
+      approximateDdl({
+        engine: 1,
+        kind: "table",
+        schema: "public",
+        name: "background_job_settings",
+        columns: [column("is_active", 1, { type: "smallint" })],
+        foreignKeys: [],
+        indexes: [],
+        checks: [{ name: "ck_is_active", expression: "(is_active IN (1, 0))" }],
+      }) ?? "";
+
+    expect(pgDdl).toContain('  CONSTRAINT "ck_is_active" CHECK (is_active IN (1, 0))');
+  });
 });
 
 describe("approximateDdl: o tipo do objeto que a árvore sabe (tabela, visão ou nenhum dos dois)", () => {

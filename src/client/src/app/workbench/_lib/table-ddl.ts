@@ -1,6 +1,6 @@
 import type { Engine } from "@/components/ui/engine-tag";
 
-import type { Column, ForeignKey, TableIndex } from "./database-sessions.schema";
+import type { Column, ForeignKey, TableCheck, TableIndex } from "./database-sessions.schema";
 import type { ObjectKind } from "./object-kind";
 import { quoteIdentifier } from "./table-sql";
 import { workbenchCopy } from "./workbench.copy";
@@ -16,6 +16,8 @@ export type DdlInput = {
   columns: readonly Column[];
   foreignKeys: readonly ForeignKey[];
   indexes: readonly TableIndex[];
+  /** Restrições CHECK vindas do catálogo (RN-CAT-005). Opcional para compatibilidade. */
+  checks?: readonly TableCheck[];
 };
 
 const sameNames = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((name, position) => name === b[position]);
@@ -28,17 +30,32 @@ function foreignKeyClause(engine: Engine, foreignKey: ForeignKey): string {
   return engine === 3 ? `${definition} CONSTRAINT ${quoteIdentifier(foreignKey.name)}` : `CONSTRAINT ${quoteIdentifier(foreignKey.name)} ${definition}`;
 }
 
+/** O que a API devolveu para uma restrição CHECK (RN-CAT-005). No Informix, o nome vem depois da definição (`CHECK (...) CONSTRAINT "nome"`). */
+function checkClause(engine: Engine, check: TableCheck): string {
+  const expr = check.expression.trim();
+  const wrapped = expr.startsWith("(") && expr.endsWith(")") ? expr : `(${expr})`;
+  const definition = `CHECK ${wrapped}`;
+  if (check.name.trim() === "") return definition;
+  return engine === 3 ? `${definition} CONSTRAINT ${quoteIdentifier(check.name)}` : `CONSTRAINT ${quoteIdentifier(check.name)} ${definition}`;
+}
+
+function columnClause(column: Column): string {
+  const typePart = column.type === "" ? "" : ` ${column.type}`;
+  const defaultPart = column.defaultValue != null && column.defaultValue.trim() !== "" ? ` DEFAULT ${column.defaultValue.trim()}` : "";
+  const nullPart = column.isNullable ? "" : " NOT NULL";
+  return `${quoteIdentifier(column.name)}${typePart}${defaultPart}${nullPart}`;
+}
+
 /**
- * O "DDL aproximado" de uma tabela (RN-TABELA-008): um `CREATE TABLE` montado a partir do que o catálogo já deu (colunas, tipos, nulo, chave
- * primária, chaves estrangeiras e índices), com os `CREATE INDEX` depois. Não é o DDL do banco: padrões, restrições de conferência e opções de
- * armazenamento não aparecem, e a primeira linha do texto diz isso, para a cópia não ser tomada pelo original. É texto para ler e copiar: o Prism
- * não o executa.
+ * O "DDL aproximado" de uma tabela (RN-TABELA-008): um `CREATE TABLE` montado a partir do que o catálogo já deu (colunas, tipos, padrões, nulo, chave
+ * primária, chaves estrangeiras, restrições CHECK e índices), com os `CREATE INDEX` depois. Não é o DDL do banco: opções de armazenamento e gatilhos
+ * não aparecem, e a primeira linha do texto diz isso, para a cópia não ser tomada pelo original. É texto para ler e copiar: o Prism não o executa.
  *
  * Os nomes (esquema, tabela, coluna, restrição, índice) vão sempre entre aspas duplas, com a aspa dobrada, como em todo comando do Prism. O tipo
  * entra como o catálogo o escreve. O índice único das mesmas colunas da chave primária é o dela e não se repete. `null` sem colunas (não há o que montar) e
  * para uma visão (o Prism não monta o DDL de visões: um `CREATE TABLE` seria errado); sem saber o tipo (`unknown`), o texto leva uma segunda linha de aviso.
  */
-export function approximateDdl({ engine, schema, name, kind, columns, foreignKeys, indexes }: DdlInput): string | null {
+export function approximateDdl({ engine, schema, name, kind, columns, foreignKeys, indexes, checks = [] }: DdlInput): string | null {
   if (kind === "view" || columns.length === 0) return null;
 
   const ordered = [...columns].sort((a, b) => a.position - b.position);
@@ -46,9 +63,10 @@ export function approximateDdl({ engine, schema, name, kind, columns, foreignKey
   const table = `${quoteIdentifier(schema)}.${quoteIdentifier(name)}`;
 
   const clauses = [
-    ...ordered.map((column) => `${quoteIdentifier(column.name)}${column.type === "" ? "" : ` ${column.type}`}${column.isNullable ? "" : " NOT NULL"}`),
+    ...ordered.map(columnClause),
     ...(primaryKey.length === 0 ? [] : [`PRIMARY KEY ${nameList(primaryKey)}`]),
     ...foreignKeys.map((foreignKey) => foreignKeyClause(engine, foreignKey)),
+    ...checks.filter((check) => check.expression.trim() !== "").map((check) => checkClause(engine, check)),
   ];
 
   const indexStatements = indexes
@@ -63,13 +81,13 @@ export type DdlState = { kind: "loading" } | { kind: "empty" } | { kind: "view" 
 
 /**
  * O estado da seção a partir do que a Estrutura já carregou: as listas são `undefined` enquanto não chegaram. Uma visão não espera lista nenhuma (o
- * aviso de que o Prism não monta o DDL de visões vale desde já); a tabela, ou o objeto de tipo desconhecido, espera as três listas e o banco da conexão.
+ * aviso de que o Prism não monta o DDL de visões vale desde já); a tabela, ou o objeto de tipo desconhecido, espera as três listas principais e o banco da conexão.
  */
-export function ddlState(input: Omit<DdlInput, "engine" | "columns" | "foreignKeys" | "indexes"> & { engine: Engine | undefined; columns: readonly Column[] | undefined; foreignKeys: readonly ForeignKey[] | undefined; indexes: readonly TableIndex[] | undefined }): DdlState {
-  const { engine, columns, foreignKeys, indexes, ...object } = input;
+export function ddlState(input: Omit<DdlInput, "engine" | "columns" | "foreignKeys" | "indexes" | "checks"> & { engine: Engine | undefined; columns: readonly Column[] | undefined; foreignKeys: readonly ForeignKey[] | undefined; indexes: readonly TableIndex[] | undefined; checks?: readonly TableCheck[] | undefined }): DdlState {
+  const { engine, columns, foreignKeys, indexes, checks, ...object } = input;
   if (object.kind === "view") return { kind: "view" };
   if (engine === undefined || columns === undefined || foreignKeys === undefined || indexes === undefined) return { kind: "loading" };
 
-  const text = approximateDdl({ ...object, engine, columns, foreignKeys, indexes });
+  const text = approximateDdl({ ...object, engine, columns, foreignKeys, indexes, checks: checks ?? [] });
   return text === null ? { kind: "empty" } : { kind: "ready", text, maybeView: object.kind === "unknown" };
 }

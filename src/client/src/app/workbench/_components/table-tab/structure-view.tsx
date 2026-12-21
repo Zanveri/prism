@@ -10,7 +10,7 @@ import { useRefreshSlot, type RefreshSlot } from "../../_lib/tab-refresh";
 import { recall, remember } from "../../_lib/tab-memory";
 import { ddlState } from "../../_lib/table-ddl";
 import { levelView, structureColumns, structureForeignKeys, structureIndexes } from "../../_lib/table-structure";
-import { columnsQuery, foreignKeysQuery, indexesQuery } from "../../_lib/table-structure.service";
+import { checksQuery, columnsQuery, foreignKeysQuery, indexesQuery } from "../../_lib/table-structure.service";
 import { treeQuery } from "../../_lib/database-sessions.service";
 import { useTableStructureEnrichment } from "../../_lib/use-table-structure-enrichment";
 import { workbenchCopy } from "../../_lib/workbench.copy";
@@ -61,6 +61,7 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
   const columns = useQuery(columnsQuery(connectionId, schema, name, queryClient, visible, database));
   const foreignKeys = useQuery(foreignKeysQuery(connectionId, schema, name, queryClient, visible, database));
   const indexes = useQuery(indexesQuery(connectionId, schema, name, queryClient, visible, database));
+  const checks = useQuery({ ...checksQuery(connectionId, schema, name, queryClient, visible, database), meta: { silent: true } });
   const enrichment = useTableStructureEnrichment({
     connectionId,
     database,
@@ -83,8 +84,8 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
 
   // RN-TABELA-008: só com as três listas na mão (uma que falhou, ou que ainda carrega, deixa o DDL de fora e a seção diz por quê); uma visão não tem.
   const ddl = useMemo(
-    () => ddlState({ engine, schema, name, kind, columns: columns.data, foreignKeys: foreignKeys.data, indexes: indexes.data }),
-    [engine, schema, name, kind, columns.data, foreignKeys.data, indexes.data],
+    () => ddlState({ engine, schema, name, kind, columns: columns.data, foreignKeys: foreignKeys.data, indexes: indexes.data, checks: checks.data }),
+    [engine, schema, name, kind, columns.data, foreignKeys.data, indexes.data, checks.data],
   );
 
   async function copyDdl(text: string) {

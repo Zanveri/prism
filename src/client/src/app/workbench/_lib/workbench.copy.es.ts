@@ -324,7 +324,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
       ddl: {
         entry: "DDL",
         title: "DDL aproximado",
-        warning: "Armado por Prism a partir del catálogo, y no es el DDL de la base de datos: valores predeterminados, restricciones de verificación y opciones de almacenamiento no aparecen.",
+        warning: "Armado por Prism a partir del catálogo, y no es el DDL de la base de datos: opciones de almacenamiento y disparadores no aparecen.",
         label: "DDL aproximado de la tabla",
         copy: "Copiar",
         copyLabel: "Copiar el DDL aproximado",
