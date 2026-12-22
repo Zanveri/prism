@@ -2,8 +2,9 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReduc
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
+import type { Connection } from "@/app/connections/_lib/connections.schema";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
-import { Button, Dialog, HostProvider, useToast, type Engine } from "@/components/ui";
+import { Button, ContextMenu, Dialog, HostProvider, LockIcon, PinIcon, useToast, type ContextMenuGroup, type Engine } from "@/components/ui";
 import { ApiRequestError } from "@/lib/api/prism-api";
 import { focusedHost, hostFocus, mainHost } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
@@ -44,12 +45,14 @@ import { tabEntries } from "../_lib/tab-focus";
 import { useTabTransaction } from "../_lib/transaction";
 import { transactionCopy } from "../_lib/transaction.copy";
 import { recall, remember } from "../_lib/tab-memory";
-import { isPersonBusy, useQueryRunner, useScriptRun, type DocRange, type QueryRunner, type RunHooks, type RunnerState, type RunTarget } from "../_lib/use-query-runner";
+import { isPersonBusy, useQueryRunner, useScriptRun, type DocRange, type QueryRunner, type RowsState, type RunHooks, type RunnerState, type RunTarget } from "../_lib/use-query-runner";
 import { conditionOf, sortOf, withOrder } from "../_lib/table-sql";
 import { canClear } from "../_lib/table-view";
 import { useRecordEdits, type GridFilterSource, type GridFollowSource, type GridSortSource, type SavedEdits } from "../_lib/use-record-edits";
 import { useResultLinks } from "../_lib/use-result-links";
 import { inDatabase } from "../_lib/navigator-model";
+import { pinnedResultsStore, visiblePinnedResults, type PinnedResult, type PinScope } from "../_lib/pinned-results";
+import { pinnedResultsCopy } from "../_lib/pinned-results.copy";
 import { useAutoRefresh } from "../_lib/use-auto-refresh";
 import { useBooleanColumnDetection } from "../_lib/use-boolean-column-detection";
 import { useCommandConfirmation } from "../_lib/use-command-confirmation";
@@ -73,6 +76,7 @@ import { resultEditDialogs } from "./result-edit-dialogs";
 import { focusResultIn, ResultHost } from "./result-host";
 import { ResultPlaceButton } from "./result-place-button";
 import { ResultPanel } from "./result-panel";
+import { PinnedResultNote, PinnedResultTab, PinResultButton } from "./pinned-result-controls";
 import { ResultSplitter } from "./result-splitter";
 import { NoConnectionBarView, type NoConnectionReason } from "./script-dialogs";
 import { ScriptErrorDialog } from "./script-error-dialog";
@@ -312,6 +316,15 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   const [chosenTab, setChosenTab] = useState<{ run: number; tab: ScriptTab } | null>(null);
   // RN-VAR-024: sem script, mas com variáveis avaliadas ou plano de execução, a área tem abas; esta é a que está à frente.
   const [plainTab, setPlainTab] = useState<PlainResultTab>("result");
+  // Abas de resultado fixadas ("pinadas"), por script ou globalmente no programa.
+  const allPinned = useSyncExternalStore(pinnedResultsStore.subscribe, pinnedResultsStore.getAll, pinnedResultsStore.getAll);
+  const visiblePinned = useMemo(() => visiblePinnedResults(allPinned, tab.id), [allPinned, tab.id]);
+  const [activePinnedId, setActivePinnedId] = useState<string | null>(null);
+  const [resultTabMenu, setResultTabMenu] = useState<
+    | { kind: "live"; rows: RowsState; title: string; point: { x: number; y: number } }
+    | { kind: "pinned"; item: PinnedResult; point: { x: number; y: number } }
+    | null
+  >(null);
   // RN-VAR-018: o "SQL enviado" aberto, do comando que levou variáveis.
   const [sentView, setSentView] = useState<RunTarget | null>(null);
   const variables = useTabVariables(runner, liveEditors.snapshot(tab.id)?.sql ?? tab.sql, engine, preferences.editor.blankLineSeparates);
@@ -332,6 +345,8 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     if ((state.status === "running" && stateSeen.status !== "running" && state.auto !== true) || (state.status === "variableErrors" && !(stateSeen.status === "variableErrors" && stateSeen.errors === state.errors))) {
       setPlainTab("result");
       setPlanSelected(false);
+      // Nova consulta na mesma aba nunca altera as abas fixadas e sempre exibe o novo resultado na aba ao vivo.
+      setActivePinnedId(null);
     }
   }
   // O filtro é do resultado do executor da aba. Trocar o banco (RN-ARVORE-007) ou a conexão (RN-ARVORE-008) da aba, e o bloqueio por inatividade, dão a ela
@@ -399,24 +414,25 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   const menuExport = useMemo(() => ({ blocker: () => exportRef.current.blocker, open: () => exportRef.current.open() }), []);
 
   const shownTab = script === null ? null : shownScriptTab(script, chosenTab !== null && chosenTab.run === script.id ? chosenTab.tab : null, variables.shown);
-  // Sem script, a área tem abas quando há variáveis avaliadas ou um plano de execução aberto.
-  const hasPlainTabs = script === null && (variables.shown || planState !== null);
+  const activePinned = activePinnedId === null ? null : (visiblePinned.find((candidate) => candidate.id === activePinnedId) ?? null);
+  // Sem script, a área tem abas quando há variáveis avaliadas, plano de execução ou abas de resultado fixadas.
+  const hasPlainTabs = script === null && (variables.shown || planState !== null || visiblePinned.length > 0);
   const plainShown: PlainResultTab =
     plainTab === "plan" && planState !== null
       ? "plan"
       : plainTab === "variables" && variables.shown
         ? "variables"
         : "result";
-  const showPlan = planState !== null && (script === null ? plainShown === "plan" : planSelected);
-  // O resultado do executor está à vista: sem script, ou com a aba do último comando à frente (a do cursor aberto); o painel Variáveis ou Plano não é o resultado.
-  const liveShown = !showPlan && (script === null ? plainShown === "result" : shownTab === script.live);
+  const showPlan = activePinned === null && planState !== null && (script === null ? plainShown === "plan" : planSelected);
+  // O resultado do executor está à vista: sem script, ou com a aba do último comando à frente (a do cursor aberto); o painel Variáveis, Plano ou aba fixada não é o resultado ao vivo.
+  const liveShown = activePinned === null && !showPlan && (script === null ? plainShown === "result" : shownTab === script.live);
   const tabIds = useId();
   // A aba guardada à frente (não a do último comando): as linhas dela, que se editam como as do último (RN-SQL-023).
-  const kept = script === null || typeof shownTab !== "number" || shownTab === script.live ? null : (script.results.find((result) => result.entry === shownTab) ?? null);
+  const kept = activePinned !== null || script === null || typeof shownTab !== "number" || shownTab === script.live ? null : (script.results.find((result) => result.entry === shownTab) ?? null);
   // RN-EDIT-022: a nota da aba guardada à frente, depois de salvar a coluna inteira nela.
   const keptNote = kept === null ? null : (keptNotes.get(kept.rows.resultId ?? "") ?? null);
   // RN-VAR-024: o painel Variáveis está à frente (na aba do script ou, sem script, na lista de abas).
-  const showVariables = !showPlan && variables.shown && (script === null ? plainShown === "variables" : shownTab === "variables");
+  const showVariables = activePinned === null && !showPlan && variables.shown && (script === null ? plainShown === "variables" : shownTab === "variables");
   // RN-SQL-019: o comando do script em execução, que o editor marca.
   const runningAt = script !== null && script.phase === "running" && script.current !== null ? entryAt(script, script.current).target : null;
 
@@ -469,16 +485,16 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     database: tab.database,
     subject: "result",
     onSaved: keepSaved,
-    filter: kept === null ? filterSource : undefined,
-    refresh: kept === null ? menuRerun : undefined,
-    autoRefresh: kept === null ? auto.source : undefined,
+    filter: kept === null && activePinned === null ? filterSource : undefined,
+    refresh: kept === null && activePinned === null ? menuRerun : undefined,
+    autoRefresh: kept === null && activePinned === null ? auto.source : undefined,
     confirmSave,
     confirmWholeColumn,
-    kept: kept?.rows ?? null,
+    kept: activePinned?.rows ?? kept?.rows ?? null,
     scriptBusy,
     exportData: menuExport,
     engine,
-    sort: kept === null && base !== null ? resultSort : undefined,
+    sort: kept === null && activePinned === null && base !== null ? resultSort : undefined,
     follow: followSource,
     copyAs: copyAs.source,
     generateSql: generateSql.source,
@@ -712,8 +728,8 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
    * frente (o comando daquele resultado, RN-SQL-020); com as Estatísticas à frente, desabilitado. Com a aba ocupada (um comando da pessoa, o "Salvar", o
    * script rodando ou parado na pergunta de erro), também; a execução da atualização automática não desabilita, e a origem é a grade que está na tela.
    */
-  const exportShown = kept === null ? exportRows(state) : kept.rows;
-  const exportReason = exportBlocker(exportShown, { busy: busy || scriptBusy || edits.banner.saving, statistics: script !== null ? shownTab === "statistics" || shownTab === "variables" : plainShown === "variables" });
+  const exportShown = activePinned !== null ? activePinned.rows : kept === null ? exportRows(state) : kept.rows;
+  const exportReason = exportBlocker(exportShown, { busy: busy || scriptBusy || edits.banner.saving, statistics: activePinned === null && (script !== null ? shownTab === "statistics" || shownTab === "variables" : plainShown === "variables") });
   const exportNumber = script !== null && typeof shownTab === "number" ? shownTab + 1 : null;
   const { singleTable, chosenColumns } = edits;
   const openExport = useCallback(() => {
@@ -741,7 +757,7 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     },
     [tab.id, tab.connectionId, tab.database, place, onOpenTable, onFocusWindow],
   );
-  const activeRows = kept !== null ? kept.rows : shownRows;
+  const activeRows = activePinned !== null ? activePinned.rows : kept !== null ? kept.rows : shownRows;
   const detectedColumns = useBooleanColumnDetection({
     connectionId: tab.connectionId,
     database: tab.database,
@@ -752,7 +768,7 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     enabled: resultShown && (onScreen || place === "window"),
   });
   const resultLinks = useResultLinks({
-    shown: kept !== null ? kept.rows : shownRows,
+    shown: activePinned !== null ? activePinned.rows : kept !== null ? kept.rows : shownRows,
     connectionId: tab.connectionId,
     database: tab.database,
     engine,
@@ -1090,6 +1106,89 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     void executeExplain(sql, planOptions);
   }, [planTargetSql, tab.sql, planOptions, executeExplain]);
 
+  const pinRows = useCallback(
+    (rowsToPin: RowsState, scope: PinScope) => {
+      const savedConnections = queryClient.getQueryData<Connection[]>(connectionsQuery.queryKey) ?? [];
+      const connName = tab.connectionId === null ? null : (savedConnections.find((candidate) => candidate.id === tab.connectionId)?.name ?? null);
+      const created = pinnedResultsStore.pin(
+        {
+          scope,
+          sourceTabId: tab.id,
+          rows: rowsToPin,
+          connectionName: connName,
+          database: tab.database ?? null,
+          sourceScriptTitle: tab.title,
+        },
+        pinnedResultsCopy.fallbackTitle,
+      );
+      setActivePinnedId(created.id);
+      setPlanSelected(false);
+    },
+    [queryClient, tab.connectionId, tab.database, tab.id, tab.title],
+  );
+
+  const pinnableRows: RowsState | null = activePinned !== null || showPlan || showVariables ? null : kept !== null ? kept.rows : shownRows;
+
+  const pinnedTabElements = visiblePinned.map((item) => (
+    <PinnedResultTab
+      key={item.id}
+      item={item}
+      id={`${tabIds}-pinned-${item.id}`}
+      panelId={`${tabIds}-panel`}
+      selected={activePinned?.id === item.id}
+      onSelect={() => {
+        setActivePinnedId(item.id);
+        setPlanSelected(false);
+      }}
+      onUnpin={() => {
+        if (activePinnedId === item.id) setActivePinnedId(null);
+        pinnedResultsStore.unpin(item.id);
+      }}
+      onContextMenu={(point) => setResultTabMenu({ kind: "pinned", item, point })}
+    />
+  ));
+
+  const resultTabMenuGroups: ContextMenuGroup[] =
+    resultTabMenu === null
+      ? []
+      : resultTabMenu.kind === "live"
+        ? [
+            [
+              {
+                id: "pin-script",
+                label: pinnedResultsCopy.pinToScript,
+                hint: pinnedResultsCopy.pinToScriptHint,
+                icon: <PinIcon className="size-3.5" />,
+                onSelect: () => pinRows(resultTabMenu.rows, "script"),
+              },
+              {
+                id: "pin-app",
+                label: pinnedResultsCopy.pinToApp,
+                hint: pinnedResultsCopy.pinToAppHint,
+                icon: <LockIcon className="size-3.5" />,
+                onSelect: () => pinRows(resultTabMenu.rows, "app"),
+              },
+            ],
+          ]
+        : [
+            [
+              {
+                id: "unpin",
+                label: pinnedResultsCopy.unpin,
+                onSelect: () => {
+                  if (activePinnedId === resultTabMenu.item.id) setActivePinnedId(null);
+                  pinnedResultsStore.unpin(resultTabMenu.item.id);
+                },
+              },
+              {
+                id: "switch-scope",
+                label: resultTabMenu.item.scope === "app" ? pinnedResultsCopy.moveToScript : pinnedResultsCopy.moveToApp,
+                icon: resultTabMenu.item.scope === "app" ? <PinIcon className="size-3.5" /> : <LockIcon className="size-3.5" />,
+                onSelect: () => pinnedResultsStore.setScope(resultTabMenu.item.id, resultTabMenu.item.scope === "app" ? "script" : "app", tab.id),
+              },
+            ],
+          ];
+
   return (
     <>
       <div ref={root} onKeyDown={handleKeyDown} className="flex min-h-0 flex-1 flex-col text-sm">
@@ -1182,23 +1281,41 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
           <ResultPanel
             id={resultId}
             environmentColor={environmentColor}
-            state={kept === null ? state : kept.rows}
+            state={activePinned !== null ? activePinned.rows : kept === null ? state : kept.rows}
             columns={detectedColumns}
-            connected={kept === null && tab.sessionId !== null}
+            connected={activePinned === null && kept === null && tab.sessionId !== null}
             collapsed={tab.execution === undefined && inPanel && layout.mode === "collapsed"}
             placeControl={onPlace === undefined || tab.execution !== undefined ? undefined : <ResultPlaceButton place={place} items={placeMenu(place, { moving })} onChoose={(next) => onPlace(tab.id, next)} />}
             actions={tab.execution !== undefined ? undefined : inPanel ? <ResultActions mode={layout.mode} onAction={(type) => dispatch({ type })} /> : place === "window" && onBackToPanel !== undefined ? <BackToPanelButton onClick={() => onBackToPanel(tab.id)} /> : undefined}
             nullText={preferences.results.nullText}
             // RN-CONFIG-005 e RN-GRADE-014: com a atualização automática ligada, a página seguinte espera o botão. Cada execução volta à primeira página, e a
             // grade que ficou no fim (a rolagem fica) pediria a seguinte a cada intervalo, segurando o bloqueio por inatividade e lendo de novo à toa.
-            autoLoadMore={kept === null && preferences.results.autoLoadMore && auto.state.status !== "on"}
+            autoLoadMore={activePinned === null && kept === null && preferences.results.autoLoadMore && auto.state.status !== "on"}
             onLoadMore={loadMore}
             follow={{ links: resultLinks.links, onFollow: resultLinks.follow, linkable: resultLinks.linkable }}
             onCount={() => void runner.countTotal()}
             onRerun={handleRerun}
             editing={edits.editing}
-            banner={<EditsBanner {...edits.banner} />}
+            banner={activePinned !== null ? null : <EditsBanner {...edits.banner} />}
             autoRefresh={<AutoRefreshControl state={auto.state} blocker={auto.blocker} size="bar" onChoose={auto.choose} />}
+            pinControl={pinnableRows === null ? undefined : <PinResultButton onPin={(scope) => pinRows(pinnableRows, scope)} />}
+            pinnedNote={
+              activePinned === null ? undefined : (
+                <PinnedResultNote
+                  item={activePinned}
+                  onChangeScope={(nextScope) => pinnedResultsStore.setScope(activePinned.id, nextScope, tab.id)}
+                  onUnpin={() => {
+                    setActivePinnedId(null);
+                    pinnedResultsStore.unpin(activePinned.id);
+                  }}
+                />
+              )
+            }
+            onTitleContextMenu={
+              pinnableRows === null
+                ? undefined
+                : (point) => setResultTabMenu({ kind: "live", rows: pinnableRows, title: pinnedResultsCopy.fallbackTitle, point })
+            }
             filter={
               base === null ? undefined : (
                 <RecordsFilter
@@ -1232,7 +1349,14 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
                         idPrefix={tabIds}
                         panelId={`${tabIds}-panel`}
                         variables={variables.shown}
+                        pinnedTabs={pinnedTabElements.length > 0 ? pinnedTabElements : undefined}
+                        pinnedSelected={activePinned !== null}
+                        onResultContextMenu={(entry, point) => {
+                          const targetRows = entry === script.live ? shownRows : (script.results.find((r) => r.entry === entry)?.rows ?? null);
+                          if (targetRows !== null) setResultTabMenu({ kind: "live", rows: targetRows, title: pinnedResultsCopy.fallbackTitle, point });
+                        }}
                         onChoose={(next) => {
+                          setActivePinnedId(null);
                           setPlanSelected(false);
                           return chooseScriptTab(next);
                         }}
@@ -1240,7 +1364,7 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
                     ),
                     ...(place === "window" ? { mark: <ScriptWaitingMark runner={runner} /> } : {}),
                     panelId: `${tabIds}-panel`,
-                    labelledBy: scriptTabId(tabIds, shownTab),
+                    labelledBy: activePinned !== null ? `${tabIds}-pinned-${activePinned.id}` : scriptTabId(tabIds, shownTab),
                   }
                 : hasPlainTabs
                   ? {
@@ -1251,19 +1375,27 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
                           panelId={`${tabIds}-panel`}
                           showVariables={variables.shown}
                           showPlan={planState !== null}
+                          pinnedTabs={pinnedTabElements.length > 0 ? pinnedTabElements : undefined}
+                          pinnedSelected={activePinned !== null}
+                          onResultContextMenu={
+                            shownRows === null
+                              ? undefined
+                              : (point) => setResultTabMenu({ kind: "live", rows: shownRows, title: pinnedResultsCopy.fallbackTitle, point })
+                          }
                           onChoose={(next) => {
+                            setActivePinnedId(null);
                             setPlainTab(next);
                             setPlanSelected(next === "plan");
                           }}
                         />
                       ),
                       panelId: `${tabIds}-panel`,
-                      labelledBy: `${tabIds}-${plainShown}`,
+                      labelledBy: activePinned !== null ? `${tabIds}-pinned-${activePinned.id}` : `${tabIds}-${plainShown}`,
                     }
                   : undefined
             }
             progress={scriptProgress(script)}
-            statistics={script === null || showPlan || shownTab !== "statistics" ? undefined : { body: <ScriptStatistics run={script} onViewSent={setSentView} />, summary: statisticsSummary(script) }}
+            statistics={activePinned !== null || script === null || showPlan || shownTab !== "statistics" ? undefined : { body: <ScriptStatistics run={script} onViewSent={setSentView} />, summary: statisticsSummary(script) }}
             variables={showVariables ? { body: <VariablesPanel model={variables.model} values={variables.values} select={variables.reveal} onGoTo={goToDeclaration} />, summary: variablesPanelCopy.tab } : undefined}
             plan={
               showPlan && planState !== null
@@ -1299,7 +1431,7 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
                 : undefined
             }
             onGoTo={goToEditor}
-            onViewSent={() => setSentView(kept === null ? (shownRows?.target ?? null) : kept.rows.target)}
+            onViewSent={() => setSentView(activePinned !== null ? activePinned.rows.target : kept === null ? (shownRows?.target ?? null) : kept.rows.target)}
             kept={kept === null ? undefined : { busy, onRunAlone: () => handleRunAlone(kept.rows.target), note: keptNote }}
             exporter={{ blocker: exportReason, onExport: openExport }}
           />
@@ -1384,6 +1516,15 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
         ) : null}
         {valuesQuestion.open === null ? null : <ValuesDialog {...valuesQuestion.open} title={tab.execution?.name ?? tab.title} script={tab.execution !== undefined ? { id: tab.execution.scriptId, generic: tab.execution.generic } : tab.script === undefined ? null : { id: tab.script.id, generic: tab.script.generic === true }} scope={choiceScope} />}
         {confirmation.open === null ? null : <ConfirmCommandDialog {...confirmation.open} onViewSql={confirmation.open.question.kind === "save" || confirmation.open.question.kind === "wholeColumn" ? edits.banner.onViewSql : undefined} />}
+        {resultTabMenu === null ? null : (
+          <ContextMenu
+            label={pinnedResultsCopy.menuLabel(resultTabMenu.kind === "live" ? resultTabMenu.title : resultTabMenu.item.title)}
+            point={resultTabMenu.point}
+            initialFocus="menu"
+            groups={resultTabMenuGroups}
+            onClose={() => setResultTabMenu(null)}
+          />
+        )}
       </ActiveHostProvider>
     </>
   );

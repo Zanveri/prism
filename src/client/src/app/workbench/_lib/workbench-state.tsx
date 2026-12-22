@@ -17,6 +17,7 @@ import { filterHandoff } from "./filter-handoff";
 import { createDisconnectLog, type DisconnectLog } from "./connection-intent";
 import { liveEditors } from "./live-editors";
 import { inDatabase, parseNavKey } from "./navigator-model";
+import { pinnedResultsStore } from "./pinned-results";
 import { recentTablesStore } from "./quick-open";
 import { isScriptDirty, withEditedSql, withSavedPlace, type SavedPlace, type ScriptRef } from "./saved-scripts";
 import { createWorkspaceSource, restoreWorkspace, type LiveSql } from "./saved-workspace";
@@ -436,6 +437,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const isBusy = () => lockHandles.isBusy() || exportTracker.holdsLock() || loadTracker.holdsLock();
   const discard = () => {
     lockHandles.discard();
+    pinnedResultsStore.clearAll();
     void exportTracker.vaultClosed();
     loadTracker.vaultClosed();
   };
@@ -694,6 +696,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       // Fechou a ativa: passa para a vizinha da direita, ou da esquerda se era a última.
       setActiveTabId(nextActiveTab(tabs, activeTabId, remaining));
       // Fechar a aba cancela o que estiver rodando e fecha a sessão dela (RN-SESSAO-004).
+      // Abas de resultado fixadas no script fecham com ele; as fixadas no programa permanecem abertas.
+      pinnedResultsStore.removeForTab(tabId);
       const released = runners.get(tabId)?.retire();
       if (released) endInBackground(released);
     },

@@ -206,6 +206,15 @@ export function LockOpenIcon(props: AnimatedIconProps) {
   return <LucideLockOpenIcon {...props} />;
 }
 
+/** Alfinete para fixar abas de resultado (no script ou no programa). */
+export function PinIcon({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={className ? `size-4 flex-none ${className}` : "size-4 flex-none"}>
+      <path d="M9.5 2.5 13.5 6.5 12 8l-2-1-2.5 2.5 1 2-1.2 1.2-2.8-2.8L2 14l4.1-2.5-2.8-2.8L4.5 7.5l2 1L9 6 8 4z" />
+    </svg>
+  );
+}
+
 export function PlugIcon(props: AnimatedIconProps) {
   return <LucidePlugZapIcon {...props} />;
 }

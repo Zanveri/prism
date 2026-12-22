@@ -77,6 +77,7 @@ export {
   PackageIcon,
   PaletteIcon,
   PencilIcon,
+  PinIcon,
   PlayIcon,
   PlayScriptIcon,
   PlayValuesIcon,
