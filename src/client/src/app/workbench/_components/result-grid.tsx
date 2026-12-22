@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils/cn";
 import { isMacPlatform } from "@/lib/utils/platform";
 
 import { environmentAccent } from "../_lib/environment-accent";
-import { dropSlotAtX, formatDraggedColumns, identityOrder, isReordered, moveColumns, visualIndexOf } from "../_lib/grid-column-order";
+import { draggedColumnsForHeader, dropSlotAtX, formatDraggedColumns, identityOrder, isReordered, moveColumns, visualIndexOf } from "../_lib/grid-column-order";
 import { baseWidths, cellPadding, fitWidth } from "../_lib/grid-columns";
 import { movementOf, moveCell, type GridCell } from "../_lib/grid-cursor";
 import { copiesAdvanced, copiesCell, deletesRows, filterKey, rowMarkClasses, rowShortcut, savesEdits, selectsAll, selectsColumns, selectsRows, valueViewerKey, type GridEditing, type RowMark } from "../_lib/grid-editing";
@@ -521,6 +521,7 @@ const columnDragThresholdPx = 5;
 export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions, rows: read, truncated, generated, nullText = copy.null, onReachEnd, links, onFollow, linkable, widths: chosen = noWidths, onResize, columnOrder, onReorderColumns, showTypes = true, zoom = 100, font = appFonts.ui, onZoom, dataColors = defaultDataColors, dataFormat = defaultDataFormat, themeId = "dark", editing }: ResultGridProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const [columnDrag, setColumnDrag] = useState<ColumnDragState | null>(null);
+  const suppressCornerClick = useRef(false);
   // As linhas que a grade desenha: com a edição, as lidas e, depois delas, as novas.
   const rows = editing?.rows ?? read;
   const gridId = useId();
@@ -753,6 +754,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
     draggedColumns: readonly number[],
     startPoint: { x: number; y: number },
     collapseOnClick: boolean,
+    sqlOnly = false,
   ) {
     const element = scroll.current;
     if (element === null) return;
@@ -763,6 +765,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
     let dragging = false;
     let pointer = startPoint;
     let lastState: ColumnDragState | null = null;
+    const canReorder = !sqlOnly && onReorderColumns !== undefined && draggedColumns.length < columns.length;
 
     const updateDrag = () => {
       const now = geometry.current;
@@ -783,7 +786,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
       }
 
       sqlEditorDropTargets.clearAll();
-      if (onReorderColumns === undefined) {
+      if (!canReorder) {
         const next: ColumnDragState = {
           mode: "sql",
           dragged: draggedColumns,
@@ -842,12 +845,13 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
       setColumnDrag(null);
 
       if (!dragging) {
-        if (collapseOnClick && editing !== undefined) {
+        if (collapseOnClick && editing !== undefined && pressedColumn >= 0) {
           editing.onSelection((held, grid) => selectColumn(held, pressedColumn, grid));
         }
         return;
       }
 
+      if (sqlOnly) suppressCornerClick.current = true;
       const endPoint = event ? { x: event.clientX, y: event.clientY } : pointer;
       const sqlTarget = sqlEditorDropTargets.findAt(endPoint, doc);
       if (sqlTarget !== null) {
@@ -856,7 +860,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
         return;
       }
 
-      if (lastState?.mode === "reorder" && onReorderColumns !== undefined) {
+      if (canReorder && lastState?.mode === "reorder" && onReorderColumns !== undefined) {
         const nextOrder = moveColumns(geometry.current.order, draggedColumns, lastState.slot);
         if (nextOrder !== geometry.current.order) onReorderColumns(nextOrder);
       }
@@ -922,9 +926,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
         return;
       }
 
-      const wholeChosenCols = editing.selection.shape.kind === "columns" ? editing.selection.shape.columns : null;
-      const alreadyMulti = wholeChosenCols !== null && wholeChosenCols.length > 1 && wholeChosenCols.includes(column);
-      const draggedColumns = alreadyMulti ? wholeChosenCols : [column];
+      const { dragged: draggedColumns, multi: alreadyMulti } = draggedColumnsForHeader(editing.selection, editing.layout, column);
       if (!alreadyMulti) editing.onSelection((held, grid) => selectColumn(held, column, grid));
       startColumnHeaderDrag(column, draggedColumns, { x: event.clientX, y: event.clientY }, alreadyMulti);
       return;
@@ -952,6 +954,25 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
     if (event.shiftKey) editing.onSelection((held, grid) => extend(held, cell!, grid));
     else editing.onActivate(cell!);
     startDrag((target) => editing.onSelection((held, grid) => extend(held, target, grid)), "cells", cell!);
+  }
+
+  function handleCornerMouseDown(event: MouseEvent<HTMLElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    suppressCornerClick.current = false;
+    scroll.current?.focus({ preventScroll: true });
+    if (columns.length > 0) {
+      startColumnHeaderDrag(-1, [...geometry.current.order], { x: event.clientX, y: event.clientY }, false, true);
+    }
+  }
+
+  function handleCornerClick() {
+    if (suppressCornerClick.current) {
+      suppressCornerClick.current = false;
+      return;
+    }
+    chooseAll();
   }
 
   function handleDoubleClick(event: MouseEvent<HTMLDivElement>) {
@@ -1155,10 +1176,24 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
         <div role="row" aria-rowindex={1} className="sticky top-0 z-20 h-(--grid-row) w-full border-b border-border bg-raised leading-(--grid-row) font-semibold">
           <div role="columnheader" className="sticky left-0 z-10 h-full w-(--grid-gutter) border-r border-border bg-raised text-right font-medium text-subtle tabular-nums">
             {editing === undefined ? (
-              <span className="block px-2">{copy.rowNumber}</span>
+              <span
+                onMouseDown={handleCornerMouseDown}
+                className="block h-full w-full cursor-grab px-2 active:cursor-grabbing"
+              >
+                {copy.rowNumber}
+              </span>
             ) : (
               // RN-GRADE-001: o canto escolhe todas as linhas, como o Ctrl+A; fora do caminho do Tab, porque a grade tem uma parada só.
-              <button type="button" tabIndex={-1} aria-label={gridSelectionCopy.selectAll} title={gridSelectionCopy.selectAll} onMouseDown={(event) => event.preventDefault()} onClick={chooseAll} className="h-full w-full cursor-pointer px-2 text-right hover:bg-selected">
+              // Também permite arrastar direto para o editor SQL para colar todas as colunas separadas por vírgula.
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={gridSelectionCopy.selectAll}
+                title={gridSelectionCopy.selectAll}
+                onMouseDown={handleCornerMouseDown}
+                onClick={handleCornerClick}
+                className="h-full w-full cursor-pointer px-2 text-right hover:bg-selected"
+              >
                 {copy.rowNumber}
               </button>
             )}

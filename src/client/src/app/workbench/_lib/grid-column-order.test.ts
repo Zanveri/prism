@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { dropSlotAtX, formatDraggedColumnName, formatDraggedColumns, identityOrder, isReordered, isValidOrder, moveColumns, noOrdering, orderingFor, visualIndexOf } from "./grid-column-order";
+import { draggedColumnsForHeader, dropSlotAtX, formatDraggedColumnName, formatDraggedColumns, identityOrder, isReordered, isValidOrder, moveColumns, noOrdering, orderingFor, visualIndexOf } from "./grid-column-order";
+import { emptySelection, selectAll, selectColumn, selectRow } from "./grid-selection";
 import type { QueryColumn } from "./query.schema";
 
 const sampleColumns: QueryColumn[] = [
@@ -75,5 +76,22 @@ describe("arrastar colunas selecionadas para o editor SQL", () => {
     // Com PlcID movida para primeiro: [3, 0, 1, 2]
     expect(formatDraggedColumns(sampleColumns, [0, 3], [3, 0, 1, 2])).toBe("PlcID, ID");
     expect(formatDraggedColumns(sampleColumns, [])).toBe("");
+  });
+
+  it("arrastar qualquer cabeçalho após selecionar tudo (# / Ctrl+A) leva todas as colunas separadas por vírgula", () => {
+    const layout = { read: 5, added: [], columns: 4 };
+    const all = selectAll(emptySelection, layout);
+
+    const res = draggedColumnsForHeader(all, layout, 1);
+    expect(res).toEqual({ dragged: [0, 1, 2, 3], multi: true });
+    expect(formatDraggedColumns(sampleColumns, res.dragged)).toBe("ID, Description, PlcAddress, PlcID");
+
+    // Com apenas uma linha selecionada, arrastar cabeçalho continua arrastando só aquela coluna
+    const oneRow = selectRow(emptySelection, 0, layout);
+    expect(draggedColumnsForHeader(oneRow, layout, 2)).toEqual({ dragged: [2], multi: false });
+
+    // Com apenas uma coluna selecionada, arrasta só ela
+    const oneCol = selectColumn(emptySelection, 1, layout);
+    expect(draggedColumnsForHeader(oneCol, layout, 1)).toEqual({ dragged: [1], multi: false });
   });
 });

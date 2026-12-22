@@ -1,4 +1,5 @@
 import { columnsKey } from "./grid-columns";
+import { selectedRows, type GridLayout, type GridSelection } from "./grid-selection";
 import type { QueryColumn } from "./query.schema";
 import { quoteIdentifier } from "./table-sql";
 
@@ -107,4 +108,27 @@ export function formatDraggedColumns(columns: readonly Pick<QueryColumn, "name">
     unique.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   }
   return unique.map((index) => formatDraggedColumnName(columns[index].name)).join(", ");
+}
+
+/**
+ * Decide quais colunas são arrastadas ao pressionar o cabeçalho `pressedColumn`:
+ * - Se há múltiplas colunas inteiras selecionadas contendo `pressedColumn`, arrasta todas elas.
+ * - Se a grade inteira está selecionada (clique em `#` ou Ctrl+A), arrasta TODAS as colunas da grade.
+ * - Caso contrário, arrasta apenas `pressedColumn`.
+ */
+export function draggedColumnsForHeader(
+  selection: GridSelection,
+  layout: GridLayout,
+  pressedColumn: number,
+): { dragged: readonly number[]; multi: boolean } {
+  if (selection.shape.kind === "columns" && selection.shape.columns.length > 1 && selection.shape.columns.includes(pressedColumn)) {
+    return { dragged: selection.shape.columns, multi: true };
+  }
+
+  const totalRows = layout.read + layout.added.length;
+  if (selection.shape.kind === "rows" && totalRows > 0 && layout.columns > 1 && selectedRows(selection, layout).length === totalRows) {
+    return { dragged: identityOrder(layout.columns), multi: true };
+  }
+
+  return { dragged: [pressedColumn], multi: false };
 }
