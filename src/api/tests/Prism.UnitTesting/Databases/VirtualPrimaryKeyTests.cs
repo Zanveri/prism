@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Prism.Application.DatabaseSessions.Models.Dtos;
 using Prism.Infrastructure.Databases.Clients;
 using Prism.Infrastructure.Databases.Models;
 
@@ -131,5 +133,33 @@ public sealed class VirtualPrimaryKeyTests
         Assert.True(preview.IsSuccess);
         Assert.Contains("EXISTS", preview.Value[1].Sql);
         Assert.Contains("IS NULL", preview.Value[1].Sql);
+    }
+
+    [Fact(DisplayName = "OK EditTargetDto omite virtualKey, virtualKeyCandidates e comment quando vazios ou padrão e os serializa quando presentes")]
+    public void EditTargetDto_JsonOmitsDefaultVirtualKeyAndNullComment()
+    {
+        var webOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        var plain = new EditTarget(
+            [new EditTable("public", "pedido", [0], true, null, EditTableKind.Table, ["id"], VirtualKey: false, VirtualKeyCandidates: [])],
+            [new EditColumn(0, "id", true, null, false, null, "integer", Comment: null)],
+            RowOperations: true,
+            OneAtATime: false).ToDto();
+
+        var plainJson = JsonSerializer.Serialize(plain, webOptions);
+        Assert.DoesNotContain("virtualKey", plainJson);
+        Assert.DoesNotContain("virtualKeyCandidates", plainJson);
+        Assert.DoesNotContain("comment", plainJson);
+
+        var withVirtual = new EditTarget(
+            [new EditTable("public", "events", [0, 1], true, null, EditTableKind.Table, ["event_id", "event_type"], VirtualKey: true, VirtualKeyCandidates: [0, 1, 2])],
+            [new EditColumn(0, "event_id", true, null, true, null, "bigint", Comment: "Identificador do evento")],
+            RowOperations: true,
+            OneAtATime: false).ToDto();
+
+        var virtualJson = JsonSerializer.Serialize(withVirtual, webOptions);
+        Assert.Contains("\"virtualKey\":true", virtualJson);
+        Assert.Contains("\"virtualKeyCandidates\":[0,1,2]", virtualJson);
+        Assert.Contains("\"comment\":\"Identificador do evento\"", virtualJson);
     }
 }
