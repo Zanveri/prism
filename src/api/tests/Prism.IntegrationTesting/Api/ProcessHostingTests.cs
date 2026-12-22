@@ -103,9 +103,10 @@ public sealed class ProcessHostingTests
     public async Task Shutdown_ClosesDatabaseSessions()
     {
         var settings = await PostgresSingleton.GetSettingsAsync();
+        var drivers = await PostgresDriverSingleton.GetDirectoryAsync();
         await using var observer = await DatabaseObserver.OpenAsync(settings);
         using var parent = ApiProcess.StartParentStandIn();
-        using var api = await ApiProcess.StartAsync(parentProcessID: parent.Id);
+        using var api = await ApiProcess.StartAsync(parentProcessID: parent.Id, driversDirectory: drivers);
         await api.Client.CreateUserAsync("marina.costa", UserFakers.RandomPassword());
         var sessionID = await api.Client.OpenSessionAsync(await api.Client.CreateConnectionAsync(settings));
         var backendPid = await api.Client.BackendPidAsync(sessionID);
@@ -127,9 +128,10 @@ public sealed class ProcessHostingTests
     public async Task SignOut_ClosesDatabaseSessions_AndLogsTheClosing()
     {
         var settings = await PostgresSingleton.GetSettingsAsync();
+        var drivers = await PostgresDriverSingleton.GetDirectoryAsync();
         await using var observer = await DatabaseObserver.OpenAsync(settings);
         using var parent = ApiProcess.StartParentStandIn();
-        using var api = await ApiProcess.StartAsync(parentProcessID: parent.Id);
+        using var api = await ApiProcess.StartAsync(parentProcessID: parent.Id, driversDirectory: drivers);
         await api.Client.CreateUserAsync("marina.costa", UserFakers.RandomPassword());
         var sessionID = await api.Client.OpenSessionAsync(await api.Client.CreateConnectionAsync(settings));
         var backendPid = await api.Client.BackendPidAsync(sessionID);
@@ -146,9 +148,10 @@ public sealed class ProcessHostingTests
     public async Task DeleteConnection_ClosesItsDatabaseSessions_AndLogsTheClosing()
     {
         var settings = await PostgresSingleton.GetSettingsAsync();
+        var drivers = await PostgresDriverSingleton.GetDirectoryAsync();
         await using var observer = await DatabaseObserver.OpenAsync(settings);
         using var parent = ApiProcess.StartParentStandIn();
-        using var api = await ApiProcess.StartAsync(parentProcessID: parent.Id);
+        using var api = await ApiProcess.StartAsync(parentProcessID: parent.Id, driversDirectory: drivers);
         await api.Client.CreateUserAsync("marina.costa", UserFakers.RandomPassword());
         var connectionID = await api.Client.CreateConnectionAsync(settings);
         var sessionID = await api.Client.OpenSessionAsync(connectionID);

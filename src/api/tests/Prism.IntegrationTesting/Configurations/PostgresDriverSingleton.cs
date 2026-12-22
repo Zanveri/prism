@@ -6,6 +6,7 @@ using Prism.IntegrationTesting.Api.Support;
 using Prism.TestingCore.Extensions;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.Loader;
 
 namespace Prism.IntegrationTesting.Configurations;
 
@@ -27,6 +28,16 @@ internal static class PostgresDriverSingleton
     {
         lock (CreationLock)
             return _directory ??= InstallAsync();
+    }
+
+    /// <summary>Garante que o assembly <c>Npgsql.dll</c> já está carregado no contexto padrão (útil para testes que montam um catálogo falso apontando para PostgreSQL).</summary>
+    public static async Task EnsureAssemblyLoadedAsync()
+    {
+        var directory = await GetDirectoryAsync();
+        if (AssemblyLoadContext.Default.Assemblies.Any(assembly => string.Equals(assembly.GetName().Name, "Npgsql", StringComparison.OrdinalIgnoreCase)))
+            return;
+
+        AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(directory, DriverID, Version, "Npgsql.dll"));
     }
 
     private static async Task<string> InstallAsync()

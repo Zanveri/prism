@@ -11,6 +11,8 @@ using Prism.Application.Sessions.Models.Dtos;
 using Prism.Infrastructure;
 using Prism.Infrastructure.ConnectionFiles.Models;
 using Prism.Infrastructure.Vault.Models;
+using Prism.IntegrationTesting.Configurations;
+using Prism.TestingCore.Extensions;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -53,7 +55,7 @@ public sealed class ApiHost : IAsyncDisposable
     /// O Argon2id já vem pequeno (8 MiB, uma passada), no cofre e no arquivo da exportação de conexões: com o padrão da RN-COFRE-002 cada entrada leva
     /// cerca de 0,3 s e a suíte ficaria lenta. Um teste que quer outros parâmetros reconfigura aqui.
     /// </param>
-    public static async Task<ApiHost> StartAsync(Action<IServiceCollection>? configure = null)
+    public static async Task<ApiHost> StartAsync(Action<IServiceCollection>? configure = null, bool withPostgresDriver = true)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var dataDirectory = Directory.CreateTempSubdirectory("prism-tests-").FullName;
@@ -63,6 +65,8 @@ public sealed class ApiHost : IAsyncDisposable
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         builder.Services.AddApi(options).AddApplication().AddInfrastructure(dataDirectory);
+        if (withPostgresDriver)
+            builder.Services.UseDriverSource(directory: await PostgresDriverSingleton.GetDirectoryAsync());
         builder.Services.Configure<VaultOptions>(vault =>
         {
             vault.MemoryKiB = 8192;
