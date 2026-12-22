@@ -3,6 +3,8 @@ import type { UpdateCopy } from "./update.copy";
 export const updateCopyEn: UpdateCopy = {
   check: "Check for updates",
   checking: "Checking…",
+  availableButton: "New update available",
+  availableTitle: (version: string) => `Update to version ${version}`,
   version: (version: string) => `version ${version}`,
 
   toasts: {

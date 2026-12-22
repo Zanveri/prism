@@ -134,6 +134,8 @@ const fields = {
     showVariableValues: z.boolean(),
     /** O estilo de formatação SQL aplicado por `Ctrl+Shift+F`. */
     formatStyle: z.enum(sqlFormatStyles),
+    /** Colorização rica de sintaxe SQL (estilo DBeaver), específica de cada tema; só vale quando marcada em Aparência. */
+    richSqlHighlighting: z.boolean(),
   },
   results: {
     /** RN-SQL-016: quantas linhas cada busca/página traz do banco (50 a 1.000; padrão 200). */
@@ -216,6 +218,7 @@ export const defaultPreferences: Preferences = freeze({
     blankLineSeparates: true,
     showVariableValues: true,
     formatStyle: "expanded",
+    richSqlHighlighting: false,
   },
   results: { rowsPerPage: 200, nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
   transactions: { mode: "autoCommit", isolationLevel: "default" },

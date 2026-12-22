@@ -19,6 +19,7 @@ using Prism.Infrastructure.Plugins.Models;
 using Prism.Infrastructure.Transfers.Clients;
 using Prism.Infrastructure.Transfers.Models;
 using Prism.Infrastructure.Transfers.Services;
+using Prism.Infrastructure.Updates;
 using Prism.Infrastructure.Vault.Clients;
 using Prism.Infrastructure.Vault.Models;
 using Prism.Infrastructure.Vault.Services;
@@ -107,6 +108,11 @@ public static class DependencyInjection
         services.AddSingleton<JournalService>();
         services.AddSingleton<IJournalService>(provider => provider.GetRequiredService<JournalService>());
         services.AddSingleton<IJournalRecorder>(provider => provider.GetRequiredService<JournalService>());
+
+        // Verificação periódica de atualizações em segundo plano (GitLab / GitHub): estado em memória + cliente HTTP.
+        services.AddOptions<UpdateCheckOptions>().Configure(options => options.ApplyEnvironment(Environment.GetEnvironmentVariable));
+        services.AddSingleton<IUpdateCheckState>(_ => new UpdateCheckState(dataDirectory));
+        services.AddSingleton<IUpdateReleasesClient, UpdateReleasesClient>();
 
         return services;
     }

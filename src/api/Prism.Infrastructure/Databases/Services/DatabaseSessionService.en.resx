@@ -75,4 +75,7 @@
   <data name="NotAReadShortEnding" xml:space="preserve">
     <value> is not</value>
   </data>
+  <data name="PermissionsNotSupported" xml:space="preserve">
+    <value>Table permissions are only available for PostgreSQL.</value>
+  </data>
 </root>

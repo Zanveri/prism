@@ -5,10 +5,13 @@ import { pluginsCopy } from "@/lib/plugins/plugins.copy";
 import type { AttributeDetailField, TableStructureEnrichment } from "@/lib/plugins/plugin-runtime";
 import { cn } from "@/lib/utils/cn";
 
-import { breakableParts, entryMark, structureSections, type EntryMark, type StructureSection } from "../../_lib/structure-sections";
+import { breakableParts, entryMark, visibleStructureSections, type EntryMark, type StructureSection } from "../../_lib/structure-sections";
+import type { TablePermissionChange, TablePermissions } from "../../_lib/database-sessions.schema";
+import { countRolesWithPermissions } from "../../_lib/table-permissions";
 import type { DdlState } from "../../_lib/table-ddl";
 import type { LevelView, StructureColumn, StructureForeignKey, StructureIndex } from "../../_lib/table-structure";
 import { workbenchCopy } from "../../_lib/workbench.copy";
+import { PermissionsSection } from "./permissions-section";
 import { StructureNav, structurePanelId, structureTabId, type NavEntry } from "./structure-nav";
 import { useNavOrientation } from "./use-nav-orientation";
 
@@ -154,6 +157,14 @@ type StructureSectionsProps = {
   columns: Level<StructureColumn>;
   foreignKeys: Level<StructureForeignKey>;
   indexes: Level<StructureIndex>;
+  /** Permissões da tabela (PostgreSQL): quando fornecido, a seção "Permissões" entra na lista lateral logo antes de DDL. */
+  permissions?: {
+    view: LevelView;
+    data: TablePermissions | undefined;
+    readOnly: boolean;
+    onPreviewSql: (changes: readonly TablePermissionChange[]) => Promise<string[] | null>;
+    onApply: (changes: readonly TablePermissionChange[]) => Promise<boolean>;
+  };
   /** O DDL aproximado (RN-TABELA-008), montado de tudo o que a Estrutura já carregou, e o botão de copiá-lo. */
   ddl: DdlState;
   onCopyDdl: (ddl: string) => void;
@@ -174,8 +185,8 @@ type StructureSectionsProps = {
 };
 
 /** O nome de cada seção na lista lateral e o título dela no painel: um para cada seção, ou o tipo reclama. */
-const entryLabels: Record<StructureSection, string> = { columns: text.columns.title, foreignKeys: text.foreignKeys.title, indexes: text.indexes.title, ddl: text.ddl.entry };
-const sectionTitles: Record<StructureSection, string> = { columns: text.columns.title, foreignKeys: text.foreignKeys.title, indexes: text.indexes.title, ddl: text.ddl.title };
+const entryLabels: Record<StructureSection, string> = { columns: text.columns.title, foreignKeys: text.foreignKeys.title, indexes: text.indexes.title, permissions: text.permissions.title, ddl: text.ddl.entry };
+const sectionTitles: Record<StructureSection, string> = { columns: text.columns.title, foreignKeys: text.foreignKeys.title, indexes: text.indexes.title, permissions: text.permissions.title, ddl: text.ddl.title };
 
 /**
  * O que a Estrutura desenha (RN-TABELA-003 e 009), só de propriedades: à esquerda a lista de seções (Colunas, Chaves estrangeiras, Índices e DDL, cada uma com a
@@ -189,6 +200,7 @@ export function StructureSections({
   columns,
   foreignKeys,
   indexes,
+  permissions,
   ddl,
   onCopyDdl,
   fetching,
@@ -211,11 +223,14 @@ export function StructureSections({
     columns: entryMark(columns.view, columns.rows.length),
     foreignKeys: entryMark(foreignKeys.view, foreignKeys.rows.length),
     indexes: entryMark(indexes.view, indexes.rows.length),
+    permissions: permissions === undefined ? { kind: "none" } : entryMark(permissions.view, countRolesWithPermissions(permissions.data)),
     ddl: { kind: "none" },
   };
   const hasEnrichment = Boolean(enrichment);
   const columnsLabel = hasEnrichment ? copy.structure.infoAndColumns : entryLabels.columns;
-  const entries: NavEntry[] = structureSections.map((id) => ({ id, label: id === "columns" ? columnsLabel : entryLabels[id], mark: marks[id] }));
+  const sections = visibleStructureSections(permissions !== undefined);
+  const activeSection: StructureSection = sections.includes(section) ? section : "columns";
+  const entries: NavEntry[] = sections.map((id) => ({ id, label: id === "columns" ? columnsLabel : entryLabels[id], mark: marks[id] }));
   const copyText = ddl.kind === "ready" ? ddl.text : null;
 
   const extraColumns = enrichment?.extraColumns ?? [];
@@ -295,7 +310,7 @@ export function StructureSections({
   }, [activeColName]);
 
   function body(): ReactNode {
-    switch (section) {
+    switch (activeSection) {
       case "columns": {
         const clickable = hasEnrichment && Boolean(onSelectColumn);
         const hasExtraDescription = extraColumns.some((extra) => extra.key === "description" || extra.label.toLowerCase() === text.columns.description.toLowerCase());
@@ -460,6 +475,20 @@ export function StructureSections({
             </table>
           </LevelBody>
         );
+      case "permissions":
+        if (permissions === undefined) return null;
+        return (
+          <LevelBody view={permissions.view} empty="" onRetry={onRetry}>
+            {permissions.data === undefined ? null : (
+              <PermissionsSection
+                permissions={permissions.data}
+                readOnly={permissions.readOnly}
+                onPreviewSql={permissions.onPreviewSql}
+                onApply={permissions.onApply}
+              />
+            )}
+          </LevelBody>
+        );
       case "ddl":
         return <DdlBody ddl={ddl} />;
     }
@@ -470,11 +499,11 @@ export function StructureSections({
   return (
     <div aria-busy={fetching} className="@container flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col @4xl:flex-row">
-        <StructureNav ref={list} orientation={orientation} idBase={idBase} entries={entries} selected={section} onSelect={onSection} />
+        <StructureNav ref={list} orientation={orientation} idBase={idBase} entries={entries} selected={activeSection} onSelect={onSection} />
 
-        <div role="tabpanel" id={structurePanelId(idBase)} aria-labelledby={structureTabId(idBase, section)} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div role="tabpanel" id={structurePanelId(idBase)} aria-labelledby={structureTabId(idBase, activeSection)} className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border bg-panel px-4 py-2">
-            <h3 className="text-base leading-7 font-semibold">{section === "columns" ? columnsLabel : sectionTitles[section]}</h3>
+            <h3 className="text-base leading-7 font-semibold">{activeSection === "columns" ? columnsLabel : sectionTitles[activeSection]}</h3>
             {hasEnrichment && tableName ? (
               <span className="rounded border border-border bg-raised px-2 py-0.5 font-mono text-xs font-semibold text-ink">
                 {tableName.toUpperCase()}
@@ -487,7 +516,7 @@ export function StructureSections({
               </span>
             ) : null}
             <div className="ml-auto flex items-center gap-2">
-              {section === "ddl" ? (
+              {activeSection === "ddl" ? (
                 <Button type="button" variant="secondary" size="compact" className="h-7 px-2.5 text-xs" aria-label={text.ddl.copyLabel} disabled={copyText === null} onClick={() => copyText !== null && onCopyDdl(copyText)}>
                   {text.ddl.copy}
                 </Button>
@@ -504,7 +533,7 @@ export function StructureSections({
 
           {/* A rolagem é só da seção: o cabeçalho acima, com os botões, não sai da vista. O drawer do atributo cobre a lateral direita abaixo do cabeçalho da tabela. */}
           <div className="relative min-h-0 flex-1 overflow-hidden">
-            <div ref={tableContainer} className="h-full overflow-y-auto">{body()}</div>
+            <div ref={tableContainer} className={activeSection === "permissions" ? "h-full overflow-hidden" : "h-full overflow-y-auto"}>{body()}</div>
             {activeColName ? (
               <aside
                 role="complementary"

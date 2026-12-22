@@ -82,7 +82,7 @@ internal static class EditPlanner
 
         var writer = new Writer(dialect, preview);
 
-        if (change.Kind != EEditKind.Insert && (change.Key.Count != table.Key.Count || change.Key.Any(value => value is null)))
+        if (change.Kind != EEditKind.Insert && (change.Key.Count != table.Key.Count || (!table.VirtualKey && change.Key.Any(value => value is null))))
             return Invalid(Texts.Get("KeyValuesMissing"));
 
         if (change.Kind != EEditKind.Delete && change.Values.Count == 0)
@@ -118,11 +118,18 @@ internal static class EditPlanner
             for (var position = 0; position < table.Key.Count; position++)
             {
                 var keyColumn = table.Key[position];
+                var quotedColumn = Quote(target.Columns[keyColumn].BaseColumn!, dialect);
+                if (table.VirtualKey && change.Key[position] is null)
+                {
+                    conditions.Add($"{quotedColumn} IS NULL");
+                    continue;
+                }
+
                 var written = writer.Value(target.Columns[keyColumn], columns[keyColumn].Kind, change.Key[position]);
                 if (written.IsFailure)
                     return Invalid(written.Error, keyColumn);
 
-                conditions.Add($"{Quote(target.Columns[keyColumn].BaseColumn!, dialect)} = {written.Value}");
+                conditions.Add($"{quotedColumn} = {written.Value}");
             }
         }
 

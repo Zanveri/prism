@@ -319,6 +319,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
       columns: { title: "Columns", empty: "The API found no columns for this table.", number: "#", name: "Name", type: "Type", nullable: "Allows null", key: "Key", description: "Description", yes: "yes", no: "no" },
       foreignKeys: { title: "Foreign keys", empty: "This table has no foreign keys.", name: "Name", columns: "Columns", references: "References" },
       indexes: { title: "Indexes", empty: "This table has no indexes.", name: "Name", columns: "Columns", unique: "Unique" },
+      permissions: { title: "Permissions" },
       keys: { PK: "Primary key", FK: "Foreign key" },
       openDiagram: "View in diagram",
       ddl: {

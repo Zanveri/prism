@@ -4,6 +4,7 @@ using Prism.Api.Configurations;
 using Prism.Api.Hosting;
 using Prism.Application;
 using Prism.Infrastructure;
+using Prism.Infrastructure.Updates;
 using Serilog;
 using System.Reflection;
 
@@ -31,6 +32,7 @@ try
     // RN-API-002: só loopback, em porta escolhida pelo sistema.
     builder.WebHost.UseUrls("http://127.0.0.1:0");
     builder.Host.UseSerilog((context, services, configuration) => LoggingConfiguration.ConfigureSerilog(configuration, context.Configuration, options.DataDirectory));
+    builder.Services.Configure<UpdateCheckOptions>(builder.Configuration.GetSection(UpdateCheckOptions.SectionName));
     builder.Services.AddApi(options).AddApplication().AddInfrastructure(options.DataDirectory);
 
     var app = builder.Build();

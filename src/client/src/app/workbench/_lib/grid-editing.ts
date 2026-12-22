@@ -109,6 +109,8 @@ export type GridEditing = {
   columnDescriptions?: readonly (string | null)[] | null;
   /** As colunas que não se editam, marcadas no cabeçalho ("somente leitura", como no canvas): só na aba de consulta, com o catálogo respondido. */
   columnReadOnly?: readonly boolean[] | null;
+  /** Colunas que compõem a chave primária virtual ativa: exibe ícone de chave no cabeçalho e dica com a lista de colunas. */
+  columnVirtualKeys?: readonly (string | null)[] | null;
   /**
    * RN-EDIT-018: as alterações da coluna inteira pendentes, por coluna (o valor e a dica do cabeçalho): a grade desenha a célula daquela coluna em cada linha
    * lida com o valor novo e o lido riscado ao lado, e o cabeçalho ganha a marca. O MESMO mapa enquanto as pendências não mudam; nulo sem nenhuma.

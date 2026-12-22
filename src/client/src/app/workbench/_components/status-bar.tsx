@@ -1,12 +1,16 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { engineOption } from "@/app/connections/_lib/connections.schema";
 import { ShownEnvironmentPill } from "@/app/connections/_components/shown-environment-pill";
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
 import { environmentLookup } from "@/app/connections/_lib/environment";
 import { readOnlyHintOf } from "@/app/connections/_lib/protections";
-import { LockIcon } from "@/components/ui";
+import { refreshUpdatePreferences, updatePreferencesQuery } from "@/app/settings/_lib/update-preferences";
+import { LockIcon, useToast } from "@/components/ui";
+import { runUpdateCheck } from "@/components/update/check-updates-button";
+import { availableUpdateQuery } from "@/components/update/update-status.service";
+import { reopenUpdateDialog, useUpdateSnapshot } from "@/components/update/update-store";
 import { updateCopy } from "@/components/update/update.copy";
 
 import { databaseSessionQuery } from "../_lib/database-sessions.service";
@@ -49,6 +53,49 @@ export function StatusConnectionState({ connectionId, name }: { connectionId: st
 }
 
 /**
+ * Botão exibido ao lado da versão na barra de status somente quando o job em segundo plano da API
+ * (ou o atualizador do processo principal) detecta uma versão mais nova compatível com o canal escolhido.
+ */
+export function StatusUpdateButton({ version, isBeta }: { version: string; isBeta: boolean }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const snapshot = useUpdateSnapshot();
+  const [checking, setChecking] = useState(false);
+
+  async function handleClick() {
+    if (snapshot.state.status !== "none" && snapshot.dismissed !== 0) {
+      reopenUpdateDialog();
+      return;
+    }
+
+    setChecking(true);
+    try {
+      await runUpdateCheck(toast, () => void refreshUpdatePreferences(queryClient));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      data-update-available
+      disabled={checking}
+      title={updateCopy.availableTitle(version)}
+      onClick={() => void handleClick()}
+      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-accent/45 bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent transition-colors enabled:hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      <span aria-hidden className="size-1.5 flex-none rounded-full bg-accent" />
+      <span>{checking ? updateCopy.checking : updateCopy.availableButton}</span>
+      <span className="font-mono text-[10px] opacity-90">
+        {version}
+        {isBeta ? ` ${updateCopy.beta.badge}` : ""}
+      </span>
+    </button>
+  );
+}
+
+/**
  * A barra de status: a conexão e o banco da aba ativa (o outro banco do servidor em que ela roda, RN-ARVORE-006 e 007, ou o da conexão) com a etiqueta do
  * ambiente (RN-CONN-015), o indicador da verificação periódica (RN-VERIF-003), o cadeado da conexão somente leitura (RN-PROT-002, com a dica de onde ele vem), o modo e a
  * transação da aba (RN-TX-003), as exportações de dados desta janela (RN-EXPORT-021) e o cofre aberto. "Conectada" é a mesma
@@ -59,6 +106,9 @@ export function StatusBar() {
   const connections = useQuery(connectionsQuery);
   const folders = useQuery(foldersQuery);
   const version = typeof window === "undefined" ? "" : (window.prism?.version ?? "");
+  const updatePrefs = useQuery({ ...updatePreferencesQuery, enabled: version !== "" });
+  const receiveBeta = updatePrefs.data?.receiveBeta === true;
+  const availableUpdate = useQuery({ ...availableUpdateQuery(version, receiveBeta), enabled: version !== "" });
 
   const tab = tabs.find((candidate) => candidate.id === activeTabId) ?? null;
   const connection = connections.data?.find((candidate) => candidate.id === tab?.connectionId);
@@ -66,6 +116,7 @@ export function StatusBar() {
   const treeSession = useQuery({ ...databaseSessionQuery(tab?.connectionId ?? ""), enabled: false });
   const connected = tab !== null && isConnected(tab.connectionId, tabs, treeSession.isSuccess);
   const readOnly = connection === undefined ? null : readOnlyHintOf(connection.protections, folders.data ?? []);
+  const pendingUpdate = availableUpdate.data?.available && availableUpdate.data.version !== null ? availableUpdate.data : null;
 
   return (
     <footer aria-label={copy.label} className="flex min-h-7 flex-wrap items-center gap-x-5 gap-y-1 border-t border-border bg-panel px-3 py-1 text-xs text-muted">
@@ -98,9 +149,14 @@ export function StatusBar() {
       {tab === null ? null : <TransactionStatus key={tab.id} runner={runnerOf(tab.id)} />}
       {/* RN-EXPORT-021: as exportações desta janela, entre o modo de transação e o cofre. */}
       <TransferStatus />
-      {version !== "" ? (
-        <span data-app-version className="ml-auto font-mono text-xs text-muted">
-          {updateCopy.version(version)}
+      {version !== "" || pendingUpdate !== null ? (
+        <span className="ml-auto flex items-center gap-2.5">
+          {pendingUpdate !== null && pendingUpdate.version !== null ? <StatusUpdateButton version={pendingUpdate.version} isBeta={pendingUpdate.isBeta} /> : null}
+          {version !== "" ? (
+            <span data-app-version className="font-mono text-xs text-muted">
+              {updateCopy.version(version)}
+            </span>
+          ) : null}
         </span>
       ) : null}
     </footer>

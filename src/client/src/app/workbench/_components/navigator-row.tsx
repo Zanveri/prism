@@ -1,4 +1,4 @@
-import type { ComponentProps, CSSProperties, KeyboardEvent, ReactNode } from "react";
+import type { ComponentProps, CSSProperties, DragEvent, KeyboardEvent, ReactNode } from "react";
 
 import { ReadOnlyMark } from "@/app/connections/_components/read-only-mark";
 import { ShownEnvironmentPill } from "@/app/connections/_components/shown-environment-pill";
@@ -116,6 +116,14 @@ export type NavigatorRowProps = {
    */
   onContextMenu: (node: NavNode, point: { x: number; y: number }) => boolean;
   onKeyDown: (event: KeyboardEvent<HTMLElement>, node: NavNode, index: number) => void;
+  /** Reordenação por arrastar e soltar (pastas, conexões, bancos e esquemas). */
+  draggable?: boolean;
+  dragging?: boolean;
+  dropPosition?: "before" | "after" | null;
+  onDragStart?: (event: DragEvent<HTMLDivElement>, node: NavNode) => void;
+  onDragOver?: (event: DragEvent<HTMLDivElement>, node: NavNode) => void;
+  onDrop?: (event: DragEvent<HTMLDivElement>, node: NavNode) => void;
+  onDragEnd?: () => void;
 };
 
 /**
@@ -123,7 +131,7 @@ export type NavigatorRowProps = {
  * filhos do React, nunca como HTML (RN-SHELL-002). As ações do nó aparecem ao passar o mouse ou
  * receber o foco, sobre o fim da linha; o ponto de estado da conexão fica sob elas.
  */
-export function NavigatorRow({ node, density = "comfortable", index, open, tabbable, selected, connection, environment, folderColor = null, readOnly = null, status, check = null, onCheckFailure, busy = false, match, onSelect, onToggle, onRetry, onRefresh, onNewQuery, onDisconnect, onOpenTable, onOpenSchema, onOpenDatabase, onContextMenu, onKeyDown }: NavigatorRowProps) {
+export function NavigatorRow({ node, density = "comfortable", index, open, tabbable, selected, connection, environment, folderColor = null, readOnly = null, status, check = null, onCheckFailure, busy = false, match, onSelect, onToggle, onRetry, onRefresh, onNewQuery, onDisconnect, onOpenTable, onOpenSchema, onOpenDatabase, onContextMenu, onKeyDown, draggable = false, dragging = false, dropPosition = null, onDragStart, onDragOver, onDrop, onDragEnd }: NavigatorRowProps) {
   const metrics = navigatorMetrics[density];
   const paddingLeft = rowIndent(metrics, node.depth);
 
@@ -189,14 +197,21 @@ export function NavigatorRow({ node, density = "comfortable", index, open, tabba
 
   return (
     <div
+      draggable={draggable}
+      onDragStart={draggable && onDragStart ? (event) => onDragStart(event, node) : undefined}
+      onDragOver={onDragOver ? (event) => onDragOver(event, node) : undefined}
+      onDrop={onDrop ? (event) => onDrop(event, node) : undefined}
+      onDragEnd={draggable && onDragEnd ? () => onDragEnd() : undefined}
       onContextMenu={(event) => {
         event.preventDefault();
         // A linha com o botão direito é a selecionada e a que tem o foco: é para onde o foco volta quando o menu fecha. O foco vai antes da montagem do menu,
         // que guarda de onde veio; e só se o menu abre, senão um pedido ignorado tiraria o foco do menu que já está aberto.
         if (onContextMenu(node, { x: event.clientX, y: event.clientY })) event.currentTarget.querySelector<HTMLElement>("[data-row-toggle]")?.focus({ preventScroll: true });
       }}
-      className={cn("group relative flex items-center", metrics.rowClass, selected ? "bg-selected" : "hover:bg-selected")}
+      className={cn("group relative flex items-center", metrics.rowClass, selected ? "bg-selected" : "hover:bg-selected", dragging && "opacity-50")}
     >
+      {dropPosition === "before" ? <span aria-hidden className="pointer-events-none absolute inset-x-2 top-0 z-10 h-0.5 rounded-full bg-accent" /> : null}
+      {dropPosition === "after" ? <span aria-hidden className="pointer-events-none absolute inset-x-2 bottom-0 z-10 h-0.5 rounded-full bg-accent" /> : null}
       <button
         type="button"
         data-row-toggle

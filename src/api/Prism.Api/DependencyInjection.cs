@@ -36,6 +36,7 @@ public static class DependencyInjection
             .AllowAnyMethod()));
 
         services.AddHostedService<ParentProcessWatcher>();
+        services.AddHostedService<UpdateCheckBackgroundService>();
 
         // JSON: o padrão do MVC (`JsonSerializerDefaults.Web`, camelCase) já escreve `ID` como `id` e
         // `FolderID` como `folderID`; não há opção a configurar, e as telas dependem dessa grafia.

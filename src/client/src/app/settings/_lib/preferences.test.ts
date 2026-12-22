@@ -15,7 +15,7 @@ function fakeStorage(initial: Record<string, string> = {}) {
 const saved = {
   theme: "light",
   ui: { fontFamily: "Noto Sans", navigatorDensity: "compact" },
-  editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, schemaCompletion: "never", uppercaseKeywords: true, blankLineSeparates: false, showVariableValues: false, formatStyle: "river" },
+  editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, schemaCompletion: "never", uppercaseKeywords: true, blankLineSeparates: false, showVariableValues: false, formatStyle: "river", richSqlHighlighting: true },
   results: { nullText: "∅", rowsPerPage: 500, autoLoadMore: true, showColumnTypes: false, gridZoom: 125, resultPlace: "tab" },
   transactions: { mode: "manual", isolationLevel: "serializable" },
   timeouts: { connectSeconds: 60, commandSeconds: 300 },
@@ -44,7 +44,7 @@ describe("o padrão das preferências", () => {
     expect(defaultPreferences).toEqual({
       theme: "dark",
       ui: { fontFamily: "IBM Plex Sans", navigatorDensity: "comfortable" },
-      editor: { fontFamily: "IBM Plex Mono", fontSize: 13, tabSize: 4, autocomplete: true, schemaCompletion: "auto", uppercaseKeywords: false, blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded" },
+      editor: { fontFamily: "IBM Plex Mono", fontSize: 13, tabSize: 4, autocomplete: true, schemaCompletion: "auto", uppercaseKeywords: false, blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded", richSqlHighlighting: false },
       results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
       transactions: { mode: "autoCommit", isolationLevel: "default" },
       timeouts: { connectSeconds: 30, commandSeconds: 0 },
@@ -474,7 +474,7 @@ describe("a linha em branco separa os comandos (RN-SQL-018)", () => {
     const before = JSON.stringify({ ...saved, editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, uppercaseKeywords: true } });
 
     expect(defaultPreferences.editor.blankLineSeparates).toBe(true);
-    expect(parsePreferences(before).editor).toEqual({ ...saved.editor, schemaCompletion: "auto", blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded" });
+    expect(parsePreferences(before).editor).toEqual({ ...saved.editor, schemaCompletion: "auto", blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded", richSqlHighlighting: false });
   });
 
   it("desligada, fica desligada ao abrir de novo, sem mexer no resto do grupo", () => {
@@ -493,7 +493,7 @@ describe("o valor das variáveis no fim da linha (RN-CONFIG-004 e RN-VAR-025)", 
     const before = JSON.stringify({ ...saved, editor: { fontFamily: "Consolas", fontSize: 16, tabSize: 2, autocomplete: false, uppercaseKeywords: true, blankLineSeparates: false } });
 
     expect(defaultPreferences.editor.showVariableValues).toBe(true);
-    expect(parsePreferences(before).editor).toEqual({ ...saved.editor, schemaCompletion: "auto", showVariableValues: true, formatStyle: "expanded" });
+    expect(parsePreferences(before).editor).toEqual({ ...saved.editor, schemaCompletion: "auto", showVariableValues: true, formatStyle: "expanded", richSqlHighlighting: false });
   });
 
   it("desligada, fica desligada ao abrir de novo, sem mexer no resto do grupo", () => {

@@ -4,6 +4,7 @@ export const settingsCopyEs: SettingsCopy = {
   title: "Configuración",
   titleWithShortcut: "Configuración (Ctrl+,)",
   close: "Cerrar",
+  back: "Volver",
   closeKey: "Esc",
   navLabel: "Secciones de la configuración",
   numberError: (min: number, max: number) => `Usa un número entero de ${min} a ${max}.`,
@@ -67,6 +68,8 @@ export const settingsCopyEs: SettingsCopy = {
     },
     preview: "Vista previa",
     followSystem: "Seguir el modo claro u oscuro del sistema",
+    richSqlHighlighting: "Colorear más el texto SQL (estilo DBeaver)",
+    richSqlHighlightingHint: "Desactivado por defecto. Al marcarlo, cada tema aplica colores propios para tablas, columnas, funciones, operadores, tipos y booleanos en el editor SQL.",
     note: "El tema vale para toda la interfaz: editor, cuadrículas, paneles y barras de desplazamiento. Si sigue al sistema, se usa Prism Oscuro o Prism Claro.",
     fonts: {
       ui: "Fuente de la interfaz",

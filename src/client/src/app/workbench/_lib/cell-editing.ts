@@ -70,9 +70,16 @@ type KeyProblem = "truncated" | "generated" | "noRowHere";
  */
 function keyProblem(target: EditTarget, table: number, row: RowContext): KeyProblem | null {
   if (row.kind !== "read") return null;
-  const key = target.tables[table].key;
+  const info = target.tables[table];
+  const key = info.key;
   if (key.some((column) => row.truncated?.has(column) === true)) return "truncated";
   if (key.some((column) => row.generated?.has(column) === true)) return "generated";
+  if (info.virtualKey === true) {
+    // Em chave virtual, colunas podem ser anuláveis; só conta como "sem linha" numa junção externa quando todas as colunas daquela tabela vieram nulas.
+    if (target.tables.length <= 1 || row.values === undefined) return null;
+    const tableCols = target.columns.map((column, idx) => (column.table === table ? idx : -1)).filter((idx) => idx >= 0);
+    return tableCols.length > 0 && tableCols.every((idx) => row.values?.[idx] === null) ? "noRowHere" : null;
+  }
   return row.values !== undefined && key.length > 0 && key.some((column) => row.values?.[column] === null) ? "noRowHere" : null;
 }
 

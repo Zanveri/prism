@@ -221,6 +221,36 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     public Task<Result<IReadOnlyList<CheckConstraintInfo>, DatabaseFailure>> GetChecksAsync(Guid sessionID, string schema, string table, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetChecksAsync), waitsForTurn: true, session => session.Connection.GetChecksAsync(schema, table, cancellationToken), cancellationToken);
 
+    public Task<Result<TablePermissionsInfo, DatabaseFailure>> GetTablePermissionsAsync(Guid sessionID, string schema, string table, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(GetTablePermissionsAsync), waitsForTurn: true, session => session.Connection.GetTablePermissionsAsync(schema, table, cancellationToken), cancellationToken);
+
+    public Result<TablePermissionsPreview, DatabaseFailure> PreviewTablePermissions(Guid sessionID, string schema, string table, IReadOnlyList<TablePermissionChange> changes)
+    {
+        if (!_sessions.TryGetValue(sessionID, out var session) || session.Closed)
+            return SessionNotFound();
+
+        if (session.Info.Engine != EDatabaseEngine.PostgreSql)
+            return new DatabaseFailure(EDatabaseFailure.ExecutionFailed, Texts.Get("PermissionsNotSupported"));
+
+        return TablePermissionsPlanner.BuildPostgres(schema, table, changes).Map(statements => new TablePermissionsPreview(statements));
+    }
+
+    public Task<Result<int, DatabaseFailure>> ApplyTablePermissionsAsync(Guid sessionID, string schema, string table, IReadOnlyList<TablePermissionChange> changes, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(ApplyTablePermissionsAsync), waitsForTurn: true, async session =>
+        {
+            if (session.Info.Engine != EDatabaseEngine.PostgreSql)
+                return new DatabaseFailure(EDatabaseFailure.ExecutionFailed, Texts.Get("PermissionsNotSupported"));
+
+            if (session.Connection.Transaction == ETransactionState.Failed)
+                return TransactionFailed(session);
+
+            var planned = TablePermissionsPlanner.BuildPostgres(schema, table, changes);
+            if (planned.IsFailure)
+                return planned.Error;
+
+            return await InTheTransactionAsync(session, applied => applied.IsSuccess, () => session.Connection.ApplyTablePermissionsAsync(planned.Value, cancellationToken));
+        }, cancellationToken);
+
     public Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(Guid sessionID, string schema, string view, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetViewDefinitionAsync), waitsForTurn: true, session => session.Connection.GetViewDefinitionAsync(schema, view, cancellationToken), cancellationToken);
 
@@ -605,7 +635,10 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         return UnitResult.Success<DatabaseFailure>();
     }
 
-    public async Task<Result<EditTarget, DatabaseFailure>> GetEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, CancellationToken cancellationToken)
+    public Task<Result<EditTarget, DatabaseFailure>> GetEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, CancellationToken cancellationToken)
+        => GetEditTargetAsync(sessionID, resultID, catalogSessionID, virtualKeys: null, cancellationToken);
+
+    public async Task<Result<EditTarget, DatabaseFailure>> GetEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, IReadOnlyList<VirtualTableKey>? virtualKeys, CancellationToken cancellationToken)
     {
         if (!_sessions.TryGetValue(sessionID, out var session))
             return SessionNotFound();
@@ -614,7 +647,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (result.IsFailure)
             return result.Error;
 
-        return await TargetOfAsync(session, result.Value, catalogSessionID, keep: true, cancellationToken);
+        return await TargetOfAsync(session, result.Value, catalogSessionID, keep: true, virtualKeys, cancellationToken);
     }
 
     public async Task<Result<EditTarget, DatabaseFailure>> GetReadOnlyEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, string reason, CancellationToken cancellationToken)
@@ -626,7 +659,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (result.IsFailure)
             return result.Error;
 
-        return (await TargetOfAsync(session, result.Value, catalogSessionID, keep: false, cancellationToken)).Map(target => EditTargetResolver.ReadOnly(target, reason));
+        return (await TargetOfAsync(session, result.Value, catalogSessionID, keep: false, virtualKeys: null, cancellationToken)).Map(target => EditTargetResolver.ReadOnly(target, reason));
     }
 
     public async Task<Result<EditPreview, DatabaseFailure>> PreviewEditsAsync(Guid sessionID, Guid resultID, IReadOnlyList<EditChange> changes, CancellationToken cancellationToken)
@@ -643,7 +676,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             return whole.Error;
 
         var result = found.Value;
-        var target = await TargetOfAsync(session, result, catalogSessionID: null, keep: true, cancellationToken);
+        var target = await TargetOfAsync(session, result, catalogSessionID: null, keep: true, virtualKeys: null, cancellationToken);
         if (target.IsFailure)
             return target.Error;
 
@@ -699,7 +732,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             // RN-TX-003: no Commit manual, o "Salvar" que deu certo conta um comando.
             var saved = await InTheTransactionAsync(session, applied => applied.IsSuccess, () => session.Connection.ApplyEditsAsync(tables, expected.Value.OneAtATime, whole.Value is not null, catalogs =>
             {
-                var now = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs);
+                var now = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs, result.VirtualKeys);
                 if (now.IsFailure || !EditTargetResolver.Same(expected.Value, now.Value))
                     return Result.Failure<EditPlan, DatabaseFailure>(TableChanged(expected.Value, now));
 
@@ -746,7 +779,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             // RN-TX-012: no Commit manual a contagem roda na transação da aba e vê o que ela gravou.
             return await InTheTransactionAsync(session, _ => false, () => session.Connection.CountWholeColumnAsync(TablesOf(result), catalogs =>
             {
-                var now = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs);
+                var now = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs, result.VirtualKeys);
                 if (now.IsFailure || !EditTargetResolver.Same(expected.Value, now.Value))
                     return Result.Failure<WholeColumnPlan, DatabaseFailure>(TableChanged(expected.Value, now));
 
@@ -912,9 +945,12 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (described.IsFailure)
             return described.Error;
 
-        var resolved = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, described.Value);
+        var resolved = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, described.Value, result.VirtualKeys);
         if (resolved.IsSuccess)
+        {
+            result.Catalogs = described.Value;
             result.Target = resolved.Value;
+        }
 
         return resolved;
     }
@@ -1027,9 +1063,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// RN-EDIT-010: o alvo da edição de um resultado, consultado uma vez e guardado com ele. O resultado inteiro só leitura responde
     /// sem ir ao banco. Sem `keep` (o "Gerar SQL" numa conexão somente leitura, RN-GRADE-020), o alvo consultado não fica guardado; o que já estava, serve.
     /// </summary>
-    private async Task<Result<EditTarget, DatabaseFailure>> TargetOfAsync(Session session, ResultState result, Guid? catalogSessionID, bool keep, CancellationToken cancellationToken)
+    private async Task<Result<EditTarget, DatabaseFailure>> TargetOfAsync(Session session, ResultState result, Guid? catalogSessionID, bool keep, IReadOnlyList<VirtualTableKey>? virtualKeys, CancellationToken cancellationToken)
     {
-        if (result.Target is { } known)
+        if (virtualKeys is null && result.Target is { } known)
             return known;
 
         var dialect = DialectOf(session);
@@ -1037,12 +1073,41 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             return EditTargetResolver.Resolve(dialect, result.Source, result.Columns, null);
 
         var started = _timeProvider.GetTimestamp();
-        var catalog = await DescribeElsewhereAsync(session, TablesOf(result), catalogSessionID, cancellationToken);
-        var target = catalog.IsFailure ? catalog.Error : EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalog.Value);
+        IReadOnlyList<EditCatalogTable?> catalogs;
+        if (result.Catalogs is { } cachedCatalogs)
+        {
+            catalogs = cachedCatalogs;
+        }
+        else
+        {
+            var described = await DescribeElsewhereAsync(session, TablesOf(result), catalogSessionID, cancellationToken);
+            if (described.IsFailure)
+            {
+                Log(session, nameof(GetEditTargetAsync), started, described);
+                return described.Error;
+            }
+
+            catalogs = described.Value;
+            if (keep)
+                result.Catalogs = catalogs;
+        }
+
+        var activeVirtualKeys = virtualKeys is null
+            ? result.VirtualKeys
+            : virtualKeys.Count == 0
+                ? null
+                : virtualKeys;
+
+        var target = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs, activeVirtualKeys);
         Log(session, nameof(GetEditTargetAsync), started, target);
 
         if (keep && target.IsSuccess)
+        {
+            if (virtualKeys is not null)
+                result.VirtualKeys = activeVirtualKeys;
+
             result.Target = target.Value;
+        }
 
         return target;
     }
@@ -1497,6 +1562,8 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         public int SchemaChanges => schemaChanges;
 
         private volatile EditTarget? _target;
+        private volatile IReadOnlyList<EditCatalogTable?>? _catalogs;
+        private volatile IReadOnlyList<VirtualTableKey>? _virtualKeys;
 
         public Guid ID { get; } = Guid.CreateVersion7();
 
@@ -1505,6 +1572,18 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         public ResultSource Source => source;
 
         public IReadOnlyList<QueryColumn> Columns => columns;
+
+        public IReadOnlyList<EditCatalogTable?>? Catalogs
+        {
+            get => _catalogs;
+            set => _catalogs = value;
+        }
+
+        public IReadOnlyList<VirtualTableKey>? VirtualKeys
+        {
+            get => _virtualKeys;
+            set => _virtualKeys = value;
+        }
 
         public ResultEditability Editability { get; } = (readOnlyReason ?? source.Reason) is { } reason ? ResultEditability.ReadOnly(reason) : ResultEditability.Unknown;
 

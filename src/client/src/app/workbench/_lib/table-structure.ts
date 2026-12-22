@@ -8,6 +8,11 @@ export function supportsColumnComments(engine: Engine | undefined): boolean {
   return engine === 1 || engine === 2 || engine === 5 || engine === 6 || engine === 7 || engine === 8 || engine === 9 || engine === 11;
 }
 
+/** Bancos que exibem a seção Permissões na Estrutura da tabela (PostgreSQL). */
+export function supportsTablePermissions(engine: Engine | undefined): boolean {
+  return engine === 1;
+}
+
 /** Uma coluna da tabela de colunas. `keys` na ordem em que aparecem: a primária, depois a estrangeira. */
 export type StructureColumn = { position: number; name: string; type: string; nullable: boolean; keys: ("PK" | "FK")[]; comment?: string | null };
 

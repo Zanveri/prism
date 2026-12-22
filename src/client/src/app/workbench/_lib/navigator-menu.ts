@@ -50,7 +50,9 @@ export type MenuAction =
   | { type: "exportConnections" }
   | { type: "importConnections" }
   // RN-DBEAVER-003: o "Importar do DBeaver" com a pasta da linha como o lugar, ou a raiz no espaço vazio.
-  | { type: "importDbeaver" };
+  | { type: "importDbeaver" }
+  /** Restaura a ordenação padrão da API para o grupo de irmãos (pastas, conexões, bancos ou esquemas). */
+  | { type: "resetOrder" };
 
 /**
  * `hint` diz por que a ação desabilitada não se aplica, embaixo do rótulo: "Não há pastas nem conexões para exportar.", ou o "Importar dados…" numa
@@ -68,6 +70,8 @@ export type MenuState = {
   readOnly?: boolean;
   /** Há processo principal para procurar o DBeaver? Fora do Electron o "Importar do DBeaver" fica desabilitado, com o motivo (RN-DBEAVER-003). Ausente vale sim. */
   dbeaverAvailable?: boolean;
+  /** O grupo de irmãos deste item está fora da ordenação padrão da API? Se sim, oferece "Voltar à ordenação padrão". */
+  customOrder?: boolean;
 };
 
 /** O "Importar do DBeaver…" do menu, ou o "aqui" da pasta; desabilitado, com o motivo, fora do app. */
@@ -141,6 +145,7 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
   const copyName = item("copyName", copy.copyName, { type: "copy", text: node.label });
   const newQuery = item("newQuery", copy.newQuery, { type: "newQuery" });
   const refresh = (disabled = false) => item("refresh", copy.refresh, { type: "refresh" }, { disabled });
+  const resetOrderGroup = state.customOrder === true ? [[item("resetOrder", moved.resetOrder, { type: "resetOrder" })]] : [];
 
   switch (node.kind) {
     case "connection": {
@@ -163,6 +168,7 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
           item("deleteConnection", moved.deleteConnection, { type: "deleteConnection" }),
         ],
         [item("exportConnection", transfer.exportConnection, { type: "exportConnections" })],
+        ...resetOrderGroup,
         [copyName],
       ];
     }
@@ -176,6 +182,7 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
           item("openDatabaseDiagram", copy.openDatabaseDiagram, { type: "openDatabase", view: "diagram" }, { disabled }),
         ],
         [newQuery, refresh()],
+        ...resetOrderGroup,
         [copyName],
       ];
     }
@@ -189,6 +196,7 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
           item("openSchemaDiagram", copy.openSchemaDiagram, { type: "openSchema", view: "diagram" }, { disabled }),
         ],
         [newQuery, refresh()],
+        ...resetOrderGroup,
         [copyName],
       ];
     }
@@ -242,6 +250,7 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
           item("importHere", transfer.importHere, { type: "importConnections" }),
           dbeaverItem("importDbeaverHere", dbeaver.importDbeaverHere, state.dbeaverAvailable !== false),
         ],
+        ...resetOrderGroup,
         [copyName],
       ];
 

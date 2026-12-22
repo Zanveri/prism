@@ -145,6 +145,14 @@ public interface IDatabaseConnection : IAsyncDisposable
     /// <summary>RN-CAT-005: as restrições de conferência da tabela.</summary>
     Task<Result<IReadOnlyList<CheckConstraintInfo>, DatabaseFailure>> GetChecksAsync(string schema, string table, CancellationToken cancellationToken);
 
+    /// <summary>As permissões (privilégios por role) da tabela, quando o banco suporta.</summary>
+    Task<Result<TablePermissionsInfo, DatabaseFailure>> GetTablePermissionsAsync(string schema, string table, CancellationToken cancellationToken)
+        => Task.FromResult(Result.Success<TablePermissionsInfo, DatabaseFailure>(TablePermissionsInfo.Unsupported));
+
+    /// <summary>Executa os comandos GRANT/REVOKE de permissões da tabela em uma única transação.</summary>
+    Task<Result<int, DatabaseFailure>> ApplyTablePermissionsAsync(IReadOnlyList<string> statements, CancellationToken cancellationToken)
+        => Task.FromResult(Result.Failure<int, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "Permissões de tabela não estão disponíveis para este banco.")));
+
     /// <summary>RN-CAT-006: o texto que o banco guarda para a visão, ou nulo.</summary>
     Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(string schema, string view, CancellationToken cancellationToken);
 

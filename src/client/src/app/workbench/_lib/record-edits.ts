@@ -105,9 +105,10 @@ export function undoCell(edits: PendingEdits, row: number, column: number, chang
  */
 export function changeKeyOf(rows: readonly QueryRow[], target: EditTarget, row: number, column: number): string | null {
   const table = target.columns[column]?.table ?? null;
-  const key = table === null ? [] : (target.tables[table]?.key ?? []);
+  const info = table === null ? undefined : target.tables[table];
+  const key = info?.key ?? [];
   const values = key.map((position) => rows[row]?.[position] ?? null);
-  if (key.length === 0 || values.some((value) => value === null)) return null;
+  if (key.length === 0 || (info?.virtualKey !== true && values.some((value) => value === null))) return null;
 
   return JSON.stringify([table, values]);
 }
@@ -322,7 +323,10 @@ export function pendingCount(edits: PendingEdits): number {
  * da chave editada). Linha nova (também a duplicada) e exclusão só existem no resultado de uma tabela só, a de posição 0.
  */
 export function changesOf(edits: PendingEdits, rows: readonly QueryRow[], target: EditTarget, confirmed?: number): PlannedChanges {
-  const key = (row: number, table: number) => (target.tables[table]?.key ?? []).map((column) => rows[row][column] ?? "");
+  const key = (row: number, table: number) => {
+    const info = target.tables[table];
+    return (info?.key ?? []).map((column) => (info?.virtualKey === true ? (rows[row][column] ?? null) : (rows[row][column] ?? "")));
+  };
   const changes: ApiChange[] = [];
   const origins: ChangeOrigin[] = [];
 

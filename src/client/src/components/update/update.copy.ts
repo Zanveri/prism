@@ -7,6 +7,8 @@ import { updateCopyEs } from "./update.copy.es";
 const pt = {
   check: "Verificar atualizações",
   checking: "Verificando…",
+  availableButton: "Nova atualização disponível",
+  availableTitle: (version: string) => `Atualizar para a versão ${version}`,
   version: (version: string) => `versão ${version}`,
 
   // A consulta manual sempre mostra o resultado (RN-ATUALIZA-002). A versão nova abre o diálogo; o resto é aviso.

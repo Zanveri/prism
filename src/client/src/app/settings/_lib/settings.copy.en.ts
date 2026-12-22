@@ -4,6 +4,7 @@ export const settingsCopyEn: SettingsCopy = {
   title: "Settings",
   titleWithShortcut: "Settings (Ctrl+,)",
   close: "Close",
+  back: "Back",
   closeKey: "Esc",
   navLabel: "Settings sections",
   numberError: (min: number, max: number) => `Use a whole number from ${min} to ${max}.`,
@@ -67,6 +68,8 @@ export const settingsCopyEn: SettingsCopy = {
     },
     preview: "Preview",
     followSystem: "Follow the system light or dark mode",
+    richSqlHighlighting: "Colorize more SQL text (DBeaver style)",
+    richSqlHighlightingHint: "Off by default. When enabled, each theme applies its own colors for tables, columns, functions, operators, types and booleans in the SQL editor.",
     note: "The theme applies to the whole interface: editor, grids, panels and scroll bars. When following the system, Prism Dark or Prism Light is used.",
     fonts: {
       ui: "Interface font",

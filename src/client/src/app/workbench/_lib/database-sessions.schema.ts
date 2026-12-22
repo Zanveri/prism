@@ -92,6 +92,53 @@ export type TableCheck = z.infer<typeof checkSchema>;
 
 export const checksSchema = z.array(checkSchema);
 
+export const tablePrivilegeGrantSchema = z.object({
+  privilege: z.string(),
+  withGrantOption: z.boolean(),
+  grantor: z.string().nullish().catch(null),
+});
+
+export type TablePrivilegeGrant = z.infer<typeof tablePrivilegeGrantSchema>;
+
+export const tableRolePermissionsSchema = z.object({
+  role: z.string(),
+  isOwner: z.boolean(),
+  isSuperuser: z.boolean(),
+  canLogin: z.boolean(),
+  privileges: z.array(tablePrivilegeGrantSchema),
+});
+
+export type TableRolePermissions = z.infer<typeof tableRolePermissionsSchema>;
+
+export const tablePermissionsSchema = z.object({
+  supported: z.boolean(),
+  owner: z.string().nullish().catch(null),
+  availablePrivileges: z.array(z.string()),
+  roles: z.array(tableRolePermissionsSchema),
+});
+
+export type TablePermissions = z.infer<typeof tablePermissionsSchema>;
+
+export type TablePermissionAction = "grant" | "grantWithOption" | "revokeGrantOption" | "revoke";
+
+export type TablePermissionChange = {
+  role: string;
+  privilege: string;
+  action: TablePermissionAction;
+};
+
+export const tablePermissionsPreviewSchema = z.object({
+  statements: z.array(z.string()),
+});
+
+export type TablePermissionsPreview = z.infer<typeof tablePermissionsPreviewSchema>;
+
+export const tablePermissionsAppliedSchema = z.object({
+  applied: z.number().int(),
+});
+
+export type TablePermissionsApplied = z.infer<typeof tablePermissionsAppliedSchema>;
+
 export const indexSchema = z.object({ name: z.string(), columns: z.array(z.string()), isUnique: z.boolean() });
 
 export type TableIndex = z.infer<typeof indexSchema>;

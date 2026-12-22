@@ -3,13 +3,14 @@ import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils/cn";
 
 import type { SqlFormatStyle } from "../_lib/preferences";
+import type { RichSyntaxPalette } from "../_lib/rich-syntax";
 
-/** O papel de cada trecho do exemplo: palavra-chave, texto entre aspas, número, comentário ou o resto. */
-export type SampleKind = "kw" | "str" | "num" | "com" | "fg";
+/** O papel de cada trecho do exemplo: palavra-chave, texto entre aspas, número, comentário, o resto ou tokens da colorização rica. */
+export type SampleKind = "kw" | "str" | "num" | "com" | "fg" | "tbl" | "col" | "fn" | "op" | "bool" | "type";
 export type SampleLine = readonly (readonly [SampleKind, string])[];
 
 /** As cores com que o exemplo se desenha: as de um tema (a prévia do tema) ou as variáveis do CSS (o tema que está aplicado). */
-export type SamplePalette = { bg: string; fg: string; kw: string; str: string; num: string; com: string; rolagem: string };
+export type SamplePalette = { bg: string; fg: string; kw: string; str: string; num: string; com: string; rolagem: string; rich?: RichSyntaxPalette };
 
 /** As cores do editor, que são as do tema aplicado: o mesmo que o CodeMirror usa (`sql-editor.tsx`). */
 export const appliedPalette: SamplePalette = {
@@ -31,6 +32,18 @@ export const themeSample: readonly SampleLine[] = [
   [["kw", "WHERE"], ["fg", " a.registrado_em >= now() - "], ["kw", "interval "], ["str", "'24 hours'"]],
   [["kw", "GROUP BY"], ["fg", " m.tag"]],
   [["kw", "ORDER BY"], ["fg", " refugo "], ["kw", "DESC"]],
+  [["kw", "LIMIT "], ["num", "10"], ["fg", ";"]],
+];
+
+/** Prévia do tema quando a colorização rica (estilo DBeaver) está ligada: destaca tabelas, colunas, funções, operadores, tipos e booleanos. */
+export const richThemeSample: readonly SampleLine[] = [
+  [["com", "-- Refugo por máquina nas últimas 24 horas"]],
+  [["kw", "SELECT"], ["fg", " "], ["col", "m"], ["fg", "."], ["col", "tag"], ["fg", ", "], ["fn", "SUM"], ["fg", "("], ["col", "a"], ["fg", "."], ["col", "refugo"], ["fg", ") "], ["kw", "AS"], ["fg", " "], ["col", "refugo"]],
+  [["kw", "FROM"], ["fg", " "], ["tbl", "producao"], ["fg", "."], ["tbl", "apontamento"], ["fg", " "], ["col", "a"]],
+  [["kw", "JOIN"], ["fg", " "], ["tbl", "producao"], ["fg", "."], ["tbl", "maquina"], ["fg", " "], ["col", "m"], ["fg", " "], ["kw", "ON"], ["fg", " "], ["col", "m"], ["fg", "."], ["col", "id"], ["fg", " "], ["op", "="], ["fg", " "], ["col", "a"], ["fg", "."], ["col", "maquina_id"]],
+  [["kw", "WHERE"], ["fg", " "], ["col", "a"], ["fg", "."], ["col", "payload"], ["op", "::"], ["type", "jsonb"], ["fg", " "], ["op", "->>"], ["fg", " "], ["str", "'ativo'"], ["fg", " "], ["op", "="], ["fg", " "], ["bool", "true"], ["fg", " "], ["kw", "AND"], ["fg", " "], ["col", "a"], ["fg", "."], ["col", "registrado_em"], ["fg", " "], ["op", ">="], ["fg", " "], ["fn", "now"], ["fg", "() "], ["op", "-"], ["fg", " "], ["kw", "interval "], ["str", "'24 hours'"]],
+  [["kw", "GROUP BY"], ["fg", " "], ["col", "m"], ["fg", "."], ["col", "tag"]],
+  [["kw", "ORDER BY"], ["fg", " "], ["col", "refugo"], ["fg", " "], ["kw", "DESC"]],
   [["kw", "LIMIT "], ["num", "10"], ["fg", ";"]],
 ];
 
@@ -111,6 +124,25 @@ type SqlSampleProps = {
  * código é só para os olhos, e por isso fica escondido dele (`aria-hidden`). Como ele rola, o Chrome o tornaria um ponto de parada do
  * Tab, e um elemento focável dentro de uma região escondida do leitor de tela é erro: `tabIndex={-1}` o tira da ordem do teclado.
  */
+function sampleColorOf(palette: SamplePalette, kind: SampleKind): string {
+  switch (kind) {
+    case "tbl":
+      return palette.rich?.table ?? palette.fg;
+    case "col":
+      return palette.rich?.column ?? palette.fg;
+    case "fn":
+      return palette.rich?.fn ?? palette.kw;
+    case "op":
+      return palette.rich?.op ?? palette.fg;
+    case "bool":
+      return palette.rich?.bool ?? palette.fg;
+    case "type":
+      return palette.rich?.type ?? palette.kw;
+    default:
+      return palette[kind];
+  }
+}
+
 export function SqlSample({ lines, palette, font, className }: SqlSampleProps) {
   return (
     <div
@@ -122,7 +154,7 @@ export function SqlSample({ lines, palette, font, className }: SqlSampleProps) {
       {lines.map((line, index) => (
         <div key={index}>
           {line.map(([kind, text], at) => (
-            <span key={at} style={{ color: palette[kind], fontStyle: kind === "com" ? "italic" : undefined }}>
+            <span key={at} style={{ color: sampleColorOf(palette, kind), fontStyle: kind === "com" ? "italic" : undefined }}>
               {text}
             </span>
           ))}

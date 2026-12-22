@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
@@ -26,6 +26,18 @@ import { openExportWizard } from "../_lib/data-export/data-exports";
 import { openImportWizard } from "../_lib/data-import/data-imports";
 import { databaseOfKey, databaseSessionKey, databaseSessionQuery, errorCodeOf, errorDriverIdOf, isSessionLost, objectNamesKey, objectNamesQuery, openSessionForSearch, reopenDatabaseSession, treeKey, treePrefixes, treeQuery, type FetchedPath } from "../_lib/database-sessions.service";
 import { backgroundMenu, ignoresContextMenu, keyActionFor, menuFor, type MenuAction } from "../_lib/navigator-menu";
+import {
+  applyCustomOrder,
+  applyOrdersToTreeNodes,
+  computeReorderedIds,
+  connectionOrderScopeKey,
+  databaseOrderScopeKey,
+  folderOrderScopeKey,
+  isOutOfDefaultOrder,
+  orderScopeOf,
+  schemaOrderScopeKey,
+  type OrderScope,
+} from "../_lib/navigator-order";
 import { childrenKey, databaseRefOf, databaseTargetOf, flattenVisible, inDatabase, isFocusable, navKey, ownerConnectionId, parentRowIndex, parseNavKey, schemaGroupNodes, schemaTargetOf, tabbableKey, tableGroupNodes, tableTargetOf, treeNodes, typeAheadLabels, type LevelState, type NavNode, type NavPath } from "../_lib/navigator-model";
 import { filterConnected } from "../_lib/navigator-connected";
 import { collapsedAllInFilter, collapsedInFilter, filterFoldersFor, filterViewOf, folderIdOfKey, folderIdsOfKeys, folderKeyOf, noFilterFolders, openTreeKeys, openedInFilter, toggledInFilter } from "../_lib/navigator-folders";
@@ -43,7 +55,7 @@ import { importedReveal, type TransferRequest } from "../_lib/transfer-requests"
 import { measureRendered, observeRenderedOffset, remeasureRendered } from "../_lib/row-measure";
 import { selectAllSql } from "../_lib/table-sql";
 import { useConnectionChecksSnapshot } from "../_lib/use-connection-checks";
-import { useOpenFolders } from "../_lib/use-navigator-layout";
+import { useOpenFolders, useNavigatorOrders } from "../_lib/use-navigator-layout";
 import { useTypeAhead } from "../_lib/use-type-ahead";
 import { useWorkbenchOnScreen } from "../_lib/use-workbench-on-screen";
 import { connectedConnectionIds, isConnected } from "../_lib/workbench-model";
@@ -130,6 +142,7 @@ const menuIcons: Readonly<Record<string, ReactNode>> = {
   exportConnections: <DownloadIcon />,
   importHere: <UploadIcon />,
   importConnections: <UploadIcon />,
+  resetOrder: <RefreshIcon />,
 };
 
 /**
@@ -194,6 +207,7 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   // RN-NAV-014: as pastas abertas são as lembradas (por usuário, nas preferências desta instalação); sem nada lembrado, todas fechadas. Quem escreve é um
   // evento ou um efeito, nunca a renderização. As conexões não se lembram: abrir a conexão é conectar (RN-SESSAO-001).
   const [openFolderIds, changeFolders] = useOpenFolders("connections");
+  const { orders, setScopeOrder, resetScopeOrder } = useNavigatorOrders();
   // Com o seletor de ambiente ou "Só as conectadas" ligado, as pastas no caminho até as conexões à vista abrem só nessa vista, sem gravar; o que a pessoa
   // recolhe nela vale enquanto o filtro está ligado (como `searchCollapsed` na busca), e desligá-lo devolve as pastas como estavam.
   const [filterFolders, setFilterFolders] = useState(noFilterFolders);
@@ -265,7 +279,10 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   // RN-NAV-010 e 013: o seletor de ambiente e "Só as conectadas" se combinam; a busca filtra depois, sobre a árvore que sai daqui.
   const inEnvironment = useMemo(() => filterByEnvironment(folders.data ?? [], connectionList, environmentChoice, environments), [folders.data, connectionList, environmentChoice, environments]);
   const shown = useMemo(() => filterConnected(inEnvironment.folders, inEnvironment.connections, connectedKey === null ? null : new Set(connectedKey.split(" "))), [inEnvironment, connectedKey]);
-  const tree = useMemo(() => treeNodes(buildConnectionTree(shown.folders, shown.connections)), [shown]);
+  const defaultTree = useMemo(() => treeNodes(buildConnectionTree(shown.folders, shown.connections)), [shown]);
+  const tree = useMemo(() => applyOrdersToTreeNodes(defaultTree, orders, shown.folders, shown.connections), [defaultTree, orders, shown.folders, shown.connections]);
+  const folderParentById = useMemo(() => new Map((folders.data ?? []).map((folder) => [folder.id, folder.parentID])), [folders.data]);
+  const connectionFolderById = useMemo(() => new Map(connectionList.map((connection) => [connection.id, connection.folderID])), [connectionList]);
 
   // RN-BUSCA-002: o escopo da busca, a partir das conexões à vista (acima), das conectadas e das sessões da árvore abertas, que vêm do cache (`cachedTreeSessions`, só lê). Não
   // é uma loja assinada (`useSyncExternalStore`) de propósito: uma renderização a mais no meio do "Desconectar" (que recolhe os nós, solta as abas e SÓ ENTÃO esquece as
@@ -308,6 +325,26 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   // Tudo espera a sessão da conexão: sem ela não há lista dos bancos, e a conexão não está de pé para abrir a de outro banco.
   const fetched = useQueries({ queries: fetchedPaths.map((path) => treeQuery(path, queryClient, sessionById.get(path.connectionId)?.isSuccess === true)) });
 
+  const defaultScopeIds = new Map<string, string[]>();
+  const registerTreeDefaults = (nodes: readonly NavNode[], parentFolderId: string | null) => {
+    const fIds = nodes.filter((node) => node.kind === "folder").map((node) => folderIdOfKey(node.key)).filter((id): id is string => id !== null);
+    const cIds = nodes
+      .filter((node) => node.kind === "connection")
+      .map((node) => {
+        const path = parseNavKey(node.key);
+        return path.type === "connection" ? path.connectionId : null;
+      })
+      .filter((id): id is string => id !== null);
+    if (fIds.length > 0) defaultScopeIds.set(folderOrderScopeKey(parentFolderId), fIds);
+    if (cIds.length > 0) defaultScopeIds.set(connectionOrderScopeKey(parentFolderId), cIds);
+  };
+  registerTreeDefaults(defaultTree.roots, null);
+  for (const [key, state] of defaultTree.levels) {
+    if (state.status !== "loaded") continue;
+    const rawParentKey = key.startsWith("children:") ? key.slice("children:".length) : key;
+    registerTreeDefaults(state.children, folderIdOfKey(rawParentKey));
+  }
+
   const levels = new Map(tree.levels);
   for (const path of paths) {
     const key = navKey(path);
@@ -322,7 +359,21 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   fetchedPaths.forEach((path, index) => {
     // A conexão cuja sessão não abriu mostra no próprio nó a falha dela, com "Tentar de novo" (RN-ARVORE-005); aberta, mostra a lista dos bancos.
     const session = path.type === "connection" ? sessionById.get(path.connectionId) : undefined;
-    const state = session?.isError ? levelOf(session, () => []) : levelOf(fetched[index], (nodes) => nodes);
+    const state = session?.isError
+      ? levelOf(session, () => [])
+      : levelOf(fetched[index], (nodes) => {
+          if (path.type === "connection") {
+            const scopeKey = databaseOrderScopeKey(path.connectionId);
+            defaultScopeIds.set(scopeKey, nodes.map((node) => node.label));
+            return applyCustomOrder(nodes, (node) => node.label, orders[scopeKey]);
+          }
+          if (path.type === "database") {
+            const scopeKey = schemaOrderScopeKey(path.connectionId, path.database);
+            defaultScopeIds.set(scopeKey, nodes.map((node) => node.label));
+            return applyCustomOrder(nodes, (node) => node.label, orders[scopeKey]);
+          }
+          return nodes;
+        });
     if (state) levels.set(childrenKey({ key: navKey(path) }), state);
   });
 
@@ -564,12 +615,37 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
     target?.focus();
   }
 
+  function orderScopeOfNode(node: NavNode): OrderScope | null {
+    return orderScopeOf(node, folderParentById, connectionFolderById);
+  }
+
+  function isCustomOrderedNode(node: NavNode): boolean {
+    const scope = orderScopeOfNode(node);
+    if (scope === null) return false;
+    const defaults = defaultScopeIds.get(scope.scopeKey);
+    return defaults !== undefined && isOutOfDefaultOrder(defaults, orders[scope.scopeKey]);
+  }
+
+  function handleReorder(scopeKey: string, draggedId: string, targetId: string, position: "before" | "after") {
+    const defaults = defaultScopeIds.get(scopeKey);
+    if (defaults === undefined) return;
+    const currentIds = applyCustomOrder(defaults, (id) => id, orders[scopeKey]);
+    const nextIds = computeReorderedIds(currentIds, draggedId, targetId, position);
+    if (nextIds !== null) setScopeOrder(scopeKey, nextIds, defaults);
+  }
+
   /** O que o menu precisa saber da conexão da linha; as demais linhas não usam o estado. */
   function menuStateOf(node: NavNode) {
     const connectionId = node.kind === "connection" ? ownerConnectionId(node) : null;
     // RN-IMPORT-001: na tabela, a conexão dela somente leitura desabilita o "Importar dados…".
     const owner = node.kind === "table" ? ownerConnectionId(node) : null;
-    return { status: (connectionId === null ? undefined : statuses.get(connectionId)) ?? "disconnected", busy: connectionId !== null && disconnecting === connectionId, readOnly: owner !== null && readOnlyHints.has(owner), dbeaverAvailable: dbeaverAvailable() } as const;
+    return {
+      status: (connectionId === null ? undefined : statuses.get(connectionId)) ?? "disconnected",
+      busy: connectionId !== null && disconnecting === connectionId,
+      readOnly: owner !== null && readOnlyHints.has(owner),
+      dbeaverAvailable: dbeaverAvailable(),
+      customOrder: isCustomOrderedNode(node),
+    } as const;
   }
 
   /**
@@ -680,6 +756,11 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
       case "copy":
         void copyText(action.text);
         return;
+      case "resetOrder": {
+        const scope = orderScopeOfNode(node);
+        if (scope !== null) resetScopeOrder(scope.scopeKey);
+        return;
+      }
       // RN-TRANSF-001: exportar a conexão (só ela marcada) ou a pasta (ela e tudo o que está dentro), e importar na pasta.
       case "exportConnections": {
         const folderId = folderIdOf(node);
@@ -944,6 +1025,8 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
           }}
           onKeyAction={runMenuAction}
           onContextMenu={openMenu}
+          orderScopeOfRow={orderScopeOfNode}
+          onReorder={handleReorder}
         />
       </>
     );
@@ -1026,6 +1109,9 @@ type NavigatorListProps = {
   onSelect: (key: string) => void;
   /** A linha a trazer à vista e a receber o foco, uma vez por pedido (`seq`): a conexão que o formulário acabou de salvar (RN-NAV-004). */
   reveal: { key: string; seq: number } | null;
+  /** Reordenação por arrastar e soltar (pastas, conexões, bancos e esquemas). */
+  orderScopeOfRow?: (node: NavNode) => OrderScope | null;
+  onReorder?: (scopeKey: string, draggedId: string, targetId: string, position: "before" | "after") => void;
 };
 
 /**
@@ -1035,8 +1121,54 @@ type NavigatorListProps = {
  * nome leva a escolha e o foco ao item visível que começa por elas (RN-ARVORE-009); só uma linha entra na ordem do Tab. Exportada para o teste do teclado, que
  * a monta com os ganchos simulados.
  */
-export function NavigatorList({ rows, density, open, connectionById, environments, folderColors, readOnlyHints, statuses, checks, onCheckFailure, disconnecting, onToggle, onRetry, onRefresh, onNewQuery, onOpenTable, onOpenSchema, onOpenDatabase, onDisconnect, onKeyAction, onContextMenu, matches, searching, scrollResetKey, selectedKey, onSelect, reveal }: NavigatorListProps) {
+export function NavigatorList({ rows, density, open, connectionById, environments, folderColors, readOnlyHints, statuses, checks, onCheckFailure, disconnecting, onToggle, onRetry, onRefresh, onNewQuery, onOpenTable, onOpenSchema, onOpenDatabase, onDisconnect, onKeyAction, onContextMenu, matches, searching, scrollResetKey, selectedKey, onSelect, reveal, orderScopeOfRow, onReorder }: NavigatorListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [dragged, setDragged] = useState<{ scopeKey: string; itemId: string; key: string } | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ key: string; position: "before" | "after" } | null>(null);
+
+  function handleDragStart(event: DragEvent<HTMLDivElement>, node: NavNode) {
+    if (searching || orderScopeOfRow === undefined || onReorder === undefined) return;
+    const scope = orderScopeOfRow(node);
+    if (scope === null) return;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("application/x-prism-nav-order", JSON.stringify({ scopeKey: scope.scopeKey, itemId: scope.itemId }));
+    setDragged({ scopeKey: scope.scopeKey, itemId: scope.itemId, key: node.key });
+  }
+
+  function handleDragOver(event: DragEvent<HTMLDivElement>, node: NavNode) {
+    if (dragged === null || searching || orderScopeOfRow === undefined || onReorder === undefined) return;
+    const scope = orderScopeOfRow(node);
+    if (scope === null || scope.scopeKey !== dragged.scopeKey || scope.itemId === dragged.itemId) {
+      if (dropTarget?.key === node.key) setDropTarget(null);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position: "before" | "after" = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    setDropTarget((current) => (current?.key === node.key && current.position === position ? current : { key: node.key, position }));
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>, node: NavNode) {
+    if (dragged === null || searching || orderScopeOfRow === undefined || onReorder === undefined) return;
+    const scope = orderScopeOfRow(node);
+    if (scope === null || scope.scopeKey !== dragged.scopeKey || scope.itemId === dragged.itemId) {
+      setDragged(null);
+      setDropTarget(null);
+      return;
+    }
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position: "before" | "after" = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    onReorder(scope.scopeKey, dragged.itemId, scope.itemId, position);
+    setDragged(null);
+    setDropTarget(null);
+  }
+
+  function handleDragEnd() {
+    setDragged(null);
+    setDropTarget(null);
+  }
 
   // A tela filtrada tem outra altura ("limpar devolve a árvore como estava"): a rolagem da árvore é acompanhada enquanto ela está à mostra, e volta ao
   // sair da busca. Ler `scrollTop` ao entrar nela não serve: a lista já encolheu, e o navegador já o ajustou para o novo máximo.
@@ -1252,6 +1384,13 @@ export function NavigatorList({ rows, density, open, connectionById, environment
                   onOpenDatabase={onOpenDatabase}
                   onContextMenu={(target, point) => onContextMenu(target, point, "menu")}
                   onKeyDown={handleKeyDown}
+                  draggable={!searching && orderScopeOfRow !== undefined && onReorder !== undefined && orderScopeOfRow(node) !== null}
+                  dragging={dragged?.key === node.key}
+                  dropPosition={dropTarget?.key === node.key ? dropTarget.position : null}
+                  onDragStart={handleDragStart}
+                  onDragOver={handleDragOver}
+                  onDrop={handleDrop}
+                  onDragEnd={handleDragEnd}
                 />
               </div>
             );

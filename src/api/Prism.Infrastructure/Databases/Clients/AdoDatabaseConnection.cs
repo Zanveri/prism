@@ -341,6 +341,15 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// </summary>
     protected abstract string ChecksSql { get; }
 
+    /// <summary>Consulta de roles do servidor para a aba Permissões (sem parâmetros: role, is_superuser, can_login). Nula quando o banco não suporta.</summary>
+    protected virtual string? TablePermissionsRolesSql => null;
+
+    /// <summary>Consulta de privilégios concedidos na tabela (parâmetros: esquema, tabela; colunas: owner, grantee, privilege, is_grantable, grantor). Nula quando o banco não suporta.</summary>
+    protected virtual string? TablePermissionsGrantsSql => null;
+
+    /// <summary>Os privilégios padrão exibidos na grade de permissões para este banco.</summary>
+    protected virtual IReadOnlyList<string> TablePermissionPrivileges => [];
+
     /// <summary>RN-CAT-006. Parâmetros: esquema e visão. Coluna: um pedaço do texto que o banco guarda para a visão, na ordem (<see cref="JoinChunks"/>). Nenhuma linha quando ele não devolve nada.</summary>
     protected abstract string ViewDefinitionSql { get; }
 
@@ -1464,6 +1473,124 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             return rows.Error;
 
         return Result.Success<IReadOnlyList<CheckConstraintInfo>, DatabaseFailure>([.. rows.Value.GroupBy(row => row.Name).Select(check => new CheckConstraintInfo(check.Key, JoinChunks([.. check.Select(row => row.Chunk)])))]);
+    }
+
+    public async Task<Result<TablePermissionsInfo, DatabaseFailure>> GetTablePermissionsAsync(string schema, string table, CancellationToken cancellationToken)
+    {
+        if (TablePermissionsRolesSql is not { } rolesSql || TablePermissionsGrantsSql is not { } grantsSql)
+            return TablePermissionsInfo.Unsupported;
+
+        var rolesResult = await QueryAsync(nameof(GetTablePermissionsAsync), EDatabaseFailure.ExecutionFailed, rolesSql, [], reader => (Role: Text(reader, 0), IsSuperuser: Flag(reader, 1), CanLogin: Flag(reader, 2)), cancellationToken);
+        if (rolesResult.IsFailure)
+            return rolesResult.Error;
+
+        var grantsResult = await QueryAsync(nameof(GetTablePermissionsAsync), EDatabaseFailure.ExecutionFailed, grantsSql, [schema, table], reader => (Owner: NullableText(reader, 0), Grantee: NullableText(reader, 1), Privilege: NullableText(reader, 2), WithGrantOption: !reader.IsDBNull(3) && Flag(reader, 3), Grantor: NullableText(reader, 4)), cancellationToken);
+        if (grantsResult.IsFailure)
+            return grantsResult.Error;
+
+        var owner = grantsResult.Value.Select(row => row.Owner).FirstOrDefault(value => !string.IsNullOrEmpty(value));
+        var privilegesByRole = new Dictionary<string, Dictionary<string, (bool WithGrantOption, string? Grantor)>>(StringComparer.Ordinal);
+        var extraPrivileges = new List<string>();
+
+        foreach (var row in grantsResult.Value)
+        {
+            if (string.IsNullOrEmpty(row.Grantee) || string.IsNullOrEmpty(row.Privilege))
+                continue;
+
+            var privilege = row.Privilege.Trim().ToUpperInvariant();
+            if (!TablePermissionPrivileges.Contains(privilege, StringComparer.Ordinal) && !extraPrivileges.Contains(privilege, StringComparer.Ordinal))
+                extraPrivileges.Add(privilege);
+
+            if (!privilegesByRole.TryGetValue(row.Grantee, out var map))
+            {
+                map = new Dictionary<string, (bool WithGrantOption, string? Grantor)>(StringComparer.Ordinal);
+                privilegesByRole[row.Grantee] = map;
+            }
+
+            if (map.TryGetValue(privilege, out var existing))
+                map[privilege] = (existing.WithGrantOption || row.WithGrantOption, existing.Grantor ?? row.Grantor);
+            else
+                map[privilege] = (row.WithGrantOption, row.Grantor);
+        }
+
+        IReadOnlyList<string> availablePrivileges = [.. TablePermissionPrivileges, .. extraPrivileges];
+        var roles = new List<TableRolePermissionsInfo>(rolesResult.Value.Count + 1);
+        var seenRoles = new HashSet<string>(StringComparer.Ordinal);
+
+        // PUBLIC existe em todo banco PostgreSQL e pode receber GRANT/REVOKE.
+        if (Engine == EDatabaseEngine.PostgreSql)
+        {
+            roles.Add(BuildRoleInfo("PUBLIC", isOwner: false, isSuperuser: false, canLogin: false, privilegesByRole, availablePrivileges));
+            seenRoles.Add("PUBLIC");
+        }
+
+        foreach (var role in rolesResult.Value)
+        {
+            if (!seenRoles.Add(role.Role))
+                continue;
+
+            roles.Add(BuildRoleInfo(role.Role, string.Equals(role.Role, owner, StringComparison.Ordinal), role.IsSuperuser, role.CanLogin, privilegesByRole, availablePrivileges));
+        }
+
+        // Caso alguma role com privilégio não tenha vindo na listagem de roles (ex.: permissão restrita em pg_roles), ainda a inclui.
+        foreach (var grantee in privilegesByRole.Keys.OrderBy(name => name, StringComparer.Ordinal))
+        {
+            if (!seenRoles.Add(grantee))
+                continue;
+
+            roles.Add(BuildRoleInfo(grantee, string.Equals(grantee, owner, StringComparison.Ordinal), isSuperuser: false, canLogin: false, privilegesByRole, availablePrivileges));
+        }
+
+        return new TablePermissionsInfo(true, owner, availablePrivileges, roles);
+    }
+
+    private static TableRolePermissionsInfo BuildRoleInfo(string role, bool isOwner, bool isSuperuser, bool canLogin, Dictionary<string, Dictionary<string, (bool WithGrantOption, string? Grantor)>> privilegesByRole, IReadOnlyList<string> availablePrivileges)
+    {
+        if (!privilegesByRole.TryGetValue(role, out var map) || map.Count == 0)
+            return new TableRolePermissionsInfo(role, isOwner, isSuperuser, canLogin, []);
+
+        var ordered = availablePrivileges
+            .Where(map.ContainsKey)
+            .Select(privilege => new TablePrivilegeGrantInfo(privilege, map[privilege].WithGrantOption, map[privilege].Grantor))
+            .ToList();
+
+        return new TableRolePermissionsInfo(role, isOwner, isSuperuser, canLogin, ordered);
+    }
+
+    public async Task<Result<int, DatabaseFailure>> ApplyTablePermissionsAsync(IReadOnlyList<string> statements, CancellationToken cancellationToken)
+    {
+        var result = await RunAsync(nameof(ApplyTablePermissionsAsync), EDatabaseFailure.ExecutionFailed, async token =>
+        {
+            await ApplySessionModeAsync(readOnly: false, token);
+
+            if (ManualCommit || _manualTransaction is not null)
+            {
+                await BeginTransactionAsync(token);
+                await SaveAsync(EditSavepoint, token);
+            }
+            else
+                _editTransaction = await _connection!.BeginTransactionAsync(token);
+
+            foreach (var sql in statements)
+                await NonQueryAsync(sql, token);
+
+            if (_editTransaction is { } transaction)
+            {
+                _editTransaction = null;
+                await transaction.CommitAsync(token);
+                await transaction.DisposeAsync();
+            }
+
+            if (_savepoint == EditSavepoint)
+            {
+                _savepoint = null;
+                await ReleaseSavepointAsync(EditSavepoint, token);
+            }
+
+            return statements.Count;
+        }, cancellationToken);
+
+        return result;
     }
 
     public async Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(string schema, string view, CancellationToken cancellationToken)

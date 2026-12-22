@@ -378,6 +378,7 @@ const pt = {
       columns: { title: "Colunas", empty: "A API não achou colunas para esta tabela.", number: "#", name: "Nome", type: "Tipo", nullable: "Aceita nulo", key: "Chave", description: "Descrição", yes: "sim", no: "não" },
       foreignKeys: { title: "Chaves estrangeiras", empty: "Esta tabela não tem chaves estrangeiras.", name: "Nome", columns: "Colunas", references: "Referência" },
       indexes: { title: "Índices", empty: "Esta tabela não tem índices.", name: "Nome", columns: "Colunas", unique: "Único" },
+      permissions: { title: "Permissões" },
       keys: { PK: "Chave primária", FK: "Chave estrangeira" },
       openDiagram: "Ver no diagrama",
       // RN-TABELA-008: o DDL que o Prism monta do catálogo. A primeira linha do texto copiado repete o aviso.

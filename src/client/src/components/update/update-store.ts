@@ -76,3 +76,8 @@ export function adoptUpdateState(state: UpdateState) {
 export function dismissUpdate() {
   if (snapshot.state.status !== "none") set({ dismissed: snapshot.state.checkId });
 }
+
+/** Reabre o diálogo de atualização quando o usuário clica no botão da barra de status. */
+export function reopenUpdateDialog() {
+  if (snapshot.dismissed !== 0) set({ dismissed: 0 });
+}

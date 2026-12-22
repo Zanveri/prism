@@ -8,7 +8,14 @@ import type { TabOrientation } from "./table-view";
  */
 export const structureSections = ["columns", "foreignKeys", "indexes", "ddl"] as const;
 
-export type StructureSection = (typeof structureSections)[number];
+export const allStructureSections = ["columns", "foreignKeys", "indexes", "permissions", "ddl"] as const;
+
+export type StructureSection = (typeof allStructureSections)[number];
+
+/** As seções exibidas na lista lateral: inclui Permissões logo antes do DDL quando o banco suporta. */
+export function visibleStructureSections(includePermissions: boolean): readonly StructureSection[] {
+  return includePermissions ? allStructureSections : structureSections;
+}
 
 /** A seção com que a Estrutura abre, até a pessoa escolher outra: a primeira. */
 export const firstSection: StructureSection = structureSections[0];

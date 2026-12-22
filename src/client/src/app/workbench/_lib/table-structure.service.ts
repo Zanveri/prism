@@ -18,6 +18,7 @@ import {
   getSchemaDiagram,
   getSchemas,
   getTableChecks,
+  getTablePermissions,
   isSessionLost,
   keepUntilRefreshed,
   reopenDatabaseSession,
@@ -37,7 +38,7 @@ import type { NavPath, ObjectsKind } from "./navigator-model";
  * A tabela de outro banco do servidor (RN-ARVORE-006) vem pela sessão da árvore daquele banco, e a chave leva a marca dele
  * (`databaseMark`) logo depois da conexão; as do banco da conexão são as de sempre.
  */
-export type StructureLevel = "columns" | "indexes" | "foreignKeys" | "referencedBy" | "checks";
+export type StructureLevel = "columns" | "indexes" | "foreignKeys" | "referencedBy" | "checks" | "permissions";
 
 export const structureKey = (connectionId: string, schema: string, table: string, level: StructureLevel, database?: string) => ["table-structure", connectionId, ...databaseMark(database), schema, table, level] as const;
 
@@ -119,6 +120,8 @@ export const indexesQuery = (connectionId: string, schema: string, table: string
 export const foreignKeysQuery = (connectionId: string, schema: string, table: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("foreignKeys", connectionId, schema, table, queryClient, enabled, getForeignKeys, database);
 
 export const checksQuery = (connectionId: string, schema: string, table: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("checks", connectionId, schema, table, queryClient, enabled, getTableChecks, database);
+
+export const permissionsQuery = (connectionId: string, schema: string, table: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("permissions", connectionId, schema, table, queryClient, enabled, getTablePermissions, database);
 
 /**
  * RN-CAT-004 e RN-SQL-025: as chaves estrangeiras de outras tabelas que apontam para esta. Mesma família de chaves da Estrutura (`structureKey`, nível

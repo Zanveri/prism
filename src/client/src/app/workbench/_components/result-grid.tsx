@@ -6,7 +6,7 @@ import { defaultDataFormat, formatCellValue, isCheckboxBooleanColumn, type DataF
 import { appFonts } from "@/app/settings/_lib/fonts";
 import type { GridZoom } from "@/app/settings/_lib/preferences";
 import type { ThemeId } from "@/app/settings/_lib/theme";
-import { ArrowDownIcon, ArrowsUpDownIcon, ArrowUpIcon, useHost } from "@/components/ui";
+import { ArrowDownIcon, ArrowsUpDownIcon, ArrowUpIcon, KeyIcon, useHost } from "@/components/ui";
 import { isElement } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
 import { isMacPlatform } from "@/lib/utils/platform";
@@ -23,6 +23,7 @@ import { monoGridText, type GridText } from "../_lib/grid-text";
 import { multiEditCopy } from "../_lib/multi-edit.copy";
 import type { EditValue } from "../_lib/record-edits";
 import { recordsCopy } from "../_lib/records.copy";
+import { virtualKeyCopy } from "../_lib/virtual-key.copy";
 import { anchorOf, gridMetrics, scrollFor, wheelZoom, zoomIn, zoomOut, type ScrollAnchor } from "../_lib/grid-zoom";
 import type { QueryColumn, QueryRow } from "../_lib/query.schema";
 import { nearEnd } from "../_lib/result-paging";
@@ -312,6 +313,8 @@ type GridHeaderCellProps = {
   mac?: boolean;
   /** RN-EDIT-018: a coluna tem uma alteração pendente em todas as linhas: um ponto no tom de atenção ao lado do nome, com a dica ("… preco = 10.00"). */
   pendingHint?: string | null;
+  /** Dica da chave primária virtual quando esta coluna faz parte da chave virtual ativa (exibe o ícone de chave no cabeçalho). */
+  virtualKeyHint?: string | null;
 };
 
 /** A seta do botão de ordenar: para cima na crescente, para baixo na decrescente, e as duas, no tom apagado, sem ordem (RN-GRADE-021). */
@@ -334,7 +337,7 @@ function SortArrow({ direction }: { direction: SortDirection | null }) {
  *
  * O nome do cabeçalho para o leitor de tela é o da coluna e o tipo (`aria-label`), e não o que se juntaria dos botões e da divisa que moram dentro dele.
  */
-export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort, choosable = false, onChoose, width = item.size, last = false, onResize, onFit, showType = true, scale = 1, description = null, hint = null, readOnlyMark = false, selected = false, whole = false, mac = false, pendingHint = null }: GridHeaderCellProps) {
+export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort, choosable = false, onChoose, width = item.size, last = false, onResize, onFit, showType = true, scale = 1, description = null, hint = null, readOnlyMark = false, selected = false, whole = false, mac = false, pendingHint = null, virtualKeyHint = null }: GridHeaderCellProps) {
   const colIdx = dataIndex ?? item.index;
   const describedBy = useId();
   // A largura de saída da coluna é medida sem o botão de ordenar (`baseWidths`, em `grid-columns.ts`). O espaço dele é sempre reservado, e quem cede os px
@@ -345,6 +348,7 @@ export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort
   const label = (
     <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
       {pendingHint === null ? null : <span aria-hidden data-column-pending className="size-[calc(6px*var(--grid-zoom))] flex-none rounded-full bg-accent" />}
+      {virtualKeyHint === null ? null : <KeyIcon aria-hidden data-virtual-key className="size-[calc(12px*var(--grid-zoom))] flex-none text-amber-500" />}
       <span className="max-w-full shrink-0 truncate">{column.name}</span>
       {/* 11 px em 100%, no zoom da grade (RN-GRADE-010). */}
       {showType || readOnlyMark ? (
@@ -355,9 +359,9 @@ export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort
   const align = column.kind === "number" ? " justify-end" : "";
   const position = { left: item.start, width: item.size };
   // O nome para o leitor de tela é o que se vê; a dica do cabeçalho diz o tipo mesmo com ele escondido.
-  const name = `${showType ? `${column.name} ${column.type}` : column.name}${readOnlyMark ? `, ${editCopy.readOnlyMark}` : ""}${pendingHint === null ? "" : `, ${multiEditCopy.headerMark}`}`;
+  const name = `${showType ? `${column.name} ${column.type}` : column.name}${virtualKeyHint === null ? "" : `, ${virtualKeyCopy.headerMark}`}${readOnlyMark ? `, ${editCopy.readOnlyMark}` : ""}${pendingHint === null ? "" : `, ${multiEditCopy.headerMark}`}`;
   const trimmedDescription = description?.trim() ? description.trim() : null;
-  const about = [`${column.name} · ${column.type}`, trimmedDescription, hint, pendingHint].filter((part) => part !== null).join("\n");
+  const about = [`${column.name} · ${column.type}`, virtualKeyHint, trimmedDescription, hint, pendingHint].filter((part) => part !== null).join("\n");
   const resizer = onResize === undefined ? null : <ColumnResizer name={column.name} width={width} zoom={scale} last={last} onResize={onResize} onFit={onFit ?? (() => {})} />;
   const direction = sort?.direction ?? null;
   const ariaSort = sort === undefined ? {} : { "aria-sort": direction === "asc" ? ("ascending" as const) : direction === "desc" ? ("descending" as const) : ("none" as const) };
@@ -1182,6 +1186,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
                 whole={wholeChosen && whole?.has(dataIndex) === true}
                 mac={mac}
                 pendingHint={editing?.columnPending?.get(dataIndex)?.hint ?? null}
+                virtualKeyHint={editing?.columnVirtualKeys?.[dataIndex] ?? null}
                 onResize={onResize === undefined ? undefined : (width) => onResize(dataIndex, width)}
                 // O ajuste olha TODAS as linhas carregadas, e não só a primeira página (RN-GRADE-009), e reserva o espaço do botão de ordenar.
                 onFit={onResize === undefined ? undefined : () => onResize(dataIndex, fitWidth(columns[dataIndex], dataIndex, rows, nullText, { sortable: sorting !== undefined, showType: showTypes, mark: marks?.[dataIndex] ?? null, text, dataFormat }))}

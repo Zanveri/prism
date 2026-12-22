@@ -5,6 +5,7 @@ import { sessionQuery } from "@/app/sign-in/_lib/sign-in.service";
 
 import { folderMemoryStore, noOpenFolders, type FolderChange, type FolderTree } from "./folder-memory";
 import { navigatorLayoutStore } from "./navigator-layout";
+import { emptyNavigatorOrders, navigatorOrderStore, type NavigatorOrderMap } from "./navigator-order";
 
 /**
  * O navegador está escondido (RN-NAV-008), e quem o muda: a escolha é do usuário do cofre aberto, lembrada na chave dele
@@ -64,4 +65,35 @@ export function useOpenFolders(tree: FolderTree): [ReadonlySet<string>, (change:
   const change = useCallback((next: FolderChange) => (userName === null ? false : folderMemoryStore.change(userName, tree, next)), [userName, tree]);
 
   return [open, change];
+}
+
+/**
+ * Ordenação personalizada por arrastar e soltar para pastas, conexões, bancos e esquemas, por usuário.
+ */
+export function useNavigatorOrders(): {
+  orders: NavigatorOrderMap;
+  setScopeOrder: (scopeKey: string, nextIds: readonly string[], defaultIds: readonly string[]) => void;
+  resetScopeOrder: (scopeKey: string) => void;
+} {
+  const session = useQuery({ ...sessionQuery, staleTime: Infinity });
+  const userName = session.data?.userName ?? null;
+
+  const read = () => (userName === null ? emptyNavigatorOrders : navigatorOrderStore.get(userName));
+  const orders = useSyncExternalStore(navigatorOrderStore.subscribe, read, read);
+
+  const setScopeOrder = useCallback(
+    (scopeKey: string, nextIds: readonly string[], defaultIds: readonly string[]) => {
+      if (userName !== null) navigatorOrderStore.setScope(userName, scopeKey, nextIds, defaultIds);
+    },
+    [userName],
+  );
+
+  const resetScopeOrder = useCallback(
+    (scopeKey: string) => {
+      if (userName !== null) navigatorOrderStore.resetScope(userName, scopeKey);
+    },
+    [userName],
+  );
+
+  return { orders, setScopeOrder, resetScopeOrder };
 }

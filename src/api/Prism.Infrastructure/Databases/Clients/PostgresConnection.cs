@@ -159,6 +159,27 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
                                                 AND pg_class.relname = $2
                                               ORDER BY pg_constraint.conname";
 
+    protected override string TablePermissionsRolesSql => @"SELECT pg_roles.rolname::text AS role_name,
+                                                                   pg_roles.rolsuper AS is_superuser,
+                                                                   pg_roles.rolcanlogin AS can_login
+                                                              FROM pg_catalog.pg_roles
+                                                             ORDER BY pg_roles.rolname";
+
+    protected override string TablePermissionsGrantsSql => @"SELECT pg_catalog.pg_get_userbyid(pg_class.relowner)::text AS owner,
+                                                                    CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                                                         ELSE pg_catalog.pg_get_userbyid(acl.grantee)::text
+                                                                     END AS grantee,
+                                                                    acl.privilege_type::text AS privilege_type,
+                                                                    acl.is_grantable AS is_grantable,
+                                                                    pg_catalog.pg_get_userbyid(acl.grantor)::text AS grantor
+                                                               FROM pg_catalog.pg_class
+                                                               JOIN pg_catalog.pg_namespace ON pg_namespace.oid = pg_class.relnamespace
+                                                               LEFT JOIN LATERAL pg_catalog.aclexplode(COALESCE(pg_class.relacl, pg_catalog.acldefault('r', pg_class.relowner))) AS acl ON TRUE
+                                                              WHERE pg_namespace.nspname = $1
+                                                                AND pg_class.relname = $2";
+
+    protected override IReadOnlyList<string> TablePermissionPrivileges => TablePermissionsPlanner.PostgresTablePrivileges;
+
     /// <summary>
     /// RN-CAT-006: o PostgreSQL não guarda o texto com que a visão foi criada, e sim a consulta já interpretada; o `pg_get_viewdef` a
     /// escreve de volta (o `SELECT`, sem o `CREATE VIEW`), como o `psql` mostra. Vale para a visão materializada.

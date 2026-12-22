@@ -9,6 +9,7 @@ const rt = vi.hoisted(() => ({
   // RN-PROT-002: as proteções que valem para a conexão `c1`, e as pastas de onde elas vêm.
   protections: { readOnly: false, readOnlyFolderID: null, confirmCommands: null, confirmCommandsFolderID: null } as { readOnly: boolean; readOnlyFolderID: string | null; confirmCommands: null; confirmCommandsFolderID: null },
   folders: [] as { id: string; name: string }[],
+  availableUpdate: undefined as { available: boolean; version: string | null; isBeta: boolean; releaseUrl: string | null; checkedAt: string | null } | undefined,
 }));
 
 // RN-TX-003: o executor da aba só é entregue ao `TransactionStatus`, que este teste não desenha.
@@ -18,6 +19,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
     if (queryKey[0] === "connections") return { data: [{ id: "c1", name: "MES Produção", database: "mes", engine: 1, environmentName: null, environmentColor: null, protections: rt.protections }] };
     if (queryKey[0] === "folders") return { data: rt.folders };
+    if (queryKey[0] === "public-updates-available") return { data: rt.availableUpdate };
     return { data: undefined, isSuccess: false };
   },
 }));
@@ -25,7 +27,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
 import { elementsOf } from "@/lib/testing/react-tree";
 
 import { workbenchCopy } from "../_lib/workbench.copy";
-import { StatusBar, StatusConnectionState } from "./status-bar";
+import { StatusBar, StatusConnectionState, StatusUpdateButton } from "./status-bar";
 
 const copy = workbenchCopy.status;
 
@@ -77,14 +79,28 @@ describe("StatusBar: a conexão conectada da aba (RN-VERIF-003)", () => {
 });
 
 describe("StatusBar: versão do app no rodapé", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    rt.availableUpdate = undefined;
+    vi.unstubAllGlobals();
+  });
 
-  it("mostra a versão do app no lugar do aviso de cofre aberto", () => {
+  it("mostra a versão do app no lugar do aviso de cofre aberto e oculta o botão de atualização quando não há versão nova", () => {
     vi.stubGlobal("window", { prism: { version: "0.7.1-beta.1" } });
+    rt.availableUpdate = { available: false, version: null, isBeta: false, releaseUrl: null, checkedAt: null };
     const found = elementsOf(StatusBar());
     const versionEl = found.find((element) => element.props["data-app-version"] === true);
 
     expect(versionEl?.props.children).toBe("versão 0.7.1-beta.1");
+    expect(found.some((element) => element.type === StatusUpdateButton)).toBe(false);
     expect(found.some((element) => typeof element.props.children === "string" && element.props.children.includes("Cofre de"))).toBe(false);
+  });
+
+  it("exibe o botão de nova atualização disponível ao lado da versão quando o job da API encontra uma versão mais nova", () => {
+    vi.stubGlobal("window", { prism: { version: "0.8.0" } });
+    rt.availableUpdate = { available: true, version: "0.8.1", isBeta: false, releaseUrl: "https://gitlab.example/releases/v0.8.1", checkedAt: "2026-12-22T12:00:00Z" };
+    const found = elementsOf(StatusBar());
+    const button = found.find((element) => element.type === StatusUpdateButton);
+
+    expect(button?.props).toEqual({ version: "0.8.1", isBeta: false });
   });
 });

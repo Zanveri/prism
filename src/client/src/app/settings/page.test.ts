@@ -59,7 +59,7 @@ describe("a tela de Configurações", () => {
     expect(markup).toMatch(/<header class="window-bar [^"]*"/);
     expect(markup).not.toMatch(/<header[^>]*\bflex-wrap\b/);
     expect(markup).toContain(`<span title="${userName}" class="truncate">${userName}</span>`);
-    expect(markup).toMatch(/<a [^>]*href="\/workbench"[^>]*>.*<span>Fechar<\/span><kbd[^>]*>Esc<\/kbd><\/a>/);
+    expect(markup).toMatch(/<a [^>]*href="\/workbench"[^>]*>.*⬅️.*<span>Voltar<\/span><kbd[^>]*>Esc<\/kbd><\/a>/);
   });
 
   /** A navegação, e cada entrada dela: o texto (com "|" entre as partes), o endereço, a classe e se é a página aberta. */

@@ -1,17 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useToast, type Engine } from "@/components/ui";
+import { throughMutationCache } from "@/lib/api/mutation-cache";
+import { unwrap } from "@/lib/api/prism-api";
 
+import { cachedReadOnly } from "../../_lib/grid-action-context";
 import { inDatabase } from "../../_lib/navigator-model";
 import { objectKindOf } from "../../_lib/object-kind";
 import { firstSection, type StructureSection } from "../../_lib/structure-sections";
 import { useRefreshSlot, type RefreshSlot } from "../../_lib/tab-refresh";
 import { recall, remember } from "../../_lib/tab-memory";
 import { ddlState } from "../../_lib/table-ddl";
-import { levelView, structureColumns, structureForeignKeys, structureIndexes, supportsColumnComments } from "../../_lib/table-structure";
-import { checksQuery, columnsQuery, foreignKeysQuery, indexesQuery } from "../../_lib/table-structure.service";
-import { treeQuery } from "../../_lib/database-sessions.service";
+import { tablePermissionsCopy } from "../../_lib/table-permissions.copy";
+import { levelView, structureColumns, structureForeignKeys, structureIndexes, supportsColumnComments, supportsTablePermissions } from "../../_lib/table-structure";
+import { checksQuery, columnsQuery, foreignKeysQuery, indexesQuery, permissionsQuery } from "../../_lib/table-structure.service";
+import { applyTablePermissions, databaseSessionQuery, previewTablePermissions, treeQuery } from "../../_lib/database-sessions.service";
+import type { TablePermissionChange } from "../../_lib/database-sessions.schema";
 import { useTableStructureEnrichment } from "../../_lib/use-table-structure-enrichment";
 import { workbenchCopy } from "../../_lib/workbench.copy";
 import { StructureSections } from "./structure-sections";
@@ -58,10 +63,15 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
 
   const queryClient = useQueryClient();
   const { refresh } = useStructureActions(connectionId, database);
+  const canShowPermissions = supportsTablePermissions(engine);
   const columns = useQuery(columnsQuery(connectionId, schema, name, queryClient, visible, database));
   const foreignKeys = useQuery(foreignKeysQuery(connectionId, schema, name, queryClient, visible, database));
   const indexes = useQuery(indexesQuery(connectionId, schema, name, queryClient, visible, database));
   const checks = useQuery({ ...checksQuery(connectionId, schema, name, queryClient, visible, database), meta: { silent: true } });
+  const permissions = useQuery({ ...permissionsQuery(connectionId, schema, name, queryClient, visible && canShowPermissions, database), meta: { silent: true } });
+  const subscribeConnections = useCallback((notify: () => void) => (typeof queryClient.getQueryCache === "function" ? queryClient.getQueryCache().subscribe(notify) : () => {}), [queryClient]);
+  const getReadOnly = () => (typeof queryClient.getQueryData === "function" ? cachedReadOnly(queryClient, connectionId) : false);
+  const readOnly = useSyncExternalStore(subscribeConnections, getReadOnly, getReadOnly) === true;
   const enrichment = useTableStructureEnrichment({
     connectionId,
     database,
@@ -97,6 +107,37 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
     }
   }
 
+  async function handlePreviewPermissionsSql(changes: readonly TablePermissionChange[]): Promise<string[] | null> {
+    try {
+      const { id } = await queryClient.ensureQueryData(databaseSessionQuery(connectionId, database));
+      const preview = await throughMutationCache(queryClient, async () => unwrap(await previewTablePermissions(id, schema, name, changes)));
+      return preview.statements;
+    } catch {
+      return null;
+    }
+  }
+
+  async function handleApplyPermissions(changes: readonly TablePermissionChange[]): Promise<boolean> {
+    try {
+      const { id } = await queryClient.ensureQueryData(databaseSessionQuery(connectionId, database));
+      const applied = await throughMutationCache(queryClient, async () => unwrap(await applyTablePermissions(id, schema, name, changes)));
+      toast.success(tablePermissionsCopy.saved(applied.applied));
+      await refresh([{ schema, name }]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  const permissionsLevelView = canShowPermissions
+    ? levelView({
+        data: permissions.data === undefined ? undefined : permissions.data.roles,
+        error: permissions.error,
+        isError: permissions.isError,
+        isFetching: permissions.isFetching,
+      })
+    : undefined;
+
   return (
     <StructureSections
       section={section}
@@ -104,9 +145,20 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
       columns={{ view: levelView(columns), rows: columns.data === undefined ? [] : structureColumns(columns.data, foreignKeys.data) }}
       foreignKeys={{ view: levelView(foreignKeys), rows: foreignKeys.data === undefined ? [] : structureForeignKeys(foreignKeys.data, schema) }}
       indexes={{ view: levelView(indexes), rows: indexes.data === undefined ? [] : structureIndexes(indexes.data) }}
+      permissions={
+        canShowPermissions && permissionsLevelView !== undefined
+          ? {
+              view: permissionsLevelView.kind === "empty" && permissions.data !== undefined ? { kind: "ready" } : permissionsLevelView,
+              data: permissions.data,
+              readOnly,
+              onPreviewSql: handlePreviewPermissionsSql,
+              onApply: handleApplyPermissions,
+            }
+          : undefined
+      }
       ddl={ddl}
       onCopyDdl={(text) => void copyDdl(text)}
-      fetching={columns.isFetching || foreignKeys.isFetching || indexes.isFetching}
+      fetching={columns.isFetching || foreignKeys.isFetching || indexes.isFetching || (canShowPermissions && permissions.isFetching)}
       onRefresh={() => void refresh(table)}
       onRetry={() => void refresh(table)}
       onOpenDiagram={onOpenDiagram}

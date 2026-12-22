@@ -15,7 +15,17 @@ export const editTableKinds = ["table", "view", "materializedView", "foreign", "
 
 export type EditTableKind = (typeof editTableKinds)[number];
 
-const editTableSchema = z.object({ schema: z.string(), name: z.string(), key: z.array(z.number().int()), editable: z.boolean(), reason: z.string().nullable() });
+const editTableSchema = z.object({
+  schema: z.string(),
+  name: z.string(),
+  key: z.array(z.number().int()),
+  editable: z.boolean(),
+  reason: z.string().nullable(),
+  virtualKey: z.boolean().optional(),
+  virtualKeyCandidates: z.array(z.number().int()).optional(),
+});
+
+export type VirtualTableKey = { table: number; columns: number[] };
 
 /** RN-GRADE-020: o `kind` e o `keyColumns` de cada tabela, que a API sempre manda (a chave pelo nome: a da edição, ou a primeira candidata; vazia sem chave). */
 const sqlTableFields = { kind: z.enum(editTableKinds).catch("other"), keyColumns: z.array(z.string()) };
@@ -86,8 +96,8 @@ export type WholeColumnCount = z.infer<typeof wholeColumnCountSchema>;
  * (`updateAll`, RN-EDIT-023) leva uma atribuição por coluna e `rows`, as linhas que a pessoa confirmou, obrigatório só no "Salvar".
  */
 export type ApiChange =
-  | { kind: "update"; table: number; key: string[]; set: { column: number; value: string | null }[] }
-  | { kind: "delete"; table: number; key: string[] }
+  | { kind: "update"; table: number; key: (string | null)[]; set: { column: number; value: string | null }[] }
+  | { kind: "delete"; table: number; key: (string | null)[] }
   | { kind: "insert"; table: number; values: { column: number; value: string | null }[] }
   | { kind: "updateAll"; table: number; set: { column: number; value: string | null }[]; rows?: number };
 

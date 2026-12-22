@@ -23,6 +23,7 @@ public sealed record GetEditTargetCommand : IRequest<Result<EditTargetDto, ApiEr
     public Guid ResultID { get; init; }
     public Guid? CatalogSessionID { get; init; }
     public string? Purpose { get; init; }
+    public IReadOnlyList<VirtualTableKeyDto>? VirtualKeys { get; init; }
 }
 
 internal sealed class GetEditTargetHandler(IConnectionQueries connectionQueries, IDatabaseSessionService databaseSessionService) : IRequestHandler<GetEditTargetCommand, Result<EditTargetDto, ApiErrorDto>>
@@ -42,6 +43,11 @@ internal sealed class GetEditTargetHandler(IConnectionQueries connectionQueries,
         if (readOnly.Value)
             return Result.Failure<EditTargetDto, ApiErrorDto>(SessionProtections.EditsRefusal());
 
-        return (await databaseSessionService.GetEditTargetAsync(request.SessionID, request.ResultID, request.CatalogSessionID, cancellationToken)).Map(target => target.ToDto()).MapError(DatabaseSessionErrors.From);
+        var virtualKeys = request.VirtualKeys.ToVirtualKeys();
+        var result = virtualKeys is null
+            ? await databaseSessionService.GetEditTargetAsync(request.SessionID, request.ResultID, request.CatalogSessionID, cancellationToken)
+            : await databaseSessionService.GetEditTargetAsync(request.SessionID, request.ResultID, request.CatalogSessionID, virtualKeys, cancellationToken);
+
+        return result.Map(target => target.ToDto()).MapError(DatabaseSessionErrors.From);
     }
 }

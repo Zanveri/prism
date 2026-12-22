@@ -18,6 +18,9 @@ import {
   referencingForeignKeysSchema,
   schemaDiagramSchema,
   serverDatabasesSchema,
+  tablePermissionsAppliedSchema,
+  tablePermissionsPreviewSchema,
+  tablePermissionsSchema,
   transactionEndedSchema,
   type Column,
   type DatabaseObject,
@@ -31,6 +34,10 @@ import {
   type ServerDatabase,
   type TableCheck,
   type TableIndex,
+  type TablePermissionChange,
+  type TablePermissions,
+  type TablePermissionsApplied,
+  type TablePermissionsPreview,
   type TransactionEnded,
 } from "./database-sessions.schema";
 import { columnNodes, databaseNodes, foreignKeyNodes, inDatabase, indexNodes, objectNodes, schemaNodes, type DatabaseRef, type NavNode, type NavPath, type ObjectsKind } from "./navigator-model";
@@ -114,6 +121,18 @@ export function getForeignKeys(sessionId: string, schema: string, table: string,
 
 export function getTableChecks(sessionId: string, schema: string, table: string, signal?: AbortSignal): Promise<ApiResult<TableCheck[]>> {
   return apiRequest(prismEndpoints.userDatabaseSessionChecks(sessionId, schema, table), { schema: checksSchema, signal });
+}
+
+export function getTablePermissions(sessionId: string, schema: string, table: string, signal?: AbortSignal): Promise<ApiResult<TablePermissions>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionPermissions(sessionId, schema, table), { schema: tablePermissionsSchema, signal });
+}
+
+export function previewTablePermissions(sessionId: string, schema: string, table: string, changes: readonly TablePermissionChange[]): Promise<ApiResult<TablePermissionsPreview>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionPermissionsPreview(sessionId, schema, table), { method: "POST", body: { changes }, schema: tablePermissionsPreviewSchema });
+}
+
+export function applyTablePermissions(sessionId: string, schema: string, table: string, changes: readonly TablePermissionChange[]): Promise<ApiResult<TablePermissionsApplied>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionPermissions(sessionId, schema, table), { method: "POST", body: { changes }, schema: tablePermissionsAppliedSchema });
 }
 
 /** RN-CAT-004: as chaves estrangeiras que apontam para a tabela. */
