@@ -611,9 +611,14 @@ public sealed partial class TransferServiceTests : IAsyncDisposable
         var failed = service.StartExport(Job()).Value;
         await FinishedAsync(service, failed);
 
+        // O log do fim é escrito logo após a transição de estado (contrato de Delete_ShouldRemoveTheReadyFile_WhileTheEndIsStillLogging).
+        for (var attempt = 0; attempt < 500 && !sink.RenderAll().Contains(failed.ToString(), StringComparison.Ordinal); attempt++)
+            await Task.Delay(10);
+
         //Assert
-        var text = string.Join('\n', sink.Events.Select(logged => logged.RenderMessage()));
+        var text = sink.RenderAll();
         Assert.Contains(done.ToString(), text, StringComparison.Ordinal);
+        Assert.Contains(failed.ToString(), text, StringComparison.Ordinal);
         Assert.Contains("22012", text, StringComparison.Ordinal);
         foreach (var secret in new[] { "SELECT", "loja.pedido", "cliente", "secreto", "segredo", "db.invalid", "pedido", _data })
             Assert.DoesNotContain(secret, text, StringComparison.Ordinal);
@@ -644,6 +649,12 @@ public sealed partial class TransferServiceTests : IAsyncDisposable
         {
             lock (Events)
                 Events.Add(logEvent);
+        }
+
+        public string RenderAll()
+        {
+            lock (Events)
+                return string.Join('\n', Events.Select(logged => logged.RenderMessage()));
         }
     }
 

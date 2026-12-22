@@ -614,6 +614,12 @@ internal sealed class TransferService : ITransferService, IAsyncDisposable
     /// </summary>
     private void Finish(Transfer transfer, ExportJob job, TransferSummary? summary, TransferFailure? failure, ExportFile? file)
     {
+        if (file is not null)
+            _files.Close(file);
+
+        if (summary is null)
+            _files.Delete(transfer.ID);
+
         bool removed;
         ETransferState state;
 
@@ -630,13 +636,6 @@ internal sealed class TransferService : ITransferService, IAsyncDisposable
             }
 
             state = transfer.State;
-        }
-
-        if (file is not null)
-            _files.Close(file);
-
-        lock (_gate)
-        {
             transfer.Closed = true;
             removed = transfer.Removed;
         }
