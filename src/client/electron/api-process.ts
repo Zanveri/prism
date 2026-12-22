@@ -47,14 +47,34 @@ export function parseReadyLine(line: string): number | null {
 }
 
 /** `locale`: o idioma desta abertura do app, o das frases da falha, que vão à tela (`api-process.copy.ts`); sem ele, o português. */
-export function startApi(options: { command: string; args: string[]; dataDir: string; allowedOrigin: string; readyTimeoutMs?: number; locale?: Locale }): Promise<ApiProcess> {
+export function startApi(options: {
+  command: string;
+  args: string[];
+  dataDir: string;
+  allowedOrigin: string;
+  readyTimeoutMs?: number;
+  locale?: Locale;
+  /** Origem de atualizações resolvida pelo processo principal (`package.json` do pacote ou env em dev). */
+  updateOrigin?: { api: string; repository: string } | null;
+  /** RN-ATUALIZA-008: quando as atualizações estão bloqueadas nesta abertura, desliga também o job da API. */
+  updatesBlocked?: boolean;
+}): Promise<ApiProcess> {
   const text = apiProcessCopy(options.locale);
   // O token de lançamento (RN-API-001): 32 bytes aleatórios, novos a cada partida.
   const token = randomBytes(32).toString("base64url");
 
+  const updateEnv: Record<string, string> = options.updatesBlocked
+    ? { UpdateCheck__Enabled: "false", PRISM_UPDATE_API: "", PRISM_UPDATE_REPOSITORY: "" }
+    : options.updateOrigin
+      ? { PRISM_UPDATE_API: options.updateOrigin.api, PRISM_UPDATE_REPOSITORY: options.updateOrigin.repository }
+      : options.updateOrigin === null
+        ? { PRISM_UPDATE_API: "", PRISM_UPDATE_REPOSITORY: "" }
+        : {};
+
   const child = spawn(options.command, options.args, {
     env: {
       ...process.env,
+      ...updateEnv,
       PRISM_API_TOKEN: token,
       PRISM_DATA_DIR: options.dataDir,
       PRISM_ALLOWED_ORIGIN: options.allowedOrigin,

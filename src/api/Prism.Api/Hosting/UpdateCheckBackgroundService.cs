@@ -11,7 +11,8 @@ internal sealed class UpdateCheckBackgroundService(
     IUpdateReleasesClient releasesClient,
     IUpdateCheckState state,
     IOptions<UpdateCheckOptions> options,
-    TimeProvider timeProvider) : BackgroundService
+    TimeProvider timeProvider,
+    Serilog.ILogger logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -19,9 +20,14 @@ internal sealed class UpdateCheckBackgroundService(
         if (!config.Enabled)
             return;
 
-        var (endpoint, _) = config.ResolveEndpoint();
+        var (endpoint, isGitLab) = config.ResolveEndpoint();
         if (endpoint is null)
             return;
+
+        logger.Information(
+            "Verificação periódica de atualizações iniciada ({Provider}, intervalo de {IntervalSeconds}s).",
+            isGitLab ? "GitLab" : "GitHub",
+            (int)config.PollInterval.TotalSeconds);
 
         await CheckOnceAsync(stoppingToken);
 

@@ -63,7 +63,7 @@ export function StatusUpdateButton({ version, isBeta }: { version: string; isBet
   const [checking, setChecking] = useState(false);
 
   async function handleClick() {
-    if (snapshot.state.status !== "none" && snapshot.dismissed !== 0) {
+    if (snapshot.state.status !== "none" && snapshot.dismissed !== 0 && snapshot.state.releases[0]?.version === version) {
       reopenUpdateDialog();
       return;
     }
@@ -107,8 +107,9 @@ export function StatusBar() {
   const folders = useQuery(foldersQuery);
   const version = typeof window === "undefined" ? "" : (window.prism?.version ?? "");
   const updatePrefs = useQuery({ ...updatePreferencesQuery, enabled: version !== "" });
-  const receiveBeta = updatePrefs.data?.receiveBeta === true;
+  const receiveBeta = updatePrefs.data?.receiveBeta;
   const availableUpdate = useQuery({ ...availableUpdateQuery(version, receiveBeta), enabled: version !== "" });
+  const updateSnapshot = useUpdateSnapshot();
 
   const tab = tabs.find((candidate) => candidate.id === activeTabId) ?? null;
   const connection = connections.data?.find((candidate) => candidate.id === tab?.connectionId);
@@ -116,7 +117,15 @@ export function StatusBar() {
   const treeSession = useQuery({ ...databaseSessionQuery(tab?.connectionId ?? ""), enabled: false });
   const connected = tab !== null && isConnected(tab.connectionId, tabs, treeSession.isSuccess);
   const readOnly = connection === undefined ? null : readOnlyHintOf(connection.protections, folders.data ?? []);
-  const pendingUpdate = availableUpdate.data?.available && availableUpdate.data.version !== null ? availableUpdate.data : null;
+  const updaterLatest = updateSnapshot.state.status !== "none" ? updateSnapshot.state.releases[0] : undefined;
+  const updaterFallback =
+    updaterLatest !== undefined && (!updaterLatest.prerelease || receiveBeta === true)
+      ? { version: updaterLatest.version, isBeta: updaterLatest.prerelease }
+      : null;
+  const pendingUpdate =
+    availableUpdate.data?.available && availableUpdate.data.version !== null
+      ? { version: availableUpdate.data.version, isBeta: availableUpdate.data.isBeta }
+      : updaterFallback;
 
   return (
     <footer aria-label={copy.label} className="flex min-h-7 flex-wrap items-center gap-x-5 gap-y-1 border-t border-border bg-panel px-3 py-1 text-xs text-muted">

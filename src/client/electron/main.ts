@@ -31,7 +31,7 @@ import { createTransferDesk } from "./transfer-desk";
 import { createTransferSource } from "./transfer-source";
 import { installedForAllUsers } from "./update/install-scope";
 import { createHttpGet } from "./update/net-transport";
-import { resolveOrigin, updatesBlocked } from "./update/origin";
+import { resolveOrigin, updatesBlocked, type UpdateOrigin } from "./update/origin";
 import { createUpdater, type Updater } from "./update/updater";
 import { navigationAllowed, preferencesMatch, resultWindowOptions } from "./web-lockdown";
 import { boundsMatch, createWindowHub, newWindowBounds, type HubWindow, type Point, type Rect } from "./window-hub";
@@ -341,7 +341,33 @@ let quitting: "no" | "closing" | "ready" = "no";
 /** A API em uso. Trocar ou zerar esta referência antes de parar é o que distingue "parei" de "caiu". */
 let api: Promise<ApiProcess> | null = null;
 
+let resolvedUpdateConfig: { origin: UpdateOrigin | null; blocked: boolean } | null = null;
+
+/**
+ * Resolve uma vez a origem de atualizações desta abertura (RN-ATUALIZA-001 e RN-ATUALIZA-008):
+ * no app empacotado, vem do `package.json` gravado no pacote (`prismUpdateApi`, `prismUpdateSite`, `prismUpdateRepository`);
+ * em desenvolvimento, das variáveis `PRISM_UPDATE_*`. Compartilhada entre o atualizador do Electron e a API C#.
+ */
+function resolveAppUpdateConfig(): { origin: UpdateOrigin | null; blocked: boolean } {
+  if (resolvedUpdateConfig !== null) return resolvedUpdateConfig;
+
+  let metadata: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8"));
+    if (typeof parsed === "object" && parsed !== null) metadata = parsed as Record<string, unknown>;
+  } catch {
+    // Sem o arquivo, sem origem.
+  }
+  const { origin, problem } = resolveOrigin({ isPackaged: app.isPackaged, metadata, env: process.env });
+  if (problem !== undefined) console.log(`[prism] atualização: origem ignorada: ${problem}`);
+  const blocked = updatesBlocked({ isPackaged: app.isPackaged, hasSwitch: (name) => app.commandLine.hasSwitch(name) });
+
+  resolvedUpdateConfig = { origin, blocked };
+  return resolvedUpdateConfig;
+}
+
 function launchApi() {
+  const { origin: updateOrigin, blocked: updatesAreBlocked } = resolveAppUpdateConfig();
   const launched = startApi({
     locale: appLocale,
     // Empacotada, a API vai ao lado do app. Em desenvolvimento ela é compilada e iniciada pelo
@@ -354,6 +380,8 @@ function launchApi() {
       : { command: "dotnet", args: ["run", "--project", join(__dirname, "../../../api/Prism.Api"), "--no-launch-profile", "--artifacts-path", join(__dirname, "../../.api-dev")] }),
     dataDir: app.getPath("userData"),
     allowedOrigin: rendererOrigin,
+    updateOrigin,
+    updatesBlocked: updatesAreBlocked,
   });
   api = launched;
 
@@ -570,19 +598,7 @@ ipcMain.handle("prism:zoom-set", (event, zoom: unknown) => {
 let updater: Updater | null = null;
 
 function startUpdater() {
-  // A origem gravada pelo `dist` está no `package.json` DENTRO do pacote (RN-ATUALIZA-001); em desenvolvimento ele não a tem.
-  let metadata: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8"));
-    if (typeof parsed === "object" && parsed !== null) metadata = parsed as Record<string, unknown>;
-  } catch {
-    // Sem o arquivo, sem origem.
-  }
-  const { origin, problem } = resolveOrigin({ isPackaged: app.isPackaged, metadata, env: process.env });
-  if (problem !== undefined) console.log(`[prism] atualização: origem ignorada: ${problem}`);
-  // RN-ATUALIZA-008: aberto com um argumento que dispensa a conferência do certificado ou troca o endereço dos servidores, o
-  // app empacotado fica sem atualizador nesta abertura.
-  const blocked = updatesBlocked({ isPackaged: app.isPackaged, hasSwitch: (name) => app.commandLine.hasSwitch(name) });
+  const { origin, blocked } = resolveAppUpdateConfig();
 
   const linux = process.platform === "linux";
   const nsisInstalled = process.platform === "win32" && existsSync(join(dirname(process.execPath), `Uninstall ${basename(process.execPath)}`));

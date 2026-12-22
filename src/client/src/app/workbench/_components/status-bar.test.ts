@@ -10,15 +10,19 @@ const rt = vi.hoisted(() => ({
   protections: { readOnly: false, readOnlyFolderID: null, confirmCommands: null, confirmCommandsFolderID: null } as { readOnly: boolean; readOnlyFolderID: string | null; confirmCommands: null; confirmCommandsFolderID: null },
   folders: [] as { id: string; name: string }[],
   availableUpdate: undefined as { available: boolean; version: string | null; isBeta: boolean; releaseUrl: string | null; checkedAt: string | null } | undefined,
+  receiveBeta: undefined as boolean | undefined,
+  updateSnapshot: { state: { status: "none" } as { status: "none" } | { status: "available"; checkId: number; current: string; format: "nsis"; forAllUsers: boolean; releases: { version: string; prerelease: boolean; date: string | null; notes: string; sums: [] }[]; omitted: number }, dismissed: 0 },
 }));
 
 // RN-TX-003: o executor da aba só é entregue ao `TransactionStatus`, que este teste não desenha.
 vi.mock("../_lib/workbench-state", () => ({ useWorkbench: () => ({ tabs: rt.tabs, activeTabId: rt.activeTabId, runnerOf: () => ({}) }) }));
+vi.mock("@/components/update/update-store", () => ({ useUpdateSnapshot: () => rt.updateSnapshot, reopenUpdateDialog: vi.fn() }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
     if (queryKey[0] === "connections") return { data: [{ id: "c1", name: "MES Produção", database: "mes", engine: 1, environmentName: null, environmentColor: null, protections: rt.protections }] };
     if (queryKey[0] === "folders") return { data: rt.folders };
+    if (queryKey[0] === "update-preferences") return { data: rt.receiveBeta === undefined ? undefined : { checkOnStartup: true, skippedVersion: null, lastCheckedAt: null, receiveBeta: rt.receiveBeta } };
     if (queryKey[0] === "public-updates-available") return { data: rt.availableUpdate };
     return { data: undefined, isSuccess: false };
   },
@@ -81,6 +85,8 @@ describe("StatusBar: a conexão conectada da aba (RN-VERIF-003)", () => {
 describe("StatusBar: versão do app no rodapé", () => {
   afterEach(() => {
     rt.availableUpdate = undefined;
+    rt.receiveBeta = undefined;
+    rt.updateSnapshot = { state: { status: "none" }, dismissed: 0 };
     vi.unstubAllGlobals();
   });
 
@@ -102,5 +108,37 @@ describe("StatusBar: versão do app no rodapé", () => {
     const button = found.find((element) => element.type === StatusUpdateButton);
 
     expect(button?.props).toEqual({ version: "0.8.1", isBeta: false });
+  });
+
+  it("exibe o botão com badge beta quando uma beta mais nova é encontrada e o canal beta está ligado", () => {
+    vi.stubGlobal("window", { prism: { version: "0.8.1-beta.1" } });
+    rt.receiveBeta = true;
+    rt.availableUpdate = { available: true, version: "0.8.1-beta.2", isBeta: true, releaseUrl: "https://github.com/Zanveri/prism/releases/tag/v0.8.1-beta.2", checkedAt: "2026-12-22T15:35:00Z" };
+    const found = elementsOf(StatusBar());
+    const button = found.find((element) => element.type === StatusUpdateButton);
+
+    expect(button?.props).toEqual({ version: "0.8.1-beta.2", isBeta: true });
+  });
+
+  it("usa o estado do atualizador do processo principal como reserva quando o diálogo foi adiado com 'Depois'", () => {
+    vi.stubGlobal("window", { prism: { version: "0.8.1-beta.1" } });
+    rt.receiveBeta = true;
+    rt.availableUpdate = { available: false, version: null, isBeta: false, releaseUrl: null, checkedAt: null };
+    rt.updateSnapshot = {
+      state: {
+        status: "available",
+        checkId: 1,
+        current: "0.8.1-beta.1",
+        format: "nsis",
+        forAllUsers: false,
+        releases: [{ version: "0.8.1-beta.2", prerelease: true, date: "2026-12-22", notes: "", sums: [] }],
+        omitted: 0,
+      },
+      dismissed: 1,
+    };
+    const found = elementsOf(StatusBar());
+    const button = found.find((element) => element.type === StatusUpdateButton);
+
+    expect(button?.props).toEqual({ version: "0.8.1-beta.2", isBeta: true });
   });
 });

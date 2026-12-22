@@ -44,8 +44,8 @@ public sealed class UpdateCheckOptions
             var baseUrl = GitLabBaseUrl.Trim().TrimEnd('/');
             var project = Uri.EscapeDataString(GitLabProject.Trim());
             var path = baseUrl.EndsWith("/api/v4", StringComparison.OrdinalIgnoreCase)
-                ? $"{baseUrl}/projects/{project}/releases?per_page=20"
-                : $"{baseUrl}/api/v4/projects/{project}/releases?per_page=20";
+                ? $"{baseUrl}/projects/{project}/releases?per_page=100"
+                : $"{baseUrl}/api/v4/projects/{project}/releases?per_page=100";
 
             return Uri.TryCreate(path, UriKind.Absolute, out var gitLabUri) && IsAllowedScheme(gitLabUri)
                 ? (gitLabUri, true)
@@ -56,7 +56,7 @@ public sealed class UpdateCheckOptions
         {
             var baseUrl = GitHubApiUrl.Trim().TrimEnd('/');
             var repo = GitHubRepository.Trim().Trim('/');
-            var path = $"{baseUrl}/repos/{repo}/releases?per_page=20";
+            var path = $"{baseUrl}/repos/{repo}/releases?per_page=100";
 
             return Uri.TryCreate(path, UriKind.Absolute, out var gitHubUri) && IsAllowedScheme(gitHubUri)
                 ? (gitHubUri, false)
@@ -70,14 +70,19 @@ public sealed class UpdateCheckOptions
         => uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
            || (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback);
 
-    /// <summary>Preenche campos vazios a partir das variáveis de ambiente do processo.</summary>
+    /// <summary>Preenche campos ausentes ou vazios a partir das variáveis de ambiente do processo.</summary>
     public void ApplyEnvironment(Func<string, string?> getEnv)
     {
-        GitLabBaseUrl ??= FirstNonEmpty(getEnv("PRISM_UPDATE_GITLAB_URL"), getEnv("PRISM_GITLAB_URL"));
-        GitLabProject ??= FirstNonEmpty(getEnv("PRISM_UPDATE_GITLAB_PROJECT"), getEnv("PRISM_GITLAB_PROJECT"));
-        GitLabToken ??= FirstNonEmpty(getEnv("PRISM_UPDATE_GITLAB_TOKEN"), getEnv("PRISM_GITLAB_TOKEN"));
-        GitHubApiUrl ??= FirstNonEmpty(getEnv("PRISM_UPDATE_API"));
-        GitHubRepository ??= FirstNonEmpty(getEnv("PRISM_UPDATE_REPOSITORY"));
+        if (string.IsNullOrWhiteSpace(GitLabBaseUrl))
+            GitLabBaseUrl = FirstNonEmpty(getEnv("PRISM_UPDATE_GITLAB_URL"), getEnv("PRISM_GITLAB_URL"));
+        if (string.IsNullOrWhiteSpace(GitLabProject))
+            GitLabProject = FirstNonEmpty(getEnv("PRISM_UPDATE_GITLAB_PROJECT"), getEnv("PRISM_GITLAB_PROJECT"));
+        if (string.IsNullOrWhiteSpace(GitLabToken))
+            GitLabToken = FirstNonEmpty(getEnv("PRISM_UPDATE_GITLAB_TOKEN"), getEnv("PRISM_GITLAB_TOKEN"));
+        if (string.IsNullOrWhiteSpace(GitHubApiUrl))
+            GitHubApiUrl = FirstNonEmpty(getEnv("PRISM_UPDATE_API"));
+        if (string.IsNullOrWhiteSpace(GitHubRepository))
+            GitHubRepository = FirstNonEmpty(getEnv("PRISM_UPDATE_REPOSITORY"));
     }
 
     private static string? FirstNonEmpty(params string?[] values)

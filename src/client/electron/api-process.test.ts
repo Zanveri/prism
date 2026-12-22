@@ -88,6 +88,35 @@ describe("startApi", () => {
     });
   });
 
+  it("startApi repassa PRISM_UPDATE_API e PRISM_UPDATE_REPOSITORY da origem de atualizações ao filho", async () => {
+    const dump = `
+      const { PRISM_UPDATE_API, PRISM_UPDATE_REPOSITORY, UpdateCheck__Enabled } = process.env;
+      require("node:fs").writeFileSync(require("node:path").join(process.env.PRISM_DATA_DIR, "update-env.json"), JSON.stringify({ PRISM_UPDATE_API, PRISM_UPDATE_REPOSITORY, UpdateCheck__Enabled }));
+      ${announce}`;
+
+    const api = await startApi({ ...fakeApi(dump), updateOrigin: { api: "https://api.github.com", repository: "Zanveri/prism" } });
+    started.push(api);
+
+    expect(JSON.parse(readFileSync(join(dataDir, "update-env.json"), "utf8"))).toEqual({
+      PRISM_UPDATE_API: "https://api.github.com",
+      PRISM_UPDATE_REPOSITORY: "Zanveri/prism",
+    });
+  });
+
+  it("startApi desliga o job de atualização da API quando updatesBlocked está ligado (RN-ATUALIZA-008)", async () => {
+    const dump = `
+      const { UpdateCheck__Enabled } = process.env;
+      require("node:fs").writeFileSync(require("node:path").join(process.env.PRISM_DATA_DIR, "blocked-env.json"), JSON.stringify({ UpdateCheck__Enabled }));
+      ${announce}`;
+
+    const api = await startApi({ ...fakeApi(dump), updateOrigin: { api: "https://api.github.com", repository: "Zanveri/prism" }, updatesBlocked: true });
+    started.push(api);
+
+    expect(JSON.parse(readFileSync(join(dataDir, "blocked-env.json"), "utf8"))).toEqual({
+      UpdateCheck__Enabled: "false",
+    });
+  });
+
   it("startApi rejeita quando o filho sai antes de anunciar, com o fim do stderr na mensagem", async () => {
     const crash = `process.stderr.write("Unhandled exception: PRISM_API_TOKEN ausente"); process.exitCode = 3;`;
 
