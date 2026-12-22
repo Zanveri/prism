@@ -26,8 +26,11 @@ internal sealed class ApiProcess : IDisposable
     /// <summary>Já leva o token de lançamento em `Authorization`; o endereço é o de loopback em que a API escuta.</summary>
     public HttpClient Client => _client ??= new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{Port}"), DefaultRequestHeaders = { Authorization = new AuthenticationHeaderValue("Bearer", Token) } };
 
-    private ApiProcess(int? parentProcessID, bool withToken)
+    private ApiProcess(int? parentProcessID, bool withToken, string? driversDirectory)
     {
+        if (driversDirectory is not null)
+            CopyDirectory(driversDirectory, Path.Combine(DataDirectory, "drivers"));
+
         // A dotnet CLI deixa o caminho do próprio executável nesta variável; fora dela (um IDE, por exemplo), vale o PATH.
         var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
         var info = new ProcessStartInfo(dotnet) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -47,9 +50,9 @@ internal sealed class ApiProcess : IDisposable
         Process.BeginErrorReadLine();
     }
 
-    public static async Task<ApiProcess> StartAsync(int? parentProcessID = null, bool withToken = true)
+    public static async Task<ApiProcess> StartAsync(int? parentProcessID = null, bool withToken = true, string? driversDirectory = null)
     {
-        var api = new ApiProcess(parentProcessID, withToken);
+        var api = new ApiProcess(parentProcessID, withToken, driversDirectory);
         using var timeout = new CancellationTokenSource(StartTimeout);
 
         if (!withToken)
@@ -64,6 +67,16 @@ internal sealed class ApiProcess : IDisposable
         api.Port = int.Parse(line![(line.LastIndexOf(' ') + 1)..]);
 
         return api;
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.GetFiles(source))
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
+
+        foreach (var directory in Directory.GetDirectories(source))
+            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
     }
 
     /// <summary>Um processo qualquer que fica vivo até o teste matá-lo: o PID dele faz o papel do Electron.</summary>

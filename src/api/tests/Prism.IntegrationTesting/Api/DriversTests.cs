@@ -36,7 +36,7 @@ public sealed class DriversTests
     /// <summary>A API com o cofre aberto, o catálogo de teste e o servidor de mentira no lugar do nuget.org.</summary>
     private static async Task<ApiHost> StartAsync(PackageServer server, string? directory = null)
     {
-        var host = await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, DriverPackageFakers.CatalogJson(Package), DriverPackageFakers.Platform, directory));
+        var host = await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, DriverPackageFakers.CatalogJson(Package), DriverPackageFakers.Platform, directory), withPostgresDriver: false);
         await host.CreateUserAsync("marina.costa", UserFakers.RandomPassword());
 
         return host;
@@ -94,7 +94,7 @@ public sealed class DriversTests
     public async Task Routes_NeedTheTokenAndTheUnlockedVault()
     {
         await using var server = await PackageServer.StartAsync(PackageServer.Serve(Package));
-        await using var host = await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, DriverPackageFakers.CatalogJson(Package), DriverPackageFakers.Platform));
+        await using var host = await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, DriverPackageFakers.CatalogJson(Package), DriverPackageFakers.Platform), withPostgresDriver: false);
 
         var withoutToken = await host.ClientWithoutToken.GetAsync(DriversPath);
         var list = await host.Client.GetAsync(DriversPath);
@@ -392,7 +392,7 @@ public sealed class DriversTests
             Assert.Ignore("Esta API não tem driver da IBM a instalar nesta plataforma: a resposta aqui é DATABASE_CONNECTION_FAILED, conferida no teste de unidade.");
 
         using var database = new ConnectionCounter();
-        await using var host = await ApiHost.StartAsync();
+        await using var host = await ApiHost.StartAsync(withPostgresDriver: false);
         await host.CreateUserAsync("marina.costa", UserFakers.RandomPassword());
 
         foreach (var (engine, expectedDriverName, expectedDriverID) in new[]
@@ -455,7 +455,7 @@ public sealed class DriversTests
         Directory.CreateDirectory(Path.Combine(driverDirectory, ".tmp-0123456789abcdef"));
         var before = Directory.EnumerateFileSystemEntries(driverDirectory).Select(Path.GetFileName).Order().ToArray();
 
-        await using (await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, DriverPackageFakers.CatalogJson(Package), DriverPackageFakers.Platform, drivers)))
+        await using (await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, DriverPackageFakers.CatalogJson(Package), DriverPackageFakers.Platform, drivers), withPostgresDriver: false))
             Assert.That(Directory.EnumerateFileSystemEntries(driverDirectory), Is.Empty, "a API subiu, e ninguém pediu nada ainda");
 
         Assert.That(before, Is.EqualTo(new[] { ".tmp-0123456789abcdef", DriverPackageFakers.Version, $"{DriverPackageFakers.Version}.remove" }));
@@ -470,19 +470,20 @@ public sealed class DriversTests
     public async Task Remove_WithAnOpenSessionOfAnEngineTheDriverServes_Returns409DriverInUse_AndWorksAfterTheSessionCloses()
     {
         var settings = await PostgresSingleton.GetSettingsAsync();
+        await PostgresDriverSingleton.EnsureAssemblyLoadedAsync();
         using var folder = new TemporaryFolder();
         var drivers = folder.Path;
         var catalog = DriverPackageFakers.CatalogJsonServingPostgres(Package);
         await using var server = await PackageServer.StartAsync(PackageServer.Serve(Package));
 
-        await using (var first = await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, catalog, DriverPackageFakers.Platform, drivers)))
+        await using (var first = await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, catalog, DriverPackageFakers.Platform, drivers), withPostgresDriver: false))
         {
             await first.CreateUserAsync("marina.costa", UserFakers.RandomPassword());
             await AcceptAndInstallAsync(first);
             await WaitForAsync(first, driver => StateOf(driver) == "installed");
         }
 
-        await using var host = await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, catalog, DriverPackageFakers.Platform, drivers));
+        await using var host = await ApiHost.StartAsync(services => services.UseDriverSource(server.Address, catalog, DriverPackageFakers.Platform, drivers), withPostgresDriver: false);
         await host.CreateUserAsync("marina.costa", UserFakers.RandomPassword());
         var sessionID = await host.Client.OpenSessionAsync(await host.Client.CreateConnectionAsync(settings));
 

@@ -37,6 +37,7 @@ public sealed class DatabaseSessionServiceTests
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     private ConnectionSettings _settings = null!;
+    private string _driversDirectory = null!;
     private ServiceProvider _observerProvider = null!;
     private IDatabaseConnection _observer = null!;
 
@@ -50,7 +51,11 @@ public sealed class DatabaseSessionServiceTests
     public async Task StartAsync()
     {
         _settings = await PostgresSingleton.GetSettingsAsync();
-        _observerProvider = new ServiceCollection().AddInfrastructure(Path.Combine(Path.GetTempPath(), "prism-tests-sem-cofre")).BuildServiceProvider();
+        _driversDirectory = await PostgresDriverSingleton.GetDirectoryAsync();
+        _observerProvider = new ServiceCollection()
+            .AddInfrastructure(Path.Combine(Path.GetTempPath(), "prism-tests-sem-cofre"))
+            .UseDriverSource(directory: _driversDirectory)
+            .BuildServiceProvider();
 
         var opened = await _observerProvider.GetServices<IDatabaseClient>().Single(client => client.Engine == EDatabaseEngine.PostgreSql).OpenAsync(_settings, CancellationToken.None);
         Assert.That(opened.IsSuccess, Is.True, opened.IsFailure ? opened.Error.Message : null);
@@ -77,7 +82,7 @@ public sealed class DatabaseSessionServiceTests
     private ServiceProvider BuildProvider()
     {
         var services = new ServiceCollection();
-        services.AddInfrastructure(_dataDirectory);
+        services.AddInfrastructure(_dataDirectory).UseDriverSource(directory: _driversDirectory);
         services.AddSingleton<TimeProvider>(_clock);
 
         // O Argon2id pequeno dos testes: a corrida com o fechamento do cofre abre o cofre dezenas de vezes.
