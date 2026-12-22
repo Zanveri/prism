@@ -289,7 +289,7 @@ const pt = {
     recount: "Contar de novo",
     recounting: "contando de novo…",
     // RN-SQL-007.
-    cursorClosed: "O cursor foi fechado. Execute de novo para continuar.",
+    cursorClosed: "A leitura paginada foi encerrada pelo banco ou por outro comando. Execute de novo para carregar mais linhas.",
     rerun: "Executar de novo",
     null: "NULL",
     // RN-GRADE-021: a dica e o nome do botão de ordenar do cabeçalho dizem o que o próximo clique faz; desabilitado, com o motivo depois.
@@ -321,7 +321,7 @@ const pt = {
     exportHint: (count: number, hasMore: boolean) => (hasMore ? `Exporta as ${count.toLocaleString("pt-BR")} linhas carregadas. As que ainda não foram carregadas não entram no arquivo.` : `Exporta as ${count.toLocaleString("pt-BR")} linhas.`),
     recordsEmpty: "Nenhum registro carregado.",
     recordsEmptyHint: "Use Atualizar para carregar os registros.",
-    recordsCursorClosed: "O cursor foi fechado. Atualize para continuar.",
+    recordsCursorClosed: "A leitura paginada foi encerrada. Atualize para carregar mais linhas.",
     // A pessoa desconectou a conexão: nada reconecta sozinho, e "Atualizar" é o clique que conecta e carrega.
     // RN-TABELA-007: o valor de uma chave estrangeira leva à tabela referenciada, já filtrada por ele.
     followTitle: (table: string, column: string) => `Abrir ${table}, filtrada por ${column}`,
@@ -561,7 +561,7 @@ const pt = {
     commandCancelled: "Comando cancelado.",
     // RN-AVISO-003: o cursor fechou (5 minutos sem leitura, RN-SQL-007) e os valores cortados (RN-SQL-011).
     // O aviso é o mesmo na aba de consulta ("Executar de novo") e na de tabela ("Atualizar"): o executor não sabe de qual das duas veio.
-    cursorClosed: "O cursor foi fechado. Use Executar de novo (na consulta) ou Atualizar (na tabela) para carregar mais linhas.",
+    cursorClosed: "A leitura paginada desta consulta foi encerrada (a sessão foi desconectada ou outro comando foi executado). Use Executar de novo (na consulta) ou Atualizar (na tabela) para carregar mais linhas.",
     valuesTruncated: "Alguns valores do resultado foram cortados.",
     // RN-AVISO-003 e RN-TABELA-007: o filtro que o clique numa chave estrangeira pediu e que a aba da tabela não chegou a enviar (estava ocupada com outro
     // comando, ou a conexão foi desconectada) até o prazo do pedido acabar. Nada foi aplicado; o caminho é clicar de novo.

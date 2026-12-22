@@ -324,13 +324,12 @@ public sealed partial class DatabaseSessionServiceTests
     }
 
     /// <summary>
-    /// RN-PROT-002 e RN-SQL-007: a recusa do somente leitura não chega ao cursor aberto, que continua aberto, nem conta como leitura: ele fecha aos
-    /// cinco minutos da última página, como fecharia sem ela, e não aos cinco minutos da recusa. Se a recusa desligasse o temporizador, o cursor (no
-    /// PostgreSQL, a transação só de leitura) ficaria aberto até o comando seguinte.
+    /// RN-PROT-002: a recusa do somente leitura não chega ao cursor aberto, que permanece aberto mesmo após longos períodos sem leitura,
+    /// até que uma nova consulta seja executada ou a sessão seja encerrada.
     /// </summary>
     [Trait("DatabaseSessionService", "ExecuteAsync")]
-    [Fact(DisplayName = "OK a recusa do somente leitura com o cursor aberto não o fecha nem o adia: ele fecha aos cinco minutos da última leitura")]
-    public async Task ExecuteReadOnly_Refusal_KeepsTheCursorClosingFiveMinutesAfterTheLastRead()
+    [Fact(DisplayName = "OK a recusa do somente leitura mantém o cursor aberto sem limite de tempo até o próximo comando")]
+    public async Task ExecuteReadOnly_Refusal_KeepsTheCursorOpenWithoutTimeLimit()
     {
         //Arrange
         var clock = new FakeTimeProvider();
@@ -341,47 +340,17 @@ public sealed partial class DatabaseSessionServiceTests
         await service.ExecuteAsync(session.ID, "SELECT * FROM loja.pedido", null, QueryPaging.DefaultPageSize, true, CancellationToken.None);
 
         //Act
-        clock.Advance(TimeSpan.FromMinutes(1));
+        clock.Advance(TimeSpan.FromMinutes(10));
         var refused = await service.ExecuteAsync(session.ID, "DELETE FROM loja.pedido", null, QueryPaging.DefaultPageSize, true, CancellationToken.None);
         var openAfterTheRefusal = connection.HasOpenCursor;
-        clock.Advance(TimeSpan.FromMinutes(4) - TimeSpan.FromSeconds(1));
-        var closedBeforeTheTime = connection.CloseCursorCalls;
-        clock.Advance(TimeSpan.FromSeconds(1));
-        var closedOnTime = connection.CloseCursorCalls;
         clock.Advance(TimeSpan.FromHours(3));
+        var openAfterHours = connection.HasOpenCursor;
 
         //Assert
         Assert.Equal(EDatabaseFailure.ConnectionReadOnly, refused.Error.Kind);
         Assert.True(openAfterTheRefusal);
-        Assert.Equal(0, closedBeforeTheTime);
-        Assert.Equal(1, closedOnTime);
-        Assert.Equal(1, connection.CloseCursorCalls);
-        Assert.False(connection.HasOpenCursor);
-    }
-
-    /// <summary>
-    /// RN-SQL-007: o aviso do temporizador que chega enquanto outra operação tem a vez desiste, contando com ela. Aqui ele não dispara (o relógio do
-    /// teste não dispara nada sozinho), e a recusa que chega depois dos cinco minutos da última leitura confere o prazo ao terminar e fecha o cursor.
-    /// </summary>
-    [Trait("DatabaseSessionService", "ExecuteAsync")]
-    [Fact(DisplayName = "OK a recusa do somente leitura depois dos cinco minutos sem leitura fecha o cursor ao terminar")]
-    public async Task ExecuteReadOnly_Refusal_ClosesTheCursorWhoseTimeIsUp()
-    {
-        //Arrange
-        var connection = new FakeConnection();
-        connection.Outcomes.Enqueue(new QueryOutcome(OnePage(hasMore: true), null, 0));
-        var service = CreateService(connection);
-        var session = await OpenAsync(service, VerifiedConnectionID);
-        await service.ExecuteAsync(session.ID, "SELECT * FROM loja.pedido", null, QueryPaging.DefaultPageSize, true, CancellationToken.None);
-        _clock.Advance(TimeSpan.FromMinutes(6));
-
-        //Act
-        var refused = await service.ExecuteAsync(session.ID, "UPDATE loja.pedido SET status = 'x'", null, QueryPaging.DefaultPageSize, true, CancellationToken.None);
-
-        //Assert
-        Assert.Equal(EDatabaseFailure.ConnectionReadOnly, refused.Error.Kind);
-        Assert.Equal(1, connection.CloseCursorCalls);
-        Assert.False(connection.HasOpenCursor);
+        Assert.True(openAfterHours);
+        Assert.Equal(0, connection.CloseCursorCalls);
         Assert.Equal(["SELECT * FROM loja.pedido"], connection.ExecutedReadOnly);
     }
 

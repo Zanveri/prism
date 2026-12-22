@@ -330,7 +330,7 @@ describe("a área de resultado na vista Registros de uma tabela (RN-TABELA-002)"
   it("o cursor fechado diz para atualizar, não para executar de novo", () => {
     const markup = renderRecords({ ...rowsState, cursorClosed: true });
 
-    expect(markup).toContain("O cursor foi fechado. Atualize para continuar.");
+    expect(markup).toContain("A leitura paginada foi encerrada. Atualize para carregar mais linhas.");
     expect(markup).not.toContain("Executar de novo");
     expect(markup).not.toContain("Carregar mais 200");
   });

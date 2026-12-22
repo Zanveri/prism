@@ -80,7 +80,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         // RN-TX-013: a aba sabe, ao abrir a sessão, se o Commit manual existe no banco. A consulta que falha não o tira: o banco diz depois, no comando.
         var available = await opened.Value.TransactionsAvailableAsync(cancellationToken);
         var session = new Session(new DatabaseSessionInfo(Guid.CreateVersion7(), connectionID, settings.Engine, settings.Database, opened.Value.ServerVersion, available.IsFailure || available.Value, opened.Value.FirstUseHostKey), settings, opened.Value, vaultGeneration);
-        session.IdleTimer = _timeProvider.CreateTimer(_ => OnCursorIdle(session), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
 
         if (!Register(session))
         {
@@ -1138,15 +1137,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         return limited.IsFailure ? limited.Error : await connection.DescribeEditTablesAsync(tables, describing.Token);
     }
 
-    /// <summary>RN-SQL-007: a operação leu uma página e deixou o cursor aberto, porque há mais linhas. É a única leitura que o temporizador conta.</summary>
-    private static bool LeftTheCursorOpen(object? value)
-        => value switch
-        {
-            QueryPage page => page.HasMore,
-            QueryOutcome outcome => outcome.Page?.HasMore ?? false,
-            _ => false
-        };
-
     /// <summary>As linhas lidas ou afetadas, para o log (RN-LOG-001).</summary>
     private static long CountRows(object? value)
         => value switch
@@ -1175,7 +1165,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     private static async Task ReleaseAsync(Session session)
     {
         session.Close();
-        session.IdleTimer.Dispose();
         await session.Connection.DisposeAsync();
     }
 
@@ -1245,7 +1234,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             {
                 if (_timeProvider.GetElapsedTime(started) >= CloseTimeout)
                 {
-                    session.IdleTimer.Dispose();
                     _ = Task.Run(() => session.Connection.DisposeAsync().AsTask());
                     _logger.Warning("Sessão {SessionID}: o comando não parou em {Seconds} s, e a conexão foi abandonada.", session.Info.ID, CloseTimeout.TotalSeconds);
 
@@ -1279,77 +1267,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         }
 
         _logger.Information("Sessão {SessionID} fechada.", session.Info.ID);
-    }
-
-    /// <summary>RN-SQL-007: cinco minutos sem leitura. Se há um comando rodando na sessão, é ele quem rearma ou fecha o cursor ao terminar.</summary>
-    private void OnCursorIdle(Session session)
-    {
-        if (session.Turn.Wait(0))
-            _ = CloseIdleCursorAsync(session);
-    }
-
-    private async Task CloseIdleCursorAsync(Session session)
-    {
-        using var turnEnd = new TurnEnd(session.Turn);
-
-        // O aviso pode chegar atrasado: depois de uma operação que fechou o cursor (sem cursor vigiado, não há o que fechar) ou de uma
-        // página que acabou de rearmar o temporizador (quem decide é a hora dessa leitura).
-        if (session.Closed || !session.CursorOpen)
-            return;
-
-        await CloseCursorIfIdleAsync(session);
-        await RemoveIfClosedAsync(session);
-    }
-
-    /// <summary>
-    /// RN-SQL-007, com a vez da sessão tomada e o cursor vigiado aberto: quem decide é a hora da última leitura, e não a do aviso nem a
-    /// da operação que acabou. O aviso pode chegar adiantado uns milissegundos em relação a esse relógio: antes da hora, o temporizador
-    /// volta a contar o que falta (sem isso, o aviso adiantado deixava o cursor aberto até a sessão fechar). Passada a hora, o cursor fecha.
-    /// </summary>
-    private async Task CloseCursorIfIdleAsync(Session session)
-    {
-        var idle = _timeProvider.GetElapsedTime(session.LastReadAt);
-        if (idle < QueryPaging.CursorIdleTimeout)
-        {
-            session.IdleTimer.Change(QueryPaging.CursorIdleTimeout - idle, Timeout.InfiniteTimeSpan);
-
-            return;
-        }
-
-        session.CursorOpen = false;
-        await session.Connection.CloseCursorAsync();
-        _logger.Information("Sessão {SessionID}: cursor fechado por tempo sem leitura.", session.Info.ID);
-    }
-
-    /// <summary>
-    /// RN-SQL-007, com a vez da sessão tomada, no fim de cada operação. Só a página que deixa o cursor aberto é leitura: o temporizador
-    /// recomeça a contar dela. Se a operação não leu e o cursor vigiado continua aberto na conexão, ela não chegou a ele (a recusa
-    /// antes de ir ao banco: a da conexão somente leitura, RN-PROT-002, o filtro, o controle de transação, mais de um comando; e
-    /// qualquer outra que venha a existir), e o prazo continua o da última leitura. Ele é conferido aqui, e não só deixado como estava:
-    /// o aviso que chegou enquanto esta operação tinha a vez desistiu, contando com ela (<see cref="OnCursorIdle"/>), e, se o prazo já
-    /// passou, o cursor fecha agora. O resto fechou o cursor (todo comando que vai ao banco fecha o anterior antes de ser enviado, e a
-    /// falha, o cancelamento e a queda da conexão também), e o temporizador para.
-    /// </summary>
-    private async Task WatchCursorAsync<T>(Session session, Result<T, DatabaseFailure> result)
-    {
-        if (result.IsSuccess && LeftTheCursorOpen(result.Value))
-        {
-            session.LastReadAt = _timeProvider.GetTimestamp();
-            session.CursorOpen = true;
-            session.IdleTimer.Change(QueryPaging.CursorIdleTimeout, Timeout.InfiniteTimeSpan);
-
-            return;
-        }
-
-        if (session.CursorOpen && session.Connection.HasOpenCursor)
-        {
-            await CloseCursorIfIdleAsync(session);
-
-            return;
-        }
-
-        session.CursorOpen = false;
-        session.IdleTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>
@@ -1424,7 +1341,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         var started = _timeProvider.GetTimestamp();
         var result = await work(session);
         Log(session, operation, started, result);
-        await WatchCursorAsync(session, result);
 
         // A tela recebe a resposta desta chamada (o erro do banco, quando a conexão caiu no meio dela); a seguinte já não encontra a sessão.
         await RemoveIfClosedAsync(session);
@@ -1501,17 +1417,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
 
         /// <summary>A vez na conexão: um comando por vez.</summary>
         public SemaphoreSlim Turn { get; } = new(1, 1);
-
-        public ITimer IdleTimer { get; set; } = null!;
-
-        /// <summary>
-        /// O instante da última página que deixou o cursor aberto, pelo relógio do registro (RN-SQL-007). Os cinco minutos contam dele: a
-        /// operação que não leu (uma recusa antes de ir ao banco) não o muda.
-        /// </summary>
-        public long LastReadAt { get; set; }
-
-        /// <summary>Há um cursor aberto, que o temporizador da RN-SQL-007 vigia: uma página o abriu, e nenhuma operação depois dela o fechou.</summary>
-        public bool CursorOpen { get; set; }
 
         /// <summary>
         /// A sessão não atende mais ninguém, e a contagem em andamento para. O cancelamento roda em outra thread: ele fala com o banco, e

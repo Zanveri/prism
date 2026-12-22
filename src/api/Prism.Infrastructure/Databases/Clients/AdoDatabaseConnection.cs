@@ -384,6 +384,13 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     protected abstract string? BeginReadOnlySql { get; }
 
     /// <summary>
+    /// Comando opcional executado dentro da transação só de leitura paginada logo após o <see cref="BeginReadOnlySql"/>
+    /// (ex.: <c>SET LOCAL idle_in_transaction_session_timeout = 0</c> no PostgreSQL) para que o cursor aberto não seja derrubado
+    /// por inatividade enquanto o usuário navega pelas linhas; o ajuste vale apenas para essa transação e é desfeito ao fechar o cursor.
+    /// </summary>
+    protected virtual string? ReadOnlyIdleTimeoutSql => null;
+
+    /// <summary>
     /// O driver deste banco não lança quando o cancelamento chega durante a leitura das linhas: devolve um resultado vazio, ou só
     /// para de entregá-las (os da IBM; ele lança quando interrompe a execução). Só então o cancelamento guardado pela conexão decide
     /// o resultado: sem ele a página cortada passaria por inteira. Uma leitura (a paginada, a de catálogo, a contagem) responde que
@@ -2235,7 +2242,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         // ponytail: abrir e fechar a transação custa duas idas ao banco a mais por leitura. Se a rede pesar, mandar o `BEGIN` junto com o
         // comando (`DbBatch`) e fechar a transação depois de devolver a página.
         if (paged)
-            await BeginReadOnlyAsync(cancellationToken);
+            await BeginReadOnlyAsync(cancellationToken, disableIdleTimeout: !SqlText.LeadingWords(sql).First.Equals("SHOW", StringComparison.OrdinalIgnoreCase));
 
         var reader = await StartUserCommandAsync(sql, parameters, cancellationToken);
         var requested = cancellationToken;
@@ -2798,7 +2805,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// A marca sobe antes do envio: um `BEGIN` cancelado depois de o banco executá-lo deixaria aberta uma transação que ninguém desfaz, e
     /// a gravação seguinte cairia dentro dela. Desfazer sem ela aberta não custa nada: no PostgreSQL é só um aviso.
     /// </summary>
-    private async Task BeginReadOnlyAsync(CancellationToken cancellationToken)
+    private async Task BeginReadOnlyAsync(CancellationToken cancellationToken, bool disableIdleTimeout = false)
     {
         // O banco sem transação só de leitura: a leitura roda em auto-commit, e não há o que confirmar nem desfazer depois. Dentro da transação
         // manual a leitura roda nela (RN-TX-011): a do PostgreSQL não abre outra, e o `COMMIT` do fim da leitura confirmaria a da pessoa.
@@ -2806,7 +2813,32 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             return;
 
         _inTransaction = true;
+        var idleTimeoutSql = disableIdleTimeout ? ReadOnlyIdleTimeoutSql : null;
+        if (string.IsNullOrEmpty(idleTimeoutSql))
+        {
+            await NonQueryAsync(beginReadOnlySql, cancellationToken);
+            return;
+        }
+
+        if (_connection!.CanCreateBatch)
+        {
+            await using var batch = _connection.CreateBatch();
+            batch.Timeout = EffectiveCommandTimeout;
+
+            var begin = batch.CreateBatchCommand();
+            begin.CommandText = beginReadOnlySql;
+            batch.BatchCommands.Add(begin);
+
+            var setup = batch.CreateBatchCommand();
+            setup.CommandText = idleTimeoutSql;
+            batch.BatchCommands.Add(setup);
+
+            await batch.ExecuteNonQueryAsync(cancellationToken);
+            return;
+        }
+
         await NonQueryAsync(beginReadOnlySql, cancellationToken);
+        await NonQueryAsync(idleTimeoutSql, cancellationToken);
     }
 
     /// <summary>

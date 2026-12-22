@@ -238,6 +238,30 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
 
     protected override string BeginReadOnlySql => IsolationLevels.PostgresBeginReadOnlySql(IsolationLevel);
 
+    /// <summary>
+    /// Desativa <c>idle_in_transaction_session_timeout</c> apenas para esta transação só de leitura (<c>SET LOCAL</c>),
+    /// evitando que o PostgreSQL derrube o cursor paginado aberto enquanto o usuário analisa os dados antes de rolar.
+    /// Ao terminar a leitura (<c>COMMIT</c>) ou ao executar qualquer nova query (<c>ROLLBACK</c>), a configuração da sessão volta ao normal.
+    /// </summary>
+    protected override string? ReadOnlyIdleTimeoutSql
+        => SupportsIdleInTransactionTimeout(ServerVersion) ? "SET LOCAL idle_in_transaction_session_timeout = 0" : null;
+
+    internal static bool SupportsIdleInTransactionTimeout(string? serverVersion)
+    {
+        if (string.IsNullOrWhiteSpace(serverVersion))
+            return false;
+
+        var token = serverVersion.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+        var parts = token.Split('.');
+        if (parts.Length == 0 || !int.TryParse(parts[0], out var major))
+            return false;
+
+        if (major >= 10)
+            return true;
+
+        return major == 9 && parts.Length >= 2 && int.TryParse(parts[1], out var minor) && minor >= 6;
+    }
+
     /// <summary>RN-TX-009: qualquer erro de um comando dentro da transação, também o cancelamento, a deixa inteira com erro até o Rollback.</summary>
     protected override bool ErrorsSpoilTheTransaction => true;
 

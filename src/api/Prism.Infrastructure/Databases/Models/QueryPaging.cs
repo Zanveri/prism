@@ -30,7 +30,4 @@ public static class QueryPaging
 
     /// <summary>RN-VAR-034: os valores da consulta de uma variável, no máximo, no texto da grade em UTF-8.</summary>
     public const long MaxVariableBytes = 16L * 1024 * 1024;
-
-    /// <summary>RN-SQL-007: o cursor fecha depois deste tempo sem leitura.</summary>
-    public static readonly TimeSpan CursorIdleTimeout = TimeSpan.FromMinutes(5);
 }

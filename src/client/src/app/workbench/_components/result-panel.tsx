@@ -563,7 +563,10 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 <span aria-hidden className="size-2 flex-none rounded-full bg-accent" />
                 <span className="text-ink">{copy.cursorClosed}</span>
                 <span className="ml-auto">
-                  <PanelButton onClick={onRerun}>{copy.rerun}</PanelButton>
+                  <PanelButton onClick={onRerun}>
+                    <RefreshIcon />
+                    {copy.rerun}
+                  </PanelButton>
                 </span>
               </div>
             ) : rows.hasMore ? (

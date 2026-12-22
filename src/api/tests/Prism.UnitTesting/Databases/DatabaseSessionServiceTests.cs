@@ -187,80 +187,28 @@ public sealed partial class DatabaseSessionServiceTests
     }
 
     /// <summary>
-    /// RN-SQL-007: o aviso do temporizador pode chegar depois de uma leitura que acabou de acontecer (ele já estava a caminho quando a
-    /// página saiu). Quem decide é a hora da última leitura: com menos de cinco minutos o cursor fica.
+    /// O cursor aberto permanece disponível sem limite de tempo enquanto o usuário navega pelas páginas,
+    /// mesmo após longos períodos sem leitura.
     /// </summary>
     [Trait("DatabaseSessionService", "FetchNextAsync")]
-    [Fact(DisplayName = "OK o temporizador que dispara antes de cinco minutos sem leitura não fecha o cursor")]
-    public async Task IdleTimer_ShouldKeepTheCursor_WhenTheLastReadIsRecent()
+    [Fact(DisplayName = "OK o cursor aberto permanece sem fechar automaticamente por inatividade")]
+    public async Task Cursor_ShouldRemainOpenWithoutTimeLimit()
     {
         //Arrange
-        var service = CreateService();
+        var clock = new FakeTimeProvider();
+        var service = CreateService(clock);
         var session = await OpenAsync(service);
         _connection.NextPageHasMore = true;
         await service.FetchNextAsync(session.ID, CancellationToken.None);
 
         //Act
-        _clock.Advance(TimeSpan.FromSeconds(299));
-        _clock.FireTimers();
-        var closedTooEarly = _connection.CloseCursorCalls;
-        _clock.Advance(TimeSpan.FromSeconds(1));
-        _clock.FireTimers();
+        clock.Advance(TimeSpan.FromHours(6));
+        var next = await service.FetchNextAsync(session.ID, CancellationToken.None);
 
         //Assert
-        Assert.Equal(0, closedTooEarly);
-        Assert.Equal(1, _connection.CloseCursorCalls);
-    }
-
-    /// <summary>
-    /// RN-SQL-007: o temporizador do sistema pode disparar uns milissegundos antes da hora marcada pelo relógio da última leitura. O
-    /// aviso adiantado não fecha o cursor, e tem de rearmar para o que falta; sem isso, o cursor ficava aberto até a sessão fechar.
-    /// </summary>
-    [Trait("DatabaseSessionService", "FetchNextAsync")]
-    [Fact(DisplayName = "OK o temporizador que dispara adiantado rearma e fecha o cursor quando dá a hora")]
-    public async Task IdleTimer_ShouldRearm_WhenItFiresEarly()
-    {
-        //Arrange
-        var clock = new EarlyTimers(TimeSpan.FromMilliseconds(10));
-        var service = new DatabaseSessionService([new FakeClient(_connection)], _vault.Object, clock, Logger.None);
-        var session = await OpenAsync(service);
-        _connection.NextPageHasMore = true;
-        await service.FetchNextAsync(session.ID, CancellationToken.None);
-
-        //Act
-        clock.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromMilliseconds(10));
-        var closedTooEarly = _connection.CloseCursorCalls;
-        clock.Advance(TimeSpan.FromHours(1));
-
-        //Assert
-        Assert.Equal(0, closedTooEarly);
-        Assert.Equal(1, _connection.CloseCursorCalls);
-    }
-
-    /// <summary>
-    /// A limpeza da transação falhou e a conexão se fechou (é o que a base faz para não ficar presa numa transação abortada). No
-    /// fechamento por ociosidade ninguém recebe uma falha: é o registro que confere a conexão e tira a sessão.
-    /// </summary>
-    [Trait("DatabaseSessionService", "FetchNextAsync")]
-    [Fact(DisplayName = "OK a sessão sai do registro quando a conexão se fecha no fechamento do cursor ocioso")]
-    public async Task IdleClose_ShouldRemoveTheSession_WhenTheConnectionIsNoLongerOpen()
-    {
-        //Arrange
-        var service = CreateService();
-        var session = await OpenAsync(service);
-        _connection.NextPageHasMore = true;
-        await service.FetchNextAsync(session.ID, CancellationToken.None);
-        _connection.ClosesItselfOnCloseCursor = true;
-
-        //Act
-        _clock.Advance(TimeSpan.FromMinutes(5));
-        _clock.FireTimers();
-        var afterwards = await service.FetchNextAsync(session.ID, CancellationToken.None);
-
-        //Assert
-        Assert.Equal(1, _connection.CloseCursorCalls);
-        Assert.True(_connection.Disposed);
-        Assert.Equal(EDatabaseFailure.SessionNotFound, afterwards.Error.Kind);
+        Assert.True(next.IsSuccess);
+        Assert.Equal(0, _connection.CloseCursorCalls);
+        Assert.True(_connection.HasOpenCursor);
     }
 
     /// <summary>O mesmo numa operação que respondeu: a resposta dela volta, e a sessão cuja conexão não está mais aberta sai do registro.</summary>
@@ -284,13 +232,11 @@ public sealed partial class DatabaseSessionServiceTests
     }
 
     /// <summary>
-    /// RN-SQL-007 e RN-GRADE-011: a recusa do filtro não vai ao banco, e o cursor do resultado anterior continua aberto na conexão (o
-    /// "carregar mais" segue funcionando). Ele continua vigiado: fecha aos cinco minutos da última leitura, e não fica aberto (no
-    /// PostgreSQL, dentro da transação só de leitura) até o próximo comando ou o fim da sessão.
+    /// RN-GRADE-011: a recusa do filtro não vai ao banco, e o cursor do resultado anterior continua aberto sem limite de tempo.
     /// </summary>
     [Trait("DatabaseSessionService", "ExecuteAsync")]
-    [Fact(DisplayName = "OK depois da recusa do filtro o cursor aberto fecha aos cinco minutos da última leitura")]
-    public async Task IdleTimer_ShouldCloseTheCursorFiveMinutesAfterTheLastRead_WhenTheFilterIsRefused()
+    [Fact(DisplayName = "OK depois da recusa do filtro o cursor aberto permanece utilizável sem limite de tempo")]
+    public async Task RefusedFilter_ShouldKeepTheCursorOpenWithoutTimeLimit()
     {
         //Arrange
         var clock = new FakeTimeProvider();
@@ -298,27 +244,26 @@ public sealed partial class DatabaseSessionServiceTests
         var session = await OpenAsync(service);
         _connection.Outcomes.Enqueue(new QueryOutcome(OnePage(hasMore: true), null, 0));
         await service.ExecuteAsync(session.ID, "SELECT * FROM loja.pedido", CancellationToken.None);
-        clock.Advance(TimeSpan.FromMinutes(2));
+        clock.Advance(TimeSpan.FromMinutes(10));
 
         //Act
         var refused = await service.ExecuteAsync(session.ID, "SELECT * FROM loja.pedido", "a = 1; DELETE FROM loja.pedido", QueryPaging.DefaultPageSize, CancellationToken.None);
-        clock.Advance(TimeSpan.FromMinutes(3));
+        clock.Advance(TimeSpan.FromHours(2));
 
         //Assert
         Assert.Equal(EDatabaseFailure.FilterInvalid, refused.Error.Kind);
-        Assert.Equal(1, _connection.CloseCursorCalls);
-        Assert.False(_connection.HasOpenCursor);
+        Assert.Equal(0, _connection.CloseCursorCalls);
+        Assert.True(_connection.HasOpenCursor);
     }
 
     /// <summary>
-    /// RN-SQL-007: a recusa da conexão antes de ir ao banco (controle de transação, mais de um comando) não é leitura. Um minuto depois
-    /// da leitura, ela não adia o prazo: o cursor fecha aos cinco minutos da leitura, e não aos cinco da recusa.
+    /// A recusa da conexão antes de ir ao banco (controle de transação, mais de um comando) mantém o cursor aberto sem limite de tempo.
     /// </summary>
     [Trait("DatabaseSessionService", "ExecuteAsync")]
-    [Theory(DisplayName = "OK a recusa da conexão antes de ir ao banco não adia o fechamento do cursor ocioso")]
+    [Theory(DisplayName = "OK a recusa antes de ir ao banco mantém o cursor aberto sem limite de tempo")]
     [InlineData(EDatabaseFailure.TransactionControlNotSupported)]
     [InlineData(EDatabaseFailure.MultipleStatementsNotSupported)]
-    public async Task IdleTimer_ShouldKeepTheDeadlineOfTheLastRead_WhenTheConnectionRefusesBeforeRunning(EDatabaseFailure refusal)
+    public async Task RefusalBeforeRunning_ShouldKeepTheCursorOpenWithoutTimeLimit(EDatabaseFailure refusal)
     {
         //Arrange
         var clock = new FakeTimeProvider();
@@ -327,55 +272,28 @@ public sealed partial class DatabaseSessionServiceTests
         _connection.NextPageHasMore = true;
         await service.FetchNextAsync(session.ID, CancellationToken.None);
         _connection.Refusal = new DatabaseFailure(refusal, "Recusado antes de ir ao banco.");
-        clock.Advance(TimeSpan.FromMinutes(1));
+        clock.Advance(TimeSpan.FromMinutes(15));
 
         //Act
         var refused = await service.ExecuteAsync(session.ID, "COMMIT PREPARED 'x'", CancellationToken.None);
-        clock.Advance(TimeSpan.FromMinutes(4) - TimeSpan.FromMilliseconds(1));
-        var closedBeforeFiveMinutes = _connection.CloseCursorCalls;
-        clock.Advance(TimeSpan.FromMilliseconds(1));
+        clock.Advance(TimeSpan.FromHours(2));
 
         //Assert
         Assert.Equal(refusal, refused.Error.Kind);
-        Assert.Equal(0, closedBeforeFiveMinutes);
-        Assert.Equal(1, _connection.CloseCursorCalls);
+        Assert.Equal(0, _connection.CloseCursorCalls);
+        Assert.True(_connection.HasOpenCursor);
     }
 
     /// <summary>
-    /// RN-SQL-007: o aviso do temporizador que chega enquanto uma recusa tem a vez da sessão desiste, contando com ela. Com o prazo da
-    /// última leitura vencido, é a recusa, ao terminar, quem fecha o cursor: deixar o temporizador como estava o deixaria aberto.
+    /// O comando que chega ao banco encerra o cursor anterior imediatamente, tenha ele falhado no banco, sido cancelado
+    /// ou deixado uma transação desfeita (<c>executed</c>), reutilizando a mesma sessão sem abrir conexão extra.
     /// </summary>
     [Trait("DatabaseSessionService", "ExecuteAsync")]
-    [Fact(DisplayName = "OK o aviso que chega durante uma recusa não se perde: ela fecha o cursor cujo prazo venceu")]
-    public async Task IdleTimer_ThatFiresDuringARefusal_ShouldHaveTheRefusalCloseTheCursor()
-    {
-        //Arrange
-        var service = CreateService();
-        var session = await OpenAsync(service);
-        _connection.NextPageHasMore = true;
-        await service.FetchNextAsync(session.ID, CancellationToken.None);
-        _connection.Refusal = new DatabaseFailure(EDatabaseFailure.TransactionControlNotSupported, "Recusado antes de ir ao banco.");
-        _connection.WhileRefusing = _clock.FireTimers;
-        _clock.Advance(TimeSpan.FromMinutes(5));
-
-        //Act
-        var refused = await service.ExecuteAsync(session.ID, "COMMIT PREPARED 'x'", CancellationToken.None);
-
-        //Assert
-        Assert.Equal(EDatabaseFailure.TransactionControlNotSupported, refused.Error.Kind);
-        Assert.Equal(1, _connection.CloseCursorCalls);
-    }
-
-    /// <summary>
-    /// RN-SQL-007: o comando que foi ao banco fechou o cursor anterior antes de ser enviado, tenha ele falhado no banco, sido cancelado
-    /// ou deixado uma transação que a base desfez (`executed`). Sem cursor, o temporizador para, como sempre: nada fecha depois.
-    /// </summary>
-    [Trait("DatabaseSessionService", "ExecuteAsync")]
-    [Theory(DisplayName = "OK a falha de um comando que foi ao banco fechou o cursor, e o temporizador para")]
+    [Theory(DisplayName = "OK uma nova consulta que chega ao banco encerra o cursor anterior na mesma sessão")]
     [InlineData(EDatabaseFailure.ExecutionFailed, null, false)]
     [InlineData(EDatabaseFailure.ExecutionFailed, ECancelOutcome.Canceled, false)]
     [InlineData(EDatabaseFailure.TransactionControlNotSupported, null, true)]
-    public async Task IdleTimer_ShouldStop_WhenAFailedCommandClosedTheCursor(EDatabaseFailure kind, ECancelOutcome? outcome, bool executed)
+    public async Task FailedCommand_ShouldLeavePreviousCursorClosed(EDatabaseFailure kind, ECancelOutcome? outcome, bool executed)
     {
         //Arrange
         var clock = new FakeTimeProvider();
@@ -384,17 +302,28 @@ public sealed partial class DatabaseSessionServiceTests
         _connection.NextPageHasMore = true;
         await service.FetchNextAsync(session.ID, CancellationToken.None);
         _connection.Failure = new DatabaseFailure(kind, "Falhou depois de ir ao banco.", Outcome: outcome, Executed: executed);
-        clock.Advance(TimeSpan.FromMinutes(1));
+        clock.Advance(TimeSpan.FromMinutes(10));
 
         //Act
         var failed = await service.ExecuteAsync(session.ID, "SELECT 1 / 0", CancellationToken.None);
-        clock.Advance(TimeSpan.FromMinutes(10));
 
         //Assert
         Assert.Equal(kind, failed.Error.Kind);
         Assert.False(_connection.HasOpenCursor);
-        Assert.Equal(0, _connection.CloseCursorCalls);
     }
+
+    [Trait("PostgresConnection", "SupportsIdleInTransactionTimeout")]
+    [Theory(DisplayName = "OK SET LOCAL idle_in_transaction_session_timeout é aplicado apenas no PostgreSQL 9.6+")]
+    [InlineData("17.0", true)]
+    [InlineData("16.2 (Debian 16.2-1.pgdg120+2)", true)]
+    [InlineData("10.0", true)]
+    [InlineData("9.6.24", true)]
+    [InlineData("9.5.25", false)]
+    [InlineData("8.4", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void PostgresSupportsIdleInTransactionTimeout_ShouldMatchServerVersion(string? version, bool expected)
+        => Assert.Equal(expected, PostgresConnection.SupportsIdleInTransactionTimeout(version));
 
     private static readonly QueryColumn[] CutColumns = [new("id", "integer", "number"), new("corpo", "text", "text")];
 
@@ -624,28 +553,6 @@ public sealed partial class DatabaseSessionServiceTests
 
     private static QueryPage OnePage(bool hasMore)
         => new([new QueryColumn("numero", "integer", "number")], [["1001"]], hasMore, 0, []);
-
-    /// <summary>O relógio falso cujos temporizadores disparam `early` antes da hora, como o do sistema às vezes faz.</summary>
-    private sealed class EarlyTimers(TimeSpan early) : FakeTimeProvider
-    {
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-            => new Early(base.CreateTimer(callback, state, Adjust(dueTime), period), this);
-
-        private TimeSpan Adjust(TimeSpan dueTime)
-            => dueTime == Timeout.InfiniteTimeSpan || dueTime <= early ? dueTime : dueTime - early;
-
-        private sealed class Early(ITimer inner, EarlyTimers clock) : ITimer
-        {
-            public bool Change(TimeSpan dueTime, TimeSpan period)
-                => inner.Change(clock.Adjust(dueTime), period);
-
-            public void Dispose()
-                => inner.Dispose();
-
-            public ValueTask DisposeAsync()
-                => inner.DisposeAsync();
-        }
-    }
 
     /// <summary>O relógio falso, com os temporizadores na mão do teste: `FireTimers` dispara todos, estejam ou não na hora.</summary>
     private sealed class ManualTimers : FakeTimeProvider
