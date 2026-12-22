@@ -207,11 +207,12 @@ export function LockOpenIcon(props: AnimatedIconProps) {
 }
 
 /** Alfinete para fixar abas de resultado (no script ou no programa). */
-export function PinIcon({ className }: { className?: string }) {
+export function PinIcon(props: AnimatedIconProps) {
   return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={className ? `size-4 flex-none ${className}` : "size-4 flex-none"}>
-      <path d="M9.5 2.5 13.5 6.5 12 8l-2-1-2.5 2.5 1 2-1.2 1.2-2.8-2.8L2 14l4.1-2.5-2.8-2.8L4.5 7.5l2 1L9 6 8 4z" />
-    </svg>
+    <LucideAnimated iconName="pin" svgVariants={POP_VARIANTS} {...props}>
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+    </LucideAnimated>
   );
 }
 
