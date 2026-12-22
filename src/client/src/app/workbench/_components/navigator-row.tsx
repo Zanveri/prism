@@ -116,10 +116,10 @@ export type NavigatorRowProps = {
    */
   onContextMenu: (node: NavNode, point: { x: number; y: number }) => boolean;
   onKeyDown: (event: KeyboardEvent<HTMLElement>, node: NavNode, index: number) => void;
-  /** Reordenação por arrastar e soltar (pastas, conexões, bancos e esquemas). */
+  /** Arrastar e soltar no navegador (reordenar ou mover conexões/pastas entre pastas). */
   draggable?: boolean;
   dragging?: boolean;
-  dropPosition?: "before" | "after" | null;
+  dropPosition?: "before" | "after" | "inside" | null;
   onDragStart?: (event: DragEvent<HTMLDivElement>, node: NavNode) => void;
   onDragOver?: (event: DragEvent<HTMLDivElement>, node: NavNode) => void;
   onDrop?: (event: DragEvent<HTMLDivElement>, node: NavNode) => void;
@@ -199,6 +199,7 @@ export function NavigatorRow({ node, density = "comfortable", index, open, tabba
     <div
       draggable={draggable}
       onDragStart={draggable && onDragStart ? (event) => onDragStart(event, node) : undefined}
+      onDragEnter={onDragOver ? (event) => onDragOver(event, node) : undefined}
       onDragOver={onDragOver ? (event) => onDragOver(event, node) : undefined}
       onDrop={onDrop ? (event) => onDrop(event, node) : undefined}
       onDragEnd={draggable && onDragEnd ? () => onDragEnd() : undefined}
@@ -208,7 +209,12 @@ export function NavigatorRow({ node, density = "comfortable", index, open, tabba
         // que guarda de onde veio; e só se o menu abre, senão um pedido ignorado tiraria o foco do menu que já está aberto.
         if (onContextMenu(node, { x: event.clientX, y: event.clientY })) event.currentTarget.querySelector<HTMLElement>("[data-row-toggle]")?.focus({ preventScroll: true });
       }}
-      className={cn("group relative flex items-center", metrics.rowClass, selected ? "bg-selected" : "hover:bg-selected", dragging && "opacity-50")}
+      className={cn(
+        "group relative flex items-center",
+        metrics.rowClass,
+        dropPosition === "inside" ? "rounded-sm bg-accent/15 ring-2 ring-inset ring-accent" : selected ? "bg-selected" : "hover:bg-selected",
+        dragging && "opacity-50",
+      )}
     >
       {dropPosition === "before" ? <span aria-hidden className="pointer-events-none absolute inset-x-2 top-0 z-10 h-0.5 rounded-full bg-accent" /> : null}
       {dropPosition === "after" ? <span aria-hidden className="pointer-events-none absolute inset-x-2 bottom-0 z-10 h-0.5 rounded-full bg-accent" /> : null}

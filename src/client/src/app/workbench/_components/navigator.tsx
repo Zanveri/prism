@@ -5,19 +5,24 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { DeleteConnectionDialog } from "@/app/connections/_components/delete-connection-dialog";
 import { MoveConnectionDialog } from "@/app/connections/_components/move-connection-dialog";
 import { RenameConnectionDialog } from "@/app/connections/_components/rename-connection-dialog";
-import { buildConnectionTree } from "@/app/connections/_lib/connection-tree";
+import { UserPasswordDialog } from "@/app/connections/_components/user-password-dialog";
+import { buildConnectionTree, byName } from "@/app/connections/_lib/connection-tree";
 import { connectionsCopy } from "@/app/connections/_lib/connections.copy";
-import type { Connection, Folder } from "@/app/connections/_lib/connections.schema";
-import { connectionsQuery, duplicateConnection, foldersQuery, invalidateLists } from "@/app/connections/_lib/connections.service";
+import type { Connection, ConnectionInput, Folder, FolderInput } from "@/app/connections/_lib/connections.schema";
+import { connectionsQuery, duplicateConnection, foldersQuery, invalidateLists, updateConnection, updateFolder } from "@/app/connections/_lib/connections.service";
 import { environmentLookup, type EnvironmentLookup } from "@/app/connections/_lib/environment";
+import { folderInputOf } from "@/app/connections/_lib/folder-input";
+import { movedConnectionInput } from "@/app/connections/_lib/move-connection";
 import { dbeaverCopy } from "@/app/connections/_lib/dbeaver.copy";
 import { readOnlyHintOf } from "@/app/connections/_lib/protections";
 import { userEnvironments } from "@/app/connections/_lib/user-environments";
+import { passwordAsked } from "@/app/connections/_lib/user-password";
 import type { NavigatorDensity } from "@/app/settings/_lib/preferences";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import { Button, ColumnsIcon, ContextMenu, DatabaseIcon, DiagramIcon, DocumentIcon, DownloadIcon, DuplicateIcon, FolderIcon, FolderMoveIcon, FolderPlusIcon, FormMessage, PencilIcon, PlugIcon, PlusIcon, PowerIcon, RefreshIcon, TableIcon, TrashIcon, UploadIcon, useToast, type ContextMenuItem } from "@/components/ui";
 import { dbeaverAvailable } from "@/lib/api/bridge";
-import { ApiRequestError, unwrap } from "@/lib/api/prism-api";
+import { allowRefusal, ApiRequestError, unwrap, type ApiResult } from "@/lib/api/prism-api";
+import { cn } from "@/lib/utils/cn";
 
 import { notConnectedIds, type CheckState } from "../_lib/connection-checks";
 import { connectionReveal } from "../_lib/connection-intent";
@@ -29,13 +34,19 @@ import { backgroundMenu, ignoresContextMenu, keyActionFor, menuFor, type MenuAct
 import {
   applyCustomOrder,
   applyOrdersToTreeNodes,
+  computeInsertedOrderIds,
   computeReorderedIds,
   connectionOrderScopeKey,
   databaseOrderScopeKey,
   folderOrderScopeKey,
   isOutOfDefaultOrder,
   orderScopeOf,
+  resolveNavigatorDrop,
+  resolveNavigatorRootDrop,
   schemaOrderScopeKey,
+  type DraggedNavItem,
+  type DropPosition,
+  type NavigatorDropPlan,
   type OrderScope,
 } from "../_lib/navigator-order";
 import { childrenKey, databaseRefOf, databaseTargetOf, flattenVisible, inDatabase, isFocusable, navKey, ownerConnectionId, parentRowIndex, parseNavKey, schemaGroupNodes, schemaTargetOf, tabbableKey, tableGroupNodes, tableTargetOf, treeNodes, typeAheadLabels, type LevelState, type NavNode, type NavPath } from "../_lib/navigator-model";
@@ -72,6 +83,7 @@ import { NavigatorRow, type ConnectionStatus } from "./navigator-row";
 import { NavigatorToolbar } from "./navigator-toolbar";
 
 const copy = workbenchCopy.navigator;
+const emptyParentMap: ReadonlyMap<string, string | null> = new Map();
 
 /** A mensagem do banco quando há (o `detail` da API), senão a frase da API. Sempre texto (RN-SHELL-002). */
 function messageOf(error: unknown): string {
@@ -214,6 +226,12 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [folderAction, setFolderAction] = useState<FolderAction | null>(null);
   const [connectionAction, setConnectionAction] = useState<ConnectionAction | null>(null);
+  // RN-PROT-003: mover por arrastar e soltar para fora de uma pasta somente leitura pede a senha do usuário.
+  const [dragPasswordAsk, setDragPasswordAsk] = useState<
+    | { kind: "connection"; connection: Connection; input: ConnectionInput; targetFolderId: string | null; orderTarget?: { targetId: string; position: "before" | "after" }; change: string }
+    | { kind: "folder"; folder: Folder; input: FolderInput; targetParentId: string | null; orderTarget?: { targetId: string; position: "before" | "after" }; change: string }
+    | null
+  >(null);
   // RN-TRANSF-014 e RN-DBEAVER-014: o que a importação acabou de criar (o diálogo é da página, e o pedido vem por `importedReveal`), à espera de as listas o
   // trazerem para a árvore mostrá-lo. `handledImport` é o pedido que a árvore já atendeu.
   const importedRequest = useSyncExternalStore(importedReveal.subscribe, importedReveal.pending, importedReveal.pending);
@@ -626,12 +644,133 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
     return defaults !== undefined && isOutOfDefaultOrder(defaults, orders[scope.scopeKey]);
   }
 
+  function applyMovedConnectionOrder(connection: Connection, targetFolderId: string | null, orderTarget?: { targetId: string; position: "before" | "after" }) {
+    if (orderTarget === undefined) return;
+    const scopeKey = connectionOrderScopeKey(targetFolderId);
+    const siblings = [...connectionList.filter((item) => item.folderID === targetFolderId && item.id !== connection.id), connection].sort(byName);
+    const destDefaults = siblings.map((item) => item.id);
+    const currentOrdered = applyCustomOrder(
+      siblings.filter((item) => item.id !== connection.id),
+      (item) => item.id,
+      orders[scopeKey],
+    ).map((item) => item.id);
+    const nextIds = computeInsertedOrderIds(currentOrdered, connection.id, orderTarget.targetId, orderTarget.position);
+    setScopeOrder(scopeKey, nextIds, destDefaults);
+  }
+
+  function applyMovedFolderOrder(folder: Folder, targetParentId: string | null, orderTarget?: { targetId: string; position: "before" | "after" }) {
+    if (orderTarget === undefined) return;
+    const scopeKey = folderOrderScopeKey(targetParentId);
+    const folderList = folders.data ?? [];
+    const siblings = [...folderList.filter((item) => item.parentID === targetParentId && item.id !== folder.id), folder].sort(byName);
+    const destDefaults = siblings.map((item) => item.id);
+    const currentOrdered = applyCustomOrder(
+      siblings.filter((item) => item.id !== folder.id),
+      (item) => item.id,
+      orders[scopeKey],
+    ).map((item) => item.id);
+    const nextIds = computeInsertedOrderIds(currentOrdered, folder.id, orderTarget.targetId, orderTarget.position);
+    setScopeOrder(scopeKey, nextIds, destDefaults);
+  }
+
+  async function settleDraggedConnection(
+    result: ApiResult<Connection>,
+    connection: Connection,
+    targetFolderId: string | null,
+    orderTarget?: { targetId: string; position: "before" | "after" },
+  ) {
+    if (!result.ok) {
+      toast.error(result.error.detail ?? result.error.title);
+      await invalidateLists(queryClient);
+      return;
+    }
+    applyMovedConnectionOrder(connection, targetFolderId, orderTarget);
+    toast.success(connectionsCopy.toasts.connectionMoved);
+    await invalidateLists(queryClient);
+    connectionReveal.request(result.data.id);
+  }
+
+  async function settleDraggedFolder(
+    result: ApiResult<Folder>,
+    folder: Folder,
+    targetParentId: string | null,
+    orderTarget?: { targetId: string; position: "before" | "after" },
+  ) {
+    if (!result.ok) {
+      toast.error(result.error.detail ?? result.error.title);
+      await invalidateLists(queryClient);
+      return;
+    }
+    applyMovedFolderOrder(folder, targetParentId, orderTarget);
+    toast.success(connectionsCopy.toasts.folderMoved);
+    await invalidateLists(queryClient);
+    revealMovedFolder(result.data);
+  }
+
+  const moveConnectionByDrop = useMutation({
+    mutationFn: async (vars: { connection: Connection; input: ConnectionInput; targetFolderId: string | null; orderTarget?: { targetId: string; position: "before" | "after" } }) =>
+      allowRefusal(await updateConnection(vars.connection.id, vars.input), "CONNECTION_INVALID", "CONNECTION_ALREADY_EXISTS", "USER_PASSWORD_REQUIRED"),
+    onSuccess: async (result, vars) => {
+      const change = passwordAsked(result, vars.connection.name);
+      if (change !== null) {
+        setDragPasswordAsk({ kind: "connection", connection: vars.connection, input: vars.input, targetFolderId: vars.targetFolderId, orderTarget: vars.orderTarget, change });
+        return;
+      }
+      await settleDraggedConnection(result, vars.connection, vars.targetFolderId, vars.orderTarget);
+    },
+    onError: () => void invalidateLists(queryClient),
+  });
+
+  const moveFolderByDrop = useMutation({
+    mutationFn: async (vars: { folder: Folder; input: FolderInput; targetParentId: string | null; orderTarget?: { targetId: string; position: "before" | "after" } }) =>
+      allowRefusal(await updateFolder(vars.folder.id, vars.input), "FOLDER_NAME_INVALID", "FOLDER_ALREADY_EXISTS", "FOLDER_CYCLE", "USER_PASSWORD_REQUIRED"),
+    onSuccess: async (result, vars) => {
+      const change = passwordAsked(result, vars.folder.name);
+      if (change !== null) {
+        setDragPasswordAsk({ kind: "folder", folder: vars.folder, input: vars.input, targetParentId: vars.targetParentId, orderTarget: vars.orderTarget, change });
+        return;
+      }
+      await settleDraggedFolder(result, vars.folder, vars.targetParentId, vars.orderTarget);
+    },
+    onError: () => void invalidateLists(queryClient),
+  });
+
   function handleReorder(scopeKey: string, draggedId: string, targetId: string, position: "before" | "after") {
     const defaults = defaultScopeIds.get(scopeKey);
     if (defaults === undefined) return;
     const currentIds = applyCustomOrder(defaults, (id) => id, orders[scopeKey]);
     const nextIds = computeReorderedIds(currentIds, draggedId, targetId, position);
     if (nextIds !== null) setScopeOrder(scopeKey, nextIds, defaults);
+  }
+
+  function handleDropPlan(plan: NavigatorDropPlan) {
+    if (plan.type === "reorder") {
+      handleReorder(plan.scopeKey, plan.draggedId, plan.targetId, plan.position);
+      return;
+    }
+
+    if (plan.type === "moveConnection") {
+      if (moveConnectionByDrop.isPending || moveFolderByDrop.isPending) return;
+      const connection = connectionById.get(plan.connectionId);
+      if (connection === undefined || connection.folderID === plan.targetFolderId) return;
+      moveConnectionByDrop.mutate({
+        connection,
+        input: movedConnectionInput(connection, plan.targetFolderId),
+        targetFolderId: plan.targetFolderId,
+        orderTarget: plan.orderTarget,
+      });
+      return;
+    }
+
+    if (moveConnectionByDrop.isPending || moveFolderByDrop.isPending) return;
+    const folder = (folders.data ?? []).find((item) => item.id === plan.folderId);
+    if (folder === undefined || folder.parentID === plan.targetParentId) return;
+    moveFolderByDrop.mutate({
+      folder,
+      input: folderInputOf(folder, { parentID: plan.targetParentId }),
+      targetParentId: plan.targetParentId,
+      orderTarget: plan.orderTarget,
+    });
   }
 
   /** O que o menu precisa saber da conexão da linha; as demais linhas não usam o estado. */
@@ -1026,7 +1165,9 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
           onKeyAction={runMenuAction}
           onContextMenu={openMenu}
           orderScopeOfRow={orderScopeOfNode}
-          onReorder={handleReorder}
+          folderParentById={folderParentById}
+          connectionFolderById={connectionFolderById}
+          onDropPlan={handleDropPlan}
         />
       </>
     );
@@ -1066,6 +1207,33 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
           onDeleted={() => setConnectionAction(null)}
         />
       ) : null}
+      {dragPasswordAsk === null ? null : dragPasswordAsk.kind === "connection" ? (
+        <UserPasswordDialog
+          change={dragPasswordAsk.change}
+          send={(userPassword) => updateConnection(dragPasswordAsk.connection.id, dragPasswordAsk.input, userPassword)}
+          refusals={["CONNECTION_INVALID", "CONNECTION_ALREADY_EXISTS"]}
+          onDone={(result) => {
+            const current = dragPasswordAsk;
+            setDragPasswordAsk(null);
+            if (result === null) void invalidateLists(queryClient);
+            else void settleDraggedConnection(result, current.connection, current.targetFolderId, current.orderTarget);
+          }}
+          onClose={() => setDragPasswordAsk(null)}
+        />
+      ) : (
+        <UserPasswordDialog
+          change={dragPasswordAsk.change}
+          send={(userPassword) => updateFolder(dragPasswordAsk.folder.id, dragPasswordAsk.input, userPassword)}
+          refusals={["FOLDER_NAME_INVALID", "FOLDER_ALREADY_EXISTS", "FOLDER_CYCLE"]}
+          onDone={(result) => {
+            const current = dragPasswordAsk;
+            setDragPasswordAsk(null);
+            if (result === null) void invalidateLists(queryClient);
+            else void settleDraggedFolder(result, current.folder, current.targetParentId, current.orderTarget);
+          }}
+          onClose={() => setDragPasswordAsk(null)}
+        />
+      )}
     </div>
   );
 }
@@ -1109,8 +1277,11 @@ type NavigatorListProps = {
   onSelect: (key: string) => void;
   /** A linha a trazer à vista e a receber o foco, uma vez por pedido (`seq`): a conexão que o formulário acabou de salvar (RN-NAV-004). */
   reveal: { key: string; seq: number } | null;
-  /** Reordenação por arrastar e soltar (pastas, conexões, bancos e esquemas). */
+  /** Arrastar e soltar (reordenar pastas, conexões, bancos e esquemas; mover conexões e pastas entre pastas/raiz). */
   orderScopeOfRow?: (node: NavNode) => OrderScope | null;
+  folderParentById?: ReadonlyMap<string, string | null>;
+  connectionFolderById?: ReadonlyMap<string, string | null>;
+  onDropPlan?: (plan: NavigatorDropPlan) => void;
   onReorder?: (scopeKey: string, draggedId: string, targetId: string, position: "before" | "after") => void;
 };
 
@@ -1121,53 +1292,175 @@ type NavigatorListProps = {
  * nome leva a escolha e o foco ao item visível que começa por elas (RN-ARVORE-009); só uma linha entra na ordem do Tab. Exportada para o teste do teclado, que
  * a monta com os ganchos simulados.
  */
-export function NavigatorList({ rows, density, open, connectionById, environments, folderColors, readOnlyHints, statuses, checks, onCheckFailure, disconnecting, onToggle, onRetry, onRefresh, onNewQuery, onOpenTable, onOpenSchema, onOpenDatabase, onDisconnect, onKeyAction, onContextMenu, matches, searching, scrollResetKey, selectedKey, onSelect, reveal, orderScopeOfRow, onReorder }: NavigatorListProps) {
+export function NavigatorList({ rows, density, open, connectionById, environments, folderColors, readOnlyHints, statuses, checks, onCheckFailure, disconnecting, onToggle, onRetry, onRefresh, onNewQuery, onOpenTable, onOpenSchema, onOpenDatabase, onDisconnect, onKeyAction, onContextMenu, matches, searching, scrollResetKey, selectedKey, onSelect, reveal, orderScopeOfRow, folderParentById, connectionFolderById, onDropPlan, onReorder }: NavigatorListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [dragged, setDragged] = useState<{ scopeKey: string; itemId: string; key: string } | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ key: string; position: "before" | "after" } | null>(null);
+  const draggedRef = useRef<DraggedNavItem | null>(null);
+  const hoverExpandTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverExpandKey = useRef<string | null>(null);
+  const [dragged, setDragged] = useState<DraggedNavItem | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ key: string; position: DropPosition } | null>(null);
+  const [rootDropActive, setRootDropActive] = useState(false);
+
+  const canDragDrop = !searching && orderScopeOfRow !== undefined && (onDropPlan !== undefined || onReorder !== undefined);
+  const effectiveFolderParents = folderParentById ?? emptyParentMap;
+  const effectiveConnectionFolders = connectionFolderById ?? emptyParentMap;
+
+  function clearHoverExpand() {
+    if (hoverExpandTimer.current !== null) {
+      clearTimeout(hoverExpandTimer.current);
+      hoverExpandTimer.current = null;
+    }
+    hoverExpandKey.current = null;
+  }
+
+  function scheduleHoverExpand(node: NavNode) {
+    if (node.kind !== "folder" || open.has(node.key)) {
+      clearHoverExpand();
+      return;
+    }
+    if (hoverExpandKey.current === node.key) return;
+    clearHoverExpand();
+    hoverExpandKey.current = node.key;
+    hoverExpandTimer.current = setTimeout(() => {
+      hoverExpandTimer.current = null;
+      hoverExpandKey.current = null;
+      onToggle(node);
+    }, 650);
+  }
+
+  useEffect(
+    () => () => {
+      if (hoverExpandTimer.current !== null) clearTimeout(hoverExpandTimer.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (dragged === null) return;
+    const onWindowDragEnd = () => {
+      if (hoverExpandTimer.current !== null) {
+        clearTimeout(hoverExpandTimer.current);
+        hoverExpandTimer.current = null;
+      }
+      hoverExpandKey.current = null;
+      draggedRef.current = null;
+      setDragged(null);
+      setDropTarget(null);
+      setRootDropActive(false);
+    };
+    window.addEventListener("dragend", onWindowDragEnd);
+    return () => window.removeEventListener("dragend", onWindowDragEnd);
+  }, [dragged]);
+
+  function resetDragState() {
+    clearHoverExpand();
+    draggedRef.current = null;
+    setDragged(null);
+    setDropTarget(null);
+    setRootDropActive(false);
+  }
+
+  function dispatchPlan(plan: NavigatorDropPlan) {
+    if (onDropPlan !== undefined) {
+      onDropPlan(plan);
+      return;
+    }
+    if (plan.type === "reorder" && onReorder !== undefined) {
+      onReorder(plan.scopeKey, plan.draggedId, plan.targetId, plan.position);
+    }
+  }
 
   function handleDragStart(event: DragEvent<HTMLDivElement>, node: NavNode) {
-    if (searching || orderScopeOfRow === undefined || onReorder === undefined) return;
+    if (!canDragDrop || orderScopeOfRow === undefined) return;
     const scope = orderScopeOfRow(node);
     if (scope === null) return;
+    const parentFolderId =
+      scope.kind === "folder"
+        ? (effectiveFolderParents.get(scope.itemId) ?? null)
+        : scope.kind === "connection"
+          ? (effectiveConnectionFolders.get(scope.itemId) ?? null)
+          : null;
+    const item: DraggedNavItem = { kind: scope.kind, scopeKey: scope.scopeKey, itemId: scope.itemId, key: node.key, parentFolderId };
     event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("application/x-prism-nav-order", JSON.stringify({ scopeKey: scope.scopeKey, itemId: scope.itemId }));
-    setDragged({ scopeKey: scope.scopeKey, itemId: scope.itemId, key: node.key });
+    event.dataTransfer.setData("application/x-prism-nav-order", JSON.stringify({ kind: item.kind, scopeKey: item.scopeKey, itemId: item.itemId }));
+    event.dataTransfer.setData("text/plain", node.label);
+    draggedRef.current = item;
+    setDragged(item);
   }
 
   function handleDragOver(event: DragEvent<HTMLDivElement>, node: NavNode) {
-    if (dragged === null || searching || orderScopeOfRow === undefined || onReorder === undefined) return;
-    const scope = orderScopeOfRow(node);
-    if (scope === null || scope.scopeKey !== dragged.scopeKey || scope.itemId === dragged.itemId) {
-      if (dropTarget?.key === node.key) setDropTarget(null);
+    const active = draggedRef.current;
+    if (active === null || !canDragDrop) return;
+    event.stopPropagation();
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = rect.height > 0 ? Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) : 0.5;
+    const plan = resolveNavigatorDrop(active, node, ratio, effectiveFolderParents, effectiveConnectionFolders);
+
+    if (plan === null) {
+      clearHoverExpand();
+      setRootDropActive(false);
+      if (dropTarget !== null) setDropTarget(null);
       return;
     }
+
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    const rect = event.currentTarget.getBoundingClientRect();
-    const position: "before" | "after" = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
-    setDropTarget((current) => (current?.key === node.key && current.position === position ? current : { key: node.key, position }));
+    setRootDropActive(false);
+    setDropTarget((current) => (current?.key === node.key && current.position === plan.indicator ? current : { key: node.key, position: plan.indicator }));
+
+    if (plan.indicator === "inside") scheduleHoverExpand(node);
+    else clearHoverExpand();
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>, node: NavNode) {
-    if (dragged === null || searching || orderScopeOfRow === undefined || onReorder === undefined) return;
-    const scope = orderScopeOfRow(node);
-    if (scope === null || scope.scopeKey !== dragged.scopeKey || scope.itemId === dragged.itemId) {
-      setDragged(null);
-      setDropTarget(null);
-      return;
-    }
-    event.preventDefault();
+    const active = draggedRef.current;
+    if (active === null || !canDragDrop) return;
+    event.stopPropagation();
+
     const rect = event.currentTarget.getBoundingClientRect();
-    const position: "before" | "after" = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
-    onReorder(scope.scopeKey, dragged.itemId, scope.itemId, position);
-    setDragged(null);
-    setDropTarget(null);
+    const ratio = rect.height > 0 ? Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) : 0.5;
+    const plan = resolveNavigatorDrop(active, node, ratio, effectiveFolderParents, effectiveConnectionFolders);
+    if (plan !== null) {
+      event.preventDefault();
+      dispatchPlan(plan);
+    }
+    resetDragState();
   }
 
   function handleDragEnd() {
-    setDragged(null);
+    resetDragState();
+  }
+
+  function handleRootDragOver(event: DragEvent<HTMLDivElement>) {
+    const active = draggedRef.current;
+    if (active === null || !canDragDrop) return;
+    const plan = resolveNavigatorRootDrop(active);
+    if (plan === null) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    clearHoverExpand();
+    if (dropTarget !== null) setDropTarget(null);
+    if (!rootDropActive) setRootDropActive(true);
+  }
+
+  function handleRootDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (draggedRef.current === null) return;
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    clearHoverExpand();
     setDropTarget(null);
+    setRootDropActive(false);
+  }
+
+  function handleRootDrop(event: DragEvent<HTMLDivElement>) {
+    const active = draggedRef.current;
+    if (active === null || !canDragDrop) return;
+    const plan = resolveNavigatorRootDrop(active);
+    if (plan !== null) {
+      event.preventDefault();
+      dispatchPlan(plan);
+    }
+    resetDragState();
   }
 
   // A tela filtrada tem outra altura ("limpar devolve a árvore como estava"): a rolagem da árvore é acompanhada enquanto ela está à mostra, e volta ao
@@ -1335,7 +1628,11 @@ export function NavigatorList({ rows, density, open, connectionById, environment
         onScroll={(event) => {
           treeScroll.current = rememberedTreeScroll(treeScroll.current, { scrollTop: event.currentTarget.scrollTop, clientHeight: event.currentTarget.clientHeight, searching });
         }}
-        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3 outline-none"
+        onDragEnter={handleRootDragOver}
+        onDragOver={handleRootDragOver}
+        onDragLeave={handleRootDragLeave}
+        onDrop={handleRootDrop}
+        className={cn("min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3 outline-none", rootDropActive && "bg-accent/5 ring-2 ring-inset ring-accent/50")}
       >
         <div role="presentation" style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
           {items.map((item) => {
@@ -1384,7 +1681,7 @@ export function NavigatorList({ rows, density, open, connectionById, environment
                   onOpenDatabase={onOpenDatabase}
                   onContextMenu={(target, point) => onContextMenu(target, point, "menu")}
                   onKeyDown={handleKeyDown}
-                  draggable={!searching && orderScopeOfRow !== undefined && onReorder !== undefined && orderScopeOfRow(node) !== null}
+                  draggable={canDragDrop && orderScopeOfRow !== undefined && orderScopeOfRow(node) !== null}
                   dragging={dragged?.key === node.key}
                   dropPosition={dropTarget?.key === node.key ? dropTarget.position : null}
                   onDragStart={handleDragStart}

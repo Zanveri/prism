@@ -76,7 +76,7 @@ const pt = {
     },
     preview: "Prévia",
     followSystem: "Seguir o modo claro ou escuro do sistema",
-    richSqlHighlighting: "Colorir mais os textos SQL (estilo DBeaver)",
+    richSqlHighlighting: "Colorir mais os textos SQL",
     richSqlHighlightingHint: "Desativado por padrão. Quando marcado, cada tema aplica cores próprias para tabelas, colunas, funções, operadores, tipos e booleanos no editor SQL.",
     note: "O tema vale para toda a interface: editor, grades, painéis e barras de rolagem. Seguindo o sistema, vale o Prism Escuro ou o Prism Claro.",
     // RN-CONFIG-008: a fonte do app é o padrão; as outras são as instaladas neste computador.

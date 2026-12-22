@@ -21,6 +21,22 @@ export type OrderScope = {
   kind: "folder" | "connection" | "database" | "schema";
 };
 
+export type DropPosition = "before" | "after" | "inside";
+
+export type DraggedNavItem = {
+  kind: "folder" | "connection" | "database" | "schema";
+  scopeKey: string;
+  itemId: string;
+  key: string;
+  /** Pasta pai atual para pastas (`parentID`) e conexões (`folderID`); `null` = raiz ou outro tipo de nó. */
+  parentFolderId: string | null;
+};
+
+export type NavigatorDropPlan =
+  | { type: "reorder"; scopeKey: string; draggedId: string; targetId: string; position: "before" | "after"; indicator: "before" | "after" }
+  | { type: "moveConnection"; connectionId: string; targetFolderId: string | null; orderTarget?: { targetId: string; position: "before" | "after" }; indicator: DropPosition }
+  | { type: "moveFolder"; folderId: string; targetParentId: string | null; orderTarget?: { targetId: string; position: "before" | "after" }; indicator: DropPosition };
+
 export const emptyNavigatorOrders: NavigatorOrderMap = Object.freeze({});
 
 export function navigatorOrderKey(userName: string): string {
@@ -133,6 +149,138 @@ export function computeReorderedIds(
 
   if (next.every((id, index) => id === currentIds[index])) return null;
   return next;
+}
+
+/**
+ * Calcula a nova lista de ids inserindo `movedId` antes ou depois de `targetId` (usado ao mover
+ * uma conexão ou pasta para outro nível já posicionando-a em relação a um item específico).
+ */
+export function computeInsertedOrderIds(
+  currentIds: readonly string[],
+  movedId: string,
+  targetId: string,
+  position: "before" | "after",
+): string[] {
+  const without = currentIds.filter((id) => id !== movedId);
+  const targetIndex = without.indexOf(targetId);
+  if (targetIndex < 0) return [...without, movedId];
+  const insertAt = position === "before" ? targetIndex : targetIndex + 1;
+  return [...without.slice(0, insertAt), movedId, ...without.slice(insertAt)];
+}
+
+/**
+ * Retorna verdadeiro se `candidateFolderId` for a própria pasta `folderId` ou qualquer descendente
+ * dela, impedindo ciclos ao arrastar pastas.
+ */
+export function isFolderSelfOrDescendant(
+  folderId: string,
+  candidateFolderId: string | null,
+  folderParentById: ReadonlyMap<string, string | null>,
+): boolean {
+  let current = candidateFolderId;
+  const visited = new Set<string>();
+  while (current !== null) {
+    if (current === folderId) return true;
+    if (visited.has(current)) return true;
+    visited.add(current);
+    current = folderParentById.get(current) ?? null;
+  }
+  return false;
+}
+
+/**
+ * Resolve qual ação (reordenar, mover conexão de pasta ou mover pasta de pai) ocorre ao soltar
+ * `dragged` sobre `targetNode`, considerando a posição vertical relativa (`ratio` entre 0 e 1).
+ * Retorna `null` quando o alvo não é permitido (ex.: soltar no próprio item ou gerar ciclo).
+ */
+export function resolveNavigatorDrop(
+  dragged: DraggedNavItem,
+  targetNode: NavNode,
+  ratio: number,
+  folderParentById: ReadonlyMap<string, string | null>,
+  connectionFolderById: ReadonlyMap<string, string | null>,
+): NavigatorDropPlan | null {
+  if (dragged.kind === "connection") {
+    if (targetNode.kind === "folder") {
+      const targetFolderId = folderIdOfKey(targetNode.key);
+      if (targetFolderId === null || targetFolderId === dragged.parentFolderId) return null;
+      return { type: "moveConnection", connectionId: dragged.itemId, targetFolderId, indicator: "inside" };
+    }
+
+    if (targetNode.kind === "connection") {
+      const path = parseNavKey(targetNode.key);
+      if (path.type !== "connection" || path.connectionId === dragged.itemId) return null;
+      const targetFolderId = connectionFolderById.get(path.connectionId) ?? null;
+      const position: "before" | "after" = ratio < 0.5 ? "before" : "after";
+      if (targetFolderId === dragged.parentFolderId) {
+        return { type: "reorder", scopeKey: dragged.scopeKey, draggedId: dragged.itemId, targetId: path.connectionId, position, indicator: position };
+      }
+      return {
+        type: "moveConnection",
+        connectionId: dragged.itemId,
+        targetFolderId,
+        orderTarget: { targetId: path.connectionId, position },
+        indicator: position,
+      };
+    }
+
+    return null;
+  }
+
+  if (dragged.kind === "folder") {
+    if (targetNode.kind === "folder") {
+      const targetFolderId = folderIdOfKey(targetNode.key);
+      if (targetFolderId === null || targetFolderId === dragged.itemId) return null;
+      if (isFolderSelfOrDescendant(dragged.itemId, targetFolderId, folderParentById)) return null;
+
+      const targetParentId = folderParentById.get(targetFolderId) ?? null;
+      if (ratio < 0.25) {
+        if (targetParentId === dragged.parentFolderId) {
+          return { type: "reorder", scopeKey: dragged.scopeKey, draggedId: dragged.itemId, targetId: targetFolderId, position: "before", indicator: "before" };
+        }
+        return { type: "moveFolder", folderId: dragged.itemId, targetParentId, orderTarget: { targetId: targetFolderId, position: "before" }, indicator: "before" };
+      }
+
+      if (ratio > 0.75) {
+        if (targetParentId === dragged.parentFolderId) {
+          return { type: "reorder", scopeKey: dragged.scopeKey, draggedId: dragged.itemId, targetId: targetFolderId, position: "after", indicator: "after" };
+        }
+        return { type: "moveFolder", folderId: dragged.itemId, targetParentId, orderTarget: { targetId: targetFolderId, position: "after" }, indicator: "after" };
+      }
+
+      if (dragged.parentFolderId === targetFolderId) return null;
+      return { type: "moveFolder", folderId: dragged.itemId, targetParentId: targetFolderId, indicator: "inside" };
+    }
+
+    if (targetNode.kind === "connection") {
+      const path = parseNavKey(targetNode.key);
+      if (path.type !== "connection") return null;
+      const targetParentId = connectionFolderById.get(path.connectionId) ?? null;
+      if (targetParentId === dragged.parentFolderId) return null;
+      if (isFolderSelfOrDescendant(dragged.itemId, targetParentId, folderParentById)) return null;
+      return { type: "moveFolder", folderId: dragged.itemId, targetParentId, indicator: "after" };
+    }
+
+    return null;
+  }
+
+  const targetScope = orderScopeOf(targetNode, folderParentById, connectionFolderById);
+  if (targetScope === null || targetScope.scopeKey !== dragged.scopeKey || targetScope.itemId === dragged.itemId) return null;
+  const position: "before" | "after" = ratio < 0.5 ? "before" : "after";
+  return { type: "reorder", scopeKey: dragged.scopeKey, draggedId: dragged.itemId, targetId: targetScope.itemId, position, indicator: position };
+}
+
+/**
+ * Resolve o drop no espaço vazio da árvore (mover conexão ou subpasta para a raiz).
+ */
+export function resolveNavigatorRootDrop(dragged: DraggedNavItem): NavigatorDropPlan | null {
+  if (dragged.kind === "connection" && dragged.parentFolderId !== null) {
+    return { type: "moveConnection", connectionId: dragged.itemId, targetFolderId: null, indicator: "inside" };
+  }
+  if (dragged.kind === "folder" && dragged.parentFolderId !== null) {
+    return { type: "moveFolder", folderId: dragged.itemId, targetParentId: null, indicator: "inside" };
+  }
+  return null;
 }
 
 /**

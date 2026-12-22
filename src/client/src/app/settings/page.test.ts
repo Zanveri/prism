@@ -59,7 +59,8 @@ describe("a tela de Configurações", () => {
     expect(markup).toMatch(/<header class="window-bar [^"]*"/);
     expect(markup).not.toMatch(/<header[^>]*\bflex-wrap\b/);
     expect(markup).toContain(`<span title="${userName}" class="truncate">${userName}</span>`);
-    expect(markup).toMatch(/<a [^>]*href="\/workbench"[^>]*>.*⬅️.*<span>Voltar<\/span><kbd[^>]*>Esc<\/kbd><\/a>/);
+    expect(markup).toMatch(/<a [^>]*href="\/workbench"[^>]*><svg[^>]*data-icon="arrow-left"[^>]*data-lucide-animated="true"[^>]*>[\s\S]*?<\/svg><span>Voltar<\/span><kbd[^>]*>Esc<\/kbd><\/a>/);
+    expect(markup).not.toContain("⬅️");
   });
 
   /** A navegação, e cada entrada dela: o texto (com "|" entre as partes), o endereço, a classe e se é a página aberta. */
@@ -551,6 +552,8 @@ describe("Aparência: tema", () => {
     expect(cards(markup)).toEqual(only("Prism Escuro"));
     expect(followSystem(markup)).not.toContain("checked");
     expect(markup).toMatch(/Prévia<\/span><span class="font-semibold">Prism Escuro<\/span>/);
+    expect(markup).toContain("Colorir mais os textos SQL");
+    expect(markup).not.toContain("(estilo DBeaver)");
   });
 
   it.each([

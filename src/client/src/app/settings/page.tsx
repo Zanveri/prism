@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { sessionQuery } from "@/app/sign-in/_lib/sign-in.service";
-import { LockOpenIcon } from "@/components/ui";
+import { ArrowLeftIcon, LockOpenIcon } from "@/components/ui";
 import { pathsConfig } from "@/config/paths.config";
 
 import { AboutSection } from "./_components/about-section";
@@ -127,9 +127,7 @@ function SettingsScreen({ section }: { section: SettingsSection }) {
           </span>
         ) : null}
         <Link to={pathsConfig.workbench} className="my-0.5 ml-auto flex h-7 items-center gap-1.5 rounded-md border border-border-strong px-2.5 py-1 text-xs font-medium text-ink no-underline transition-colors hover:bg-selected">
-          <span aria-hidden="true" className="text-xs leading-none">
-            ⬅️
-          </span>
+          <ArrowLeftIcon className="size-3.5" />
           <span>{copy.back}</span>
           <kbd className="font-mono text-[10px] text-muted">{copy.closeKey}</kbd>
         </Link>
