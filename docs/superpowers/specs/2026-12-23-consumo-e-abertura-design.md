@@ -1,7 +1,7 @@
 # Menos memória, menos CPU e abertura mais rápida: desenho
 
 **Data:** 2026-12-23
-**Estado:** revisado; à espera da aprovação do dono.
+**Estado:** aprovado pelo dono em 2026-12-23, com a API pré-compilada.
 **Escopo:** a marca na barra superior e na tela inicial, a memória que a API usa para derivar a chave da senha, a ordem da
 abertura do app, e como a tela e a API são empacotadas. A casca continua em Electron.
 
