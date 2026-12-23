@@ -3799,7 +3799,9 @@ fechar não apaga as abas.
 - **Densidade do navegador** (RN-NAV-011), em Aparência, ao lado do zoom: dois botões de opção, "Confortável" (o padrão, o desenho do canvas) e
   "Compacta", em `ui.navigatorDensity`. As medidas são do navegador (ver "Navegador: clique, menu e busca").
 - **Resultados** (RN-CONFIG-005; `results-section.tsx`): o texto do valor nulo na grade (de 1 a 12 caracteres, que não sejam só espaços nem
-  tenham caractere de controle ou de direção de texto) e "buscar mais linhas ao rolar até o fim" (`autoLoadMore`, desligado de saída).
+  tenham caractere de controle ou de direção de texto) e "buscar mais linhas ao rolar até o fim" (`autoLoadMore`, ligado de saída). O que
+  foi gravado sem `revision` (antes da mudança do padrão) é lido com ele ligado, uma vez para cada usuário: toda gravação leva a revisão, e quem o
+  desliga depois fica com ele desligado (`upgradeRevision`, em `preferences.ts`; o próximo padrão que tiver de valer para todos sobe esse número).
   Com ele ligado a grade pede a página seguinte sozinha (`autoLoadArmed`, em `result-paging.ts`): uma por vez, com linhas na tela, mais a
   ler e nada em andamento (página, contagem, comando ou cancelamento), e o cursor fechado é o fim; com a atualização automática do resultado
   ligada, a aba o desliga (RN-GRADE-014). "Linhas por busca" depende da API

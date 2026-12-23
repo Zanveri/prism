@@ -1557,6 +1557,9 @@ Só da tela:
   linhas ao rolar até o fim da grade" (a grade pede a página seguinte sozinha, uma por vez, e
   para se o usuário cancelar; com a atualização automática do resultado ligada, RN-GRADE-014, a
   página seguinte espera o botão "Carregar mais", pelo pedido do dono em 2026-10-15, issue #11).
+  "Buscar mais linhas" vem ligado, e a primeira versão com esta regra o liga uma vez para todos os
+  usuários que já existem, tenham ou não escolhido antes; quem o desligar depois disso fica com ele
+  desligado. *Alterada a pedido do dono em 2026-12-23: antes vinha desligado.*
   "Linhas por busca" depende da API (RN-SQL-016).
 - **RN-SEG-001.** Bloqueio por inatividade, ligado por padrão em 10 minutos (de 1 a 240, e pode ser desligado). Sem
   tecla nem ponteiro em nenhuma janela do Prism por esse tempo (as janelas do resultado contam, RN-ABAS-015), e sem comando em andamento em nenhuma aba (o tempo conta a partir do

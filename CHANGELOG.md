@@ -9,6 +9,7 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 ### Alterado
 
 - **Atualização no Linux como no Windows:** o Prism baixa, instala e abre de novo sozinho na versão nova. O AppImage se troca sem pedir nada; o `deb` e o `rpm` pedem a senha de administrador na janela do sistema. Vale para as atualizações feitas a partir desta versão.
+- **"Buscar mais linhas ao rolar até o fim da grade" vem ligado:** e esta atualização o liga uma vez para todos os usuários. Quem preferir sem ele o desliga em Configurações › Resultados.
 - **Menos CPU com o Prism parado:** o logotipo da barra superior fica parado, e o da tela inicial toca a abertura uma vez e para.
 - **Menos memória depois de entrar:** a memória usada para conferir a senha volta ao sistema na hora, em vez de ficar com o Prism.
 - **Abertura mais rápida:** a tela carrega enquanto o serviço local ainda está subindo, e o serviço vai pré-compilado. O instalador cresce cerca de 6 MB.
@@ -16,6 +17,7 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 ### Corrigido
 
 - **Fechar a janela sem nenhuma conexão salva:** o botão de fechar da janela não fazia nada enquanto não houvesse uma conexão cadastrada, em qualquer sistema. Agora ele fecha o Prism.
+- **Menu "Exportar" do diagrama sem fundo:** as opções apareciam transparentes, com o desenho por trás. O mesmo defeito, em qualquer sistema, tirava o fundo do menu de abas da conexão, do diálogo de formato do Construir e dos avisos de problema do diagrama, e o realce de algumas listas.
 
 ## [0.8.0] - 2026-12-21
 

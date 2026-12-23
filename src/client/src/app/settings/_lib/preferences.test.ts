@@ -45,7 +45,7 @@ describe("o padrão das preferências", () => {
       theme: "dark",
       ui: { fontFamily: "IBM Plex Sans", navigatorDensity: "comfortable" },
       editor: { fontFamily: "IBM Plex Mono", fontSize: 13, tabSize: 4, autocomplete: true, schemaCompletion: "auto", uppercaseKeywords: false, blankLineSeparates: true, showVariableValues: true, formatStyle: "expanded", richSqlHighlighting: false },
-      results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
+      results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: true, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
       transactions: { mode: "autoCommit", isolationLevel: "default" },
       timeouts: { connectSeconds: 30, commandSeconds: 0 },
       security: { lockEnabled: true, lockAfterMinutes: 10 },
@@ -293,7 +293,7 @@ describe("o armazenamento das preferências", () => {
 
     store.set("ana", { theme: "light", editor: { fontSize: 18 } });
 
-    expect(JSON.parse(items.get("prism:preferences:ana")!)).toEqual({ ...defaultPreferences, theme: "light", editor: { ...defaultPreferences.editor, fontSize: 18 } });
+    expect(JSON.parse(items.get("prism:preferences:ana")!)).toEqual({ ...defaultPreferences, theme: "light", editor: { ...defaultPreferences.editor, fontSize: 18 }, revision: 1 });
     expect(store.get("ana")).toMatchObject({ theme: "light", editor: { fontSize: 18 } });
   });
 
@@ -302,9 +302,9 @@ describe("o armazenamento das preferências", () => {
     const store = createPreferencesStore(() => storage);
     store.set("ana", { results: { nullText: "∅" }, security: { lockAfterMinutes: 30 } });
 
-    store.set("ana", { results: { autoLoadMore: true } });
+    store.set("ana", { results: { autoLoadMore: false } });
 
-    expect(store.get("ana").results).toEqual({ ...defaultPreferences.results, nullText: "∅", autoLoadMore: true });
+    expect(store.get("ana").results).toEqual({ ...defaultPreferences.results, nullText: "∅", autoLoadMore: false });
     expect(store.get("ana").security).toEqual({ lockEnabled: true, lockAfterMinutes: 30 });
     expect(store.get("ana").editor).toEqual(defaultPreferences.editor);
   });
@@ -389,9 +389,9 @@ describe("o armazenamento das preferências", () => {
 
     expect(store.get("ana")).toMatchObject({ theme: "light", editor: { fontSize: 18, tabSize: 2 } });
 
-    store.set("ana", { results: { autoLoadMore: true } });
+    store.set("ana", { results: { nullText: "∅" } });
 
-    expect(JSON.parse(items.get("prism:preferences:ana")!)).toEqual({ ...defaultPreferences, theme: "light", editor: { ...defaultPreferences.editor, fontSize: 18, tabSize: 2 }, results: { ...defaultPreferences.results, autoLoadMore: true } });
+    expect(JSON.parse(items.get("prism:preferences:ana")!)).toEqual({ ...defaultPreferences, theme: "light", editor: { ...defaultPreferences.editor, fontSize: 18, tabSize: 2 }, results: { ...defaultPreferences.results, nullText: "∅" }, revision: 1 });
   });
 
   it("avisa quem assinou a cada mudança, e só enquanto assina", () => {
@@ -449,6 +449,42 @@ describe("o armazenamento das preferências", () => {
     expect(() => store.get("ana")).not.toThrow();
     expect(() => store.set("ana", { theme: "light" })).not.toThrow();
     expect(store.get("ana").theme).toBe("light");
+  });
+});
+
+describe("buscar mais linhas ao rolar até o fim da grade (RN-CONFIG-005): ligado de saída, e ligado uma vez para quem já usava o Prism", () => {
+  const key = "prism:preferences:ana";
+  const older = JSON.stringify({ theme: "light", results: { rowsPerPage: 500, autoLoadMore: false } });
+
+  it("quem instala agora o tem ligado", () => {
+    expect(defaultPreferences.results.autoLoadMore).toBe(true);
+    expect(parsePreferences(null).results.autoLoadMore).toBe(true);
+  });
+
+  it("o que uma versão anterior gravou desligado é lido ligado, sem mexer no resto", () => {
+    expect(parsePreferences(older)).toEqual({ ...defaultPreferences, theme: "light", results: { ...defaultPreferences.results, rowsPerPage: 500, autoLoadMore: true } });
+  });
+
+  it("quem o desliga depois continua com ele desligado nas próximas aberturas", () => {
+    const { storage } = fakeStorage({ [key]: older });
+    createPreferencesStore(() => storage).set("ana", { results: { autoLoadMore: false } });
+
+    expect(createPreferencesStore(() => storage).get("ana").results).toMatchObject({ rowsPerPage: 500, autoLoadMore: false });
+  });
+
+  it("mudar outra coisa antes não o desliga de volta", () => {
+    const { storage } = fakeStorage({ [key]: older });
+    createPreferencesStore(() => storage).set("ana", { theme: "dark" });
+
+    expect(createPreferencesStore(() => storage).get("ana").results.autoLoadMore).toBe(true);
+  });
+
+  it("vale para cada usuário do cofre", () => {
+    const { storage } = fakeStorage({ [key]: older, "prism:preferences:bia": older });
+    const store = createPreferencesStore(() => storage);
+    store.set("ana", { results: { autoLoadMore: false } });
+
+    expect(store.get("bia").results.autoLoadMore).toBe(true);
   });
 });
 

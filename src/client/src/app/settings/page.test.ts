@@ -207,7 +207,7 @@ describe("Resultados (RN-CONFIG-005)", () => {
   const valueOf = (html: string, id: string) => new RegExp(`<input[^>]*id="${id}"[^>]*>`).exec(html)?.[0].match(/value="([^"]*)"/)?.[1];
   const autoLoad = (html: string) => /<input type="checkbox"([^>]*)\/?>(?:(?!<\/label>)[\s\S])*Buscar mais linhas ao rolar até o fim da grade/.exec(html)?.[1] ?? "";
 
-  it("tem o texto do nulo (NULL, até 12 caracteres, na fonte da interface, como a grade o desenha) e 'buscar mais linhas ao rolar', desligado", () => {
+  it("tem o texto do nulo (NULL, até 12 caracteres, na fonte da interface, como a grade o desenha) e 'buscar mais linhas ao rolar', ligado", () => {
     const html = results(render("results").markup);
 
     expect(html).toContain("Mostrar valores nulos como");
@@ -215,14 +215,14 @@ describe("Resultados (RN-CONFIG-005)", () => {
     const field = /<input[^>]*id="cfg-nulo"[^>]*>/.exec(html)?.[0] ?? "";
     expect(field).toMatch(/maxLength="12"/i);
     expect(field).not.toContain("font-mono");
-    expect(autoLoad(html)).not.toContain("checked");
+    expect(autoLoad(html)).toContain("checked");
   });
 
   it("mostra o que o usuário escolheu", () => {
-    const html = results(render("results", { results: { nullText: "∅", autoLoadMore: true } }).markup);
+    const html = results(render("results", { results: { nullText: "∅", autoLoadMore: false } }).markup);
 
     expect(valueOf(html, "cfg-nulo")).toBe("∅");
-    expect(autoLoad(html)).toContain("checked");
+    expect(autoLoad(html)).not.toContain("checked");
   });
 
   it("'Linhas por busca' permite escolher de 50 a 1.000 linhas com padrão 200 (RN-SQL-016)", () => {
