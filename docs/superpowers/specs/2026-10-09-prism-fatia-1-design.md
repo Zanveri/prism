@@ -236,6 +236,11 @@ com `@codemirror/lang-sql` (editor), fontes IBM Plex empacotadas no app (sem Goo
   resultado.*
 - **RN-SHELL-002.** Tudo o que vem de um banco (nomes de objetos, valores, mensagens de erro) é
   desenhado como texto, nunca como HTML.
+- **RN-SHELL-003.** O JavaScript e o CSS da tela vão minificados no app construído. O do processo
+  principal e o do preload não, para o log de erro continuar legível. Os avisos de licença das
+  bibliotecas da tela continuam no pacote: os `@license`, que só existem dentro do JavaScript,
+  ficam nele, e a licença do Tailwind, cujo aviso só existe no CSS e a minificação apaga, vai como
+  arquivo, ao lado das licenças das fontes. *Acrescentada a pedido do dono em 2026-12-23.*
 - **RN-LOG-001.** O log (arquivo em `<PRISM_DATA_DIR>/logs/`, rotação diária, 7 dias) não
   registra senha, string de conexão, texto de SQL nem dados de resultado. Registra sessão,
   duração, quantidade de linhas e a classe do erro. Também não registra a senha de exportação, o

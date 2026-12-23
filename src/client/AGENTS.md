@@ -31,7 +31,8 @@ index.html       entrada da tela, com a política de conteúdo e o script do tem
 É o layout da seção 3.3 da especificação, **não o padrão do electron-vite** (`src/main`,
 `src/preload`, `src/renderer`). Por isso `electron.vite.config.ts` declara as três entradas e a
 raiz da tela é a própria pasta. A saída vai para `out/main/main.js`, `out/preload/preload.js` e
-`out/renderer/`.
+`out/renderer/`. Só a tela vai minificada (RN-SHELL-003), com os avisos `@license` das bibliotecas
+(`output.comments`); o `main` e o `preload` não, para o log de erro continuar legível.
 
 ## Comandos
 
@@ -4208,10 +4209,11 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   `*.staticwebassets.endpoints.json`), o ícone da janela de cada plataforma (`icon.ico` no Windows, `icon.png` no Linux) e os
   avisos de licença, em `resources/` (RN-ABERTO-001; o `nsis` não ganha tela de licença, só os arquivos): `LICENSE` e `NOTICE` da
   raiz do repositório; `licenses/ibm-plex-sans/LICENSE` e `licenses/ibm-plex-mono/LICENSE` (as fontes vão dentro do app, e a
-  SIL OFL 1.1 pede o texto junto; os dois textos diferem); `licenses/dotnet/LICENSE.txt` e `ThirdPartyNotices.txt` (o runtime do
+  SIL OFL 1.1 pede o texto junto; os dois textos diferem); `licenses/tailwindcss/LICENSE` (o aviso dele mora no CSS, e a
+  minificação o apaga); `licenses/dotnet/LICENSE.txt` e `ThirdPartyNotices.txt` (o runtime do
   .NET vai junto da API autocontida). Todos copiados como estão, sem editar. Os caminhos estão no `electron-builder.yml` e em
-  `scripts/licenses.mjs`, e um teste confere que batem. O `dist` **falha** se o `LICENSE`, o `NOTICE` ou o de uma fonte
-  não existem (o electron-builder só avisaria e geraria um pacote sem licença). Os do .NET moram na raiz da instalação do
+  `scripts/licenses.mjs`, e um teste confere que batem. O `dist` **falha** se o `LICENSE`, o `NOTICE`, o de uma fonte ou o do
+  Tailwind não existem (o electron-builder só avisaria e geraria um pacote sem licença). Os do .NET moram na raiz da instalação do
   `dotnet` (achada por `dotnet --list-sdks`): o `build:api` os copia para `resources/licenses/dotnet` (fora do git) e o `dist`,
   se não os acha lá, tenta de novo; sem `dotnet`, avisa e o pacote sai sem eles. **Quem leva a API de um job a outro precisa levar
   `resources/licenses/dotnet` junto de `resources/api`.** Os avisos de terceiros do Electron (`LICENSE.electron.txt` e
