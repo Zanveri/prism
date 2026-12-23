@@ -137,7 +137,7 @@ describe.skipIf(process.platform !== "linux")("a instalação no Linux (RN-ATUAL
       writeFileSync(target, `#!/bin/sh\nenv > '${join(dir, "parcial")}'; mv '${join(dir, "parcial")}' '${join(dir, "aberto")}'\n`);
       const old = spawn("/bin/true");
       await new Promise((done) => old.once("close", done));
-      must(create({ format: "AppImage", appImage: target, pid: old.pid, env: { PATH: process.env.PATH, HOME: "/home/a", ...env } })).reopen();
+      must(create({ format: "AppImage", appImage: target, pid: old.pid, env: { PATH: process.env.PATH, HOME: "/srv/pessoa", ...env } })).reopen();
       await vi.waitFor(() => expect(existsSync(join(dir, "aberto"))).toBe(true), { timeout: 5_000 });
       return read("aberto").split("\n");
     };
@@ -152,7 +152,7 @@ describe.skipIf(process.platform !== "linux")("a instalação no Linux (RN-ATUAL
       expect(env.filter((line) => line.includes("/tmp/.mount_PrismX/"))).toEqual([]);
       expect(env.filter((line) => line.startsWith("LD_LIBRARY_PATH="))).toEqual([]);
       expect(env).toContain("XDG_DATA_DIRS=/usr/share:/tmp/.mount_PrismXY/share");
-      expect(env).toContain("HOME=/home/a");
+      expect(env).toContain("HOME=/srv/pessoa");
       expect(env.filter((line) => line.startsWith("APPIMAGE_EXTRACT_AND_RUN="))).toEqual([]);
     });
 
@@ -304,18 +304,18 @@ describe.skipIf(process.platform !== "linux")("a instalação no Linux (RN-ATUAL
 
   describe("o AppImage em uso (`APPIMAGE` e `APPDIR`)", () => {
     it("é o arquivo de onde este processo roda", () => {
-      expect(runningAppImage({ APPIMAGE: "/home/a/Prism.AppImage", APPDIR: "/tmp/.mount_PrismX" }, "/tmp/.mount_PrismX/prism")).toBe("/home/a/Prism.AppImage");
+      expect(runningAppImage({ APPIMAGE: "/srv/apps/Prism.AppImage", APPDIR: "/tmp/.mount_PrismX" }, "/tmp/.mount_PrismX/prism")).toBe("/srv/apps/Prism.AppImage");
     });
 
     it("o de OUTRO programa não conta: o Prism instalado, aberto por um terminal que é um AppImage, herda as variáveis dele", () => {
-      expect(runningAppImage({ APPIMAGE: "/home/a/Terminal.AppImage", APPDIR: "/tmp/.mount_Termin" }, "/opt/Prism/prism")).toBeNull();
-      expect(runningAppImage({ APPIMAGE: "/home/a/Terminal.AppImage", APPDIR: "/tmp/.mount_P" }, "/tmp/.mount_PrismX/prism")).toBeNull();
+      expect(runningAppImage({ APPIMAGE: "/srv/apps/Terminal.AppImage", APPDIR: "/tmp/.mount_Termin" }, "/opt/Prism/prism")).toBeNull();
+      expect(runningAppImage({ APPIMAGE: "/srv/apps/Terminal.AppImage", APPDIR: "/tmp/.mount_P" }, "/tmp/.mount_PrismX/prism")).toBeNull();
     });
 
     it("sem as variáveis, não há AppImage", () => {
       expect(runningAppImage({}, "/opt/Prism/prism")).toBeNull();
       expect(runningAppImage({ APPIMAGE: "", APPDIR: "/tmp/x" }, "/tmp/x/prism")).toBeNull();
-      expect(runningAppImage({ APPIMAGE: "/home/a/Prism.AppImage" }, "/tmp/x/prism")).toBeNull();
+      expect(runningAppImage({ APPIMAGE: "/srv/apps/Prism.AppImage" }, "/tmp/x/prism")).toBeNull();
     });
   });
 
