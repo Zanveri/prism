@@ -149,8 +149,9 @@ derivação. O `CHANGELOG.md` ganha uma linha para cada ganho que a pessoa perce
   app; com a API demorando mais de 8 s, o aviso da atualização que não foi instalada ainda aparece.
 - A derivação devolve a mesma chave de antes (os vetores que já existem), e solta a memória com a senha certa e com a errada.
 - Conferir a senha do Prism (revelar a senha de uma conexão, RN-CONN-002) com uma exportação grande em andamento não a interrompe, e
-  a coleta fica abaixo de 100 ms. Este tempo ainda não foi medido. Entrar e desbloquear não servem para o teste: os dois fecham o
-  cofre, e isso já cancela as exportações (RN-EXPORT-016).
+  a coleta fica abaixo de 100 ms. Medido com o teste rodando sozinho, três vezes, com três conferências em
+  cada: de 22 a 53 ms. Entrar e desbloquear não servem para o teste: os dois fecham o cofre, e isso já cancela as exportações
+  (RN-EXPORT-016).
 - O JavaScript do pacote minificado ainda tem os avisos `@license` das bibliotecas, e o pacote tem a licença do Tailwind.
 - O pacote construído, aberto de verdade: entrar, conectar, consultar, abrir uma segunda janela, bloquear e desbloquear, formatar
   um SQL, usar variáveis num script (o *worker*) e carregar um plugin. Os três últimos são os que a minificação poderia quebrar.
@@ -158,12 +159,16 @@ derivação. O `CHANGELOG.md` ganha uma linha para cada ganho que a pessoa perce
 
 O consumo, medido como na seção 2, na mesma máquina e na mesma sessão, antes e depois:
 
-| | Limite |
-| --- | --- |
-| Uma janela com consulta | até 530 MB e 10% de CPU |
-| Duas janelas com consulta | até 640 MB e 10% de CPU |
-| Tela inicial, depois da abertura da marca | até 480 MB e 5% de CPU |
-| Do clique até o login | pelo menos 30% menos que a 0.8.0 |
+| | Limite | 0.8.0 | Com as mudanças |
+| --- | --- | --- | --- |
+| Uma janela com consulta | até 530 MB e 10% de CPU | 616 MB e 39% | **507 MB e 6%** |
+| Duas janelas com consulta | até 640 MB e 10% de CPU | 744 MB e 69% | **604 MB e 5%** |
+| Tela inicial, depois da abertura da marca | até 480 MB e 5% de CPU | 582 MB e 44% | **466 MB e 2%** |
+| Do clique até o login | pelo menos 30% menos que a 0.8.0 | 1,41 s | **0,93 s (34% menos)** |
+
+Medido em 2026-12-23 com os pacotes construídos do código da 0.8.0 e desta mudança, alternados: mediana de 3 rodadas, e de 5 na
+abertura. Uma segunda série da abertura deu 1,63 s e 1,04 s (36% menos). As rodadas de cada cenário ficaram a menos de 10 MB uma da
+outra com as mudanças, e a menos de 17 MB na 0.8.0. Os números da 0.8.0 diferem um pouco dos da seção 2 porque são de outra sessão.
 
 ## 8. O que ficou de fora, e por quê
 
