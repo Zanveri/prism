@@ -101,8 +101,9 @@ Windows mostrar uma diferença bem maior. No Windows o Tauri também usa Chromiu
   a senha certa e para a errada, com o mesmo trabalho nos dois casos (RN-COFRE-006). O resultado da derivação e o formato do cofre
   não mudam.
 - **RN-SHELL-003** (nova). O JavaScript e o CSS da tela vão minificados no app construído. O do processo principal e o do preload
-  não, para o log de erro continuar legível. Os avisos de licença das bibliotecas da tela, que hoje só existem como comentários
-  `@license` dentro do JavaScript, continuam no pacote.
+  não, para o log de erro continuar legível. Os avisos de licença das bibliotecas da tela continuam no pacote: os
+  `@license`, que só existem dentro do JavaScript, ficam nele, e a licença do Tailwind, cujo aviso só existe no CSS e a minificação
+  apaga, passa a ir como arquivo, ao lado das licenças das fontes.
 - **RN-API-006** (nova). A API do pacote vai pré-compilada (ReadyToRun do .NET) em todas as plataformas. Em desenvolvimento nada
   muda.
 
@@ -117,7 +118,7 @@ Windows mostrar uma diferença bem maior. No Windows o Tauri também usa Chromiu
 | `electron/main.ts` | O `second-instance` não mostra nem foca uma janela que ainda não apareceu. Fechar o splash antes de a janela aparecer passa a chamar `app.quit()`: hoje quem encerra o app é o `window-all-closed`, que com a janela escondida já criada deixa de disparar. A tela que pergunta cedo pelo endereço da API já espera a resposta (`describeApi`): isso não muda. |
 | `electron/splash.ts` | Com a tela já pronta, o splash fecha enquanto o passo 2 ainda está sendo posto, e hoje isso escreveria uma falha no log a cada abertura (visto na sonda). `setStep` não registra a falha de um splash que já fechou. |
 | Aviso de atualização (`takeNotice`) | O aviso é entregue uma vez só, fica acima do `ApiGate` e some em 8 s. Com a janela escondida e a API demorando mais que isso, ninguém o veria. A entrega passa a esperar a API responder ou falhar. |
-| `electron.vite.config.ts` | `minify` só no `renderer`, com os comentários de licença mantidos (`output.comments.legal`): sem isso o Vite os apaga ao minificar. Conferido: os 27 avisos ficam, e custam 6 KB. |
+| `electron.vite.config.ts` | `minify` só no `renderer`, com os comentários de licença mantidos (`output.comments.legal`): sem isso o Vite os apaga ao minificar. Conferido: os 27 avisos ficam, e custam 6 KB. Isso só vale para o JavaScript: a licença do Tailwind entra nos avisos do pacote (`licenses.mjs` e `electron-builder.yml`). |
 | `scripts/api-layout.mjs` | `publishArgs` ganha a opção do ReadyToRun, com o caso no `api-layout.test.ts`. A pipeline chama esse mesmo arquivo. |
 | `PublishTests.cs` | Monta o próprio `dotnet publish`: ganha a mesma opção, para continuar conferindo o que a pipeline publica. |
 
@@ -150,7 +151,7 @@ derivação. O `CHANGELOG.md` ganha uma linha para cada ganho que a pessoa perce
 - Conferir a senha do Prism (revelar a senha de uma conexão, RN-CONN-002) com uma exportação grande em andamento não a interrompe, e
   a coleta fica abaixo de 100 ms. Este tempo ainda não foi medido. Entrar e desbloquear não servem para o teste: os dois fecham o
   cofre, e isso já cancela as exportações (RN-EXPORT-016).
-- O JavaScript do pacote minificado ainda tem os avisos `@license` das bibliotecas.
+- O JavaScript do pacote minificado ainda tem os avisos `@license` das bibliotecas, e o pacote tem a licença do Tailwind.
 - O pacote construído, aberto de verdade: entrar, conectar, consultar, abrir uma segunda janela, bloquear e desbloquear, formatar
   um SQL, usar variáveis num script (o *worker*) e carregar um plugin. Os três últimos são os que a minificação poderia quebrar.
 - O pacote do Windows, numa máquina de verdade: abre, entra e consulta. É o que confirma a API pré-compilada fora do Linux.

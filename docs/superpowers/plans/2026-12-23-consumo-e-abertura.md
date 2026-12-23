@@ -16,12 +16,12 @@
 - O login (`brand-panel.tsx`, `PrismMarkGroup`, `.prism-scene`) fica como está, inclusive as partículas.
 - Os textos e a ordem dos passos do splash (RN-MARCA-003) não mudam. Nenhum texto novo na tela.
 - A janela principal nunca aparece antes de a API responder ou falhar, e a falha da API continua à vista (RN-MARCA-004).
-- `minify` só no `renderer`: o `main` e o `preload` ficam legíveis. Os avisos `@license` ficam no pacote.
+- `minify` só no `renderer`: o `main` e o `preload` ficam legíveis. Os avisos de licença das bibliotecas da tela ficam no pacote: os `@license` no JavaScript e a licença do Tailwind, cujo aviso mora no CSS, como arquivo.
 - Nenhuma dependência nova, nem no `package.json` nem nos `.csproj`; nenhum `packages.lock.json` muda.
 - Limites medidos no fim, na mesma máquina e sessão: uma janela com consulta até 530 MB e 10% de CPU; duas, até 640 MB e 10%; tela inicial até 480 MB e 5%; do clique ao login, pelo menos 30% menos que a 0.8.0.
 - Textos, comentários e commits em português; identificadores em inglês. Leia o `AGENTS.md` da pasta e a skill zanveri da área antes da primeira edição (`front-end-*` em `src/client`; `back-end-coding`, `-security` e `-testing-best-practices` em `src/api`).
 - Regras novas e alteradas na especificação da fatia 1 (`docs/superpowers/specs/2026-10-09-prism-fatia-1-design.md`) levam o texto da seção 5 do desenho e terminam com `*Acrescentada a pedido do dono em 2026-12-23.*` ou `*Alterada a pedido do dono em 2026-12-23: <o que mudou>.*`.
-- Antes de cada commit: `bash scripts/ci/leak-guard.sh`. Commit por caminho (`git add -- <arquivos>`).
+- Antes de cada commit: `bash scripts/ci/leak-guard.sh`. Commit por caminho (`git add -- <arquivos>`), com as linhas de atribuição da sessão no fim da mensagem.
 
 ## Review Focus
 
@@ -104,7 +104,7 @@ Expected: FAIL nos casos novos (`prism-scene flex-none` na barra; nenhuma regra 
 
 - [ ] **Step 3: Implementar**
 
-- `top-bar.tsx`: `<PrismMark height={20} />`. `workbench-home.tsx`: `<PrismMark height={88} opening className="mx-auto" />`.
+- `top-bar.tsx`: `<PrismMark height={20} />`, e no comentário do componente (linha 32) "a marca animada do Prism" vira "a marca do Prism, parada (RN-MARCA-009),". `workbench-home.tsx`: `<PrismMark height={88} opening className="mx-auto" />`.
 - `prism-mark.tsx`: com `opening`, `<svg class="prism-opening flex-none">` com um único `<g>` em volta dos filhos (as regras do CSS pegam `> g >`). Apagar as partículas, as constantes `animated*` e `pointDistance`; `lightPaths` fica, o login o usa. Corrigir o comentário do componente: a abertura é a do login, uma vez, e o splash nunca se animou.
 - `globals.css`: cada regra da **abertura** passa a valer para as duas classes, `:is(.prism-scene, .prism-opening) > g > …`. A regra do elemento 2 é dividida em duas: a da abertura (`prism-glow-in 900ms ease-out 1800ms both`) para as duas classes e, depois dela, a de hoje, com o `prism-breathe`, só para `.prism-scene`. A dos elementos 17 e 18 (com o `prism-pulse`) e as dos `linearGradient` (`prism-shimmer`) ficam só em `.prism-scene`. Atualizar o comentário do bloco.
 
@@ -258,7 +258,8 @@ it.each([
   ["a API falha e a tela fica pronta", ["failApi", "releaseReady"]],
   ["a tela fica pronta e a API falha", ["releaseReady", "failApi"]],
 ] as const)("%s: a janela só aparece depois das duas", async (_case, [first, second]) => {
-  // depois de first + settle:
+  // depois de first + settle (o passo 2 é da API que respondeu ou falhou, e não da tela, RN-MARCA-003):
+  expect(calls.includes("splash:ui")).toBe(first !== "releaseReady");
   expect(calls).not.toContain("main:show");
   expect(calls).not.toContain("splash:close");
   // depois de second + await running:
@@ -341,15 +342,17 @@ Run: o comando do passo 3, depois `corepack pnpm typecheck && corepack pnpm lint
 ### Task 4: A tela minificada, com os avisos de licença
 
 **Files:**
-- Modify: `src/client/electron.vite.config.ts` (`renderer.build`)
+- Modify: `src/client/electron.vite.config.ts` (`renderer.build`), `src/client/scripts/licenses.mjs`, `src/client/electron-builder.yml:24-47` (`extraResources`), `src/client/scripts/dist.mjs` (a conferência dos avisos antes de empacotar)
 - Create: `src/client/scripts/renderer-build.test.ts`
-- Docs: especificação da fatia 1 (RN-SHELL-003, depois da RN-SHELL-002, linha 237), `src/client/AGENTS.md:32-35`
+- Test: `src/client/scripts/builder-config.test.ts:26-33`
+- Docs: especificação da fatia 1 (RN-SHELL-003, depois da RN-SHELL-002, linha 237), `src/client/AGENTS.md:32-35` e `:4201-4204`
 
-**Interfaces:** nenhuma.
+**Interfaces:**
+- Produces: `export const styleLicenses = ["node_modules/tailwindcss/LICENSE"]` em `licenses.mjs`, ao lado de `fontLicenses`.
 
-- [ ] **Step 1: Escrever o teste que falha**
+- [ ] **Step 1: Escrever os testes que falham**
 
-O teste constrói, em memória e numa pasta temporária, uma entrada de cinco linhas com as opções do próprio `electron.vite.config.ts` (`config.renderer?.build`): `build({ configFile: false, logLevel: "silent", root: folder, build: { write: false, minify, rollupOptions: { input, output: rollupOptions?.output } } })`, do `vite`.
+`renderer-build.test.ts` constrói, em memória e numa pasta temporária, uma entrada de cinco linhas com as opções do próprio `electron.vite.config.ts` (`config.renderer?.build`): `build({ configFile: false, logLevel: "silent", root: folder, build: { write: false, minify, rollupOptions: { input, output: rollupOptions?.output } } })`, do `vite`.
 
 ```ts
 // A entrada: `/** @license Prova 1.0 */`, uma função exportada `soma(primeiroNumero, segundoNumero)` com `// comentário comum`, e `globalThis.soma = soma`.
@@ -362,14 +365,25 @@ expect(config.main?.build?.minify).toBeUndefined();
 expect(config.preload?.build?.minify).toBeUndefined();
 ```
 
+`output.comments` só vale para o JavaScript: minificado, o CSS perde o `/*! tailwindcss … | MIT License */`, o único lugar do pacote com o aviso do Tailwind. A licença dele passa a ir como arquivo, como a das fontes. Em `builder-config.test.ts`:
+
+```ts
+// No caso que confere a origem de cada aviso, a lista passa a ser:
+[...projectNotices, ...fontLicenses, ...styleLicenses, dotnetStaging]
+// E no que confere o destino, entra na lista esperada:
+"licenses/tailwindcss/LICENSE"
+```
+
 - [ ] **Step 2: Rodar e ver falhar**
 
-Run: `cd src/client && corepack pnpm exec vitest run scripts/renderer-build.test.ts`
-Expected: FAIL em `not.toContain("primeiroNumero")`.
+Run: `cd src/client && corepack pnpm exec vitest run scripts/renderer-build.test.ts scripts/builder-config.test.ts`
+Expected: FAIL em `not.toContain("primeiroNumero")` e na licença do Tailwind.
 
-- [ ] **Step 3: Implementar em `renderer.build`**
+- [ ] **Step 3: Implementar**
 
-`minify: true` e `rollupOptions.output: { comments: { legal: true, annotation: false, jsdoc: false } }`, com um comentário: os avisos de licença das bibliotecas da tela só existem ali, e o minificador os apagaria.
+Em `renderer.build`, `minify: true` e `rollupOptions.output: { comments: { legal: true, annotation: false, jsdoc: false } }`, com um comentário: os avisos `@license` das bibliotecas só existem ali, e o minificador os apagaria.
+
+Em `licenses.mjs`, `styleLicenses`; no `extraResources`, `node_modules/tailwindcss/LICENSE` para `licenses/tailwindcss/LICENSE`; no `dist.mjs`, a lista nova entra na conferência que já falha sem o `LICENSE`, o `NOTICE` ou o de uma fonte. Atualizar os comentários que listam os avisos nos dois primeiros.
 
 - [ ] **Step 4: Rodar e ver passar**
 
@@ -385,11 +399,11 @@ cd src/client && corepack pnpm build
 cd src/client && cat out/renderer/assets/*.js | grep -o '@license' | wc -l && cat out/renderer/assets/*.css | grep -o 'light-dark(' | wc -l && cat out/renderer/assets/*.css | grep -c 'lightningcss-light' ; wc -l out/main/main.js
 ```
 
-Expected: 27 avisos; 114 `light-dark(`; 0 `lightningcss-light` (o minificador não trocou as cores dos temas por um substituto); `main.js` com milhares de linhas. Se uma dependência tiver mudado desde 2026-12-23, compare as contagens com as de uma construção sem `minify`, descontados os comentários do CSS.
+Expected: 27 avisos; 114 `light-dark(`; 0 `lightningcss-light` (o minificador não trocou as cores dos temas por um substituto); `main.js` com milhares de linhas. O aviso do Tailwind não está mais no CSS, e a Task 6 confere o arquivo no pacote. Se uma dependência tiver mudado desde 2026-12-23, compare as contagens com as de uma construção sem `minify`, descontados os comentários do CSS.
 
 - [ ] **Step 6: Documentar e commit**
 
-RN-SHELL-003 na especificação; no `src/client/AGENTS.md`, uma frase junto da nota do `electron.vite.config.ts`. Sem linha no `CHANGELOG.md`: a pessoa não percebe esse ganho sozinho.
+RN-SHELL-003 na especificação; no `src/client/AGENTS.md`, uma frase junto da nota do `electron.vite.config.ts` e a licença do Tailwind na lista de avisos da linha 4201. Sem linha no `CHANGELOG.md`: a pessoa não percebe esse ganho sozinho.
 
 `git commit -m "perf(client): minificar a tela e manter os avisos de licença"`
 
@@ -400,7 +414,7 @@ RN-SHELL-003 na especificação; no `src/client/AGENTS.md`, uma frase junto da n
 **Files:**
 - Modify: `src/client/scripts/api-layout.mjs:48-50` (`publishArgs`), `src/api/tests/Prism.IntegrationTesting/Api/PublishTests.cs:62-78`
 - Test: `src/client/scripts/api-layout.test.ts:38`, o mesmo `PublishTests.cs`
-- Docs: especificação da fatia 1 (RN-API-006, depois da RN-API-005, linha 161), `CHANGELOG.md`
+- Docs: especificação da fatia 1 (RN-API-006, depois da RN-API-005, linha 161), `src/client/AGENTS.md:4153-4156`, `CHANGELOG.md`
 
 **Interfaces:**
 - Produces: `publishArgs(options)` com `-p:PublishReadyToRun=true` na lista. A pipeline (`scripts/ci/publish-api.sh`) e o `pnpm build:api` já passam por ela.
@@ -444,7 +458,7 @@ Run: os comandos do passo 2, o segundo com `--filter "FullyQualifiedName~Publish
 
 - [ ] **Step 5: Documentar e commit**
 
-RN-API-006 na especificação. Em `CHANGELOG.md`, estender a linha da abertura: `- **Abertura mais rápida:** a tela carrega enquanto o serviço local ainda está subindo, e o serviço vai pré-compilado. O instalador cresce cerca de 6 MB.`
+RN-API-006 na especificação. O `src/client/AGENTS.md` transcreve o comando do `build:api`: acrescentar a opção, citando a regra. Em `CHANGELOG.md`, estender a linha da abertura: `- **Abertura mais rápida:** a tela carrega enquanto o serviço local ainda está subindo, e o serviço vai pré-compilado. O instalador cresce cerca de 6 MB.`
 
 `git commit -m "perf(api): publicar a API do pacote pré-compilada"`
 
@@ -464,7 +478,7 @@ RN-API-006 na especificação. Em `CHANGELOG.md`, estender a linha da abertura: 
 
 - [ ] **Step 2: Construir os dois pacotes**
 
-A base é o commit `b17c112` (o código da 0.8.0) numa `git worktree` fora da árvore; a outra, o topo da branch. Em cada uma, em `src/client`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build:api`, `corepack pnpm dist:dir`. A saída é `release/linux-unpacked`.
+A base é o commit `b17c112` (o código da 0.8.0) numa `git worktree` fora da árvore; a outra, o topo da branch. Em cada uma, em `src/client`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build:api`, `corepack pnpm dist:dir`. A saída é `release/linux-unpacked`. No da branch, conferir que `resources/licenses/tailwindcss/LICENSE` existe.
 
 - [ ] **Step 3: Medir como na seção 2 do desenho**
 
