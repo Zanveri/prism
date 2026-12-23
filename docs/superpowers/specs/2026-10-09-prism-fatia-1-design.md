@@ -1654,6 +1654,11 @@ Com a API (tarefas próprias):
   a senha antiga e a memória igual ao disco; uma falha só na segunda mantém a troca (204) e vai
   ao log como aviso. A resposta de senha errada custa a mesma derivação que a de uma entrada
   errada. Nada das senhas vai a log. A troca de senha troca também a chave do diário (RN-DIARIO-004). *Alterada a pedido do dono em 2026-10-30 (seção 43): a troca de senha troca também a chave do diário.*
+- **RN-COFRE-014.** Toda derivação de chave a partir de senha devolve ao sistema a memória que
+  usou, assim que a chave sai e antes de responder: ao criar a conta, entrar, desbloquear,
+  conferir ou trocar a senha, exportar e importar conexões. Vale para a senha certa e para a
+  errada, com o mesmo trabalho nos dois casos (RN-COFRE-006). O resultado da derivação e o
+  formato do cofre não mudam. *Acrescentada a pedido do dono em 2026-12-23.*
 - **RN-SQL-016.** Linhas por busca: `POST …/queries` aceita `pageSize`, inteiro de 50 a 1000
   (sem ele, 200; fora da faixa, 422 `QUERY_INVALID` no campo). O tamanho vale para a primeira
   página e para as de "carregar mais" daquele cursor (`queries/next` não recebe tamanho), e é
@@ -2250,10 +2255,10 @@ Marca (pedido do dono em 2026-10-12):
   ganham a cor da faixa ao entrar no prisma, andam mais devagar dentro do vidro e saem pela
   faixa até o cilindro. A animação usa o desenho de `assets/` sem mudar nada nele
   (RN-MARCA-007), e só existe completa no login: a tela inicial mostra só a abertura dela, uma
-  vez (RN-MARCA-010), e a barra, o bloqueio, o splash e o ícone ficam parados. Com "reduzir movimento" ligado no sistema, o login mostra a ilustração parada e inteira,
-  sem partículas. A frase do painel e do splash é "Abra, conecte, consulte.", e o painel não
-  lista mais os bancos. *Alterada a pedido do dono em 2026-12-23: a tela inicial mostra a
-  abertura.*
+  vez (RN-MARCA-010), e a barra, o bloqueio, o splash e o ícone ficam parados. Com "reduzir
+  movimento" ligado no sistema, o login mostra a ilustração parada e inteira, sem partículas. A
+  frase do painel e do splash é "Abra, conecte, consulte.", e o painel não lista mais os bancos.
+  *Alterada a pedido do dono em 2026-12-23: a tela inicial mostra a abertura.*
 - **RN-MARCA-010.** A tela inicial da área de trabalho mostra a marca com a abertura do login,
   uma vez, cada vez que ela aparece: o prisma acende, o raio atravessa e as faixas se abrem, em
   menos de três segundos. Depois fica parada, sem brilho que respira, ponto que pulsa, faixa que

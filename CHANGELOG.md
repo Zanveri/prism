@@ -9,6 +9,7 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 ### Alterado
 
 - **Menos CPU com o Prism parado:** o logotipo da barra superior fica parado, e o da tela inicial toca a abertura uma vez e para.
+- **Menos memória depois de entrar:** a memória usada para conferir a senha volta ao sistema na hora, em vez de ficar com o Prism.
 
 ## [0.8.0] - 2026-12-21
 
