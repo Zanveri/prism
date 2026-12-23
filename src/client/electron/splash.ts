@@ -104,9 +104,12 @@ export function splashGeometry(factor: number, workArea: { width: number; height
 /**
  * A janela de abertura (RN-MARCA-002): 640×400 no zoom do programa (`splashGeometry`), sem moldura, no centro, sem preload e sem acesso a
  * nada do app. Não aparece enquanto o primeiro passo não estiver desenhado, para nunca mostrar a
- * barra vazia e sem texto.
+ * barra vazia e sem texto. `onClosed` é chamado sempre que a janela fecha, por quem quer que seja.
  */
-export function createSplash(options: { iconPath: string | undefined; version: string; locale: Locale; geometry: ReturnType<typeof splashGeometry> }): { setStep(step: SplashStep): void; close(): void } {
+export function createSplash(options: { iconPath: string | undefined; version: string; locale: Locale; geometry: ReturnType<typeof splashGeometry>; onClosed: () => void }): {
+  setStep(step: SplashStep): void;
+  close(): void;
+} {
   const { width, height, zoomFactor } = options.geometry;
   const window = new BrowserWindow({
     width,
@@ -128,6 +131,13 @@ export function createSplash(options: { iconPath: string | undefined; version: s
   // `insertCSS` antes de a página carregar se perde: toda mudança de passo espera nesta fila.
   let queue: Promise<unknown> = window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(splashPage(options.version, options.locale))}`);
   let inserted: string | undefined;
+  // O passo que o fechamento interrompe rejeita, às vezes antes de a janela constar como destruída: por isso a marca, e não `isDestroyed()`.
+  let closed = false;
+
+  window.once("closed", () => {
+    closed = true;
+    options.onClosed();
+  });
 
   window.once("ready-to-show", () => {
     void queue.then(() => {
@@ -146,9 +156,12 @@ export function createSplash(options: { iconPath: string | undefined; version: s
           if (inserted !== undefined) await window.webContents.removeInsertedCSS(inserted);
           inserted = key;
         })
-        .catch((error: unknown) => console.log(`[prism] splash: ${error instanceof Error ? error.message : String(error)}`));
+        .catch((error: unknown) => {
+          if (!closed) console.log(`[prism] splash: ${error instanceof Error ? error.message : String(error)}`);
+        });
     },
     close() {
+      closed = true;
       if (!window.isDestroyed()) window.close();
     },
   };

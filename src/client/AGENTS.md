@@ -304,10 +304,16 @@ img-src 'self' data:; font-src 'self'`, no `index.html`. Consequências que não
   de 512 px é também o `<link rel="icon">` do `index.html`.
 - `app.setAppUserModelId("com.zanveri.prism")` agrupa a barra de tarefas e fixa o ícone.
 - **Abertura:** `startUp` (`startup.ts`, sem Electron, testado com dependências falsas) mostra o
-  splash, passo `api`, inicia a API; pronta ou não, passo `ui` e cria a janela principal
-  escondida; quando ela está pronta, mostra e fecha o splash. Se a API falha, o caminho é o mesmo e
-  a tela de abertura (`ApiGate`) mostra o erro com "Reiniciar". A janela principal também se mostra
-  se a página falhar ao carregar, para o splash não ficar para sempre.
+  splash, passo `api`, inicia a API e, sem esperar por ela, cria a janela principal escondida, que
+  carrega enquanto a API sobe (RN-MARCA-011); a API pronta ou não, passo `ui`; quando a tela também
+  está pronta, mostra a janela e fecha o splash. A API começa antes da janela porque a tela pergunta
+  por ela assim que carrega, e `describeApi` responde "não está em execução" enquanto `api` é `null`.
+  Se a API falha, o caminho é o mesmo e a tela de abertura (`ApiGate`) mostra o erro com "Reiniciar".
+  A janela principal também se mostra se a página falhar ao carregar, para o splash não ficar para
+  sempre. Fechar o splash no meio chama `quit()`: a janela escondida já existe, e o
+  `window-all-closed` não dispararia. Em `main.ts`, `opening` é a promessa da abertura inteira: quem
+  depende de a janela estar à vista espera por ela (`prism:update-notice` e `second-instance`), e
+  nada mais mostra nem foca a janela antes disso.
 - **O splash é uma página estática** (`splash.html`, embutida no `main.js` por `?raw` e aberta
   como `data:`): sem script, sem preload, sem token, política `default-src 'none'; style-src
   'unsafe-inline'; img-src 'self' data:`. O texto, a posição e a barra de cada passo são CSS que o

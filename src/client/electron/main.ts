@@ -338,6 +338,9 @@ function adoptResultWindow(openerId: number, opener: BrowserWindow, child: Brows
  */
 let quitting: "no" | "closing" | "ready" = "no";
 
+/** A abertura inteira, do splash à janela principal na tela (`startUp`). Termina sempre, também quando falha (RN-MARCA-011). */
+let opening: Promise<void> = Promise.resolve();
+
 /** A API em uso. Trocar ou zerar esta referência antes de parar é o que distingue "parei" de "caiu". */
 let api: Promise<ApiProcess> | null = null;
 
@@ -680,7 +683,12 @@ ipcMain.handle("prism:update-preferences", (event) => updates(event).preferences
 ipcMain.handle("prism:update-check-on-startup", (event, value: unknown) => updates(event).setCheckOnStartup(value));
 ipcMain.handle("prism:update-receive-beta", (event, value: unknown) => updates(event).setReceiveBeta(value));
 ipcMain.handle("prism:update-skip", (event, version: unknown) => updates(event).skipVersion(version));
-ipcMain.handle("prism:update-notice", (event) => updates(event).takeNotice());
+// RN-MARCA-011: a tela pede o aviso assim que carrega, com a janela ainda escondida, e o tempo dele só pode contar com ela à vista.
+ipcMain.handle("prism:update-notice", async (event) => {
+  const current = updates(event);
+  await opening;
+  return current.takeNotice();
+});
 
 /** Entrega os arquivos de `out/renderer` em `app://prism/`, e nada de fora dessa pasta. */
 function serveRenderer() {
@@ -1095,11 +1103,14 @@ ipcMain.handle("prism:sqlite-file", async (event) => {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  // RN-MARCA-011: durante a abertura a janela principal já existe, escondida, e o foco a mostraria antes da hora.
   app.on("second-instance", () => {
-    const [window] = liveWindows();
-    if (window === undefined) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
+    void opening.then(() => {
+      const [window] = liveWindows();
+      if (window === undefined) return;
+      if (window.isMinimized()) window.restore();
+      window.focus();
+    });
   });
 
   // Sem o menu padrão do Electron no app empacotado: o Ctrl+R dele recarrega a janela, e o texto
@@ -1137,7 +1148,7 @@ if (!app.requestSingleInstanceLock()) {
       });
   });
 
-  void app.whenReady().then(() => {
+  opening = app.whenReady().then(() => {
     // O Windows agrupa a barra de tarefas e guarda o ícone fixado por este identificador.
     app.setAppUserModelId("com.zanveri.prism");
     // O caminho não é segredo; quem confere onde o app guarda os cofres lê esta linha.
@@ -1155,13 +1166,16 @@ if (!app.requestSingleInstanceLock()) {
       console.log(`[prism] atualização: o atualizador não iniciou: ${error instanceof Error ? error.message : String(error)}`);
     }
 
-    // RN-MARCA-002 a 004. A falha da API já foi para o log em `launchApi`, e a janela principal
+    // RN-MARCA-002 a 004 e 011. A falha da API já foi para o log em `launchApi`, e a janela principal
     // mostra o motivo com "Reiniciar"; um erro de outra parte da abertura vai para o log também.
     return startUp({
       // RN-ZOOM-001: o splash já aparece no zoom do programa, do tamanho que couber na tela.
-      showSplash: () => createSplash({ iconPath, version: app.getVersion(), locale: appLocale, geometry: splashGeometry(zoomFactor(appZoom), screen.getPrimaryDisplay().workAreaSize) }),
+      showSplash: (onClosed) =>
+        createSplash({ iconPath, version: app.getVersion(), locale: appLocale, geometry: splashGeometry(zoomFactor(appZoom), screen.getPrimaryDisplay().workAreaSize), onClosed }),
       startApi: launchApi,
       createMainWindow,
+      quit: () => app.quit(),
+      isQuitting: () => quitting !== "no",
     });
   }).catch((error: unknown) => console.log(`[prism] abertura falhou: ${error instanceof Error ? error.message : String(error)}`));
 }

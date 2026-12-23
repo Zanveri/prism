@@ -130,4 +130,12 @@ describe("os canais entre a tela e o processo principal", () => {
     expect(handlers.sort()).toEqual(verificationChannels);
     expect(channelsOf(hub, "window.send")).toContain("prism:verification-peer");
   });
+
+  it("o aviso da atualização que não foi instalada espera a abertura terminar (RN-MARCA-011)", () => {
+    expect(main).toMatch(/ipcMain\.handle\("prism:update-notice", async \(event\) => \{\s*const current = updates\(event\);\s*await opening;\s*return current\.takeNotice\(\);\s*\}\);/);
+  });
+
+  it("abrir o Prism de novo durante a abertura só leva à janela depois que ela apareceu (RN-MARCA-011)", () => {
+    expect(main).toMatch(/app\.on\("second-instance", \(\) => \{\s*void opening\.then\(\(\) => \{/);
+  });
 });

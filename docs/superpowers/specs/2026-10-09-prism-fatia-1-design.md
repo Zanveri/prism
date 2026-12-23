@@ -2264,6 +2264,14 @@ Marca (pedido do dono em 2026-10-12):
   menos de três segundos. Depois fica parada, sem brilho que respira, ponto que pulsa, faixa que
   clareia nem partículas. Com "reduzir movimento" ligado, já aparece parada e inteira.
   *Acrescentada a pedido do dono em 2026-12-23.*
+- **RN-MARCA-011.** A janela principal é criada e carrega, escondida, logo depois do splash, ao
+  mesmo tempo que a API sobe. Ela só aparece quando as duas coisas terminaram: a API respondeu
+  (ou falhou) e a tela está pronta. Abrir o Prism de novo nesse meio-tempo não a mostra antes, e
+  fechar o splash continua encerrando o app. O aviso da atualização que não foi instalada
+  (RN-INSTALA-003) só começa a contar o tempo dele quando a janela pode aparecer. Os textos e a
+  ordem dos passos do splash (RN-MARCA-003) não mudam: o passo 2 aparece quando a API responde, e
+  some logo se a tela já está pronta. Se a API não sobe, vale a RN-MARCA-004.
+  *Acrescentada a pedido do dono em 2026-12-23.*
 
 Janela e zoom (pedido do dono em 2026-10-12):
 
