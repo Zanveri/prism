@@ -30,10 +30,12 @@ public static class DependencyInjection
 
         // RN-API-002: uma única origem, a da tela, e sem credenciais; nenhuma outra página aberta na
         // máquina lê uma resposta da API. Os cabeçalhos e métodos livres são os do preflight do fetch.
+        // O teto de 2 horas (limite do Chromium) evita repetir o OPTIONS a cada 5 s nas mesmas rotas.
         services.AddCors(cors => cors.AddPolicy(CorsPolicy, policy => policy
             .WithOrigins(options.AllowedOrigin)
             .AllowAnyHeader()
-            .AllowAnyMethod()));
+            .AllowAnyMethod()
+            .SetPreflightMaxAge(TimeSpan.FromHours(2))));
 
         services.AddHostedService<ParentProcessWatcher>();
         services.AddHostedService<UpdateCheckBackgroundService>();

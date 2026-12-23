@@ -5,6 +5,7 @@ import { Button } from "@/components/ui";
 import { CheckUpdatesButton } from "@/components/update/check-updates-button";
 import { gateCopy } from "@/app/_lib/gate.copy";
 import { getBridge } from "@/lib/api/bridge";
+import { clearApiConfigCache } from "@/lib/api/prism-api";
 
 const RestartContext = createContext<(() => Promise<void>) | null>(null);
 
@@ -64,11 +65,14 @@ export function ApiGate({ children }: { children: ReactNode }) {
   }, []);
 
   async function restart() {
+    clearApiConfigCache();
     setState({ status: "starting" });
     try {
       await getBridge().restartApi();
+      clearApiConfigCache();
       setState({ status: "ready" });
     } catch (error) {
+      clearApiConfigCache();
       setState(failed(error));
     }
   }

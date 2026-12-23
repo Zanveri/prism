@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { ApiRequestError, allowRefusal, apiRequest, onVaultLocked, unwrap, type ApiError } from "./prism-api";
+import { ApiRequestError, allowRefusal, apiRequest, clearApiConfigCache, onVaultLocked, unwrap, type ApiError } from "./prism-api";
 import { vaultLock } from "./vault-lock";
 
 const bridge = {
@@ -26,6 +26,7 @@ function problem(status: number, body: Record<string, unknown>) {
 
 beforeEach(() => vi.stubGlobal("window", { prism: bridge }));
 afterEach(() => {
+  clearApiConfigCache();
   vaultLock.reset();
   vi.unstubAllGlobals();
 });
@@ -126,6 +127,120 @@ describe("apiRequest", () => {
     fetchAnswers(new TypeError("fetch failed"));
 
     expect(await apiRequest("api/user/folders")).toMatchObject({ ok: false, error: { status: 0, code: "NETWORK_ERROR", errors: null } });
+  });
+});
+
+describe("cache de configuração da API (baseUrl e token)", () => {
+  function stubBridge(configs: Array<{ baseUrl: string; token: string } | Error>) {
+    let index = 0;
+    const exitListeners = new Set<() => void>();
+    const getApiConfig = vi.fn(async () => {
+      const next = configs[Math.min(index++, configs.length - 1)];
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    const customBridge = {
+      getApiConfig,
+      onApiExit(listener: () => void) {
+        exitListeners.add(listener);
+        return () => void exitListeners.delete(listener);
+      },
+      restartApi: async () => {},
+    };
+    vi.stubGlobal("window", { prism: customBridge });
+    return {
+      getApiConfig,
+      emitExit: () => {
+        for (const listener of exitListeners) listener();
+      },
+    };
+  }
+
+  it("reaproveita baseUrl e token em chamadas sequenciais e concorrentes sem repetir IPC", async () => {
+    const { getApiConfig } = stubBridge([{ baseUrl: "http://127.0.0.1:50001", token: "tok-1" }]);
+    const fake = fetchAnswers(new Response(null, { status: 204 }));
+
+    await Promise.all([apiRequest("api/user/folders"), apiRequest("api/user/connections")]);
+    await apiRequest("api/user/scripts");
+
+    expect(getApiConfig).toHaveBeenCalledOnce();
+    expect(fake).toHaveBeenCalledTimes(3);
+  });
+
+  it("invalida o cache quando a API sai (onApiExit) e passa a usar o endereço e token novos", async () => {
+    const { getApiConfig, emitExit } = stubBridge([
+      { baseUrl: "http://127.0.0.1:50001", token: "tok-1" },
+      { baseUrl: "http://127.0.0.1:50002", token: "tok-2" },
+    ]);
+    const fake = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fake);
+
+    await apiRequest("api/user/folders");
+    emitExit();
+    await apiRequest("api/user/folders");
+
+    expect(getApiConfig).toHaveBeenCalledTimes(2);
+    expect(fake.mock.calls[0][0]).toBe("http://127.0.0.1:50001/api/user/folders");
+    expect(new Headers(fake.mock.calls[1][1].headers).get("Authorization")).toBe("Bearer tok-2");
+    expect(fake.mock.calls[1][0]).toBe("http://127.0.0.1:50002/api/user/folders");
+  });
+
+  it("invalida o cache ao chamar clearApiConfigCache (reinício pedido pelo app)", async () => {
+    const { getApiConfig } = stubBridge([
+      { baseUrl: "http://127.0.0.1:50001", token: "tok-1" },
+      { baseUrl: "http://127.0.0.1:50003", token: "tok-3" },
+    ]);
+    const fake = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fake);
+
+    await apiRequest("api/user/folders");
+    clearApiConfigCache();
+    await apiRequest("api/user/folders");
+
+    expect(getApiConfig).toHaveBeenCalledTimes(2);
+    expect(fake.mock.calls[1][0]).toBe("http://127.0.0.1:50003/api/user/folders");
+  });
+
+  it("invalida o cache em erro de rede, mas mantém o cache quando o pedido foi cancelado localmente pelo signal", async () => {
+    const { getApiConfig } = stubBridge([
+      { baseUrl: "http://127.0.0.1:50001", token: "tok-1" },
+      { baseUrl: "http://127.0.0.1:50004", token: "tok-4" },
+    ]);
+    const controller = new AbortController();
+    controller.abort();
+    fetchAnswers(new DOMException("Aborted", "AbortError"));
+
+    await apiRequest("api/user/folders", { signal: controller.signal });
+    fetchAnswers(new Response(null, { status: 204 }));
+    await apiRequest("api/user/folders");
+    expect(getApiConfig).toHaveBeenCalledOnce();
+
+    fetchAnswers(new TypeError("fetch failed"));
+    await apiRequest("api/user/folders");
+    const fake = fetchAnswers(new Response(null, { status: 204 }));
+    await apiRequest("api/user/folders");
+
+    expect(getApiConfig).toHaveBeenCalledTimes(2);
+    expect(fake.mock.calls[0][0]).toBe("http://127.0.0.1:50004/api/user/folders");
+  });
+
+  it("invalida o cache ao receber 401 AUTHENTICATION_REQUIRED e quando getApiConfig rejeita", async () => {
+    const { getApiConfig } = stubBridge([
+      new Error("API iniciando"),
+      { baseUrl: "http://127.0.0.1:50001", token: "tok-velho" },
+      { baseUrl: "http://127.0.0.1:50005", token: "tok-novo" },
+    ]);
+
+    expect(await apiRequest("api/user/folders")).toMatchObject({ ok: false, error: { code: "NETWORK_ERROR" } });
+
+    fetchAnswers(problem(401, { type: "AUTHENTICATION_REQUIRED", title: "Autenticação necessária." }));
+    await apiRequest("api/user/folders");
+
+    const fake = fetchAnswers(new Response(null, { status: 204 }));
+    await apiRequest("api/user/folders");
+
+    expect(getApiConfig).toHaveBeenCalledTimes(3);
+    expect(new Headers(fake.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer tok-novo");
   });
 });
 
