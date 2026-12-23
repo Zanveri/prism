@@ -21,7 +21,7 @@ import process from "node:process";
 
 import { apiExecutable, distPlatforms } from "./api-layout.mjs";
 import { builderEnvironment, planDist } from "./dist-plan.mjs";
-import { dotnetNotices, dotnetStaging, fontLicenses, missingFiles, projectNotices, stageDotnetNotices, styleLicenses } from "./licenses.mjs";
+import { dotnetNotices, dotnetStaging, fontLicenses, missingFiles, projectNotices, stageDotnetNotices, screenLicenses } from "./licenses.mjs";
 
 const clientDir = join(import.meta.dirname, "..");
 
@@ -59,7 +59,7 @@ run("scripts/check-api.mjs", platform, arch);
 
 // Os avisos de licença que o `electron-builder.yml` procura (RN-ABERTO-001). Se faltarem, o electron-builder só avisa e gera um
 // pacote sem licença: aqui isso é erro.
-const missingLicenses = missingFiles(clientDir, [...projectNotices, ...fontLicenses, ...styleLicenses]);
+const missingLicenses = missingFiles(clientDir, [...projectNotices, ...fontLicenses, ...screenLicenses]);
 if (missingLicenses.length > 0) {
   console.error(`Faltam arquivos de licença que o pacote leva: ${missingLicenses.join(", ")}.`);
   process.exit(1);

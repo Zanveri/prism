@@ -23,7 +23,7 @@ export default defineConfig({
       rollupOptions: {
         input: resolve("index.html"),
         // Os avisos `@license` das bibliotecas só existem dentro do JavaScript, e o minificador os apagaria. O do Tailwind mora no CSS, onde
-        // esta opção não vale: a licença dele vai como arquivo (`scripts/licenses.mjs`).
+        // esta opção não vale, e os de umas poucas bibliotecas não são marcados: a licença delas vai como arquivo (`scripts/licenses.mjs`).
         output: { comments: { legal: true, annotation: false, jsdoc: false } },
         // O `"use client"` que o react-router e o react-query trazem não quer dizer nada aqui; o
         // aviso de que ele foi ignorado, um por arquivo, esconderia os avisos que importam.

@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build, type Rollup } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 
 import config from "../electron.vite.config";
+import { screenLicenses } from "./licenses.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "prism-renderer-build-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -36,6 +37,13 @@ describe("a tela construída (RN-SHELL-003)", () => {
     expect(code).toContain("@license Prova 1.0");
     expect(code).not.toContain("primeiroNumero");
     expect(code).not.toContain("comentário comum");
+  });
+
+  // O minificador só poupa o aviso marcado (`@license`, `@preserve`, `/*!`). Estas bibliotecas o trazem num comentário comum, que sai do JavaScript.
+  it("a licença de uma biblioteca que não marca o aviso vai como arquivo", () => {
+    const shipped = screenLicenses.map((path) => readFileSync(join(import.meta.dirname, "..", path), "utf8")).join("\n");
+
+    for (const holder of ["Joe Bell", "Luke Edwards", "Dany Castillo", "Tailwind Labs"]) expect(shipped).toContain(holder);
   });
 
   it("o processo principal e o preload não são minificados", () => {

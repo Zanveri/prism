@@ -4210,7 +4210,8 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   avisos de licença, em `resources/` (RN-ABERTO-001; o `nsis` não ganha tela de licença, só os arquivos): `LICENSE` e `NOTICE` da
   raiz do repositório; `licenses/ibm-plex-sans/LICENSE` e `licenses/ibm-plex-mono/LICENSE` (as fontes vão dentro do app, e a
   SIL OFL 1.1 pede o texto junto; os dois textos diferem); `licenses/tailwindcss/LICENSE` (o aviso dele mora no CSS, e a
-  minificação o apaga); `licenses/dotnet/LICENSE.txt` e `ThirdPartyNotices.txt` (o runtime do
+  minificação o apaga); `licenses/class-variance-authority`, `licenses/clsx` e `licenses/tailwind-merge` (o aviso está num comentário
+  comum, sem `@license`, e sai do JavaScript do mesmo jeito: uma biblioteca nova da tela assim entra em `screenLicenses`); `licenses/dotnet/LICENSE.txt` e `ThirdPartyNotices.txt` (o runtime do
   .NET vai junto da API autocontida). Todos copiados como estão, sem editar. Os caminhos estão no `electron-builder.yml` e em
   `scripts/licenses.mjs`, e um teste confere que batem. O `dist` **falha** se o `LICENSE`, o `NOTICE`, o de uma fonte ou o do
   Tailwind não existem (o electron-builder só avisaria e geraria um pacote sem licença). Os do .NET moram na raiz da instalação do

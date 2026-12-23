@@ -102,8 +102,8 @@ Windows mostrar uma diferença bem maior. No Windows o Tauri também usa Chromiu
   não mudam.
 - **RN-SHELL-003** (nova). O JavaScript e o CSS da tela vão minificados no app construído. O do processo principal e o do preload
   não, para o log de erro continuar legível. Os avisos de licença das bibliotecas da tela continuam no pacote: os
-  `@license`, que só existem dentro do JavaScript, ficam nele, e a licença do Tailwind, cujo aviso só existe no CSS e a minificação
-  apaga, passa a ir como arquivo, ao lado das licenças das fontes.
+  `@license`, que só existem dentro do JavaScript, ficam nele, e a licença das bibliotecas cujo aviso a minificação apaga (o do
+  Tailwind, que só existe no CSS, e os que não são marcados com `@license`) passa a ir como arquivo, ao lado das licenças das fontes.
 - **RN-API-006** (nova). A API do pacote vai pré-compilada (ReadyToRun do .NET) em todas as plataformas. Em desenvolvimento nada
   muda.
 

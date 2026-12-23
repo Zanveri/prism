@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { dotnetStaging, fontLicenses, projectNotices, styleLicenses } from "./licenses.mjs";
+import { dotnetStaging, fontLicenses, projectNotices, screenLicenses } from "./licenses.mjs";
 
 // O `electron-builder.yml` e o `package.json` são lidos como texto: não há analisador de YAML no projeto, e o que se confere
 // aqui são linhas que têm de bater entre os arquivos.
@@ -25,11 +25,11 @@ describe("o app no Linux (RN-MARCA-001)", () => {
 
 describe("avisos de licença no pacote (RN-ABERTO-001)", () => {
   it("o electron-builder.yml leva todo arquivo que o dist confere antes de empacotar, com os mesmos caminhos", () => {
-    for (const path of [...projectNotices, ...fontLicenses, ...styleLicenses, dotnetStaging]) expect(valuesOf("from")).toContain(path);
+    for (const path of [...projectNotices, ...fontLicenses, ...screenLicenses, dotnetStaging]) expect(valuesOf("from")).toContain(path);
   });
 
   it("cada um vai para resources/ (o LICENSE e o NOTICE) ou para resources/licenses/", () => {
-    expect(valuesOf("to")).toEqual(expect.arrayContaining(["LICENSE", "NOTICE", "licenses/ibm-plex-sans/LICENSE", "licenses/ibm-plex-mono/LICENSE", "licenses/tailwindcss/LICENSE", "licenses/dotnet"]));
+    expect(valuesOf("to")).toEqual(expect.arrayContaining(["LICENSE", "NOTICE", "licenses/ibm-plex-sans/LICENSE", "licenses/ibm-plex-mono/LICENSE", "licenses/tailwindcss/LICENSE", "licenses/class-variance-authority/LICENSE", "licenses/clsx/LICENSE", "licenses/tailwind-merge/LICENSE.md", "licenses/dotnet"]));
   });
 });
 
