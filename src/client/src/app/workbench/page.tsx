@@ -291,6 +291,43 @@ export function WorkbenchPage() {
   const editing = editingId === null ? undefined : connections.data?.find((connection) => connection.id === editingId);
   const dialogRequest = dialog === null ? null : dialog.request.mode === "new" ? dialog.request : editing === undefined ? null : ({ mode: "edit", connection: editing, missing: dialog.request.missing } as const);
 
+  /** O que a área das abas mostra sem nenhuma conexão cadastrada (RN-NAV-007): vazia, enquanto o convite não responde; depois, o painel ou o estado vazio. */
+  function firstUseContent() {
+    if (startHerePhase === "pending") return <div className="min-w-0 flex-1" />;
+    if (startHerePhase !== "show" || startHereDismissed) {
+      return (
+        <FirstUse
+          onNewConnection={() => openNew(null)}
+          onImportPrism={() => openTransfer({ type: "import", targetFolderID: null })}
+          onImportDbeaver={() => openTransfer({ type: "dbeaver", targetFolderID: null, start: { type: "find" } })}
+        />
+      );
+    }
+
+    return (
+      // RN-DBEAVER-001: clicar em qualquer um dos três botões, ou em "Agora não", grava o convite como feito.
+      <StartHere
+        focusFirst={startHereFocus}
+        onImportDbeaver={(start) => {
+          void markInvited(queryClient);
+          openTransfer({ type: "dbeaver", targetFolderID: null, start: { type: start } });
+        }}
+        onImportPrism={() => {
+          void markInvited(queryClient);
+          openTransfer({ type: "import", targetFolderID: null });
+        }}
+        onNewConnection={() => {
+          void markInvited(queryClient);
+          openNew(null);
+        }}
+        onDismiss={() => {
+          void markInvited(queryClient);
+          setStartHereDismissed(true);
+        }}
+      />
+    );
+  }
+
   return (
     // RN-CONFIG-009: a área de trabalho inteira na escala do canvas, 13/20 (`text-sm`), aqui e só aqui; quem tem tamanho próprio (o editor, a grade, as
     // etiquetas) fica com ele. Os diálogos abrem num portal no <body> e continuam no 14/22 dos formulários.
@@ -315,38 +352,8 @@ export function WorkbenchPage() {
           <ScriptsSection />
         </aside>
         {hidden ? null : <ResizeHandle width={width} onResize={setWidth} />}
-        {!firstUse ? (
-          <WorkbenchTabs />
-        ) : startHerePhase === "pending" ? (
-          <div className="min-w-0 flex-1" />
-        ) : startHerePhase === "show" && !startHereDismissed ? (
-          // RN-DBEAVER-001: clicar em qualquer um dos três botões, ou em "Agora não", grava o convite como feito.
-          <StartHere
-            focusFirst={startHereFocus}
-            onImportDbeaver={(start) => {
-              void markInvited(queryClient);
-              openTransfer({ type: "dbeaver", targetFolderID: null, start: { type: start } });
-            }}
-            onImportPrism={() => {
-              void markInvited(queryClient);
-              openTransfer({ type: "import", targetFolderID: null });
-            }}
-            onNewConnection={() => {
-              void markInvited(queryClient);
-              openNew(null);
-            }}
-            onDismiss={() => {
-              void markInvited(queryClient);
-              setStartHereDismissed(true);
-            }}
-          />
-        ) : (
-          <FirstUse
-            onNewConnection={() => openNew(null)}
-            onImportPrism={() => openTransfer({ type: "import", targetFolderID: null })}
-            onImportDbeaver={() => openTransfer({ type: "dbeaver", targetFolderID: null, start: { type: "find" } })}
-          />
-        )}
+        {/* RN-ABAS-004: a área das abas fica sempre montada, com o primeiro uso por dentro: é ela quem responde ao fechar da janela. */}
+        <WorkbenchTabs empty={firstUse ? firstUseContent() : undefined} />
       </div>
 
       <StatusBar />

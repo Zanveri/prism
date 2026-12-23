@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
@@ -79,9 +79,10 @@ function ResultTabPanel({ tabId, label, hidden }: { tabId: string; label: string
  * As abas mudam de lugar (RN-ABAS-001: arrastando, ou Ctrl+Shift+PageUp e PageDown na ativa) e passam para outra janela (RN-ABAS-002, 003 e 010: pelo
  * menu da aba; soltando-a em qualquer lugar que não seja uma faixa, dentro ou fora da janela, numa janela nova; ou soltando-a sobre outra janela, que a
  * recebe). A aba com comando em andamento não muda de janela, e a dos Registros com alterações não salvas pergunta antes se salva ou descarta. Fechar a
- * janela fecha as abas dela, com as perguntas de "Fechar todas" (RN-ABAS-004).
+ * janela fecha as abas dela, com as perguntas de "Fechar todas" (RN-ABAS-004): é daqui que sai a resposta ao pedido do processo principal, e por isso esta área
+ * fica montada enquanto a área de trabalho existir. `empty`: o que mostrar sem aba nenhuma, no lugar da tela inicial (o primeiro uso, RN-NAV-007).
  */
-export function WorkbenchTabs() {
+export function WorkbenchTabs({ empty }: { empty?: ReactNode } = {}) {
   const { tabs, activeTabId, resultActive, showEntry, setResultPlace, setActiveTab, closeTab, updateTab, setTableView, openTableTab, setSchemaView, openSchemaTab, setDatabaseView, openQueryTab, runnerOf, reorderTab, shiftTab, detachTab, releaseWindow, markScriptEdited, switchConnection, switchDatabase, disconnectLog, holdForWindowClose, releaseWindowClose } = useWorkbench();
   const toast = useToast();
   // RN-ABAS-008: o nome curto das abas (o do painel da aba do resultado também).
@@ -696,7 +697,7 @@ export function WorkbenchTabs() {
 
         {tabs.length === 0 ? (
           // RN-ABAS-003: a janela sem abas recebe a aba de outra janela pelo véu, e mostra a tela inicial com conexões, scripts, atalhos e atividade recente.
-          <WorkbenchHome connections={connections.data ?? []} scripts={scripts.data ?? []} environmentOf={environmentOf} />
+          (empty ?? <WorkbenchHome connections={connections.data ?? []} scripts={scripts.data ?? []} environmentOf={environmentOf} />)
         ) : (
           tabs.map((tab) => {
             const selected = tab.id === activeTabId;

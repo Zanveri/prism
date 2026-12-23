@@ -12,6 +12,10 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 - **Menos memória depois de entrar:** a memória usada para conferir a senha volta ao sistema na hora, em vez de ficar com o Prism.
 - **Abertura mais rápida:** a tela carrega enquanto o serviço local ainda está subindo, e o serviço vai pré-compilado. O instalador cresce cerca de 6 MB.
 
+### Corrigido
+
+- **Fechar a janela sem nenhuma conexão salva:** o botão de fechar da janela não fazia nada enquanto não houvesse uma conexão cadastrada, em qualquer sistema. Agora ele fecha o Prism.
+
 ## [0.8.0] - 2026-12-21
 
 A 0.8.0 reúne todas as melhorias testadas nos betas desde a 0.7.0, adiciona suporte completo a MySQL, plano de execução (`EXPLAIN`) com inspetor estilo `F7`, tempos limite configuráveis e torna os drivers de PostgreSQL e MySQL opcionais sob demanda para reduzir o tamanho do pacote.
