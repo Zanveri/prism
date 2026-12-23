@@ -1,7 +1,7 @@
 # Menos memória, menos CPU e abertura mais rápida: desenho
 
 **Data:** 2026-12-23
-**Estado:** em revisão; ainda não aprovado pelo dono.
+**Estado:** revisado; à espera da aprovação do dono.
 **Escopo:** a marca na barra superior e na tela inicial, a memória que a API usa para derivar a chave da senha, a ordem da
 abertura do app, e como a tela e a API são empacotadas. A casca continua em Electron.
 
@@ -19,22 +19,23 @@ ele gasta **parado**.
 | --- | --- | --- | --- | --- |
 | Memória, uma janela com uma consulta aberta | 638 MB | 494 MB | 484 MB | **490 MB** |
 | Memória, duas janelas com consulta | 762 MB | 604 MB | não medido | **590 MB** |
-| Memória, tela inicial | 564 MB | 450 MB | não medido | não medido |
+| Memória, tela inicial | 564 MB | 450 MB | não medido | **452 MB** |
 | CPU parada, uma janela com consulta | 43% | 6% | 6% | **6%** |
 | CPU parada, duas janelas com consulta | 74% | 5% | não medido | **5%** |
-| CPU parada, tela inicial | 50% | 2% | não medido | não medido |
+| CPU parada, tela inicial | 50% | 2% | não medido | **2%** |
 | Do clique até a tela de login | 1,53 s | 1,34 s | 1,27 s | **0,94 s** |
 
 Como foi medido: o pacote num Linux de 4 núcleos **sem GPU**, com PostgreSQL local. A memória é o PSS (o que se soma entre
 processos) de todos os processos do app, a API inclusive, 60 s depois da última ação. A CPU é a porcentagem de um núcleo nos 30 s
-finais, sem ninguém tocar no app. A consulta traz 500 linhas de uma tabela larga. Mediana de 3 rodadas (2 na tela inicial já
-corrigida e 5 na abertura, com perfil novo).
+finais, sem ninguém tocar no app. A consulta traz 500 linhas de uma tabela larga. Mediana de 3 rodadas (5 na abertura, com perfil
+novo). Na tela inicial, a segunda coluna é de 2 rodadas com a marca parada desde o começo, e a última já toca a abertura uma vez
+(RN-MARCA-010): depois que ela termina, o gasto é o mesmo.
 
 O que não se conclui daqui:
 
 - Windows e macOS não foram medidos. Num computador com GPU a CPU deve ser menor nas duas pontas.
-- A abertura varia com a máquina: outra série deu 1,68 s, 1,24 s e 1,01 s (sem a coluna do meio). A proporção se manteve, não o
-  valor.
+- A abertura varia de uma série para outra: a outra deu 1,68 s, 1,24 s e 1,01 s (sem a coluna da tela minificada). O ganho do
+  conjunto se manteve (39% e 40%); o da segunda coluna, não (13% numa, 26% na outra).
 
 De onde vem o gasto:
 
@@ -51,7 +52,8 @@ De onde vem o gasto:
 
 **Objetivos**
 
-- Com o app parado, a marca não se move na área de trabalho, na tela inicial nem nas Configurações.
+- Com o app parado, a marca não se move na área de trabalho, na tela inicial nem no Construir, que são as telas com a marca depois
+  do login.
 - A memória da derivação volta ao sistema assim que a chave sai.
 - A tela carrega enquanto a API sobe, e a API sobe mais rápido.
 
@@ -75,26 +77,32 @@ De onde vem o gasto:
 | Tauri | Com as mesmas correções, 449 MB e 576 MB. O pacote comprimido cai de cerca de 135 para 43 MB | Portar uns 7 mil linhas da casca; refazer as janelas do resultado, o atualizador e a atualização de quem já instalou no Windows; conferir três motores de navegador |
 | GPUI | A maior queda possível na memória da tela (não medida) | Reescrever em Rust cerca de 145 mil linhas de interface, sobre uma biblioteca ainda pré-1.0 |
 
-Os números desta tabela são da comparação entre as cascas, feita antes, com pacotes que tinham também as opções da seção 8. O dono
-escolheu a primeira em 2026-12-23. A decisão volta à mesa se o tamanho do instalador passar a ser o problema, ou se uma medição no
+Os números desta tabela são da comparação entre as cascas, feita antes, com pacotes que tinham também o outro modo do coletor de
+lixo, o cache de código do V8 e o corretor ortográfico desligado (seção 8). O dono escolheu a primeira em 2026-12-23. A decisão volta à mesa se o tamanho do instalador passar a ser o problema, ou se uma medição no
 Windows mostrar uma diferença bem maior. No Windows o Tauri também usa Chromium (WebView2).
 
 ## 5. Regras
 
-- **RN-MARCA-009** (não muda; o código volta a ela). Na barra superior a marca fica parada, em toda tela.
+- **RN-MARCA-009** (muda num ponto). Onde diz que a animação "só existe no login: a barra, o bloqueio, o splash e o ícone ficam
+  parados", passa a dizer que a animação completa só existe no login, que a tela inicial mostra só a abertura dela, uma vez
+  (RN-MARCA-010), e que a barra, o bloqueio, o splash e o ícone ficam parados. Na barra superior a regra não muda, e o código volta
+  a ela.
 - **RN-MARCA-010** (nova). A tela inicial da área de trabalho mostra a marca com a abertura do login, uma vez, cada vez que ela
   aparece: o prisma acende, o raio atravessa e as faixas se abrem, em menos de três segundos. Depois fica parada, sem brilho que
   respira, ponto que pulsa, faixa que clareia nem partículas. Com "reduzir movimento" ligado, já aparece parada e inteira.
 - **RN-MARCA-011** (nova). A janela principal é criada e carrega, escondida, logo depois do splash, ao mesmo tempo que a API sobe.
   Ela só aparece quando as duas coisas terminaram: a API respondeu (ou falhou) e a tela está pronta. Abrir o Prism de novo nesse
-  meio-tempo não a mostra antes. Os textos e a ordem dos passos do splash (RN-MARCA-003) não mudam: o passo 2 aparece quando a API
-  responde, e some logo se a tela já está pronta. Se a API não sobe, vale a RN-MARCA-004.
+  meio-tempo não a mostra antes, e fechar o splash continua encerrando o app. O aviso da atualização que não foi instalada
+  (RN-INSTALA-003) só começa a contar o tempo dele quando a janela pode aparecer. Os textos e a ordem dos passos do splash
+  (RN-MARCA-003) não mudam: o passo 2 aparece quando a API responde, e some logo se a tela já está pronta. Se a API não sobe, vale a
+  RN-MARCA-004.
 - **RN-COFRE-014** (nova). Toda derivação de chave a partir de senha devolve ao sistema a memória que usou, assim que a chave sai
   e antes de responder: ao criar a conta, entrar, desbloquear, conferir ou trocar a senha, exportar e importar conexões. Vale para
   a senha certa e para a errada, com o mesmo trabalho nos dois casos (RN-COFRE-006). O resultado da derivação e o formato do cofre
   não mudam.
-- **RN-SHELL-003** (nova). O JavaScript da tela vai minificado no app construído. O do processo principal e o do preload não, para
-  o log de erro continuar legível.
+- **RN-SHELL-003** (nova). O JavaScript e o CSS da tela vão minificados no app construído. O do processo principal e o do preload
+  não, para o log de erro continuar legível. Os avisos de licença das bibliotecas da tela, que hoje só existem como comentários
+  `@license` dentro do JavaScript, continuam no pacote.
 - **RN-API-006** (nova). A API do pacote vai pré-compilada (ReadyToRun do .NET) em todas as plataformas. Em desenvolvimento nada
   muda.
 
@@ -106,23 +114,27 @@ Windows mostrar uma diferença bem maior. No Windows o Tauri também usa Chromiu
 | `prism-mark.tsx`, `globals.css`, `workbench-home.tsx` | O modo animado do `PrismMark` só serve à tela inicial e vira "a abertura, uma vez": as regras da abertura do `.prism-scene` sem as de repouso, e sem partículas. O login (`PrismMarkGroup`, com as partículas de `brand-panel.tsx`) não muda. |
 | `VaultCrypto.DeriveKey` | Solta a memória no fim. É o ponto único: o `VaultService` e o `ConnectionFileService` recebem essa função pelo construtor. |
 | `electron/startup.ts` | A janela é criada sem esperar a API; `show()` espera as duas. Os testes da ordem mudam com a regra. |
-| `electron/main.ts` | O `second-instance` não mostra nem foca uma janela que ainda não apareceu. A API já é iniciada antes de a janela existir, e a tela que pergunta cedo pelo endereço espera a resposta (`describeApi`): isso não muda. |
-| `electron.vite.config.ts` | `minify` só no `renderer`. |
-| `scripts/api-layout.mjs` | `publishArgs` ganha a opção do ReadyToRun. A pipeline chama esse mesmo arquivo. |
+| `electron/main.ts` | O `second-instance` não mostra nem foca uma janela que ainda não apareceu. Fechar o splash antes de a janela aparecer passa a chamar `app.quit()`: hoje quem encerra o app é o `window-all-closed`, que com a janela escondida já criada deixa de disparar. A tela que pergunta cedo pelo endereço da API já espera a resposta (`describeApi`): isso não muda. |
+| `electron/splash.ts` | Com a tela já pronta, o splash fecha enquanto o passo 2 ainda está sendo posto, e hoje isso escreveria uma falha no log a cada abertura (visto na sonda). `setStep` não registra a falha de um splash que já fechou. |
+| Aviso de atualização (`takeNotice`) | O aviso é entregue uma vez só, fica acima do `ApiGate` e some em 8 s. Com a janela escondida e a API demorando mais que isso, ninguém o veria. A entrega passa a esperar a API responder ou falhar. |
+| `electron.vite.config.ts` | `minify` só no `renderer`, com os comentários de licença mantidos (`output.comments.legal`): sem isso o Vite os apaga ao minificar. Conferido: os 27 avisos ficam, e custam 6 KB. |
+| `scripts/api-layout.mjs` | `publishArgs` ganha a opção do ReadyToRun, com o caso no `api-layout.test.ts`. A pipeline chama esse mesmo arquivo. |
+| `PublishTests.cs` | Monta o próprio `dotnet publish`: ganha a mesma opção, para continuar conferindo o que a pipeline publica. |
 
 **A memória da derivação.** Na sonda, uma coleta completa do .NET com compactação (`GC.Collect` no modo `Aggressive`), logo depois
 da derivação, custou de 9 a 19 ms, para uma derivação de 140 a 430 ms. O objeto do Argon2 precisa já estar fora de alcance quando
-a coleta roda. A coleta para a API inteira enquanto roda, e a parada cresce com o que ela tiver na memória; por isso o aceite a
+a coleta roda. Ela para a API inteira enquanto roda, e a parada cresce com o que ela tiver na memória; por isso o aceite a
 mede com uma exportação em andamento. As derivações pequenas dos testes de unidade não têm o que soltar e não devem pagar a coleta.
 
-**A API pré-compilada.** Publiquei as quatro combinações de Windows x64 e macOS arm64, com e sem a opção, a partir do Linux e com
-os lock files travados, como a pipeline faz: todas passaram. Só o Linux foi executado. O custo é de tamanho:
+**A API pré-compilada.** Publiquei para as quatro plataformas da pipeline, com e sem a opção, a partir do Linux, e as de Windows e
+macOS com os lock files travados, como ela faz: todas passaram. Só a do Linux foi executada. O custo é de tamanho:
 
 | API | No disco | Comprimida |
 | --- | --- | --- |
 | Windows x64 | de 118 para 135 MB | de 39 para 46 MB |
 | Linux x64 | de 117 para 133 MB | de 39 para 45 MB |
 | macOS arm64 | de 124 para 144 MB | de 35 para 40 MB |
+| macOS x64 | de 114 para 131 MB | de 38 para 45 MB |
 
 **Onde fica escrito.** As regras novas entram na especificação da fatia 1, junto das da mesma família. O `src/client/AGENTS.md`
 ganha a tela inicial na nota da animação e a abertura em paralelo na do processo principal; o `src/api/AGENTS.md`, a memória da
@@ -132,9 +144,13 @@ derivação. O `CHANGELOG.md` ganha uma linha para cada ganho que a pessoa perce
 
 - A barra superior não tem animação nenhuma. A tela inicial não tem animação sem fim. O login continua com as dele.
 - A abertura: a janela é criada antes de a API responder; não aparece antes disso, nem antes de estar pronta, em qualquer ordem de
-  chegada; com a API falhando, aparece com o aviso; o splash fecha uma vez.
+  chegada; com a API falhando, aparece com o aviso; o splash fecha uma vez, sem falha no log; fechar o splash no meio encerra o
+  app; com a API demorando mais de 8 s, o aviso da atualização que não foi instalada ainda aparece.
 - A derivação devolve a mesma chave de antes (os vetores que já existem), e solta a memória com a senha certa e com a errada.
-- Entrar ou desbloquear com uma exportação grande em andamento não a interrompe, e a coleta fica abaixo de 100 ms.
+- Conferir a senha do Prism (revelar a senha de uma conexão, RN-CONN-002) com uma exportação grande em andamento não a interrompe, e
+  a coleta fica abaixo de 100 ms. Este tempo ainda não foi medido. Entrar e desbloquear não servem para o teste: os dois fecham o
+  cofre, e isso já cancela as exportações (RN-EXPORT-016).
+- O JavaScript do pacote minificado ainda tem os avisos `@license` das bibliotecas.
 - O pacote construído, aberto de verdade: entrar, conectar, consultar, abrir uma segunda janela, bloquear e desbloquear, formatar
   um SQL, usar variáveis num script (o *worker*) e carregar um plugin. Os três últimos são os que a minificação poderia quebrar.
 - O pacote do Windows, numa máquina de verdade: abre, entra e consulta. É o que confirma a API pré-compilada fora do Linux.
@@ -159,11 +175,11 @@ O consumo, medido como na seção 2, na mesma máquina e na mesma sessão, antes
 
 ## 9. Decisões minhas, para o dono conferir
 
-1. **A tela inicial toca a abertura uma vez e para.** O dono aprovou a barra parada. Na tela inicial decidi assim porque o gasto é
-   o mesmo (só parar a barra deixa a CPU em 44% ali), e o destaque pedido em 02/12 continua.
-2. **A API pré-compilada entra, e o instalador cresce uns 6 MB.** É o ajuste que mais encurta a abertura (cerca de 0,3 s), mas vai
-   contra a 0.8.0, que tirou drivers do pacote para diminuí-lo. Ela sai sem afetar o resto; sem ela, o limite da abertura na seção 7
-   passa a 10%.
-3. **A tela minificada entra.** Poupa pouco (uns 10 MB e menos de 0,1 s), mas é uma linha de configuração e corta 4 MB do pacote
-   instalado.
+1. **A tela inicial toca a abertura uma vez e para.** O dono aprovou a barra parada. Na tela inicial decidi assim porque parar só a
+   barra deixa a CPU em 44% ali, e o destaque que ela ganhou em 02/12 continua. É também o que muda a RN-MARCA-009.
+2. **A API pré-compilada entra, e o instalador cresce uns 6 MB.** Encurta a abertura em 0,2 a 0,3 s, perto do que dá carregar a
+   janela em paralelo, mas vai contra a 0.8.0, que tirou drivers do pacote para diminuí-lo. Ela sai sem afetar o resto; sem ela, o
+   limite da abertura na seção 7 passa a 10%.
+3. **A tela minificada entra.** Poupa pouco (uns 10 MB e menos de 0,1 s), mas são poucas linhas de configuração e corta mais de 4 MB
+   do pacote instalado.
 4. **A coleta roda antes da resposta, e não em segundo plano.** Custa até uns 20 ms na entrada e não deixa trabalho solto depois.
