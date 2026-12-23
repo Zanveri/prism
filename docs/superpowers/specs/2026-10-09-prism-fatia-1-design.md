@@ -2249,10 +2249,16 @@ Marca (pedido do dono em 2026-10-12):
   entrada pulsa, a ponta de cada faixa clareia na sua vez, e partículas de luz vêm pelo raio,
   ganham a cor da faixa ao entrar no prisma, andam mais devagar dentro do vidro e saem pela
   faixa até o cilindro. A animação usa o desenho de `assets/` sem mudar nada nele
-  (RN-MARCA-007), e só existe no login: a barra, o bloqueio, o splash e o ícone ficam parados.
-  Com "reduzir movimento" ligado no sistema, o login mostra a ilustração parada e inteira,
+  (RN-MARCA-007), e só existe completa no login: a tela inicial mostra só a abertura dela, uma
+  vez (RN-MARCA-010), e a barra, o bloqueio, o splash e o ícone ficam parados. Com "reduzir movimento" ligado no sistema, o login mostra a ilustração parada e inteira,
   sem partículas. A frase do painel e do splash é "Abra, conecte, consulte.", e o painel não
-  lista mais os bancos.
+  lista mais os bancos. *Alterada a pedido do dono em 2026-12-23: a tela inicial mostra a
+  abertura.*
+- **RN-MARCA-010.** A tela inicial da área de trabalho mostra a marca com a abertura do login,
+  uma vez, cada vez que ela aparece: o prisma acende, o raio atravessa e as faixas se abrem, em
+  menos de três segundos. Depois fica parada, sem brilho que respira, ponto que pulsa, faixa que
+  clareia nem partículas. Com "reduzir movimento" ligado, já aparece parada e inteira.
+  *Acrescentada a pedido do dono em 2026-12-23.*
 
 Janela e zoom (pedido do dono em 2026-10-12):
 

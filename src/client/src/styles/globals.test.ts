@@ -332,6 +332,32 @@ describe("todos os temas", () => {
   });
 });
 
+describe("a abertura da tela inicial toca uma vez (RN-MARCA-010)", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const start = plain.lastIndexOf("@media (prefers-reduced-motion: no-preference) {", plain.indexOf(".prism-opening"));
+  const end = plain.indexOf("\n}\n", start);
+  const rules = [...plain.slice(start, end).matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector, body }));
+  const opening = rules.filter(({ selector }) => selector.includes(".prism-opening"));
+  const endless = rules.filter(({ body }) => body.includes("infinite"));
+
+  it("tem as seis animações da abertura do login, e nenhuma sem fim", () => {
+    const names = new Set(opening.flatMap(({ body }) => [...body.matchAll(/prism-[\w-]+/g)].map(([name]) => name)));
+
+    expect([...names].sort()).toEqual(["prism-arrive", "prism-glass", "prism-glow-in", "prism-reveal", "prism-rim", "prism-spark"]);
+    for (const { selector, body } of opening) expect(body, selector).not.toContain("infinite");
+  });
+
+  it("o repouso (três animações sem fim) continua só no login", () => {
+    expect(endless).toHaveLength(3);
+    for (const { selector } of endless) expect(selector).toContain(".prism-scene");
+  });
+
+  it("com 'reduzir movimento' não há animação: nenhuma regra da abertura fica fora do bloco", () => {
+    expect(opening.length).toBeGreaterThan(0);
+    expect(plain.slice(0, start) + plain.slice(end)).not.toContain(".prism-opening");
+  });
+});
+
 describe("a raiz não rola: a área de trabalho não é uma página", () => {
   /** Os valores de uma propriedade (`overflow` pega também `overflow-x` e `overflow-y`) que as regras do CSS dão a um seletor, na ordem do arquivo. */
   const valuesOf = (selector: string, property: "overflow" | "position") =>

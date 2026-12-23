@@ -6,6 +6,10 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 
 ## Não lançado
 
+### Alterado
+
+- **Menos CPU com o Prism parado:** o logotipo da barra superior fica parado, e o da tela inicial toca a abertura uma vez e para.
+
 ## [0.8.0] - 2026-12-21
 
 A 0.8.0 reúne todas as melhorias testadas nos betas desde a 0.7.0, adiciona suporte completo a MySQL, plano de execução (`EXPLAIN`) com inspetor estilo `F7`, tempos limite configuráveis e torna os drivers de PostgreSQL e MySQL opcionais sob demanda para reduzir o tamanho do pacote.

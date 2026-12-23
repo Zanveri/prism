@@ -113,6 +113,17 @@ describe("a marca como grupo, dentro da ilustração do login", () => {
   });
 });
 
+describe("a abertura da tela inicial (RN-MARCA-010)", () => {
+  it("com `opening`, é o mesmo desenho num grupo, com a classe da abertura e sem partículas", () => {
+    const tree = parseSvg(markup({ height: 88, opening: true }));
+
+    expect(tree.attributes.class).toBe("prism-opening flex-none");
+    expect(tree.children.map((child) => child.name)).toEqual(["g"]);
+    expect(tree.children[0].children).toHaveLength(parseSvg(markup()).children.length);
+    expect(markup({ height: 88, opening: true })).not.toMatch(/<animate|data-light-particles/);
+  });
+});
+
 describe("as cores que mudam com o tema (RN-MARCA-006)", () => {
   it("no tema escuro, a coluna escura de cada cor que muda com o tema é a do desenho do splash, com as faixas em três tons de violeta", () => {
     expect(Object.fromEntries(Object.entries(markColors).map(([name, color]) => [name, color.dark]))).toEqual({

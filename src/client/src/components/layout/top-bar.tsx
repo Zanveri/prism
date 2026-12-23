@@ -29,7 +29,7 @@ import { layoutCopy } from "./layout.copy";
 const itemClassName = "flex h-7 flex-none items-center gap-1.5 rounded-md px-2.5 text-xs no-underline transition-colors max-[1100px]:px-2";
 
 /**
- * A barra superior das telas de dentro do cofre (RN-NAV-001): a marca animada do Prism com "powered by Zanveri" centralizado abaixo
+ * A barra superior das telas de dentro do cofre (RN-NAV-001): a marca do Prism, parada (RN-MARCA-009), com "powered by Zanveri" centralizado abaixo
  * dentro dos mesmos 40 px de altura (sem engrossar a barra), o seletor de modo, o lembrete de reinício pendente de driver,
  * as Configurações e "Sair". A versão do app fica no rodapé, e a verificação manual de atualizações segue em Configurações › Atualizações.
  */
@@ -75,7 +75,7 @@ export function TopBar({ leading }: { leading?: ReactNode }) {
     <header className="window-bar flex min-h-9 items-center gap-1.5 border-b border-border bg-panel py-1 pl-2.5 text-xs">
       <div className="flex h-7 flex-none items-center gap-2 pr-1 pl-0.5">
         <div className="flex items-center gap-1.5 text-[13px] leading-none font-semibold tracking-[0.01em]">
-          <PrismMark height={20} animated />
+          <PrismMark height={20} />
           <span>Prism</span>
         </div>
         <span aria-hidden className="h-3.5 w-px bg-border max-[1100px]:hidden" />

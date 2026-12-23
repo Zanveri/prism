@@ -282,7 +282,10 @@ img-src 'self' data:; font-src 'self'`, no `index.html`. Consequências que não
   pela posição no arquivo (`:nth-child`, com a lista do que é cada posição no comentário), e as partículas de luz ficam num `<svg>` à parte,
   por cima, seguindo `lightPaths` (de `prism-mark.tsx`, que tira os pontos do próprio desenho). Mudou a ordem dos elementos de
   `assets/prism-logo.svg`, mude as posições nas duas. Tudo fica dentro de `prefers-reduced-motion: no-preference`, e as partículas somem
-  com `motion-reduce:hidden`: com "reduzir movimento" a ilustração fica parada e inteira. A barra, o bloqueio e o splash não se animam.
+  com `motion-reduce:hidden`: com "reduzir movimento" a ilustração fica parada e inteira. A barra, o bloqueio e o splash não se animam. A
+  tela inicial usa `PrismMark` com `opening` (`.prism-opening`, RN-MARCA-010): a abertura do login, uma vez, sem o repouso e sem
+  partículas. Fora do login, nenhuma animação da marca pode ser sem fim (`infinite`): ela redesenha a janela a cada quadro, e com o app
+  parado isso custava 43% de um núcleo.
 - Ids de filtro e gradiente: fixos nos `.svg` e no `splash.html` (cada um é uma página só);
   `useId()` no `PrismMark`, que aparece mais de uma vez na mesma tela.
 - `pnpm icons` roda o `scripts/make-icons.mjs` **dentro do Electron**: cada tamanho é o SVG numa
