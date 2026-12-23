@@ -123,6 +123,8 @@ deb:
 rpm:
   packageName: prism
   packageCategory: Development/Tools
+  # O modelo do electron-builder apaga o comando `prism` a cada atualização; o motivo está no próprio arquivo.
+  afterRemove: build/linux/after-remove-rpm.sh
   depends: [gtk3, libnotify, nss, libXScrnSaver, "(libXtst or libXtst6)", xdg-utils, at-spi2-core, "(libuuid or libuuid1)", "(mesa-libgbm or libgbm1)", "(alsa-lib or libasound2)"]
 
 # macOS: `dmg` e `zip`, para Apple Silicon e Intel. Sem `arch` nos alvos de propósito: a arquitetura vem do `--arm64` ou do

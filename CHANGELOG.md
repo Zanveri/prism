@@ -17,6 +17,7 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 ### Corrigido
 
 - **Fechar a janela sem nenhuma conexão salva:** o botão de fechar da janela não fazia nada enquanto não houvesse uma conexão cadastrada, em qualquer sistema. Agora ele fecha o Prism.
+- **Comando `prism` no terminal (pacote `rpm`):** ele sumia a cada atualização do pacote. A correção vale a partir da atualização seguinte a esta versão.
 - **Menu "Exportar" do diagrama sem fundo:** as opções apareciam transparentes, com o desenho por trás. O mesmo defeito, em qualquer sistema, tirava o fundo do menu de abas da conexão, do diálogo de formato do Construir e dos avisos de problema do diagrama, e o realce de algumas listas.
 
 ## [0.8.0] - 2026-12-21

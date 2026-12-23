@@ -3469,7 +3469,7 @@ processo principal leva o arquivo pronto ao destino que a pessoa escolheu (ver "
   janelas e de todos os tipos (`transfersInProgress`: as exportações que rodam e as prontas não entregues, e as importações e as cópias que rodam; pela
   conexão, as em que ela é a da origem ou a do destino), e só com a área de trabalho montada e o cofre aberto: fora disso, nenhuma, sem pedir (o pedido com
   o cofre bloqueado esperaria o desbloqueio). "Sair" (`top-bar.tsx`) pergunta antes, com "Continuar exportando" (ou importando, copiando, transferindo) no
-  foco e no Esc; o reinício do serviço (o diálogo e a faixa, `useDriverActions`) e a instalação que encerra o Prism (só o instalador do Windows,
+  foco e no Esc; o reinício do serviço (o diálogo e a faixa, `useDriverActions`) e a instalação que encerra o Prism (`automatic`,
   `update-dialog.tsx`) põem a frase no aviso que já existe (`canceledAheadNote`, com a conta de `useTransfersAhead`, relida a cada 3 s enquanto o aviso está
   na tela). Com só exportações, os textos são os de antes (`exitQuestion` cai nos de `dataExportCopy.exits`). Confirmada a saída, `cancelForExit` lê a
   lista de novo, cancela as das outras janelas pelo `DELETE` e as desta pelos acompanhamentos (o das exportações solta os destinos), e só então a saída
@@ -4070,20 +4070,27 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   decide é o processo principal, e a tela lê `automatic` na oferta: não deduza do formato.
   O formato é o da instalação em uso (`choosePackage`, pura e testada): no Windows, o instalador se o desinstalador está ao lado do
   executável (`Uninstall <executável>`, que o instalador deixa), senão o **zip portátil** (o instalador criaria OUTRA instalação);
-  AppImage se a variável `APPIMAGE` existe; em `/opt/`, `deb` se o dpkg tem o pacote (`/var/lib/dpkg/info/prism.list`), senão `rpm`
-  se há `rpm`; senão `tar.gz`; macOS, o `dmg` da arquitetura.
+  AppImage se o app roda de um (`runningAppImage`); em `/opt/Prism/`, onde os dois pacotes instalam, `deb` se o dpkg tem o pacote (`/var/lib/dpkg/info/prism.list`), senão `rpm`
+  se há `rpm`; senão `tar.gz`, também o descompactado em outra pasta de `/opt` (instalar o pacote criaria OUTRA instalação); macOS, o `dmg` da arquitetura.
 - **Instalar sozinho no Linux (`linux-install.ts`, RN-ATUALIZA-006).** `createLinuxInstall` devolve como instalar nesta máquina, ou
   `null` (e aí é a pasta de downloads). São duas etapas, para a API só parar depois da permissão: `prepare` deixa tudo pronto sem mudar
   nada; o `updater.ts` para a API, com o mesmo prazo do Windows; `apply` instala; `reopen` deixa um `/bin/sh` desanexado esperando
-  este processo terminar (a trava de instância única) para abrir o Prism com os mesmos argumentos.
+  este processo terminar (a trava de instância única) para abrir o Prism com os mesmos argumentos. Ele não pode segurar o antigo: os
+  arquivos que o Chromium deixa os filhos herdarem viram `/dev/null` (`inherited-files.ts`), e os caminhos do AppImage antigo saem das
+  variáveis (`reopenEnv`). As transferências em andamento só são canceladas depois da permissão, pelo fechamento do cofre em `stopApi`;
+  no Windows, onde mandar instalar já é a confirmação, a tela as cancela antes (`cancelsTransfersFirst`).
   - **AppImage:** copia o arquivo novo para a mesma pasta (`.<nome>.novo`), confere a soma na cópia e troca por `rename`. O nome fica o
-    mesmo, ainda que traga a versão antiga: é o caminho dos atalhos. Pasta sem permissão de gravação: `null`. O AppImage em uso só é
+    mesmo, ainda que traga a versão antiga: é o caminho dos atalhos. Pasta sem permissão de gravação: `null`. A cópia que sobrou de uma
+    instalação interrompida sai na abertura seguinte. O AppImage em uso só é
     `APPIMAGE` se o executável está dentro de `APPDIR` (`runningAppImage`): o Prism instalado, aberto de um terminal que é um AppImage,
     herda a variável DELE, e gravaria por cima do programa errado.
   - **`deb` e `rpm`:** um só `pkexec` com um roteiro de `sh` (`packageScript`), para a senha ser pedida uma vez. O roteiro copia o pacote
     para uma pasta que só o administrador abre e confere a soma NA CÓPIA (o arquivo da pasta de dados é da pessoa, e qualquer programa
     dela o trocaria entre a conferência e a instalação), diz "pronto", espera a ordem pela entrada e instala. Nada da linha de comando
-    vem da rede: só o caminho, a soma conferida e o formato, como argumentos, nunca dentro do texto do roteiro.
+    vem da rede: só o caminho, a soma conferida e o formato, como argumentos, nunca dentro do texto do roteiro. O `umask` do roteiro é o de
+    sempre (022): com um fechado, o `dnf` deixa os arquivos dele ilegíveis para quem não é administrador.
+  - **O `rpm` tem o próprio `afterRemove`** (`build/linux/after-remove-rpm.sh`): o do electron-builder apaga o comando `prism` a cada
+    atualização, porque no `rpm` a versão antiga sai depois de a nova entrar.
   - **O que o `pkexec` responde:** 126, a janela da senha fechada: nada muda. 127 com "Not authorized", a senha errada até o fim (há
     janelas que só dão três chances) ou uma regra do sistema que nunca deixa, sem distinção: na primeira vez vale como a permissão não dada;
     na segunda, como sistema que não consegue. O resto (sem agente de senha na sessão, por exemplo) vai para a pasta de downloads.
@@ -4126,7 +4133,7 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   foco a "Depois" a cada mudança de estado, e a devolução do fim. Não há DOM no vitest: o uso nos três lugares é conferido de ponta a
   ponta (`document.activeElement` ao abrir, depois de Enter e de Espaço, e com um `[role=dialog]` posto por cima). (3) A linha de confiança (RN-ATUALIZA-009) e
   o aviso do que "Atualizar agora" vai fazer ficam no **cabeçalho** do diálogo (`description`), que não rola: depois das notas, com
-  notas longas, ficavam fora da vista. (4) Só o instalador do Windows segue sozinho do download para a instalação
+  notas longas, ficavam fora da vista. (4) Onde o Prism instala sozinho (`automatic`), ele segue do download para a instalação
   (`installsRightAway`); nos formatos entregues na pasta de downloads o diálogo para em `ready` e espera o clique em "Mostrar na
   pasta de downloads".
 - **As notas (RN-ATUALIZA-004)** passam por `release-notes.tsx`, o interpretador do projeto: título, lista, parágrafo, ênfase e código,
@@ -4236,8 +4243,8 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   minificação o apaga); `licenses/class-variance-authority`, `licenses/clsx` e `licenses/tailwind-merge` (o aviso está num comentário
   comum, sem `@license`, e sai do JavaScript do mesmo jeito: uma biblioteca nova da tela assim entra em `screenLicenses`); `licenses/dotnet/LICENSE.txt` e `ThirdPartyNotices.txt` (o runtime do
   .NET vai junto da API autocontida). Todos copiados como estão, sem editar. Os caminhos estão no `electron-builder.yml` e em
-  `scripts/licenses.mjs`, e um teste confere que batem. O `dist` **falha** se o `LICENSE`, o `NOTICE`, o de uma fonte ou o do
-  Tailwind não existem (o electron-builder só avisaria e geraria um pacote sem licença). Os do .NET moram na raiz da instalação do
+  `scripts/licenses.mjs`, e um teste confere que batem. O `dist` **falha** se o `LICENSE`, o `NOTICE`, o de uma fonte ou um de
+  `screenLicenses` não existe (o electron-builder só avisaria e geraria um pacote sem licença). Os do .NET moram na raiz da instalação do
   `dotnet` (achada por `dotnet --list-sdks`): o `build:api` os copia para `resources/licenses/dotnet` (fora do git) e o `dist`,
   se não os acha lá, tenta de novo; sem `dotnet`, avisa e o pacote sai sem eles. **Quem leva a API de um job a outro precisa levar
   `resources/licenses/dotnet` junto de `resources/api`.** Os avisos de terceiros do Electron (`LICENSE.electron.txt` e

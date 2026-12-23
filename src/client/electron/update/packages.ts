@@ -40,8 +40,9 @@ export type InstallFacts = { platform: string; arch: string; appImage: boolean; 
 /**
  * O formato da instalação em uso (RN-ATUALIZA-006). Windows: o instalador, se o app foi instalado por ele; rodando do zip
  * portátil, o zip (o instalador criaria OUTRA instalação, com atalhos, e a pasta do zip continuaria antiga). macOS: o `dmg`.
- * Linux: AppImage quando o app roda de um; instalado por pacote (o `deb` e o `rpm` do electron-builder instalam em `/opt`),
- * `deb` se o dpkg tem o pacote, senão `rpm` se o sistema tem rpm; em qualquer outro caso, `tar.gz`. O instalador do Windows é
+ * Linux: AppImage quando o app roda de um; instalado por pacote (o `deb` e o `rpm` do electron-builder instalam em `/opt/Prism`),
+ * `deb` se o dpkg tem o pacote, senão `rpm` se o sistema tem rpm; em qualquer outro caso, `tar.gz`, também o descompactado em outra
+ * pasta de `/opt`: para ele, instalar o pacote criaria OUTRA instalação, e o Prism em uso continuaria antigo. O instalador do Windows é
  * executado pelo app, e o AppImage, o `deb` e o `rpm` são instalados por ele quando dá (`linux-install.ts`); o resto é entregue na
  * pasta de downloads.
  */
@@ -50,7 +51,7 @@ export function formatOf({ platform, appImage, execPath, debInstalled, hasRpm, n
   if (platform === "darwin") return "dmg";
   if (platform !== "linux") return null;
   if (appImage) return "AppImage";
-  if (!execPath.startsWith("/opt/")) return "tar.gz";
+  if (!execPath.startsWith("/opt/Prism/")) return "tar.gz";
   if (debInstalled) return "deb";
   return hasRpm ? "rpm" : "tar.gz";
 }

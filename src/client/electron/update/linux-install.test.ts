@@ -131,6 +131,42 @@ describe.skipIf(process.platform !== "linux")("a instalação no Linux (RN-ATUAL
       expect(existsSync(join(dir, "aberto"))).toBe(false);
       await vi.waitFor(() => expect(read("aberto")).toBe(`${target}\n--no-sandbox\n`), { timeout: 5_000 });
     });
+
+    /** As variáveis com que o Prism foi reaberto. */
+    const reopenedWith = async (env: NodeJS.ProcessEnv) => {
+      writeFileSync(target, `#!/bin/sh\nenv > '${join(dir, "parcial")}'; mv '${join(dir, "parcial")}' '${join(dir, "aberto")}'\n`);
+      const old = spawn("/bin/true");
+      await new Promise((done) => old.once("close", done));
+      must(create({ format: "AppImage", appImage: target, pid: old.pid, env: { PATH: process.env.PATH, HOME: "/home/a", ...env } })).reopen();
+      await vi.waitFor(() => expect(existsSync(join(dir, "aberto"))).toBe(true), { timeout: 5_000 });
+      return read("aberto").split("\n");
+    };
+
+    it("reabre sem os caminhos da pasta do antigo, que deixa de existir e que outra pessoa da máquina poderia criar", async () => {
+      const env = await reopenedWith({
+        APPDIR: "/tmp/.mount_PrismX",
+        LD_LIBRARY_PATH: "/tmp/.mount_PrismX/usr/lib:",
+        XDG_DATA_DIRS: "/tmp/.mount_PrismX/usr/share/:/usr/share:/tmp/.mount_PrismXY/share",
+      });
+
+      expect(env.filter((line) => line.includes("/tmp/.mount_PrismX/"))).toEqual([]);
+      expect(env.filter((line) => line.startsWith("LD_LIBRARY_PATH="))).toEqual([]);
+      expect(env).toContain("XDG_DATA_DIRS=/usr/share:/tmp/.mount_PrismXY/share");
+      expect(env).toContain("HOME=/home/a");
+      expect(env.filter((line) => line.startsWith("APPIMAGE_EXTRACT_AND_RUN="))).toEqual([]);
+    });
+
+    it("o que foi aberto sem FUSE (`--appimage-extract-and-run`, que o AppImage não repassa) reabre do mesmo jeito", async () => {
+      expect(await reopenedWith({ APPDIR: "/tmp/appimage_extracted_0a1b2c" })).toContain("APPIMAGE_EXTRACT_AND_RUN=1");
+    });
+
+    it("a cópia que sobrou de uma instalação interrompida sai na abertura seguinte", async () => {
+      await ready(appImage());
+      expect(readdirSync(folder)).toHaveLength(2);
+
+      appImage();
+      expect(readdirSync(folder)).toEqual(["Prism-0.8.0-linux-x86_64.AppImage"]);
+    });
   });
 
   describe("deb e rpm: o gerenciador de pacotes do sistema, com a senha de administrador", () => {
@@ -235,6 +271,19 @@ describe.skipIf(process.platform !== "linux")("a instalação no Linux (RN-ATUAL
       const prepared = await ready(packaged("rpm"));
       await prepared.apply();
       expect(read("chamadas")).toMatch(/^install -y --nogpgcheck \/\S+\/prism\.rpm\n$/);
+    });
+
+    it("o gerenciador roda com as permissões de arquivo de sempre: com as da cópia, o dnf deixaria os arquivos dele fechados para quem não é administrador", async () => {
+      const before = process.umask(0o022);
+      try {
+        manager("rpm", "exit 1");
+        manager("dnf", `umask > '${join(dir, "umask")}'`);
+        const prepared = await ready(packaged("rpm"));
+        await prepared.apply();
+        expect(read("umask").trim()).toMatch(/^0*22$/);
+      } finally {
+        process.umask(before);
+      }
     });
 
     it("sem o pkexec, e no tar.gz, o Prism não instala sozinho", () => {

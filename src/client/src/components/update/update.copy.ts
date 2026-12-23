@@ -52,11 +52,11 @@ const pt = {
 
     // O que "Atualizar agora" faz, dito antes de baixar (RN-ATUALIZA-006).
     next: {
-      automatic: "Depois de baixar e conferir, o Prism fecha, instala a versão nova e abre de novo. O texto das abas de SQL abertas não é salvo.",
+      automatic: "Depois de baixar e conferir, o Prism fecha, instala a versão nova e abre de novo. As abas de SQL voltam quando você entrar de novo. Uma transação aberta é desfeita, e as alterações não salvas na grade se perdem.",
       // RN-INSTALA-003: a instalação para todos os usuários pede a permissão de administrador a cada atualização.
-      automaticForAll: "O Prism está instalado para todos os usuários: depois de baixar e conferir, ele fecha e o Windows pede a permissão de administrador. Com ela, a versão nova é instalada e o Prism abre de novo. Sem ela, nada muda, e ele abre na versão de agora. O texto das abas de SQL abertas não é salvo.",
+      automaticForAll: "O Prism está instalado para todos os usuários: depois de baixar e conferir, ele fecha e o Windows pede a permissão de administrador. Com ela, a versão nova é instalada e o Prism abre de novo. Sem ela, nada muda, e ele abre na versão de agora. As abas de SQL voltam quando você entrar de novo. Uma transação aberta é desfeita, e as alterações não salvas na grade se perdem.",
       // RN-ATUALIZA-006: o `deb` e o `rpm`, que o gerenciador do sistema instala com a senha de administrador.
-      withPassword: "Depois de baixar e conferir, o sistema pede a senha de administrador. Com ela, a versão nova é instalada, e o Prism fecha e abre de novo. Sem ela, nada muda. O texto das abas de SQL abertas não é salvo.",
+      withPassword: "Depois de baixar e conferir, o sistema pede a senha de administrador. Com ela, a versão nova é instalada, e o Prism fecha e abre de novo. Sem ela, nada muda. As abas de SQL voltam quando você entrar de novo. Uma transação aberta é desfeita, e as alterações não salvas na grade se perdem.",
       manual: "O Prism baixa e confere o pacote e, quando você mandar, deixa-o na sua pasta de downloads e a mostra. A instalação é feita por você.",
       unavailable: "Não há pacote desta versão para o sistema e a arquitetura deste computador.",
     },

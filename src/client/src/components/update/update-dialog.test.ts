@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buttonLabeled, elementsOf } from "@/lib/testing/react-tree";
 
 import type { UpdateOffer, UpdateState } from "../../../electron/update/update-state";
-import { focusIsElsewhere, installsRightAway, noticeToast, UpdateDialogView, type UpdateDialogViewProps } from "./update-dialog";
+import { cancelsTransfersFirst, focusIsElsewhere, installsRightAway, noticeToast, UpdateDialogView, type UpdateDialogViewProps } from "./update-dialog";
 
 // O `Dialog` de verdade desenha num portal em `document.body`, que o renderizador de servidor não tem: aqui ele só
 // devolve o que receberia, para o teste ler o conteúdo. (O `useToast` não é chamado pela vista.)
@@ -88,7 +88,7 @@ describe("o diálogo de versão nova (RN-ATUALIZA-003)", () => {
   it("com exportações em andamento, a frase delas entra no aviso da instalação que encerra o Prism (RN-EXPORT-023); na que é da pessoa, não", () => {
     const note = { exportsNote: "As 2 exportações em andamento serão canceladas." };
 
-    expect(render({ status: "available", ...offer }, note)).toContain("O texto das abas de SQL abertas não é salvo. As 2 exportações em andamento serão canceladas.");
+    expect(render({ status: "available", ...offer }, note)).toContain("as alterações não salvas na grade se perdem. As 2 exportações em andamento serão canceladas.");
     expect(render({ status: "ready", ...offer }, note)).toContain("abrir de novo. As 2 exportações em andamento serão canceladas.");
     expect(render({ status: "available", ...offer, automatic: false, format: "deb" }, note)).not.toContain("exportações");
     expect(render({ status: "available", ...offer })).not.toContain("exportações");
@@ -213,7 +213,8 @@ describe("o diálogo abre sozinho: nada nele age sem a pessoa escolher", () => {
     const markup = render({ status: "available", ...offer });
     const firstNotes = markup.indexOf("data-update-release");
     expect(markup.indexOf("Os pacotes ainda não têm a assinatura de um desenvolvedor identificado.")).toBeLessThan(firstNotes);
-    expect(markup.indexOf("O texto das abas de SQL abertas não é salvo.")).toBeLessThan(firstNotes);
+    expect(markup.indexOf("as alterações não salvas na grade se perdem.")).toBeGreaterThan(-1);
+    expect(markup.indexOf("as alterações não salvas na grade se perdem.")).toBeLessThan(firstNotes);
     expect(markup.split("Os pacotes ainda não têm a assinatura de um desenvolvedor identificado.")).toHaveLength(2);
   });
 
@@ -287,6 +288,20 @@ describe("o diálogo durante e depois do download (RN-ATUALIZA-005 e 006)", () =
     for (const format of ["zip", "AppImage", "deb", "rpm", "tar.gz", "dmg"] as const) expect(installsRightAway({ status: "ready", ...offer, automatic: false, format })).toBe(false);
     expect(installsRightAway({ status: "failed", reason: "x", ...offer })).toBe(false);
     expect(installsRightAway({ status: "available", ...offer })).toBe(false);
+  });
+
+  it("antes de baixar, diz o que volta e o que se perde ao fechar, em todo jeito que encerra o Prism (RN-TX-006 e RN-ABAS-006)", () => {
+    for (const each of [{ format: "nsis" }, { format: "nsis", forAllUsers: true }, { format: "AppImage" }, { format: "deb" }, { format: "rpm" }] as const) {
+      const markup = render({ status: "available", ...offer, ...each });
+      expect(markup, JSON.stringify(each)).toContain("As abas de SQL voltam quando você entrar de novo. Uma transação aberta é desfeita, e as alterações não salvas na grade se perdem.");
+      expect(markup, JSON.stringify(each)).not.toContain("não é salvo");
+    }
+  });
+
+  it("as transferências em andamento só são canceladas de antemão no Windows: no Linux a pessoa ainda pode recusar a senha, e aí nada muda", () => {
+    expect(cancelsTransfersFirst({ status: "ready", ...offer, format: "nsis" })).toBe(true);
+    for (const format of ["AppImage", "deb", "rpm"] as const) expect(cancelsTransfersFirst({ status: "ready", ...offer, format }), format).toBe(false);
+    expect(cancelsTransfersFirst({ status: "ready", ...offer, automatic: false, format: "zip" })).toBe(false);
   });
 
   it("instalando: nenhum botão, e a tela diz que o Prism vai fechar", () => {

@@ -1,7 +1,10 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { dotnetStaging, fontLicenses, projectNotices, screenLicenses } from "./licenses.mjs";
 
@@ -20,6 +23,34 @@ describe("o app no Linux (RN-MARCA-001)", () => {
     expect(executable).toBeDefined();
     expect(pkg.desktopName).toBe(`${executable}.desktop`);
     expect(valuesOf("syncDesktopName")).toEqual(["true"]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("o que roda depois de o rpm sair", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "prism-rpm-"));
+    writeFileSync(join(dir, "update-alternatives"), `#!/bin/sh\necho "$*" >> '${dir}/chamadas'\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "chamadas"), "");
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const file = /^rpm:\n(?: .*\n)* {2}afterRemove: (\S+)$/m.exec(read("electron-builder.yml"))?.[1] ?? "nenhum";
+  const run = (left: string) => {
+    execFileSync("/bin/bash", [fileURLToPath(new URL(`../${file}`, import.meta.url)), left], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+    return readFileSync(join(dir, "chamadas"), "utf8");
+  };
+
+  it("na atualização, em que a versão nova já entrou, não apaga o comando `prism` dela", () => {
+    expect(run("1")).toBe("");
+  });
+
+  it("na remoção de verdade, apaga", () => {
+    expect(run("0")).toBe("--remove prism /opt/Prism/prism\n");
+  });
+
+  it("não tem `${…}`, que o electron-builder trocaria", () => {
+    expect(read(file)).not.toMatch(/\$\{|<%=/);
   });
 });
 

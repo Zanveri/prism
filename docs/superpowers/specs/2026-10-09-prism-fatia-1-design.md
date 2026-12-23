@@ -1355,7 +1355,7 @@ dia.
   - **`deb` e `rpm`**: o sistema pede a senha de administrador na janela dele (`pkexec`), e o
     gerenciador de pacotes do sistema instala. A soma é conferida de novo numa cópia que só o
     administrador altera, e é essa cópia que se instala. Sem a permissão nada muda: o Prism continua
-    aberto, com o cofre como estava, e dá para tentar de novo.
+    aberto, com o cofre como estava e as transferências em andamento, e dá para tentar de novo.
 
   No macOS, na cópia portátil do Windows (`.zip`) e na do Linux (`tar.gz`), e no Linux quando não dá
   para instalar sozinho (o AppImage numa pasta sem permissão de gravação; o sistema sem o `pkexec` ou

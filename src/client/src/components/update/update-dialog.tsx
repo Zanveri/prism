@@ -35,6 +35,15 @@ export function installsRightAway(state: UpdateState): boolean {
   return state.status === "ready" && state.automatic;
 }
 
+/**
+ * RN-EXPORT-023 e RN-IMPORT-021: as transferências em andamento só são canceladas com a saída confirmada. No Windows, mandar instalar já é a
+ * confirmação. No Linux ainda falta a senha de administrador, ou a cópia do AppImage, e sem elas nada muda: quem cancela é o fechamento do
+ * cofre, que o processo principal faz depois (`stopApi`, em `main.ts`).
+ */
+export function cancelsTransfersFirst(state: OfferState): boolean {
+  return state.automatic && state.format === "nsis";
+}
+
 /** O `deb` e o `rpm` são instalados pelo gerenciador do sistema, que pede a senha de administrador antes (RN-ATUALIZA-006). */
 const asksPassword = (format: UpdateOffer["format"]) => format === "deb" || format === "rpm";
 
@@ -373,10 +382,8 @@ export function UpdateDialog() {
     }
   }
 
-  // RN-EXPORT-023 e RN-IMPORT-021: a instalação que encerra o Prism cancela antes as transferências em andamento (o `DELETE` de cada uma) e solta os
-  // destinos das exportações.
   const install = async () => {
-    if (state.automatic) await transferExits.cancelForExit();
+    if (cancelsTransfersFirst(state)) await transferExits.cancelForExit();
     adoptUpdateState(await updates.install(version));
   };
 

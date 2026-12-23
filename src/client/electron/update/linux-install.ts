@@ -1,9 +1,10 @@
 import type { spawn as nodeSpawn } from "node:child_process";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, realpathSync, rmSync, statSync } from "node:fs";
 import { chmod, copyFile, open, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 
 import { sha256OfFile } from "./download";
+import { withoutInheritedFiles } from "./inherited-files";
 import type { InstallFormat } from "./packages";
 
 /** O pacote que o atualizador baixou e conferiu contra as duas somas. */
@@ -62,10 +63,33 @@ export function runningAppImage({ APPIMAGE, APPDIR }: NodeJS.ProcessEnv, execPat
  */
 const reopenScript = 'pid=$1; shift; tries=0; while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 150 ]; do sleep 0.2; tries=$((tries + 1)); done; exec "$@"';
 
-function reopener({ spawn, pid, args }: LinuxInstallDeps, command: string) {
+/**
+ * As variáveis do Prism que reabre. O AppImage põe os caminhos da pasta em que está montado (`APPDIR`) na frente do `PATH`, do
+ * `LD_LIBRARY_PATH` e de outras; a pasta do antigo deixa de existir, e, como fica em `/tmp`, outra pessoa da máquina poderia criá-la e pôr
+ * ali uma biblioteca: esses caminhos saem. Aberto sem FUSE (`--appimage-extract-and-run`), o AppImage não repassa a opção, e sem ela o
+ * novo não abriria: vai pela variável que diz o mesmo.
+ */
+function reopenEnv({ appImage, env }: LinuxInstallDeps): NodeJS.ProcessEnv {
+  const folder = env.APPDIR;
+  if (appImage === null || !folder) return env;
+
+  const next: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env)) {
+    const paths = (value ?? "").split(":");
+    const kept = paths.filter((path) => path !== folder && !path.startsWith(`${folder}${sep}`));
+    if (kept.length === paths.length) next[name] = value;
+    // O vazio que sobra na lista valeria como a pasta corrente.
+    else if (kept.some((path) => path !== "")) next[name] = kept.filter((path) => path !== "").join(":");
+  }
+  if (basename(folder).startsWith("appimage_extracted_")) next.APPIMAGE_EXTRACT_AND_RUN = "1";
+  return next;
+}
+
+function reopener(deps: LinuxInstallDeps, command: string) {
+  const { spawn, pid, args } = deps;
   return () => {
-    // `cwd`: a pasta de agora pode estar dentro do AppImage antigo, que não seria desmontado.
-    const child = spawn("/bin/sh", ["-c", reopenScript, "prism-reabrir", String(pid), command, ...args], { detached: true, stdio: "ignore", shell: false, cwd: "/" });
+    // `cwd` e os arquivos herdados: a pasta de agora, e o que o Chromium tem aberto, podem estar dentro do AppImage antigo, que não seria desmontado.
+    const child = withoutInheritedFiles((stdio) => spawn("/bin/sh", ["-c", reopenScript, "prism-reabrir", String(pid), command, ...args], { detached: true, stdio, shell: false, cwd: "/", env: reopenEnv(deps) }));
     child.once("error", () => undefined);
     child.unref();
   };
@@ -79,6 +103,12 @@ function reopener({ spawn, pid, args }: LinuxInstallDeps, command: string) {
 function appImageInstall(target: string, deps: LinuxInstallDeps): SelfInstall {
   const copy = join(dirname(target), `.${basename(target)}.novo`);
   const discard = () => rm(copy, { force: true });
+  // O que sobrou de uma instalação interrompida (o Prism fechado no meio dela): um arquivo oculto do tamanho do pacote.
+  try {
+    rmSync(copy, { force: true });
+  } catch {
+    // Não conseguir apagar a sobra não impede esta instalação: ela começa apagando-a de novo.
+  }
 
   return {
     async prepare({ path, sha256 }) {
@@ -123,7 +153,8 @@ const changedStatus = 65;
 /**
  * O que roda como administrador, numa vez só, para a senha ser pedida uma vez. Recebe o caminho do pacote, a soma e o formato.
  *
- * 1. Copia o pacote para uma pasta que só o administrador abre e confere a soma NA CÓPIA: o arquivo da pasta de dados é da pessoa, e
+ * 1. Copia o pacote para uma pasta que só o administrador abre (o `mktemp -d` a cria assim; o `umask` fica no de sempre, porque o
+ *    gerenciador o herda, e com um fechado o `dnf` deixaria os arquivos dele ilegíveis para os outros usuários) e confere a soma NA CÓPIA: o arquivo da pasta de dados é da pessoa, e
  *    qualquer programa dela poderia trocá-lo entre a conferência e a instalação. É a cópia que se instala.
  * 2. Diz que está pronto e espera a ordem, que o Prism dá depois de parar a API. Se o Prism sumir, a entrada fecha, e nada é instalado.
  * 3. Instala com o gerenciador do sistema, e só escreve o que ele disse se ele falhar.
@@ -133,7 +164,7 @@ const changedStatus = 65;
  * tem (RN-ATUALIZA-009; a garantia são as somas); com uma dependência nova, que o `rpm` não busca, quem instala é o do sistema.
  */
 const packageScript = `
-umask 077
+umask 022
 dir=$(mktemp -d /var/tmp/prism-update.XXXXXXXX) || exit 1
 trap 'rm -rf "$dir"' EXIT
 trap 'exit 1' HUP INT TERM

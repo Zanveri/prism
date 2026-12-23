@@ -53,6 +53,13 @@ describe("o pacote da instalação em uso (RN-ATUALIZA-005 e 006)", () => {
     expect(choosePackage("0.2.0", linux({ execPath: "/optativo/Prism/prism", hasRpm: true }))?.format).toBe("tar.gz");
   });
 
+  it("Linux rodando do tar.gz descompactado em outra pasta de /opt: tar.gz, mesmo com um gerenciador de pacotes (e mesmo com o pacote também instalado)", () => {
+    for (const execPath of ["/opt/prism-client-0.8.0/prism", "/opt/prism/prism", "/opt/Prism-antigo/prism"]) {
+      expect(choosePackage("0.2.0", linux({ execPath, hasRpm: true }))?.format, execPath).toBe("tar.gz");
+      expect(choosePackage("0.2.0", linux({ execPath, debInstalled: true, hasRpm: true }))?.format, execPath).toBe("tar.gz");
+    }
+  });
+
   it("macOS: o dmg da arquitetura em uso", () => {
     expect(choosePackage("0.2.0", facts({ platform: "darwin", arch: "arm64" }))).toEqual({ format: "dmg", fileName: "Prism-0.2.0-mac-arm64.dmg" });
     expect(choosePackage("0.2.0", facts({ platform: "darwin", arch: "x64" }))).toEqual({ format: "dmg", fileName: "Prism-0.2.0-mac-x64.dmg" });
