@@ -42,6 +42,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     internal const int ObjectNamesLimit = 50_000;
 
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
+    private readonly ResultCellsBudget _cellsBudget = new();
 
     /// <summary>
     /// Conferir a geração do cofre e registrar a sessão são uma coisa só diante do fechamento do cofre, que tira as sessões do registro
@@ -367,7 +368,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
                 : EditableSql.Read(sent, dialect);
             // RN-EXPORT-001 e 002: exportar executa o comando de novo, numa conexão à parte; só vale para a leitura só, pelo comando montado, que não gravou.
             var read = page.TotalRows is null && ReadOnlySql.ExportRefusal(sent, session.Info.Engine) is null;
-            var result = new ResultState(source, page.Columns, session.SchemaChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters);
+            var result = new ResultState(source, page.Columns, session.SchemaChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget);
             var withoutFullValue = result.Cells.Add(page);
             ReplaceResult(session, result);
 
@@ -1448,7 +1449,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// <paramref name="source"/>: o alvo do "Gerar SQL" nela (RN-GRADE-020) e o da edição, quando ela deixa de ser somente leitura, saem dele. Quem recusa
     /// a edição na conexão somente leitura é a rota, pela opção de agora.
     /// </param>
-    private sealed class ResultState(ResultSource source, IReadOnlyList<QueryColumn> columns, int schemaChanges, EFilterApplied? filterApplied = null, bool read = false, string? readOnlyReason = null, string? sql = null, IReadOnlyList<QueryParameter>? parameters = null)
+    private sealed class ResultState(ResultSource source, IReadOnlyList<QueryColumn> columns, int schemaChanges, EFilterApplied? filterApplied = null, bool read = false, string? readOnlyReason = null, string? sql = null, IReadOnlyList<QueryParameter>? parameters = null, ResultCellsBudget? cellsBudget = null)
     {
         public bool Read => read;
 
@@ -1472,7 +1473,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
 
         public Guid ID { get; } = Guid.CreateVersion7();
 
-        public ResultCells Cells { get; } = new();
+        public ResultCells Cells { get; } = new(budget: cellsBudget);
 
         public ResultSource Source => source;
 

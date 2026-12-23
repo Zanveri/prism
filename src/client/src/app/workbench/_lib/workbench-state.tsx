@@ -7,12 +7,12 @@ import { defaultPreferences, preferencesStore } from "@/app/settings/_lib/prefer
 import { sessionQuery } from "@/app/sign-in/_lib/sign-in.service";
 import { useToast } from "@/components/ui";
 import { throughMutationCache } from "@/lib/api/mutation-cache";
-import { claimWorkspaceRestore, onTabArrived, reportWorkspace, tellWindows, withdrawWorkspace } from "@/lib/api/bridge";
+import { claimWorkspaceRestore, onTabArrived, reportWorkspace, tellWindows, trimRendererMemory, withdrawWorkspace } from "@/lib/api/bridge";
 import { allowRefusal } from "@/lib/api/prism-api";
 import { workspaceSync } from "@/lib/api/workspace-sync";
 
 import type { DatabaseSession } from "./database-sessions.schema";
-import { closeDatabaseSession, databaseSessionKey, treeSessionIds } from "./database-sessions.service";
+import { closeDatabaseSession, treeSessionIds } from "./database-sessions.service";
 import { filterHandoff } from "./filter-handoff";
 import { createDisconnectLog, type DisconnectLog } from "./connection-intent";
 import { liveEditors } from "./live-editors";
@@ -38,7 +38,7 @@ import { createQueryRunner, isPersonBusy, type QueryRunner } from "./use-query-r
 import { connectExports, exportTracker } from "./data-export/data-exports";
 import { connectLoads, loadTracker } from "./data-import/data-imports";
 import { createLockHandles } from "./workbench-lock";
-import { forgetMissingConnections, nextActiveTab, pruneWorkbench, type DatabaseView, type ExecutionTarget, type ExecutionValues, type QueryTab, type ResultPlace, type SchemaView, type TableView } from "./workbench-model";
+import { forgetMissingConnections, nextActiveTab, pruneWorkbench, purgeDisconnectedCaches, type DatabaseView, type ExecutionTarget, type ExecutionValues, type QueryTab, type ResultPlace, type SchemaView, type TableView } from "./workbench-model";
 import { resultPlaceCopy } from "./result-place.copy";
 import { workbenchCopy } from "./workbench.copy";
 import { getWorkspace } from "./workspace.service";
@@ -305,8 +305,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       // Primeiro recolhe, depois esquece: com o nó ainda aberto a consulta removida seria refeita e abriria outra sessão.
       setExpanded((current) => new Set([...current].filter((key) => !isOfConnection(key, connectionId))));
       setTabs((current) => current.map((tab) => (tab.connectionId === connectionId ? { ...tab, sessionId: null } : tab)));
-      queryClient.removeQueries({ queryKey: databaseSessionKey(connectionId) });
-      queryClient.removeQueries({ queryKey: ["tree", connectionId] });
+      purgeDisconnectedCaches(queryClient, connectionId);
+      trimRendererMemory();
       toast.success(workbenchCopy.toasts.disconnected);
     },
   });
@@ -699,7 +699,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       // Abas de resultado fixadas no script fecham com ele; as fixadas no programa permanecem abertas.
       pinnedResultsStore.removeForTab(tabId);
       const released = runners.get(tabId)?.retire();
+      runners.delete(tabId);
       if (released) endInBackground(released);
+      if (remaining.length === 0) trimRendererMemory();
     },
     [tabs, activeTabId, runners, endInBackground],
   );

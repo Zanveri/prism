@@ -167,11 +167,11 @@ export async function apiRequest<T = void>(path: string, options: ApiRequestOpti
 }
 
 async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (text === "") return undefined;
+  if (response.status === 204 || response.headers.get("content-length") === "0") return undefined;
 
+  // `response.json()` decodifica direto do buffer nativo sem materializar uma string UTF-16 gigante no heap JS.
   try {
-    return JSON.parse(text) as unknown;
+    return (await response.json()) as unknown;
   } catch {
     return undefined;
   }

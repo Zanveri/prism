@@ -16,7 +16,7 @@ namespace Prism.Infrastructure.Databases.Services;
 ///
 /// Seguro para chamadas ao mesmo tempo: a página do "carregar mais" entra com a vez da sessão, e o pedido dos valores, sem ela.
 /// </summary>
-internal sealed class ResultCells(long capacity = QueryPaging.MaxFullValueBytes)
+internal sealed class ResultCells(long capacity = QueryPaging.MaxFullValueBytes, ResultCellsBudget? budget = null)
 {
     /// <summary>Os textos, no idioma do pedido: <c>ResultCells.resx</c> (português) e as traduções ao lado.</summary>
     private static readonly ResourceManager Texts = new(typeof(ResultCells));
@@ -55,7 +55,7 @@ internal sealed class ResultCells(long capacity = QueryPaging.MaxFullValueBytes)
                 var cell = page.TruncatedCells[index];
                 var value = index < values.Count ? values[index] : null;
 
-                if (value is null || _closed || _bytes + value.Bytes > capacity)
+                if (value is null || _closed || _bytes + value.Bytes > capacity || (budget is not null && !budget.TryReserve(value.Bytes)))
                 {
                     _closed |= value is not null;
                     missing.Add(cell);
@@ -102,12 +102,17 @@ internal sealed class ResultCells(long capacity = QueryPaging.MaxFullValueBytes)
     /// <summary>RN-SQL-017: o resultado foi largado (outro comando, a sessão fechou). Os valores saem da memória, e nenhum outro entra.</summary>
     public void Clear()
     {
+        long released;
+
         lock (_lock)
         {
+            released = _bytes;
             _values.Clear();
             _values.TrimExcess();
             _bytes = 0;
             _closed = true;
         }
+
+        budget?.Release(released);
     }
 }

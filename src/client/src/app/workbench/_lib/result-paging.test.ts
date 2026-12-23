@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { autoLoadArmed, loadMoreMargin, nearEnd } from "./result-paging";
+import { autoLoadArmed, autoLoadMaxRows, loadMoreMargin, nearEnd } from "./result-paging";
 import type { RowsState, RunnerState } from "./use-query-runner";
 
 const rows: RowsState = {
@@ -77,5 +77,12 @@ describe("autoLoadArmed: quando a grade pode pedir a página seguinte sozinha (R
     expect(armed({ status: "cancelled" })).toBe(false);
     expect(armed({ status: "affected", rowsAffected: 1, elapsedMs: 1 })).toBe(false);
     expect(armed({ status: "error", source: "database", title: "Erro do banco", message: null, sqlState: null, errorAt: null })).toBe(false);
+  });
+
+  it("desarma o carregamento automático ao atingir o teto `autoLoadMaxRows` em memória", () => {
+    const atLimit = new Array(autoLoadMaxRows);
+    const belowLimit = new Array(autoLoadMaxRows - 1);
+    expect(armed({ ...rows, rows: belowLimit })).toBe(true);
+    expect(armed({ ...rows, rows: atLimit })).toBe(false);
   });
 });

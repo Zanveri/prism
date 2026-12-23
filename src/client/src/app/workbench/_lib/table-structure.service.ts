@@ -20,7 +20,7 @@ import {
   getTableChecks,
   getTablePermissions,
   isSessionLost,
-  keepUntilRefreshed,
+  keepUntilRefreshedOrUnused,
   reopenDatabaseSession,
 } from "./database-sessions.service";
 import type { NavPath, ObjectsKind } from "./navigator-model";
@@ -109,7 +109,7 @@ function structureQuery<T>(level: StructureLevel, connectionId: string, schema: 
       return unwrap(await fetchLevel(id, schema, table));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 
@@ -138,7 +138,7 @@ export function schemaDiagramQuery(connectionId: string, schema: string, queryCl
       return unwrap(await getSchemaDiagram(id, schema));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 
@@ -151,7 +151,7 @@ export function schemaObjectsQuery(connectionId: string, schema: string, kind: O
       return unwrap(await getObjects(id, schema, kind));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 
@@ -164,7 +164,7 @@ export function databaseSchemasQuery(connectionId: string, queryClient: QueryCli
       return unwrap(await getSchemas(id));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 
@@ -177,7 +177,7 @@ export function databasePropertiesQuery(connectionId: string, queryClient: Query
       return unwrap(await getDatabaseProperties(id));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 

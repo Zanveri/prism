@@ -7,7 +7,7 @@ import { hasBooleanDetectors, runBooleanColumnDetectors } from "@/lib/plugins/pl
 import { pluginBundlesQuery } from "@/lib/plugins/plugins.service";
 
 import type { TableCheck } from "./database-sessions.schema";
-import { databaseMark, databaseSessionKey, databaseSessionQuery, keepUntilRefreshed } from "./database-sessions.service";
+import { databaseMark, databaseSessionKey, databaseSessionQuery, keepUntilRefreshedOrUnused } from "./database-sessions.service";
 import type { QueryColumn, QueryRow } from "./query.schema";
 import { analyzeAt } from "./sql-references";
 import { checksQuery } from "./table-structure.service";
@@ -138,7 +138,7 @@ export function useBooleanColumnDetection({
       return Array.from(detected.keys());
     },
     enabled: hasDetectors && columns !== undefined && columns.length > 0,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 
   return useMemo(() => {

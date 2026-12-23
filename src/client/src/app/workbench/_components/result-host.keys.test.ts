@@ -24,7 +24,7 @@ vi.mock("@/components/ui", async () => {
 
 import { elementsOf, type Found } from "@/lib/testing/react-tree";
 
-import { ResultHost } from "./result-host";
+import { pruneDetachedScrolls, ResultHost } from "./result-host";
 
 type FakeView = { name: string; observers: { observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[]; ResizeObserver: new (callback: () => void) => unknown; addEventListener: () => void; removeEventListener: () => void };
 
@@ -235,5 +235,23 @@ describe("ResultHost: as teclas da janela do resultado (RN-ABAS-015 e 017)", () 
     const inTab = keysOf(show(slotOf(main.document), { onLink }));
     (inTab.onClick as (event: unknown) => void)(inLink);
     expect(onLink).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("pruneDetachedScrolls: limpeza de nós DOM destacados", () => {
+  it("remove entradas desconectadas ou fora do host mantendo apenas elementos conectados dentro dele", () => {
+    const live = { isConnected: true } as Element;
+    const detached = { isConnected: false } as Element;
+    const outside = { isConnected: true } as Element;
+    const host = { contains: (el: Node | null) => el === live } as unknown as ParentNode;
+    const positions = new Map<Element, { top: number; left: number }>([
+      [live, { top: 120, left: 0 }],
+      [detached, { top: 300, left: 10 }],
+      [outside, { top: 50, left: 0 }],
+    ]);
+
+    pruneDetachedScrolls(host, positions);
+
+    expect([...positions.keys()]).toEqual([live]);
   });
 });

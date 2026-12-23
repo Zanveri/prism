@@ -461,8 +461,22 @@ function withTruncated(current: ReadonlyMap<number, ReadonlySet<number>>, cells:
   if (cells.length === 0) return current;
 
   const next = new Map(current);
+  const owned = new Set<number>();
   // Os índices da API são relativos à página (seção 6).
-  for (const [row, column] of cells) next.set(rowOffset + row, new Set([...(next.get(rowOffset + row) ?? []), column]));
+  for (const [row, column] of cells) {
+    const absolute = rowOffset + row;
+    let set = next.get(absolute) as Set<number> | undefined;
+    if (set === undefined) {
+      set = new Set<number>();
+      next.set(absolute, set);
+      owned.add(absolute);
+    } else if (!owned.has(absolute)) {
+      set = new Set(set);
+      next.set(absolute, set);
+      owned.add(absolute);
+    }
+    set.add(column);
+  }
   return next;
 }
 
@@ -483,6 +497,12 @@ function withTruncated(current: ReadonlyMap<number, ReadonlySet<number>>, cells:
  */
 export function createQueryRunner({ connectionId, database, queryClient, toast, onSession, initial, title, evaluator, journal = false }: QueryRunnerOptions): QueryRunner {
   let state: RunnerState = initial?.state ?? { status: "idle" };
+  /**
+   * Buffer mutável de linhas do resultado atual: `loadMore` acrescenta com `push` (crescimento geométrico amortizado O(N) no V8)
+   * em vez de `[...current.rows, ...rows]` (que copiava todo o array a cada página em O(N²/P) e fragmentava o Large Object Space).
+   */
+  let ownedRows: QueryRow[] | null = null;
+  let historyTimer: ReturnType<typeof setTimeout> | null = null;
   const listeners = new Set<() => void>();
   const values = createTabValuesStore(initial?.values);
   const reveal = createRevealStore();
@@ -671,12 +691,34 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     };
   }
 
+  function clearHistoryTimer() {
+    if (historyTimer !== null) {
+      clearTimeout(historyTimer);
+      historyTimer = null;
+    }
+  }
+
   function refreshHistory(origin?: QueryOrigin) {
+    clearHistoryTimer();
     if (!journal || origin === "auto-refresh") return;
     if (typeof (queryClient as { invalidateQueries?: unknown }).invalidateQueries === "function") {
       void queryClient.invalidateQueries({ queryKey: ["journal", "history"] });
       void queryClient.invalidateQueries({ queryKey: ["user-journal"] });
     }
+  }
+
+  /** Durante paginações seguidas (`loadMore`), agrupa a invalidação do Histórico para evitar milhares de refetches por segundo. */
+  function scheduleLoadMoreHistoryRefresh(hasMore: boolean) {
+    if (!journal) return;
+    if (!hasMore) {
+      refreshHistory();
+      return;
+    }
+    if (historyTimer !== null) return;
+    historyTimer = setTimeout(() => {
+      historyTimer = null;
+      refreshHistory();
+    }, 1500);
   }
 
   function rowsPerPagePreference(): number {
@@ -988,6 +1030,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
       // RN-AVISO-003: o aviso é um por resultado, e o resultado que a atualização automática refaz é o mesmo: quem já foi avisado não é de novo (nem pelo
       // "carregar mais" que vem depois dela).
       if (!auto) truncationWarned = false;
+      ownedRows = data.rows;
       set({
         status: "rows",
         id: auto && previous?.status === "rows" && sameColumns(previous.columns, data.columns) ? previous.id : ++resultId,
@@ -1717,6 +1760,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
               live = null;
               patch((run) => withEntry(run, index, { status: "ok", affected: data.rowsAffected, elapsedMs: data.elapsedMs }));
             } else {
+              ownedRows = data.rows;
               const rows: RowsState = {
                 status: "rows",
                 id: ++resultId,
@@ -1866,9 +1910,12 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
 
       if (page.ok) {
         const { rows, truncatedCells, hasMore } = page.data;
-        set({ ...current, rows: [...current.rows, ...rows], truncated: withTruncated(current.truncated, truncatedCells, current.rows.length), hasMore, pages: current.pages + 1, loadingMore: false, cancelling: false });
+        const previousLength = current.rows.length;
+        if (ownedRows !== current.rows) ownedRows = current.rows.slice();
+        for (let i = 0; i < rows.length; i++) ownedRows.push(rows[i]);
+        set({ ...current, rows: ownedRows, truncated: withTruncated(current.truncated, truncatedCells, previousLength), hasMore, pages: current.pages + 1, loadingMore: false, cancelling: false });
         warnTruncated(page.data);
-        if (rows.length > 0) refreshHistory();
+        if (rows.length > 0) scheduleLoadMoreHistoryRefresh(hasMore);
         outcome = { kind: "loaded" };
         return;
       }
@@ -1959,6 +2006,12 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     const answer = deciding;
     deciding = null;
     answer?.("stop");
+    clearHistoryTimer();
+    // Encerra o Worker dedicado do navegador ao desconectar (ele reabre sob demanda na próxima avaliação); os valores da aba ficam até `retire()` (RN-VAR-023).
+    if (evaluator === undefined && host !== null) {
+      host.dispose();
+      host = null;
+    }
 
     return released;
   }
@@ -1967,6 +2020,8 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     const released = release();
 
     retired = true;
+    ownedRows = null;
+    clearHistoryTimer();
     // RN-VAR-023 e RN-SEG-001: os valores saem com o executor (aba fechada, banco ou conexão trocados, bloqueio), e o Worker também.
     values.clear();
     host?.dispose();

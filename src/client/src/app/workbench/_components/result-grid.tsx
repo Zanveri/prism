@@ -439,6 +439,8 @@ export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort
 type ResultGridProps = {
   columns: QueryColumn[];
   rows: QueryRow[];
+  /** Quantidade atual de linhas em `rows` (permite que `memo(ResultGrid)` reaja ao crescimento amortizado do array em `loadMore`). */
+  rowCount?: number;
   truncated: ReadonlyMap<number, ReadonlySet<number>>;
   /** RN-EDIT-009: as colunas de cada linha nova salva na aba de consulta que o banco preencheu. */
   generated?: ReadonlyMap<number, ReadonlySet<number>>;
@@ -526,8 +528,8 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
   const rows = editing?.rows ?? read;
   const gridId = useId();
   const cellIdOf = useCallback((row: number, column: number) => `${gridId}-${row}-${column}`, [gridId]);
-  // A primeira página é a que conta para a largura de saída: carregar mais não muda o que está na tela.
-  const [firstPage] = useState(read);
+  // A primeira página (até 200 linhas) é a que conta para a largura de saída: carregar mais não muda o que está na tela nem retém o array inteiro.
+  const [firstPage] = useState(() => read.slice(0, 200));
   // RN-EDIT-002: a marca "somente leitura" do cabeçalho cabe na largura de saída quando o catálogo responde (na aba de consulta).
   const readOnly = editing?.columnReadOnly ?? null;
   const marks = useMemo(() => readOnly?.map((marked) => (marked ? editCopy.readOnlyMark : null)) ?? null, [readOnly]);

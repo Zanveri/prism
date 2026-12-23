@@ -250,6 +250,7 @@ export function getBridge(): PrismBridge {
       openExternalEditor: async () => false,
       choosePluginFolder: async () => null,
       chooseSqliteFile: async () => null,
+      trimMemory: async () => {},
     };
   }
 
@@ -713,5 +714,17 @@ export async function chooseSqliteFile(): Promise<string | null> {
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Solicita ao Electron/Chromium a limpeza do cache de recursos em memória (`webFrame.clearCache` + `session.clearCache`).
+ * Nunca lança: fora do Electron ou em testes sem ponte é no-op.
+ */
+export function trimRendererMemory(): void {
+  try {
+    void getBridge().trimMemory?.()?.catch(() => undefined);
+  } catch {
+    // Fora do Electron ou sem ponte configurada.
   }
 }

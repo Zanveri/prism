@@ -148,6 +148,12 @@ export function getReferencedBy(sessionId: string, schema: string, table: string
 export const keepUntilRefreshed = { staleTime: Infinity, gcTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false, retryOnMount: false } as const;
 
 /**
+ * Como `keepUntilRefreshed` enquanto alguma vista estiver observando a consulta (`staleTime: Infinity`), mas com `gcTime` finito (5 minutos)
+ * para que metadados de abas já fechadas e consultas de plugins por forma de resultado não fiquem retidos indefinidamente em memória.
+ */
+export const keepUntilRefreshedOrUnused = { staleTime: Infinity, gcTime: 5 * 60_000, refetchOnWindowFocus: false, refetchOnReconnect: false, retryOnMount: false } as const;
+
+/**
  * O outro banco do servidor numa chave de consulta (RN-ARVORE-006): um objeto, que nome de esquema (texto) nunca imita. O banco da
  * conexão não entra, e as chaves dele são as de antes da lista dos bancos.
  */

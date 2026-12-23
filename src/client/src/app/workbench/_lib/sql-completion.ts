@@ -10,6 +10,7 @@ import type { ObjectNames } from "./database-sessions.schema";
 import { databaseOfKey } from "./database-sessions.service";
 import type { NavNode } from "./navigator-model";
 import { levelPathOf, type CachedLevel } from "./navigator-search";
+import { getSharedSchemaCompletion } from "./sql-catalog-cache";
 import { completionCopy as copy } from "./sql-completion.copy";
 import { uppercaseWords } from "./sql-keyword-case";
 import { statementUsesSchema } from "./sql-references";
@@ -184,9 +185,16 @@ function named(completion: Completion, apply: string, prefix = ""): NameCompleti
 
 export const sameLevels = (a: readonly CachedLevel[], b: readonly CachedLevel[]) => a.length === b.length && a.every((level, index) => level.key === b[index].key && level.nodes === b[index].nodes);
 
+export type SharedCompletionCache = {
+  queryClient: QueryClient;
+  connectionId: () => string | null;
+  database: () => string | undefined;
+};
+
 /**
  * Os nomes da árvore, na hora de pedir a sugestão: lê o cache a cada pedido (o usuário abre nós da árvore enquanto escreve) e só refaz a
- * estrutura quando algum nível mudou. O TanStack guarda a MESMA lista enquanto o dado não muda, então comparar as listas por identidade basta.
+ * estrutura quando algum nível mudou. Quando `shared` é informado, a estrutura compilada é compartilhada entre todas as abas do mesmo banco
+ * e descartada assim que a árvore da conexão sai do cache (Desconectar, Atualizar, bloqueio).
  */
 export function namesSource(
   read: () => readonly CachedLevel[],
@@ -195,6 +203,7 @@ export function namesSource(
   readObjectNames?: () => ObjectNames | undefined,
   readSchemaCompletion?: () => SchemaCompletionMode,
   readBlankLines?: () => boolean,
+  shared?: SharedCompletionCache,
 ): CompletionSource {
   let built: {
     levels: readonly CachedLevel[];
@@ -206,10 +215,6 @@ export function namesSource(
   return (context) => {
     const levels = read();
     const objectNames = readObjectNames?.();
-    if (built === null || built.objectNames !== objectNames || !sameLevels(built.levels, levels)) {
-      built = { levels, objectNames, plain: null, qualified: null };
-    }
-
     const mode = readSchemaCompletion?.() ?? "auto";
     const qualify =
       mode === "always"
@@ -218,9 +223,32 @@ export function namesSource(
           ? false
           : statementUsesSchema(context.state.doc.toString(), context.pos, engine, readBlankLines?.() ?? false);
 
-    const source = qualify
-      ? (built.qualified ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, true) }))
-      : (built.plain ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, false) }));
+    let source: CompletionSource;
+    const connectionId = shared?.connectionId() ?? null;
+    if (shared !== undefined && connectionId !== null) {
+      built = null;
+      source = getSharedSchemaCompletion(
+        shared.queryClient,
+        connectionId,
+        shared.database(),
+        dialect,
+        engine,
+        levels,
+        objectNames,
+        qualify,
+        (qualifyTopLevel) => completionNamespace(levels, engine, objectNames, qualifyTopLevel),
+      );
+    } else if (levels.length === 0 && objectNames === undefined) {
+      built = null;
+      source = schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, qualify) });
+    } else {
+      if (built === null || built.objectNames !== objectNames || !sameLevels(built.levels, levels)) {
+        built = { levels, objectNames, plain: null, qualified: null };
+      }
+      source = qualify
+        ? (built.qualified ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, true) }))
+        : (built.plain ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, false) }));
+    }
 
     // A fonte do `lang-sql` é síncrona.
     const result = source(context) as CompletionResult | null;
@@ -252,6 +280,8 @@ type SqlCompletionOptions = {
   schemaCompletion?: () => SchemaCompletionMode;
   /** Se a linha em branco separa os comandos (RN-SQL-018), usada no modo `auto` para isolar o comando do cursor. */
   blankLines?: () => boolean;
+  /** Cache compartilhado entre abas do mesmo banco, descartado automaticamente quando a árvore da conexão sai do cache. */
+  shared?: SharedCompletionCache;
   /** As colunas de `nome.` e a junção (RN-SQL-025), que buscam no banco o que a árvore ainda não trouxe (`sql-catalog-completion.ts`); sem isto, só o que a árvore já carregou. */
   catalog?: { sources: readonly CompletionSource[]; owns: (context: CompletionContext) => boolean };
   /**
@@ -292,9 +322,9 @@ function keywordsSource(dialect: SQLDialect): CompletionSource {
  * pessoa descer com as setas até uma sugestão; Esc fecha a lista, e Ctrl+Espaço a abre. Sem ícones: o texto da sugestão (esquema, tabela, tipo
  * da coluna) já diz o que é, e o leitor de tela o lê.
  */
-export function sqlCompletion({ dialect, engine, levels, objectNames, schemaCompletion, blankLines, catalog, variables }: SqlCompletionOptions): Extension {
+export function sqlCompletion({ dialect, engine, levels, objectNames, schemaCompletion, blankLines, shared, catalog, variables }: SqlCompletionOptions): Extension {
   // Onde a fonte das colunas completa `nome.`, a de nomes se cala: as colunas do cache saem de lá, com o tipo, e não duas vezes.
-  const names = namesSource(levels, dialect, engine, objectNames, schemaCompletion, blankLines);
+  const names = namesSource(levels, dialect, engine, objectNames, schemaCompletion, blankLines, shared);
   const sql = [keywordsSource(dialect), catalog === undefined ? names : unlessOwned(names, catalog.owns), ...(catalog?.sources ?? [])];
 
   return [

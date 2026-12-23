@@ -29,22 +29,41 @@ export type EvaluateOutcome =
 
 export type ItemOutcome = { index: number; result: { ok: true; stored: StoredValue; steps: number } | { ok: false; error: WireDiagnostic } };
 
-export type HostOptions = { createWorker: () => WorkerLike; timers?: Timers; perItemMilliseconds?: number; perRunMilliseconds?: number };
+export type HostOptions = {
+  createWorker: () => WorkerLike;
+  timers?: Timers;
+  perItemMilliseconds?: number;
+  perRunMilliseconds?: number;
+  /** Tempo ocioso após a última avaliação antes de encerrar o Worker automaticamente para devolver RAM ao SO (0 desliga). */
+  idleMilliseconds?: number;
+};
+
+/** Tempo ocioso padrão para encerrar o Worker dedicado do navegador (reaberto sob demanda na próxima avaliação). */
+export const defaultWorkerIdleMs = 60_000;
 
 export class EvaluatorHost {
   private readonly createWorker: () => WorkerLike;
   private readonly timers: Timers;
   private readonly perItem: number;
   private readonly perRun: number;
+  private readonly idleMs: number;
   private worker: WorkerLike | null = null;
+  private idleTimer: unknown = null;
   private nextId = 1;
   private settle: ((outcome: EvaluateOutcome) => void) | null = null;
 
-  constructor({ createWorker, timers = browserTimers, perItemMilliseconds = limits.millisecondsPerDeclaration, perRunMilliseconds = limits.millisecondsPerRun }: HostOptions) {
+  constructor({
+    createWorker,
+    timers = browserTimers,
+    perItemMilliseconds = limits.millisecondsPerDeclaration,
+    perRunMilliseconds = limits.millisecondsPerRun,
+    idleMilliseconds = 0,
+  }: HostOptions) {
     this.createWorker = createWorker;
     this.timers = timers;
     this.perItem = perItemMilliseconds;
     this.perRun = perRunMilliseconds;
+    this.idleMs = idleMilliseconds;
   }
 
   /** Se há um Worker aberto (depois de terminado, o próximo pedido abre outro). */
@@ -52,10 +71,34 @@ export class EvaluatorHost {
     return this.worker !== null;
   }
 
+  private clearIdleTimer(): void {
+    if (this.idleTimer !== null) {
+      this.timers.clear(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private scheduleIdleDispose(): void {
+    this.clearIdleTimer();
+    if (this.idleMs <= 0 || this.worker === null || this.settle !== null) return;
+    this.idleTimer = this.timers.set(() => {
+      this.idleTimer = null;
+      if (this.settle !== null) return;
+      const worker = this.worker;
+      this.worker = null;
+      if (worker !== null) {
+        worker.onmessage = null;
+        worker.onerror = null;
+        worker.terminate();
+      }
+    }, this.idleMs);
+  }
+
   /** Avalia os itens pedidos; resolve quando o Worker acaba, falha ou é terminado por passar do tempo. Um pedido por vez. */
   evaluate(request: Omit<EvaluateRequest, "id" | "kind">): Promise<EvaluateOutcome> {
     if (this.settle !== null) return Promise.reject(new Error(phrase.evaluationBusy()));
 
+    this.clearIdleTimer();
     const worker = (this.worker ??= this.createWorker());
     const id = this.nextId++;
     const items: ItemOutcome[] = [];
@@ -69,6 +112,7 @@ export class EvaluatorHost {
         this.timers.clear(runTimer);
         if (itemTimer !== null) this.timers.clear(itemTimer);
         this.settle = null;
+        this.scheduleIdleDispose();
         resolve(outcome);
       };
 
@@ -112,12 +156,14 @@ export class EvaluatorHost {
     });
   }
 
-  /** Termina o Worker aberto (ao fechar a aba, ao bloquear). Um pedido em andamento acaba como falha. */
+  /** Termina o Worker aberto (ao fechar a aba, ao bloquear, ao desconectar ou por ociosidade). Um pedido em andamento acaba como falha. */
   dispose(): void {
+    this.clearIdleTimer();
     const worker = this.worker;
     this.worker = null;
     if (worker !== null) {
       worker.onmessage = null;
+      worker.onerror = null;
       worker.terminate();
     }
     this.settle?.({ kind: "failed", items: [], message: phrase.internal("o script") });
@@ -135,7 +181,7 @@ export interface Evaluator {
   dispose(): void;
 }
 
-/** O hospedeiro de verdade, com o Worker do pacote, aberto só no primeiro pedido. */
+/** O hospedeiro de verdade, com o Worker do pacote, aberto só no primeiro pedido e encerrado automaticamente após ficar ocioso. */
 export function createEvaluatorHost(): Evaluator {
-  return new EvaluatorHost({ createWorker: createBrowserWorker });
+  return new EvaluatorHost({ createWorker: createBrowserWorker, idleMilliseconds: defaultWorkerIdleMs });
 }

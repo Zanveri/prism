@@ -31,13 +31,13 @@ import { isMacPlatform } from "@/lib/utils/platform";
 import { hasFailedList, markFailedList } from "../_lib/catalog-fetch-failures";
 import type { ObjectNames } from "../_lib/database-sessions.schema";
 import { databaseSessionKey, isSessionLost, objectNamesKey, objectNamesQuery, reopenDatabaseSession } from "../_lib/database-sessions.service";
-import type { CachedLevel } from "../_lib/navigator-search";
 import { completionTheme, highlight } from "../_lib/completion-theme";
 import { richSqlHighlight } from "../_lib/rich-sql-highlight";
+import { getSharedLinkCatalog } from "../_lib/sql-catalog-cache";
 import { catalogCompletion, type CatalogCompletion } from "../_lib/sql-catalog-completion";
 import { cachedLevels, sqlCompletion } from "../_lib/sql-completion";
 import { tableLinks } from "../_lib/table-link-extension";
-import { defaultSchemasOf, linkCatalog, tableLinkAt, type LinkCatalog, type TableLink } from "../_lib/table-links";
+import { defaultSchemasOf, tableLinkAt, type TableLink } from "../_lib/table-links";
 import { liveEditors } from "../_lib/live-editors";
 import { sqlEditorDropTargets } from "../_lib/sql-editor-drop";
 import { flashRun, runFlash } from "../_lib/run-flash";
@@ -430,9 +430,6 @@ type SqlEditorProps = {
 /** O macOS usa o ⌘ onde os outros usam o Ctrl (RN-LINK-001). */
 const isMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
 
-/** Os níveis da árvore são os mesmos objetos enquanto nenhuma consulta deles mudou: o catálogo dos links só é refeito quando algum muda. */
-const sameLevels = (a: readonly CachedLevel[], b: readonly CachedLevel[]) => a.length === b.length && a.every((level, index) => level.key === b[index].key && level.nodes === b[index].nodes);
-
 /**
  * O editor de SQL (CodeMirror 6). O texto não é estado do React: mora no editor, que avisa quem o
  * guarda com atraso, para uma tecla não redesenhar a área de trabalho. Ctrl+Enter executa
@@ -625,17 +622,14 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
   // Os níveis da árvore são lidos na hora do pedido, da conexão desta aba (só o cache: as colunas de `tabela.` e as chaves da junção quem busca é o `catalogCompletion`, RN-CONFIG-004).
   const readLevels = useEffectEvent(() => (connectionId === null ? [] : cachedLevels(queryClient, connectionId, database)));
   const readObjectNames = useEffectEvent(() => (connectionId === null ? undefined : queryClient.getQueryData<ObjectNames>(objectNamesKey(connectionId, database))));
-  // RN-LINK-001: o catálogo é o do autocompletar (o cache da árvore do banco da aba, sem consulta nova), e o esquema padrão sai do usuário da conexão.
-  const catalogCache = useRef<{ levels: CachedLevel[]; names: ObjectNames | undefined; catalog: LinkCatalog } | null>(null);
+  // RN-LINK-001: o catálogo é compartilhado entre todas as abas do mesmo banco (`sql-catalog-cache.ts`) e descartado ao desconectar.
   const findLink = useEffectEvent((sql: string, offset: number, tokens: Parameters<typeof tableLinkAt>[5]): TableLink | null => {
     if (connectionId === null || onOpenTable === undefined) return null;
     const levels = readLevels();
     const names = readObjectNames();
-    if (catalogCache.current === null || catalogCache.current.names !== names || !sameLevels(catalogCache.current.levels, levels)) {
-      catalogCache.current = { levels, names, catalog: linkCatalog(levels, names) };
-    }
+    const catalog = getSharedLinkCatalog(queryClient, connectionId, database, levels, names);
     const userName = queryClient.getQueryData<{ id: string; userName: string }[]>(connectionsQuery.queryKey)?.find((connection) => connection.id === connectionId)?.userName;
-    return tableLinkAt(sql, offset, engineNow.current, catalogCache.current.catalog, defaultSchemasOf(engineNow.current, userName), tokens);
+    return tableLinkAt(sql, offset, engineNow.current, catalog, defaultSchemasOf(engineNow.current, userName), tokens);
   });
   const openLink = useEffectEvent((link: TableLink) => onOpenTable?.({ schema: link.schema, name: link.name }));
   const needsLinkCatalog = useEffectEvent(() => {
@@ -755,6 +749,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
       objectNames: () => readObjectNames(),
       schemaCompletion: () => schemaCompletionNow.current,
       blankLines: () => blankLinesNow.current,
+      shared: { queryClient, connectionId: () => connectionNow(), database: () => databaseNow() },
       catalog: catalogCompletionRef.current,
       variables: variableCompletion.current,
     });

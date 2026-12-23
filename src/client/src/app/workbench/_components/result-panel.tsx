@@ -537,6 +537,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                   columns={columnsOverride ?? rows.columns}
                   columnDescriptions={columnDescriptions}
                 rows={rows.rows}
+                rowCount={rows.rows.length}
                 truncated={rows.truncated}
                 generated={rows.generated}
                 nullText={nullText}

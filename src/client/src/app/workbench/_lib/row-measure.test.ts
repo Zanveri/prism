@@ -514,10 +514,17 @@ describe("a regra que evita repetir o E2", () => {
     expect(virtualizerCalls(navigator)).toEqual([expect.stringContaining("estimateSize: () => rowHeight")]);
   });
 
-  it("todo virtualizador (`useVirtualizer(…)`) observa a rolagem por `observeRenderedOffset`: a árvore e as duas direções da grade", () => {
+  it("todo virtualizador (`useVirtualizer(…)`) observa a rolagem por `observeRenderedOffset`: a árvore, a grade, as estatísticas, o histórico e a auditoria", () => {
     const calls = components().flatMap(({ file, source }) => virtualizerCalls(source).map((call) => ({ file, call })));
 
-    expect(calls.map(({ file }) => file).sort()).toEqual(["app/workbench/_components/navigator.tsx", "app/workbench/_components/result-grid.tsx", "app/workbench/_components/result-grid.tsx"]);
+    expect(calls.map(({ file }) => file).sort()).toEqual([
+      "app/settings/_components/audit-section.tsx",
+      "app/workbench/_components/history-panel.tsx",
+      "app/workbench/_components/navigator.tsx",
+      "app/workbench/_components/result-grid.tsx",
+      "app/workbench/_components/result-grid.tsx",
+      "app/workbench/_components/script-statistics.tsx",
+    ]);
     expect(calls.filter(({ call }) => !/observeElementOffset: observeRenderedOffset\b/.test(call))).toEqual([]);
   });
 

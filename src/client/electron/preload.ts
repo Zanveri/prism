@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 import { versionFromArgv, windowIdFromArgv } from "./app-version";
 import { localeFromArgv, type Locale } from "./locale";
@@ -48,6 +48,8 @@ export type PrismBridge = {
   choosePluginFolder(): Promise<string | null>;
   /** Abre o explorador de arquivos nativo do SO para escolher o arquivo de um banco SQLite (`prism:sqlite-file`). */
   chooseSqliteFile(): Promise<string | null>;
+  /** Limpa o cache interno do Blink (`webFrame.clearCache`) e da sessão Chromium após desconexões ou bloqueio. */
+  trimMemory?(): Promise<void>;
 };
 
 /**
@@ -371,6 +373,10 @@ const bridge: PrismBridge = {
   openExternalEditor: (request) => ipcRenderer.invoke("prism:open-external-editor", request),
   choosePluginFolder: () => ipcRenderer.invoke("prism:plugin-folder"),
   chooseSqliteFile: () => ipcRenderer.invoke("prism:sqlite-file"),
+  trimMemory: () => {
+    webFrame.clearCache();
+    return ipcRenderer.invoke("prism:trim-memory");
+  },
   verification: {
     claim: (claim) => ipcRenderer.invoke("prism:verification-claim", claim),
     finish: (done) => ipcRenderer.invoke("prism:verification-finish", done),

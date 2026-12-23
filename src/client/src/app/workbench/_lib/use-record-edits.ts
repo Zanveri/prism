@@ -469,8 +469,27 @@ const countReachedTheSession = (error: { code: string }) => !countRefusedBeforeT
 /** RN-SQL-017: as recusas com que as células pedidas ficam cortadas, sem o aviso central: o resultado mudou, a sessão caiu, a célula está fora dele. */
 const cellRefusals = ["RESULT_NOT_FOUND", "DATABASE_SESSION_NOT_FOUND", "CELLS_INVALID"];
 
-/** Quantos valores completos buscados para o painel "Valor" (`F7`) ficam lembrados na aba. */
+/** Quantos valores completos buscados para o painel "Valor" (`F7`) ficam lembrados na aba, e o teto total em bytes UTF-16 (8 MiB). */
 const fullCellValuesKept = 64;
+const fullCellValuesMaxBytes = 8 * 1024 * 1024;
+
+/** Limita o cache de valores completos tanto por quantidade de entradas quanto por orçamento em bytes (evitando reter vários CLOBs grandes por aba). */
+function withBoundedFullCellValue(prev: ReadonlyMap<string, string>, key: string, full: string): ReadonlyMap<string, string> {
+  if (prev.get(key) === full) return prev;
+  const next = new Map(prev);
+  next.delete(key);
+  next.set(key, full);
+  let totalBytes = 0;
+  for (const value of next.values()) totalBytes += value.length * 2;
+  while (next.size > 1 && (next.size > fullCellValuesKept || totalBytes > fullCellValuesMaxBytes)) {
+    const oldest = next.keys().next().value;
+    if (oldest === undefined) break;
+    const removed = next.get(oldest);
+    next.delete(oldest);
+    if (removed !== undefined) totalBytes -= removed.length * 2;
+  }
+  return next;
+}
 
 /** A chave de uma célula lida no resultado da API (`resultId:resultRow:column`), para guardar o valor completo buscado pelo painel "Valor". */
 function fullCellKeyOf(shown: RowsState | null, row: number, column: number): string | null {
@@ -614,7 +633,32 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   // RN-GRADE-023: o carregar das linhas que faltam, que a faixa mostra ("Carregando as linhas que faltam… 1.400 linhas") e deixa cancelar.
   const [loadingRest, setLoadingRest] = useState<string | null>(null);
   const [valueViewerOpen, setValueViewerOpen] = useState(false);
-  const [fullCellValues, setFullCellValues] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [fullCellCache, setFullCellCache] = useState<{ resultId: string | null; values: ReadonlyMap<string, string> }>(() => ({
+    resultId,
+    values: new Map(),
+  }));
+  if (fullCellCache.resultId !== resultId) {
+    if (resultId === null) {
+      setFullCellCache({ resultId: null, values: fullCellCache.values.size === 0 ? fullCellCache.values : new Map() });
+    } else if (fullCellCache.values.size === 0) {
+      setFullCellCache({ resultId, values: fullCellCache.values });
+    } else {
+      const keptIds = new Set<string>([resultId]);
+      const scriptState = runner.script.getState();
+      if (scriptState !== null) {
+        for (const item of scriptState.results) {
+          if (item.rows.resultId) keptIds.add(item.rows.resultId);
+        }
+      }
+      const next = new Map<string, string>();
+      for (const [entryKey, entryValue] of fullCellCache.values) {
+        const prefix = entryKey.slice(0, entryKey.indexOf(":"));
+        if (keptIds.has(prefix)) next.set(entryKey, entryValue);
+      }
+      setFullCellCache({ resultId, values: next });
+    }
+  }
+  const fullCellValues = fullCellCache.values;
   const loadingRef = useRef<AbortController | null>(null);
 
   // RN-EDIT-002: numa junção, a pendência de uma linha de uma tabela aparece em todas as linhas da grade que a mostram.
@@ -2371,16 +2415,9 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       if (controller.signal.aborted || !answer.ok) return;
       const full = answer.data[0];
       if (full === null || full === undefined) return;
-      setFullCellValues((prev) => {
-        if (prev.get(key) === full) return prev;
-        const next = new Map(prev);
-        next.set(key, full);
-        while (next.size > fullCellValuesKept) {
-          const oldest = next.keys().next().value;
-          if (oldest === undefined) break;
-          next.delete(oldest);
-        }
-        return next;
+      setFullCellCache((prev) => {
+        const nextValues = withBoundedFullCellValue(prev.values, key, full);
+        return nextValues === prev.values ? prev : { ...prev, values: nextValues };
       });
     });
     return () => controller.abort();

@@ -1092,6 +1092,12 @@ ipcMain.handle("prism:sqlite-file", async (event) => {
   return result.canceled ? null : (result.filePaths[0] ?? null);
 });
 
+// Limpa o cache HTTP/recursos da sessão Chromium quando a interface libera conexões ou bloqueia o cofre.
+ipcMain.handle("prism:trim-memory", async (event) => {
+  assertFromApp(event);
+  await event.sender.session.clearCache();
+});
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
