@@ -1086,7 +1086,7 @@ export function DiagramCanvas({
               aria-label={copy.exportMenu}
               hidden={!exportMenuOpen}
               className={cn(
-                "absolute right-0 top-full z-30 mt-1 flex w-48 flex-col rounded-md border border-border-strong bg-overlay p-1 shadow-lg",
+                "absolute right-0 top-full z-30 mt-1 flex w-48 flex-col rounded-md border border-border-strong bg-raised p-1 shadow-lg",
                 !exportMenuOpen && "hidden",
               )}
             >
@@ -1667,7 +1667,7 @@ export function DiagramCanvas({
                           key={problem.key}
                           role="note"
                           className={cn(
-                            "flex min-w-0 items-start gap-2 rounded-md border bg-overlay p-2.5 font-sans text-[11px] leading-relaxed text-body",
+                            "flex min-w-0 items-start gap-2 rounded-md border bg-raised p-2.5 font-sans text-[11px] leading-relaxed text-body",
                             isError ? "border-danger/50" : "border-warning/50",
                           )}
                         >

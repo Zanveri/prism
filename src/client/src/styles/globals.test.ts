@@ -1,3 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { compile } from "tailwindcss";
 import { describe, expect, it } from "vitest";
 
 import { themeModes } from "@/app/settings/_lib/preferences";
@@ -329,6 +333,30 @@ describe("todos os temas", () => {
   it("são quarenta, e cada modo de tema (menos o do sistema) é um deles", () => {
     expect(themes.map((theme) => theme.id).sort()).toEqual(themeModes.filter((mode) => mode !== "system").sort());
     expect(themes).toHaveLength(40);
+  });
+});
+
+describe("as classes de cor da tela", () => {
+  // Só as cores do Prism existem (`--color-*: initial`), e o Tailwind não avisa da classe que não conhece: ele não a gera. Foi assim que o menu
+  // "Exportar" do diagrama ficou sem fundo, com o desenho aparecendo por trás das opções.
+  it("cada uma existe: a cor que não é do tema não pinta nada, e o que devia ter fundo fica transparente", async () => {
+    const src = join(import.meta.dirname, "..");
+    // Nomes e valores de propriedade de CSS, que aparecem em transições e animações e não são classe.
+    const properties = new Set(["stroke-width", "border-color", "outline-color", "fill-box"]);
+    const usedIn = new Map<string, string>();
+    for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
+      if (!/\.tsx?$/.test(file) || /\.(test|copy)\./.test(file)) continue;
+      // Uma palavra inteira dentro de um texto, com as variantes (`hover:`) na frente e a opacidade (`/50`) atrás. Seguida de `:` é uma propriedade de CSS.
+      const classes = readFileSync(join(src, file), "utf8").matchAll(/(?<=["'`\s:])(?:bg|text|border|ring|outline|fill|stroke|divide|caret|decoration|shadow)-[a-z][a-z-]*[a-z](?=(?:\/\d+)?["'`\s])/g);
+      for (const [name] of classes) if (!properties.has(name)) usedIn.set(name, file);
+    }
+
+    const require = createRequire(import.meta.url);
+    const { build } = await compile(css, { loadStylesheet: async (id, base) => ({ path: id, base, content: readFileSync(require.resolve(`${id}/index.css`), "utf8") }) });
+    const generated = build([...usedIn.keys()]);
+
+    expect(usedIn.size).toBeGreaterThan(40);
+    expect([...usedIn].filter(([name]) => !new RegExp(`\\.${name}(?![\\w-])`).test(generated)).map(([name, file]) => `${name} (${file})`)).toEqual([]);
   });
 });
 

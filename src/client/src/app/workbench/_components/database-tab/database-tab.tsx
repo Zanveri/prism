@@ -147,7 +147,7 @@ export function DatabaseSchemasBody({
             </thead>
             <tbody className="divide-y divide-border/60">
               {filtered.map((item) => (
-                <tr key={item.name} className="hover:bg-hover/50">
+                <tr key={item.name} className="hover:bg-selected/50">
                   <td className="px-3 py-2 font-mono font-medium text-ink">{item.name}</td>
                   <td className="px-3 py-2 font-mono text-muted">{item.isSystem ? copy.systemSchema : copy.userSchema}</td>
                   <td className="px-3 py-2 font-mono text-muted">{item.tables !== null && item.tables !== undefined ? item.tables.toLocaleString(locale) : "—"}</td>

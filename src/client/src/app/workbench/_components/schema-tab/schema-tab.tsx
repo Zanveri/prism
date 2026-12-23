@@ -136,7 +136,7 @@ export function SchemaObjectsBody({
             </thead>
             <tbody className="divide-y divide-border/60">
               {filtered.map((item) => (
-                <tr key={item.name} className="hover:bg-hover/50">
+                <tr key={item.name} className="hover:bg-selected/50">
                   <td className="px-3 py-2 font-mono font-medium text-ink">{item.name}</td>
                   {kind === "tables" ? (
                     <td className="px-3 py-2 font-mono text-muted">
