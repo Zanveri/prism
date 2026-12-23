@@ -10,7 +10,7 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 
 - **Menos CPU com o Prism parado:** o logotipo da barra superior fica parado, e o da tela inicial toca a abertura uma vez e para.
 - **Menos memória depois de entrar:** a memória usada para conferir a senha volta ao sistema na hora, em vez de ficar com o Prism.
-- **Abertura mais rápida:** a tela carrega enquanto o serviço local ainda está subindo.
+- **Abertura mais rápida:** a tela carrega enquanto o serviço local ainda está subindo, e o serviço vai pré-compilado. O instalador cresce cerca de 6 MB.
 
 ## [0.8.0] - 2026-12-21
 

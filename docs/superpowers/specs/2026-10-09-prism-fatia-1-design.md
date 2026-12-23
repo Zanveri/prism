@@ -160,6 +160,8 @@ com `@codemirror/lang-sql` (editor), fontes IBM Plex empacotadas no app (sem Goo
   não sobrar processo órfão com conexões abertas.
 - **RN-API-005.** Rotas `api/user/...` respondem 401 `VAULT_LOCKED` enquanto não houver cofre
   aberto. Rotas `api/public/...` exigem só o token de lançamento.
+- **RN-API-006.** A API do pacote vai pré-compilada (ReadyToRun do .NET) em todas as plataformas.
+  Em desenvolvimento nada muda. *Acrescentada a pedido do dono em 2026-12-23.*
 
 ### 4.2 Cofre por usuário
 

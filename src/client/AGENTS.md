@@ -4162,8 +4162,8 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
 
 - `build:api -- <identificador>` (`scripts/publish-api.mjs`; `win-x64`, `linux-x64`, `osx-arm64` ou `osx-x64`, sem argumento o da
   máquina, desconhecido falha com a lista dos válidos) roda `dotnet publish ../api/Prism.Api -c Release -r <identificador>
-  --self-contained true -p:Version=<versão do package.json> -o resources/api` com `--artifacts-path .api-publish` (fora do git):
-  `bin` e `obj` dele não se misturam com os de `dotnet build` e `dotnet test` da solução (MSB3021), como no `.api-dev` do
+  --self-contained true -p:PublishReadyToRun=true -p:Version=<versão do package.json> -o resources/api` (pré-compilada, RN-API-006)
+  com `--artifacts-path .api-publish` (fora do git): `bin` e `obj` dele não se misturam com os de `dotnet build` e `dotnet test` da solução (MSB3021), como no `.api-dev` do
   `pnpm dev`. A API recebe a versão do app (RN-VERSAO-003): nenhum `.csproj` a declara. Apaga `resources/api` antes. Há uma API
   só em `resources/api`: a do identificador que foi publicado por último. **Efeito colateral conhecido:** o restore com `-r`
   acrescenta o alvo vazio `"net10.0/<identificador>": {}` aos quatro `packages.lock.json` de `src/api` (há
