@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ApiError } from "@/lib/api/prism-api";
 
-import { addRow, changeKeyOf, changesOf, deleteRow, deleteRows, editCell, editNewCell, failureOf, linkedCells, noEdits, pendingCell, pendingCount, removeNewRow, removeNewRows, savedResultOf, undoCell, undoDelete, undoNewCell, undoWhere, withoutApplied, type PendingEdits } from "./record-edits";
+import { addRow, changeKeyOf, changesOf, deleteRow, deleteRows, editCell, editNewCell, failureOf, linkedCells, noEdits, pendingCell, pendingCount, pushEditHistory, removeNewRow, removeNewRows, savedResultOf, undoCell, undoDelete, undoLastEdit, undoNewCell, undoWhere, withoutApplied, type EditHistory, type PendingEdits } from "./record-edits";
 import type { EditTarget } from "./record-edits.schema";
 import { recordsCopy } from "./records.copy";
 
@@ -328,5 +328,45 @@ describe("\"Desfazer alteração\" nas células escolhidas (RN-EDIT-004 e RN-GRA
     const edits = editCell(noEdits, 0, 1, "paga", "aberta");
 
     expect(undoWhere(edits, edits, 1, (_row, column) => column === 0, () => true)).toBeNull();
+  });
+});
+
+describe("histórico do Ctrl+Z nas pendências da grade", () => {
+  it("desfaz a última alteração passo a passo e devolve discard quando só resta uma alteração sobrando", () => {
+    let history: EditHistory = [];
+    const s1 = editCell(noEdits, 0, 1, "paga", "aberta");
+    history = pushEditHistory(noEdits, s1, history);
+    const s2 = editCell(s1, 0, 0, "10", "1");
+    history = pushEditHistory(s1, s2, history);
+    const s3 = editCell(s2, 1, 1, "cancelada", "aberta");
+    history = pushEditHistory(s2, s3, history);
+
+    const step1 = undoLastEdit(s3, history);
+    expect(step1).toEqual({ kind: "restore", edits: s2, history: [noEdits, s1] });
+    if (step1.kind !== "restore") return;
+
+    const step2 = undoLastEdit(step1.edits, step1.history);
+    expect(step2).toEqual({ kind: "restore", edits: s1, history: [noEdits] });
+    if (step2.kind !== "restore") return;
+
+    // Só resta uma alteração sobrando: desfazer descarta tudo.
+    expect(undoLastEdit(step2.edits, step2.history)).toEqual({ kind: "discard" });
+  });
+
+  it("ignora transições sem efeito e limpa o histórico quando não sobram pendências", () => {
+    const s1 = editCell(noEdits, 0, 1, "paga", "aberta");
+    const h1 = pushEditHistory(noEdits, s1, []);
+    expect(pushEditHistory(s1, editCell(s1, 0, 1, "paga", "aberta"), h1)).toBe(h1);
+    expect(pushEditHistory(s1, editCell(s1, 0, 1, "aberta", "aberta"), h1)).toEqual([]);
+    expect(undoLastEdit(noEdits, [])).toEqual({ kind: "none" });
+  });
+
+  it("sem histórico (ex.: após desfazer pelo menu ou gravação parcial), desfaz a última pendência e descarta tudo quando só resta uma", () => {
+    const two = editCell(editCell(noEdits, 0, 1, "paga", "aberta"), 1, 1, "cancelada", "aberta");
+    const first = undoLastEdit(two, []);
+    expect(first).toEqual({ kind: "restore", edits: editCell(noEdits, 0, 1, "paga", "aberta"), history: [] });
+    if (first.kind !== "restore") return;
+
+    expect(undoLastEdit(first.edits, first.history)).toEqual({ kind: "discard" });
   });
 });

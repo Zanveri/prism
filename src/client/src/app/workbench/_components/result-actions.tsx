@@ -1,5 +1,6 @@
+import { Expand, Shrink } from "lucide-react";
+
 import { ChevronIcon } from "@/components/ui";
-import { LucideExpandIcon, LucideShrinkIcon } from "@/components/ui/lucide-animated-registry";
 import { cn } from "@/lib/utils/cn";
 
 import { iconControlSize } from "../_lib/result-bar";
@@ -7,14 +8,14 @@ import { controlsOf, type PaneMode } from "../_lib/result-layout";
 import { resultPlaceCopy } from "../_lib/result-place.copy";
 import { closeShortcutLabel } from "../_lib/tab-strip";
 
-/** Maximizar: `expand` de `lucide-animated.com`. */
+/** Maximizar: `Expand` de `lucide-react`. */
 function MaximizeIcon() {
-  return <LucideExpandIcon />;
+  return <Expand width={16} height={16} strokeWidth={2} aria-hidden="true" data-icon="expand" className="flex-none" />;
 }
 
-/** Restaurar o tamanho: `shrink` de `lucide-animated.com`. */
+/** Restaurar o tamanho: `Shrink` de `lucide-react`. */
 function RestoreIcon() {
-  return <LucideShrinkIcon />;
+  return <Shrink width={16} height={16} strokeWidth={2} aria-hidden="true" data-icon="shrink" className="flex-none" />;
 }
 
 /** RN-ABAS-009: os dois só existem na barra da área de resultado da aba de consulta, com 24 px. */

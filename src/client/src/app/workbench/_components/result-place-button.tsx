@@ -1,7 +1,8 @@
 import { useState, type ComponentProps } from "react";
 
+import { LayoutGrid, LayoutPanelTop } from "lucide-react";
+
 import { ContextMenu } from "@/components/ui";
-import { LucideLayoutGridIcon, LucideLayoutPanelTopIcon } from "@/components/ui/lucide-animated-registry";
 import { cn } from "@/lib/utils/cn";
 
 import { iconControlSize } from "../_lib/result-bar";
@@ -12,14 +13,14 @@ import { placeButtonAttribute } from "./result-host";
 
 const copy = resultPlaceCopy;
 
-/** RN-ABAS-012: o ícone da aba do resultado (`layout-grid` de `lucide-animated.com`). */
-export function ResultTabIcon(props: ComponentProps<"svg">) {
-  return <LucideLayoutGridIcon data-icon="table" {...props} />;
+/** RN-ABAS-012: o ícone da aba do resultado (`LayoutGrid` de `lucide-react`). */
+export function ResultTabIcon({ className, width = 16, height = 16, strokeWidth = 2, ...props }: ComponentProps<"svg">) {
+  return <LayoutGrid width={width} height={height} strokeWidth={strokeWidth} aria-hidden="true" data-icon="table" className={cn("flex-none", className)} {...props} />;
 }
 
-/** RN-ABAS-014: o ícone de "Onde mostrar o resultado" (`layout-panel-top` de `lucide-animated.com`). */
-export function ResultPlaceIcon(props: ComponentProps<"svg">) {
-  return <LucideLayoutPanelTopIcon data-icon="panel" {...props} />;
+/** RN-ABAS-014: o ícone de "Onde mostrar o resultado" (`LayoutPanelTop` de `lucide-react`). */
+export function ResultPlaceIcon({ className, width = 16, height = 16, strokeWidth = 2, ...props }: ComponentProps<"svg">) {
+  return <LayoutPanelTop width={width} height={height} strokeWidth={strokeWidth} aria-hidden="true" data-icon="panel" className={cn("flex-none", className)} {...props} />;
 }
 
 /** O botão de ícone da barra do resultado: o mesmo do zoom, da atualização automática e dos botões de recolher e maximizar (24 px, RN-ABAS-009). */

@@ -839,3 +839,135 @@ describe("o alvo do Gerar SQL e do Copiar como, a busca e a faixa no contexto (s
     expect(view.show().editing!.valueViewer!.editable).toEqual({ editable: true });
   });
 });
+
+describe("Ctrl+Z nas alterações da grade (onUndo)", () => {
+  async function editField(view: ReturnType<typeof mount>, row: number, column: number, value: string) {
+    view.show().editing!.onEdit({ row, column }, value);
+    await settle();
+    view.show().editing!.onCommit();
+  }
+
+  it("desfaz a última alteração feita e, quando só resta mais uma sobrando, descarta todas as alterações e limpa a faixa", async () => {
+    const view = mount(fakeRunner(rowsState()));
+
+    await editField(view, 0, 1, "Ana1");
+    await editField(view, 0, 2, "11");
+    await editField(view, 1, 1, "Bia1");
+
+    expect(view.show().pending).toBe(2);
+    expect(view.show().editing!.marks.get(0)?.pending.get(1)).toBe("Ana1");
+    expect(view.show().editing!.marks.get(0)?.pending.get(2)).toBe("11");
+    expect(view.show().editing!.marks.get(1)?.pending.get(1)).toBe("Bia1");
+
+    // 1º Ctrl+Z: desfaz apenas a 3ª alteração (linha 1, coluna 1)
+    view.show().editing!.onUndo!();
+    expect(view.show().pending).toBe(1);
+    expect(view.show().editing!.marks.has(1)).toBe(false);
+    expect(view.show().editing!.marks.get(0)?.pending.get(1)).toBe("Ana1");
+    expect(view.show().editing!.marks.get(0)?.pending.get(2)).toBe("11");
+
+    // 2º Ctrl+Z: desfaz a 2ª alteração (linha 0, coluna 2), mantendo a 1ª
+    view.show().editing!.onUndo!();
+    expect(view.show().pending).toBe(1);
+    expect(view.show().editing!.marks.get(0)?.pending.get(1)).toBe("Ana1");
+    expect(view.show().editing!.marks.get(0)?.pending.has(2)).toBe(false);
+
+    // 3º Ctrl+Z: só restava uma alteração sobrando — descarta todas as alterações
+    view.show().editing!.onUndo!();
+    expect(view.show().pending).toBe(0);
+    expect(view.show().editing!.marks.size).toBe(0);
+    expect(view.show().banner.failure).toBeNull();
+    expect(view.show().banner.notice).toBeNull();
+  });
+
+  it("desfaz edições sucessivas na mesma célula passo a passo e descarta tudo ao desfazer a última", async () => {
+    const view = mount(fakeRunner(rowsState()));
+
+    await editField(view, 0, 1, "Ana1");
+    await editField(view, 0, 1, "Ana2");
+    expect(view.show().editing!.marks.get(0)?.pending.get(1)).toBe("Ana2");
+
+    view.show().editing!.onUndo!();
+    expect(view.show().editing!.marks.get(0)?.pending.get(1)).toBe("Ana1");
+    expect(view.show().pending).toBe(1);
+
+    view.show().editing!.onUndo!();
+    expect(view.show().pending).toBe(0);
+    expect(view.show().editing!.marks.size).toBe(0);
+  });
+
+  it("desfaz adição e edição em linha nova ajustando a seleção ao remover a linha nova", async () => {
+    const view = mount(fakeRunner(rowsState()));
+
+    view.show().editing!.onNewRow();
+    await settle();
+    expect(view.show().editing!.rows).toHaveLength(4);
+    expect(view.show().editing!.active?.row).toBe(3);
+
+    await editField(view, 3, 1, "Nova");
+    expect(view.show().editing!.rows[3][1]).toBe("Nova");
+
+    // 1º Ctrl+Z: limpa o campo digitado mantendo a linha nova
+    view.show().editing!.onUndo!();
+    expect(view.show().editing!.rows).toHaveLength(4);
+    expect(view.show().editing!.rows[3][1]).toBeNull();
+
+    // 2º Ctrl+Z: só restava a linha nova — descarta tudo e remove a linha nova
+    view.show().editing!.onUndo!();
+    expect(view.show().pending).toBe(0);
+    expect(view.show().editing!.rows).toHaveLength(3);
+  });
+
+  it("desfaz exclusão de linha restaurando a edição anterior que havia nela", async () => {
+    const view = mount(fakeRunner(rowsState()));
+
+    await editField(view, 0, 1, "Ana1");
+    view.show().editing!.onActivate({ row: 0, column: 1 });
+    view.show().editing!.onDeleteRows();
+    await settle();
+    expect(view.show().editing!.marks.get(0)?.deleted).toBe(true);
+
+    // 1º Ctrl+Z: desfaz a exclusão e traz de volta a edição "Ana1"
+    view.show().editing!.onUndo!();
+    expect(view.show().editing!.marks.get(0)?.deleted).toBe(false);
+    expect(view.show().editing!.marks.get(0)?.pending.get(1)).toBe("Ana1");
+
+    // 2º Ctrl+Z: descarta tudo
+    view.show().editing!.onUndo!();
+    expect(view.show().pending).toBe(0);
+    expect(view.show().editing!.marks.size).toBe(0);
+  });
+
+  it("após desfazer uma alteração pelo menu de contexto deixando só mais uma sobrando, Ctrl+Z descarta tudo", async () => {
+    const view = mount(fakeRunner(rowsState()));
+
+    await editField(view, 0, 1, "Ana1");
+    await editField(view, 1, 1, "Bia1");
+
+    view.show().editing!.onMenu({ row: 0, column: 1 }, { x: 1, y: 1 }, false);
+    await settle();
+    choose(view, "undo");
+    expect(view.show().pending).toBe(1);
+    expect(view.show().editing!.marks.has(0)).toBe(false);
+    expect(view.show().editing!.marks.get(1)?.pending.get(1)).toBe("Bia1");
+
+    view.show().editing!.onUndo!();
+    expect(view.show().pending).toBe(0);
+    expect(view.show().editing!.marks.size).toBe(0);
+  });
+
+  it("descartar pela última alteração limpa também o erro de um Salvar recusado", async () => {
+    rt.service.saveEditsOrRefuse.mockResolvedValueOnce({ ok: false, error: { status: 422, code: "SQL_EXECUTION_FAILED", title: "Erro", detail: "violação de chave", errors: null, extensions: { change: 0 } } });
+    const view = mount(fakeRunner(rowsState()));
+
+    await editField(view, 0, 1, "Ana1");
+    view.show().banner.onSave();
+    await settle();
+    expect(view.show().banner.failure).not.toBeNull();
+    expect(view.show().pending).toBe(1);
+
+    view.show().editing!.onUndo!();
+    expect(view.show().pending).toBe(0);
+    expect(view.show().banner.failure).toBeNull();
+  });
+});

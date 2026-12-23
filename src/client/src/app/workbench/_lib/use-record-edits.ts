@@ -80,13 +80,16 @@ import {
   noEdits,
   pendingCell,
   pendingCount,
+  pushEditHistory,
   referenceOf,
   removeNewRows,
   savedResultOf,
+  undoLastEdit,
   undoWhere,
   undoWholeColumns,
   withColumnsWritten,
   withoutApplied,
+  type EditHistory,
   type EditValue,
   type PendingEdits,
   type PlannedChanges,
@@ -548,6 +551,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
 
   const [stored, setStored] = useState(() => recall(tabId, "edits") ?? null);
   const edits: PendingEdits = stored !== null && stored.resultId === resultId ? stored.edits : noEdits;
+  const history: EditHistory = stored !== null && stored.resultId === resultId ? (stored.history ?? []) : [];
   const [answer, setAnswer] = useState<TargetAnswer | null>(null);
   const known = answer !== null && answer.resultId === resultId ? answer : null;
   const target = known?.target ?? null;
@@ -629,9 +633,9 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const columnReadOnly = useMemo(() => (subject === "result" && target !== null ? target.columns.map((column) => !column.editable) : null), [subject, target]);
 
   // Tudo o que as ações leem depois de um `await`: o estado de agora, e não o da renderização em que a ação começou.
-  const latest = useRef({ shown, resultId, edits, target, readOnlyReason, busy, personBusy, saving, active, selection, layout, scope, building: building !== null });
+  const latest = useRef({ shown, resultId, edits, history, target, readOnlyReason, busy, personBusy, saving, active, selection, layout, scope, building: building !== null });
   useEffect(() => {
-    latest.current = { shown, resultId, edits, target, readOnlyReason, busy, personBusy, saving, active, selection, layout, scope, building: building !== null };
+    latest.current = { shown, resultId, edits, history, target, readOnlyReason, busy, personBusy, saving, active, selection, layout, scope, building: building !== null };
   });
 
   /**
@@ -672,12 +676,18 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const asking = useRef<{ resultId: string; promise: Promise<EditTarget | null> } | null>(null);
 
   const putEdits = useCallback(
-    (next: PendingEdits) => {
+    (next: PendingEdits, mode: { kind: "record" } | { kind: "replace"; history: EditHistory } | { kind: "reset" } = { kind: "record" }) => {
       const id = latest.current.resultId;
       if (id === null) return;
-      const value = { resultId: id, edits: next };
+      const nextHistory: EditHistory =
+        mode.kind === "reset"
+          ? []
+          : mode.kind === "replace"
+            ? mode.history
+            : pushEditHistory(latest.current.edits, next, latest.current.history);
+      const value = { resultId: id, edits: next, history: nextHistory };
       // A grade de agora também: a linha nova acrescentada aqui já é uma posição que a seleção acha, antes da renderização seguinte.
-      latest.current = { ...latest.current, edits: next, layout: { ...latest.current.layout, added: next.added.map((row) => row.id) } };
+      latest.current = { ...latest.current, edits: next, history: nextHistory, layout: { ...latest.current.layout, added: next.added.map((row) => row.id) } };
       remember(tabId, "edits", value);
       setStored(value);
     },
@@ -1680,7 +1690,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     // O recado da faixa é da última tentativa (o aviso do "Duplicar linha" fica até a próxima ação de edição, RN-EDIT-016).
     if (latest.current.saving) return say(reason ?? null);
     say(null);
-    if (next !== null) putEdits(next);
+    if (next !== null) putEdits(next, { kind: "reset" });
   }, [putEdits, say, undoPlan]);
 
   /**
@@ -1691,11 +1701,27 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     cancelBuild();
     setEditor(null);
     const hadNew = latest.current.edits.added.length > 0;
-    putEdits(noEdits);
+    putEdits(noEdits, { kind: "reset" });
     setBanner(noBanner);
     // As colunas inteiras ficam, com as linhas que ficaram (RN-GRADE-022).
     if (hadNew) updateSelection((held, grid) => afterRowsRemoved(held, grid));
   }, [setEditor, putEdits, updateSelection, cancelBuild]);
+
+  /**
+   * Ctrl+Z (Cmd+Z no macOS): desfaz a última alteração realizada na grade e, quando só resta uma
+   * alteração sobrando, descarta todas as alterações realizadas (`discard`).
+   */
+  const undoLast = useCallback(() => {
+    if (latest.current.building) return say(multi.applyingBusy);
+    if (latest.current.saving) return say(copy.readOnly(copy.reasons.busy));
+    const step = undoLastEdit(latest.current.edits, latest.current.history);
+    if (step.kind === "none") return;
+    if (step.kind === "discard") return discard();
+    const removedNew = step.edits.added.length < latest.current.edits.added.length;
+    say(null);
+    putEdits(step.edits, { kind: "replace", history: step.history });
+    if (removedNew) updateSelection((held, grid) => afterRowsRemoved(held, grid));
+  }, [discard, putEdits, say, updateSelection]);
 
   /** O aviso antes do Salvar (RN-PROT-001) em espera: um segundo Salvar não abre outro. */
   const confirming = useRef(false);
@@ -1749,7 +1775,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       const done = failure.applied + (failure.written ? 1 : 0);
       let left = done > 0 ? withoutApplied(pending, plan.origins, done) : pending;
       if (failure.whole === "uncertain") left = { ...left, columns: columnEditsOf(left).map((edit) => ({ ...edit, uncertain: true })) };
-      if (left !== pending) putEdits(left);
+      if (left !== pending) putEdits(left, { kind: "reset" });
       if (failure.whole !== undefined) {
         // A coluna inteira gravada, e por cima dela as alterações por linha gravadas depois dela (RN-EDIT-021), como a grade as mostrava.
         const written = failure.whole === "written" ? columnEditsOf(pending) : [];
@@ -1849,7 +1875,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
 
         runner.transaction.note(result.data.transaction);
         toast.success(withUncommitted(multi.saved(columns, rows, Math.max(result.data.applied - 1, 0)), runner.transaction.getState()));
-        putEdits(noEdits);
+        putEdits(noEdits, { kind: "reset" });
         setBanner(noBanner);
         const saved = savedResultOf(current, pending, current.columns.length);
         if (pending.deleted.length > 0 || pending.added.length > 0) updateSelection((held) => afterSave(held, { deleted: pending.deleted, read: current.rows.length, added: pending.added.map((row) => row.id) }));
@@ -1910,7 +1936,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       if (result.ok) {
         runner.transaction.note(result.data.transaction);
         toast.success(withUncommitted(copy.saved(result.data.applied), runner.transaction.getState()));
-        putEdits(noEdits);
+        putEdits(noEdits, { kind: "reset" });
         setBanner(noBanner);
         // RN-EDIT-009: numa junção, o valor salvo fica em todas as linhas que mostram a mesma linha da tabela.
         const saved = savedResultOf(current, isJoin(known) ? linkedCells(pending, current.rows, known) : pending, current.columns.length);
@@ -2457,6 +2483,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
           ...(copyAs === undefined ? {} : { onCopyAdvanced: copyAdvanced }),
           onDeleteRows: deleteKey,
           onSave: saveByPerson,
+          onUndo: undoLast,
           onNewRow: () => void newRow(),
           onDuplicateRow: () => rowAction("duplicateRow"),
           onDeleteRow: () => rowAction("deleteRow"),

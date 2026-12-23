@@ -9,17 +9,17 @@ import { ResultPlaceIcon, ResultTabIcon } from "@/app/workbench/_components/resu
 
 import * as Icons from "./icons";
 
-describe("ícones animados via lucide-animated.com (icons.tsx + motion/react)", () => {
+describe("ícones estáticos via lucide-react (icons.tsx)", () => {
   const entries = Object.entries(Icons).filter(([name, value]) => name.endsWith("Icon") && typeof value === "function");
 
-  it("todos os 68+ ícones exportados renderizam <svg aria-hidden='true' data-icon='...' data-lucide-animated='true'>", () => {
+  it("todos os 68+ ícones exportados renderizam <svg aria-hidden='true' data-icon='...'> sem animação", () => {
     expect(entries.length).toBeGreaterThanOrEqual(68);
 
     for (const [name, Component] of entries) {
       const markup = renderToStaticMarkup(createElement(Component));
       expect(markup, `${name} deve ter aria-hidden="true"`).toMatch(/^<svg[^>]*\baria-hidden="true"/);
       expect(markup, `${name} deve ter data-icon`).toMatch(/^<svg[^>]*\bdata-icon="[a-z-]+"/);
-      expect(markup, `${name} deve vir de LucideAnimated`).toContain('data-lucide-animated="true"');
+      expect(markup, `${name} não deve usar lucide-animated`).not.toContain("data-lucide-animated");
     }
   });
 
@@ -35,24 +35,29 @@ describe("ícones animados via lucide-animated.com (icons.tsx + motion/react)", 
     expect(renderToStaticMarkup(createElement(Icons.ArrowRightIcon))).toContain('data-icon="arrow-right"');
   });
 
-  it("SettingsIcon renderiza com data-icon='settings' via lucide-animated", () => {
+  it("SettingsIcon renderiza com data-icon='settings' via lucide-react", () => {
     const markup = renderToStaticMarkup(createElement(SettingsIcon));
     expect(markup).toContain('data-icon="settings"');
-    expect(markup).toContain('data-lucide-animated="true"');
+    expect(markup).not.toContain("data-lucide-animated");
   });
 
-  it("DataFormatIcon mapeia todos os formatos e DatabaseTargetIcon usa database-backup", () => {
+  it("DataFormatIcon mapeia todos os formatos sem animação e DatabaseTargetIcon usa database-backup", () => {
     for (const format of dataFormats) {
       const markup = renderToStaticMarkup(createElement(DataFormatIcon, { format }));
-      expect(markup, `formato ${format} deve usar LucideAnimated`).toContain('data-lucide-animated="true"');
+      expect(markup, `formato ${format} deve renderizar <svg aria-hidden="true">`).toMatch(/^<svg[^>]*\baria-hidden="true"/);
+      expect(markup, `formato ${format} não deve usar lucide-animated`).not.toContain("data-lucide-animated");
     }
 
     const targetMarkup = renderToStaticMarkup(createElement(DatabaseTargetIcon));
     expect(targetMarkup).toContain('data-icon="database-backup"');
   });
 
-  it("ResultTabIcon e ResultPlaceIcon renderizam com data-icon correto via lucide-animated", () => {
-    expect(renderToStaticMarkup(createElement(ResultTabIcon))).toContain('data-icon="table"');
-    expect(renderToStaticMarkup(createElement(ResultPlaceIcon))).toContain('data-icon="panel"');
+  it("ResultTabIcon e ResultPlaceIcon renderizam com data-icon correto sem animação", () => {
+    const tabMarkup = renderToStaticMarkup(createElement(ResultTabIcon));
+    const placeMarkup = renderToStaticMarkup(createElement(ResultPlaceIcon));
+    expect(tabMarkup).toContain('data-icon="table"');
+    expect(tabMarkup).not.toContain("data-lucide-animated");
+    expect(placeMarkup).toContain('data-icon="panel"');
+    expect(placeMarkup).not.toContain("data-lucide-animated");
   });
 });

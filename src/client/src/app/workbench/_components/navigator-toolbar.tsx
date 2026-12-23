@@ -1,16 +1,17 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
+import { ChevronsDownUp } from "lucide-react";
+
 import { FolderPlusIcon, PlugIcon, PlusIcon, PowerIcon, RefreshIcon, WorkbenchIcon } from "@/components/ui";
-import { LucideChevronsDownUpIcon } from "@/components/ui/lucide-animated-registry";
 import { cn } from "@/lib/utils/cn";
 
 import type { ToolbarActionId, ToolbarButton } from "../_lib/navigator-toolbar";
 import { navigatorCopy } from "../_lib/navigator.copy";
 import { stripKeyTarget } from "../_lib/tab-strip";
 
-/** "Recolher tudo": `chevrons-down-up` de `lucide-animated.com`. */
+/** "Recolher tudo": `ChevronsDownUp` de `lucide-react`. */
 function CollapseAllIcon() {
-  return <LucideChevronsDownUpIcon />;
+  return <ChevronsDownUp width={16} height={16} strokeWidth={2} aria-hidden="true" data-icon="chevrons-down-up" className="flex-none" />;
 }
 
 /** Os desenhos são os que o app já usa para a mesma ação: o do menu de contexto (conectar, desconectar, atualizar) e o do canvas (o "+" e o painel lateral). */

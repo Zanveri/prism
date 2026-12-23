@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { copiesAdvanced, copiesCell, deletesRows, editShortcuts, filterKey, gridRowOf, gridRowsOf, refreshKey, rowMarkClasses, rowMarksOf, rowShortcut, savesEdits, selectsAll, selectsRows } from "./grid-editing";
+import { copiesAdvanced, copiesCell, deletesRows, editShortcuts, filterKey, gridRowOf, gridRowsOf, refreshKey, rowMarkClasses, rowMarksOf, rowShortcut, savesEdits, selectsAll, selectsRows, undoesEdits } from "./grid-editing";
 import { addRow, deleteRow, editCell, editNewCell, noEdits } from "./record-edits";
 
 const rows = [
@@ -52,6 +52,24 @@ describe("Ctrl+S com o foco na grade (RN-EDIT-004)", () => {
     expect(savesEdits(key(), 0)).toBe(false);
     expect(savesEdits(key({ shiftKey: true }), 1)).toBe(false);
     expect(savesEdits(key({ ctrlKey: false }), 1)).toBe(false);
+  });
+});
+
+describe("Ctrl+Z com o foco na grade", () => {
+  const key = (over: Partial<{ key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) => ({ key: "z", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, ...over });
+
+  it("com alterações pendentes, Ctrl+Z (ou Cmd+Z) desfaz a última alteração", () => {
+    expect(undoesEdits(key(), 2)).toBe(true);
+    expect(undoesEdits(key({ key: "Z" }), 1)).toBe(true);
+    expect(undoesEdits(key({ ctrlKey: false, metaKey: true }), 1)).toBe(true);
+  });
+
+  it("sem pendências, ou com Shift, Alt ou sem Ctrl/Cmd, a tecla não é tratada", () => {
+    expect(undoesEdits(key(), 0)).toBe(false);
+    expect(undoesEdits(key({ shiftKey: true }), 1)).toBe(false);
+    expect(undoesEdits(key({ altKey: true }), 1)).toBe(false);
+    expect(undoesEdits(key({ ctrlKey: false }), 1)).toBe(false);
+    expect(undoesEdits(key({ key: "y" }), 1)).toBe(false);
   });
 });
 

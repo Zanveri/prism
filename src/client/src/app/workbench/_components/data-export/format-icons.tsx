@@ -1,22 +1,29 @@
 import type { ComponentProps, ReactNode } from "react";
-import type { Variants } from "motion/react";
 
 import { DatabaseIcon } from "@/components/ui";
-import { LucideAnimated } from "@/components/ui/lucide-animated-icon";
+import { cn } from "@/lib/utils/cn";
 
 import type { DataFormat } from "../../_lib/data-export/export-options";
 
-const FORMAT_POP_VARIANTS: Variants = {
-  normal: { scale: 1 },
-  animate: { scale: [1, 1.1, 1], transition: { duration: 0.35, ease: "easeInOut" } },
-};
-
-/** Um ícone de formato com animação `motion/react` consistente com `lucide-animated`. */
+/** Um ícone estático de formato de exportação no traço 16×16 do Prism. */
 function FormatIcon({ className, iconName, children, ...props }: ComponentProps<"svg"> & { iconName: string }) {
   return (
-    <LucideAnimated iconName={iconName} viewBox="0 0 16 16" strokeWidth={1.5} svgVariants={FORMAT_POP_VARIANTS} className={className} {...props}>
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-icon={iconName}
+      className={cn("flex-none", className)}
+      {...props}
+    >
       {children}
-    </LucideAnimated>
+    </svg>
   );
 }
 

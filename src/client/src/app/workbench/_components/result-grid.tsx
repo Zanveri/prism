@@ -15,7 +15,7 @@ import { environmentAccent } from "../_lib/environment-accent";
 import { draggedColumnsForHeader, dropSlotAtX, formatDraggedColumns, identityOrder, isReordered, moveColumns, visualIndexOf } from "../_lib/grid-column-order";
 import { baseWidths, cellPadding, fitWidth } from "../_lib/grid-columns";
 import { movementOf, moveCell, type GridCell } from "../_lib/grid-cursor";
-import { copiesAdvanced, copiesCell, deletesRows, filterKey, rowMarkClasses, rowShortcut, savesEdits, selectsAll, selectsColumns, selectsRows, valueViewerKey, type GridEditing, type RowMark } from "../_lib/grid-editing";
+import { copiesAdvanced, copiesCell, deletesRows, filterKey, rowMarkClasses, rowShortcut, savesEdits, selectsAll, selectsColumns, selectsRows, undoesEdits, valueViewerKey, type GridEditing, type RowMark } from "../_lib/grid-editing";
 import { cellAtPoint, columnStarts, edgeScroll, pageRows, type GridBox } from "../_lib/grid-pointer";
 import { activeCell, choseWholeColumns, collapse, deleteKeyRows, dragRows, escapeCollapses, extend, extendByKey, extendColumns, extendRows, headerChosen, rowSpan, select, selectAll, selectColumn, selectRow, toggleColumn, toggleRow, wholeColumns, wholeColumnSet, wholeRows } from "../_lib/grid-selection";
 import { gridSelectionCopy } from "../_lib/grid-selection.copy";
@@ -1022,6 +1022,11 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
     if (savesEdits(event, editing.pending)) {
       event.preventDefault();
       editing.onSave();
+      return;
+    }
+    if (undoesEdits(event, editing.pending) && editing.onUndo !== undefined) {
+      event.preventDefault();
+      editing.onUndo();
       return;
     }
     // RN-EDIT-015: Alt+Insert adiciona, Ctrl+Alt+Insert duplica e Alt+Delete exclui as linhas da seleção, com os modificadores exatos.

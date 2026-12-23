@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 import { locale } from "@/lib/i18n";
 import { InstallDriverLink } from "@/app/drivers/_components/install-driver-link";
 import { appliedTheme, subscribeSystemScheme, systemPrefersLight } from "@/app/settings/_lib/theme";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import { Button, DownloadIcon, RefreshIcon, StopIcon, UndoIcon, UploadIcon } from "@/components/ui";
+import { isElement } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
 
 import type { GridZoom } from "@/app/settings/_lib/preferences";
 
 import type { ColumnLink } from "../_lib/foreign-key-links";
 import { identityOrder, isReordered, noOrdering, orderingFor, type ColumnOrdering } from "../_lib/grid-column-order";
-import type { GridEditing } from "../_lib/grid-editing";
+import { undoesEdits, type GridEditing } from "../_lib/grid-editing";
 import { noSizing, sizingFor, withWidth, type ColumnSizing } from "../_lib/grid-columns";
 import { dataExportCopy } from "../_lib/data-export/data-export.copy";
 import { dataImportCopy } from "../_lib/data-import/data-import.copy";
@@ -409,9 +410,21 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   const environment = environmentColorStyle(environmentColor);
   const sectionStyle = environment === undefined ? style : { ...style, ...environment };
 
+  function handleSectionKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented || editing === undefined || editing.editor !== null || editing.onUndo === undefined) return;
+    if (isElement(event.target)) {
+      const tag = event.target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (event.target as HTMLElement).isContentEditable || event.target.closest('[contenteditable="true"], .cm-editor') !== null) return;
+    }
+    if (undoesEdits(event, editing.pending)) {
+      event.preventDefault();
+      editing.onUndo();
+    }
+  }
+
   return (
     // `tabIndex={-1}`: a área recebe o foco quando o botão que o tinha sai da página (`rescueFocus`), sem entrar no Tab.
-    <section ref={section} tabIndex={-1} id={id} aria-label={records ? copy.recordsLabel(records.name) : copy.label} aria-busy={running || progress !== null} style={sectionStyle} className="flex min-h-0 flex-1 flex-col border-t border-border bg-panel">
+    <section ref={section} tabIndex={-1} id={id} aria-label={records ? copy.recordsLabel(records.name) : copy.label} aria-busy={running || progress !== null} style={sectionStyle} onKeyDown={handleSectionKeyDown} className="flex min-h-0 flex-1 flex-col border-t border-border bg-panel">
       <div className={cn("flex flex-none flex-wrap items-center gap-x-1 px-3", !records && "min-h-7", !collapsed && "border-b border-border")}>
         {tabs === undefined ? (
           <h2

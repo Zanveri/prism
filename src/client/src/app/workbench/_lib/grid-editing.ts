@@ -148,6 +148,8 @@ export type GridEditing = {
   onDeleteRows: () => void;
   /** Ctrl+S com o foco na grade. */
   onSave: () => void;
+  /** Ctrl+Z (Cmd+Z no macOS) com o foco na grade: desfaz a última alteração pendente (e descarta tudo ao desfazer a última sobrando). */
+  onUndo?: () => void;
   /** Alt+Insert com o foco na grade (RN-EDIT-015). */
   onNewRow: () => void;
   /** Ctrl+Alt+Insert com o foco na grade: duplica as linhas da seleção (RN-EDIT-015 e 016). */
@@ -179,6 +181,14 @@ export function savesEdits(event: { key: string; ctrlKey: boolean; metaKey: bool
 }
 
 type KeyEvent = { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean };
+
+/**
+ * Ctrl+Z (Cmd+Z no macOS) com o foco na grade desfaz a última alteração pendente (sem Shift nem Alt).
+ * Sem nenhuma pendência, a tecla segue normalmente.
+ */
+export function undoesEdits(event: KeyEvent, pending: number): boolean {
+  return pending > 0 && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z";
+}
 
 /**
  * RN-GRADE-002: Ctrl+C (Cmd+C) com o foco na grade copia a seleção. Com Shift é o copiar avançado (RN-GRADE-003, `copiesAdvanced`), e com Alt não é cópia:

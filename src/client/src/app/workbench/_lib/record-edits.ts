@@ -38,6 +38,81 @@ export type PendingEdits = { cells: readonly CellEdit[]; deleted: readonly numbe
 export const noEdits: PendingEdits = { cells: [], deleted: [], added: [], nextId: 1 };
 
 /**
+ * Histórico de alterações pendentes para o Ctrl+Z na grade: guarda os snapshots anteriores de
+ * `PendingEdits`, na ordem em que cada alteração foi feita.
+ */
+export type EditHistory = readonly PendingEdits[];
+
+/** Limite de snapshots mantidos na pilha de Ctrl+Z por resultado. */
+const maxEditHistory = 200;
+
+/** Resultado de desfazer a última alteração (`undoLastEdit`). */
+export type UndoStep = { kind: "none" } | { kind: "discard" } | { kind: "restore"; edits: PendingEdits; history: EditHistory };
+
+/** Confere se dois estados de pendências representam exatamente as mesmas alterações. */
+function samePendingEdits(left: PendingEdits, right: PendingEdits): boolean {
+  if (left === right) return true;
+  if (left.cells.length !== right.cells.length || left.deleted.length !== right.deleted.length || left.added.length !== right.added.length) return false;
+  const leftCols = columnEditsOf(left);
+  const rightCols = columnEditsOf(right);
+  if (leftCols.length !== rightCols.length) return false;
+  for (let i = 0; i < left.cells.length; i++) {
+    const a = left.cells[i];
+    const b = right.cells[i];
+    if (a.row !== b.row || a.column !== b.column || a.value !== b.value || a.change !== b.change) return false;
+  }
+  for (let i = 0; i < left.deleted.length; i++) if (left.deleted[i] !== right.deleted[i]) return false;
+  for (let i = 0; i < left.added.length; i++) {
+    const a = left.added[i];
+    const b = right.added[i];
+    if (a.id !== b.id) return false;
+    const keysA = Object.keys(a.values);
+    const keysB = Object.keys(b.values);
+    if (keysA.length !== keysB.length) return false;
+    for (const key of keysA) if (a.values[Number(key)] !== b.values[Number(key)]) return false;
+  }
+  for (let i = 0; i < leftCols.length; i++) {
+    const a = leftCols[i];
+    const b = rightCols[i];
+    if (a.column !== b.column || a.value !== b.value || a.uncertain !== b.uncertain) return false;
+  }
+  return true;
+}
+
+/**
+ * Registra uma nova alteração no histórico do Ctrl+Z: ignora transições sem efeito e limpa o
+ * histórico quando todas as pendências deixam de existir.
+ */
+export function pushEditHistory(current: PendingEdits, next: PendingEdits, history: EditHistory): EditHistory {
+  if (samePendingEdits(current, next)) return history;
+  if (pendingCount(next) === 0) return [];
+  const updated = [...history, current];
+  return updated.length > maxEditHistory ? updated.slice(updated.length - maxEditHistory) : updated;
+}
+
+/**
+ * Ctrl+Z na grade: desfaz a última alteração realizada e, quando só resta uma alteração sobrando
+ * (isto é, desfazer deixa o estado sem pendências), instrui descartar todas as alterações (`discard`).
+ */
+export function undoLastEdit(current: PendingEdits, history: EditHistory): UndoStep {
+  if (pendingCount(current) === 0) return { kind: "none" };
+  if (history.length > 0) {
+    const previous = history[history.length - 1];
+    const rest = history.slice(0, -1);
+    return pendingCount(previous) === 0 ? { kind: "discard" } : { kind: "restore", edits: previous, history: rest };
+  }
+  // Sem histórico (ex.: após desfazer pelo menu de contexto ou gravação parcial sem log): remove a última pendência na ordem registrada.
+  const cols = columnEditsOf(current);
+  let next: PendingEdits;
+  if (cols.length > 0) next = { ...current, columns: cols.slice(0, -1) };
+  else if (current.added.length > 0) next = { ...current, added: current.added.slice(0, -1) };
+  else if (current.deleted.length > 0) next = { ...current, deleted: current.deleted.slice(0, -1) };
+  else if (current.cells.length > 0) next = { ...current, cells: current.cells.slice(0, -1) };
+  else return { kind: "discard" };
+  return pendingCount(next) === 0 ? { kind: "discard" } : { kind: "restore", edits: next, history: [] };
+}
+
+/**
  * De onde veio cada alteração do pedido: uma linha lida (numa junção, com a linha da tabela, `change`), uma linha nova, ou a coluna inteira (`all`, com as
  * colunas dela, RN-EDIT-018). É o que a falha aponta.
  */

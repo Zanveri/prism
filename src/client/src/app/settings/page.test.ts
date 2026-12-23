@@ -59,7 +59,7 @@ describe("a tela de Configurações", () => {
     expect(markup).toMatch(/<header class="window-bar [^"]*"/);
     expect(markup).not.toMatch(/<header[^>]*\bflex-wrap\b/);
     expect(markup).toContain(`<span title="${userName}" class="truncate">${userName}</span>`);
-    expect(markup).toMatch(/<a [^>]*href="\/workbench"[^>]*><svg[^>]*data-icon="arrow-left"[^>]*data-lucide-animated="true"[^>]*>[\s\S]*?<\/svg><span>Voltar<\/span><kbd[^>]*>Esc<\/kbd><\/a>/);
+    expect(markup).toMatch(/<a [^>]*href="\/workbench"[^>]*><svg[^>]*data-icon="arrow-left"[^>]*>[\s\S]*?<\/svg><span>Voltar<\/span><kbd[^>]*>Esc<\/kbd><\/a>/);
     expect(markup).not.toContain("⬅️");
   });
 
