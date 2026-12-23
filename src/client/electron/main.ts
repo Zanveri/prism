@@ -30,8 +30,10 @@ import { cleanExternalEditorTempDir, openCellInExternalEditor } from "./external
 import { createTransferDesk } from "./transfer-desk";
 import { createTransferSource } from "./transfer-source";
 import { installedForAllUsers } from "./update/install-scope";
+import { createLinuxInstall, runningAppImage } from "./update/linux-install";
 import { createHttpGet } from "./update/net-transport";
 import { resolveOrigin, updatesBlocked, type UpdateOrigin } from "./update/origin";
+import { formatOf, type InstallFacts } from "./update/packages";
 import { createUpdater, type Updater } from "./update/updater";
 import { navigationAllowed, preferencesMatch, resultWindowOptions } from "./web-lockdown";
 import { boundsMatch, createWindowHub, newWindowBounds, type HubWindow, type Point, type Rect } from "./window-hub";
@@ -605,23 +607,39 @@ function startUpdater() {
 
   const linux = process.platform === "linux";
   const nsisInstalled = process.platform === "win32" && existsSync(join(dirname(process.execPath), `Uninstall ${basename(process.execPath)}`));
+  // O formato da instalação em uso (RN-ATUALIZA-006): o AppImage define `APPIMAGE`; o dpkg guarda a lista de arquivos do
+  // pacote `prism` (o `packageName` do `electron-builder.yml`); no Windows, o instalador deixa o desinstalador ao lado do
+  // executável (`Uninstall <executável>`), e quem roda do zip portátil não o tem.
+  const appImage = linux ? runningAppImage(process.env, process.execPath) : null;
+  const facts: InstallFacts = {
+    platform: process.platform,
+    arch: process.arch,
+    appImage: appImage !== null,
+    execPath: process.execPath,
+    debInstalled: linux && existsSync("/var/lib/dpkg/info/prism.list"),
+    hasRpm: linux && (existsSync("/usr/bin/rpm") || existsSync("/bin/rpm")),
+    nsisInstalled,
+  };
   updater = createUpdater({
     locale: appLocale,
     origin,
     blocked,
     currentVersion: app.getVersion(),
-    // O formato da instalação em uso (RN-ATUALIZA-006): o AppImage define `APPIMAGE`; o dpkg guarda a lista de arquivos do
-    // pacote `prism` (o `packageName` do `electron-builder.yml`); no Windows, o instalador deixa o desinstalador ao lado do
-    // executável (`Uninstall <executável>`), e quem roda do zip portátil não o tem.
-    facts: {
-      platform: process.platform,
-      arch: process.arch,
-      appImage: linux && (process.env.APPIMAGE ?? "") !== "",
-      execPath: process.execPath,
-      debInstalled: linux && existsSync("/var/lib/dpkg/info/prism.list"),
-      hasRpm: linux && (existsSync("/usr/bin/rpm") || existsSync("/bin/rpm")),
-      nsisInstalled,
-    },
+    facts,
+    // No Linux o Prism instala a si mesmo e se reabre, quando dá (`update/linux-install.ts`): o AppImage troca o próprio arquivo; o `deb` e o
+    // `rpm` passam pelo `pkexec`, que pede a senha de administrador na janela do sistema.
+    selfInstall: linux
+      ? createLinuxInstall({
+          format: formatOf(facts),
+          appImage,
+          pkexec: ["/usr/bin/pkexec", "/bin/pkexec"].find((path) => existsSync(path)) ?? null,
+          execPath: process.execPath,
+          args: process.argv.slice(1),
+          pid: process.pid,
+          env: process.env,
+          spawn,
+        })
+      : null,
     // O modo da instalação do Windows (RN-INSTALA-003): a chave que o instalador grava em HKLM na instalação para todos, lida pelo
     // `reg.exe` do sistema, sem shell (`update/install-scope.ts`). O atualizador só pergunta na instalação feita pelo instalador.
     installedForAllUsers: () =>
@@ -641,8 +659,8 @@ function startUpdater() {
     now: () => new Date(),
     log: (message) => console.log(`[prism] ${message}`),
     spawn: (command, args, options) => spawn(command, args, options),
-    // Antes de o instalador rodar: o mesmo fechamento do `before-quit` (grava as abas, fecha o cofre e para a API), que só volta quando o
-    // processo da API terminou. O instalador desinstala a versão antiga, e a API viva seguraria os arquivos dela.
+    // Antes de o instalador rodar (e, no Linux, de os arquivos serem trocados): o mesmo fechamento do `before-quit` (grava as abas,
+    // fecha o cofre e para a API), que só volta quando o processo da API terminou. O instalador desinstala a versão antiga, e a API viva seguraria os arquivos dela.
     stopApi: () => Promise.all([transferDesk.releaseAll(), transferSource.releaseAll(), dbeaverSource.releaseAll(), workspaceHub.flush()]).then(() => stopApi((running) => closeVaultAndStop(running, (message) => console.log(`[prism] ${message}`)))),
     // O caminho normal de saída. No caminho de instalar a API já parou, e o `before-quit` não tem o que esperar.
     quit: () => app.quit(),

@@ -19,6 +19,9 @@ export const updateMessagesCopyEs: UpdateMessagesCopy = {
     stopTimedOut: "El servicio de Prism no terminó a tiempo, y por eso no se inició el instalador.",
     stopFailed: "El servicio de Prism no terminó, y por eso no se inició el instalador.",
     installerFailed: (cause: string) => `No se pudo iniciar el instalador (${cause}).`,
+    permissionDenied: (current: string) => `No se dio el permiso de administrador y nada cambió: Prism sigue en la versión ${current}.`,
+    notInstalled: (cause: string) => `La versión nueva no se instaló (${cause}).`,
+    keptForDownloads: ' El paquete descargado sigue guardado: "Intentar de nuevo" lo deja en tu carpeta de descargas, para que lo instales.',
     deliverFailed: (cause: string) => `No se pudo dejar el paquete en la carpeta de descargas (${cause}).`,
   },
 

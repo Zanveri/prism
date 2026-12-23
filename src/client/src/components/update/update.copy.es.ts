@@ -43,8 +43,9 @@ export const updateCopyEs: UpdateCopy = {
     reveal: "Mostrar en la carpeta de descargas",
 
     next: {
-      nsis: "Tras descargar y comprobar, Prism se cierra, instala la versión nueva y se abre de nuevo. El texto de las pestañas de SQL abiertas no se guarda.",
-      nsisForAll: "Prism está instalado para todos los usuarios: tras descargar y comprobar, se cierra y Windows pide el permiso de administrador. Con él, se instala la versión nueva y Prism se abre de nuevo. Sin él, no cambia nada y se abre en la versión actual. El texto de las pestañas de SQL abiertas no se guarda.",
+      automatic: "Tras descargar y comprobar, Prism se cierra, instala la versión nueva y se abre de nuevo. El texto de las pestañas de SQL abiertas no se guarda.",
+      automaticForAll: "Prism está instalado para todos los usuarios: tras descargar y comprobar, se cierra y Windows pide el permiso de administrador. Con él, se instala la versión nueva y Prism se abre de nuevo. Sin él, no cambia nada y se abre en la versión actual. El texto de las pestañas de SQL abiertas no se guarda.",
+      withPassword: "Tras descargar y comprobar, el sistema pide la contraseña de administrador. Con ella, se instala la versión nueva, y Prism se cierra y se abre de nuevo. Sin ella, no cambia nada. El texto de las pestañas de SQL abiertas no se guarda.",
       manual: "Prism descarga y comprueba el paquete y, cuando lo indiques, lo deja en tu carpeta de descargas y lo muestra. La instalación la haces tú.",
       unavailable: "No hay paquete de esta versión para el sistema y la arquitectura de este equipo.",
     },
@@ -55,12 +56,13 @@ export const updateCopyEs: UpdateCopy = {
     receivedOf: (received: string, total: string) => `${received} de ${total}`,
 
     ready: "Actualización descargada y comprobada.",
-    readyNsis: "Prism se cerrará para instalar la versión nueva y se abrirá de nuevo.",
+    readyAutomatic: "Prism se cerrará para instalar la versión nueva y se abrirá de nuevo.",
     readyManual: "Falta dejar el paquete en tu carpeta de descargas: es el botón de abajo.",
 
     installing: "Instalando la versión nueva.",
     installingDetail: "Prism se cerrará y se abrirá de nuevo solo. No hace falta hacer nada.",
     installingDetailForAll: "Prism se cerrará y Windows pedirá el permiso de administrador. Con él, se instala la versión nueva y Prism se abre de nuevo.",
+    installingDetailWithPassword: "El sistema pide la contraseña de administrador. Con ella, se instala la versión nueva, y Prism se cierra y se abre de nuevo solo.",
 
     failed: "La actualización no se completó.",
 

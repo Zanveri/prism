@@ -241,8 +241,8 @@ com `@codemirror/lang-sql` (editor), fontes IBM Plex empacotadas no app (sem Goo
 - **RN-SHELL-003.** O JavaScript e o CSS da tela vão minificados no app construído. O do processo
   principal e o do preload não, para o log de erro continuar legível. Os avisos de licença das
   bibliotecas da tela continuam no pacote: os `@license`, que só existem dentro do JavaScript,
-  ficam nele, e a licença do Tailwind, cujo aviso só existe no CSS e a minificação apaga, vai como
-  arquivo, ao lado das licenças das fontes. *Acrescentada a pedido do dono em 2026-12-23.*
+  ficam nele, e a licença das bibliotecas cujo aviso a minificação apaga (o do Tailwind, que só existe
+  no CSS, e os que não são marcados com `@license`) vai como arquivo, ao lado das licenças das fontes. *Acrescentada a pedido do dono em 2026-12-23.*
 - **RN-LOG-001.** O log (arquivo em `<PRISM_DATA_DIR>/logs/`, rotação diária, 7 dias) não
   registra senha, string de conexão, texto de SQL nem dados de resultado. Registra sessão,
   duração, quantidade de linhas e a classe do erro. Também não registra a senha de exportação, o
@@ -1348,17 +1348,31 @@ dia.
   *Alterada a pedido do dono em 2026-10-20: a falha do pacote de uma plataforma não segura o
   lançamento das outras.*
 - **RN-ATUALIZA-006.** Instalar: no Windows, o Prism roda o instalador conferido e se encerra; o
-  instalador atualiza a instalação e abre o Prism de novo. No Linux e no macOS, onde instalar
-  pede senha de administrador ou assinatura, e no Windows quando o Prism roda da cópia portátil
-  (`.zip`, sem instalação), o Prism confere o pacote e, com um clique do usuário, o deixa na
-  pasta de downloads e a mostra, dizendo o que fazer. O app só se encerra para instalar depois
-  de a API ter terminado. Antes de instalar a atualização, vale a RN-TX-006. A instalação que encerra
+  instalador atualiza a instalação e abre o Prism de novo. No Linux, o Prism instala sozinho e se
+  reabre na versão nova, do jeito do formato em uso:
+  - **AppImage**: o arquivo conferido toma o lugar do que está em uso, no mesmo caminho e com o mesmo
+    nome (os atalhos continuam valendo), sem pedir senha;
+  - **`deb` e `rpm`**: o sistema pede a senha de administrador na janela dele (`pkexec`), e o
+    gerenciador de pacotes do sistema instala. A soma é conferida de novo numa cópia que só o
+    administrador altera, e é essa cópia que se instala. Sem a permissão nada muda: o Prism continua
+    aberto, com o cofre como estava, e dá para tentar de novo.
+
+  No macOS, na cópia portátil do Windows (`.zip`) e na do Linux (`tar.gz`), e no Linux quando não dá
+  para instalar sozinho (o AppImage numa pasta sem permissão de gravação; o sistema sem o `pkexec` ou
+  que não consegue pedir a senha), o Prism confere o pacote e, com um clique do usuário, o deixa na
+  pasta de downloads e a mostra, dizendo o que fazer. Se o gerenciador de pacotes não instalar, o
+  Prism diz a causa, continua na versão de antes e, até ser reaberto, passa a deixar o pacote na pasta
+  de downloads. A tela diz, antes de baixar, qual dos jeitos vale. O app só se encerra (e, no Linux,
+  só troca os arquivos) depois de a API ter terminado. Antes de instalar a atualização, vale a
+  RN-TX-006. A instalação que encerra
   o Prism, com transferências em andamento (exportações de dados, importações, cópias para outro banco),
-  pergunta antes por elas, e o aviso de antes do instalador diz "As 2 exportações em andamento serão
+  pergunta antes por elas, e o aviso de antes da instalação diz "As 2 exportações em andamento serão
   canceladas." (RN-EXPORT-023), ou, com importações ou cópias, a frase da RN-IMPORT-021. No Linux o pacote
   baixado é o do mesmo formato da instalação em uso (AppImage, `deb`, `rpm` ou `tar.gz`). *Alterada a
   pedido do dono em 2026-10-16 (seção 35): a instalação pergunta pelas exportações de dados em
-  andamento. Alterada a pedido do dono em 2026-10-16 (seção 36): e pelas importações e cópias.*
+  andamento. Alterada a pedido do dono em 2026-10-16 (seção 36): e pelas importações e cópias. Alterada
+  a pedido do dono em 2026-12-23: no Linux o Prism instala e se reabre sozinho, como no Windows; antes
+  ele só deixava o pacote na pasta de downloads.*
 - **RN-ATUALIZA-007.** As preferências de atualização (não verificar ao abrir, versão pulada, a
   hora da última consulta) ficam num arquivo da pasta de dados, fora do cofre: valem para a
   instalação, não para um usuário.
@@ -1391,8 +1405,8 @@ Com esta seção, a RN-DRIVER-008 passa a valer assim: a API só faz chamada de 
 `api.nuget.org`, quando o usuário manda instalar um driver; o processo principal só faz chamada
 de saída para a origem das atualizações, nas condições acima. Não há telemetria.
 
-Fica para depois: aplicar a atualização sozinho no Linux e no macOS, atualização em segundo
-plano, e assinatura das releases.
+Fica para depois: aplicar a atualização sozinho no macOS, atualização em segundo plano, e
+assinatura das releases.
 
 ## 18. Área de trabalho — complemento de 2026-10-11
 

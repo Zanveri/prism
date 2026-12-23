@@ -315,8 +315,9 @@ usuário mandar**, confere o pacote com as duas somas (a das notas e a do `SHA25
 ou desligar a verificação ao abrir. **Uma versão que saiu sem o pacote do sistema da pessoa não é oferecida a ela**: o Prism procura a
 mais nova que tem o pacote (o nome do arquivo precisa estar nas somas das notas), e as notas que mostra vão até essa versão; sem
 nenhuma, ele diz que está atualizado. (As versões instaladas até a `0.5.0-beta.2` não têm essa regra: nelas a versão sem o pacote
-aparece, e a atualização é recusada.) No Windows, ele roda o instalador conferido; no Linux e no macOS, deixa o pacote conferido na
-pasta de downloads e diz o que fazer. Um Prism gerado sem o endereço (o de desenvolvimento, um pacote gerado à mão) não procura
+aparece, e a atualização é recusada.) No Windows, ele roda o instalador conferido; no Linux, instala e se reabre sozinho (o AppImage sem
+pedir nada; o `deb` e o `rpm` com a senha de administrador, na janela do sistema); no macOS, no zip portátil e no `tar.gz`, deixa o
+pacote conferido na pasta de downloads e diz o que fazer. Um Prism gerado sem o endereço (o de desenvolvimento, um pacote gerado à mão) não procura
 atualização. A consulta é feita sem credencial: num repositório privado ela não acha nada.
 
 ## 7. O que fica para depois

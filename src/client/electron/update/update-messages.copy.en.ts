@@ -19,6 +19,9 @@ export const updateMessagesCopyEn: UpdateMessagesCopy = {
     stopTimedOut: "The Prism service did not shut down in time, so the installer was not started.",
     stopFailed: "The Prism service did not shut down, so the installer was not started.",
     installerFailed: (cause: string) => `Could not start the installer (${cause}).`,
+    permissionDenied: (current: string) => `Administrator permission was not given, and nothing changed: Prism is still on version ${current}.`,
+    notInstalled: (cause: string) => `The new version was not installed (${cause}).`,
+    keptForDownloads: ' The downloaded package is kept: "Try again" puts it in your downloads folder, for you to install.',
     deliverFailed: (cause: string) => `Could not place the package in the downloads folder (${cause}).`,
   },
 

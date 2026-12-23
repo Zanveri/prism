@@ -43,8 +43,9 @@ export const updateCopyEn: UpdateCopy = {
     reveal: "Show in downloads folder",
 
     next: {
-      nsis: "After downloading and verifying, Prism closes, installs the new version and opens again. The text of open SQL tabs is not saved.",
-      nsisForAll: "Prism is installed for all users: after downloading and verifying, it closes and Windows asks for administrator permission. With it, the new version is installed and Prism opens again. Without it, nothing changes, and it opens on the current version. The text of open SQL tabs is not saved.",
+      automatic: "After downloading and verifying, Prism closes, installs the new version and opens again. The text of open SQL tabs is not saved.",
+      automaticForAll: "Prism is installed for all users: after downloading and verifying, it closes and Windows asks for administrator permission. With it, the new version is installed and Prism opens again. Without it, nothing changes, and it opens on the current version. The text of open SQL tabs is not saved.",
+      withPassword: "After downloading and verifying, the system asks for the administrator password. With it, the new version is installed, and Prism closes and opens again. Without it, nothing changes. The text of open SQL tabs is not saved.",
       manual: "Prism downloads and verifies the package and, when you say so, places it in your downloads folder and shows it. You do the installation.",
       unavailable: "There is no package of this version for this computer's system and architecture.",
     },
@@ -55,12 +56,13 @@ export const updateCopyEn: UpdateCopy = {
     receivedOf: (received: string, total: string) => `${received} of ${total}`,
 
     ready: "Update downloaded and verified.",
-    readyNsis: "Prism will close to install the new version and open again.",
+    readyAutomatic: "Prism will close to install the new version and open again.",
     readyManual: "The package still has to be placed in your downloads folder: use the button below.",
 
     installing: "Installing the new version.",
     installingDetail: "Prism will close and open again by itself. There is nothing to do.",
     installingDetailForAll: "Prism will close, and Windows will ask for administrator permission. With it, the new version is installed and Prism opens again.",
+    installingDetailWithPassword: "The system asks for the administrator password. With it, the new version is installed, and Prism closes and opens again by itself.",
 
     failed: "The update was not completed.",
 

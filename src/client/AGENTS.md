@@ -3980,7 +3980,8 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   e pré-lançamento são ignorados antes de virar comparação, pasta ou endereço), `origin.ts` (a origem e os ÚNICOS construtores de
   endereço), `packages.ts` (a lista de pacotes e a escolha pela instalação em uso), `releases.ts` (lê o JSON das releases campo a
   campo), `checksums.ts` (as somas das notas e do `SHA256SUMS`), `download.ts` (prazo, tetos, redirecionamento, soma do que gravou),
-  `preferences.ts`, `install.ts`, `updater.ts` (o estado e a ordem das coisas; confere tudo o que chega da tela), `update-state.ts` (só
+  `preferences.ts`, `install.ts` (o instalador do Windows e a pasta de downloads), `linux-install.ts` (a instalação sozinha no Linux),
+  `updater.ts` (o estado e a ordem das coisas; confere tudo o que chega da tela), `update-state.ts` (só
   tipos: é o que a tela importa, porque `updater.ts` traz consigo módulos do Node e um `.mjs`, que o `tsconfig.json` da tela não aceita),
   `http.fake.ts` (o transporte de mentira dos testes) e `net-transport.ts`, **o único que importa o Electron** e por isso sem teste de
   unidade (conferido por sonda e de ponta a ponta).
@@ -4061,12 +4062,32 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   "Reiniciar", e, quando o instalador não iniciou, que o pacote continua guardado (ele NÃO é apagado: "Tentar de novo" o confere de
   novo, sem baixar). Em `installing`, `check` responde `busy` e `skipVersion` é recusado (`isBusy`): nada troca a oferta por baixo de
   uma instalação em andamento. Os argumentos são os mesmos nos dois modos do instalador (só do usuário ou para todos; ver "O instalador do
-  Windows", abaixo): o modo vem do registro, e a anotação `update-attempt.json` é gravada logo antes do `spawn` (RN-INSTALA-003). **Os outros formatos** são copiados para a pasta de downloads (sem
-  gravar por cima de nada) e mostrados no gerenciador de arquivos, e a tela diz o que fazer por formato; o app continua aberto.
+  Windows", abaixo): o modo vem do registro, e a anotação `update-attempt.json` é gravada logo antes do `spawn` (RN-INSTALA-003). **Onde o
+  Prism não instala sozinho** (macOS, zip portátil, `tar.gz` e o Linux sem condições, abaixo) o pacote é copiado para a pasta de downloads (sem
+  gravar por cima de nada) e mostrado no gerenciador de arquivos, e a tela diz o que fazer por formato; o app continua aberto. Quem
+  decide é o processo principal, e a tela lê `automatic` na oferta: não deduza do formato.
   O formato é o da instalação em uso (`choosePackage`, pura e testada): no Windows, o instalador se o desinstalador está ao lado do
   executável (`Uninstall <executável>`, que o instalador deixa), senão o **zip portátil** (o instalador criaria OUTRA instalação);
   AppImage se a variável `APPIMAGE` existe; em `/opt/`, `deb` se o dpkg tem o pacote (`/var/lib/dpkg/info/prism.list`), senão `rpm`
   se há `rpm`; senão `tar.gz`; macOS, o `dmg` da arquitetura.
+- **Instalar sozinho no Linux (`linux-install.ts`, RN-ATUALIZA-006).** `createLinuxInstall` devolve como instalar nesta máquina, ou
+  `null` (e aí é a pasta de downloads). São duas etapas, para a API só parar depois da permissão: `prepare` deixa tudo pronto sem mudar
+  nada; o `updater.ts` para a API, com o mesmo prazo do Windows; `apply` instala; `reopen` deixa um `/bin/sh` desanexado esperando
+  este processo terminar (a trava de instância única) para abrir o Prism com os mesmos argumentos.
+  - **AppImage:** copia o arquivo novo para a mesma pasta (`.<nome>.novo`), confere a soma na cópia e troca por `rename`. O nome fica o
+    mesmo, ainda que traga a versão antiga: é o caminho dos atalhos. Pasta sem permissão de gravação: `null`. O AppImage em uso só é
+    `APPIMAGE` se o executável está dentro de `APPDIR` (`runningAppImage`): o Prism instalado, aberto de um terminal que é um AppImage,
+    herda a variável DELE, e gravaria por cima do programa errado.
+  - **`deb` e `rpm`:** um só `pkexec` com um roteiro de `sh` (`packageScript`), para a senha ser pedida uma vez. O roteiro copia o pacote
+    para uma pasta que só o administrador abre e confere a soma NA CÓPIA (o arquivo da pasta de dados é da pessoa, e qualquer programa
+    dela o trocaria entre a conferência e a instalação), diz "pronto", espera a ordem pela entrada e instala. Nada da linha de comando
+    vem da rede: só o caminho, a soma conferida e o formato, como argumentos, nunca dentro do texto do roteiro.
+  - **O que o `pkexec` responde:** 126, a janela da senha fechada: nada muda. 127 com "Not authorized", a senha errada até o fim (há
+    janelas que só dão três chances) ou uma regra do sistema que nunca deixa, sem distinção: na primeira vez vale como a permissão não dada;
+    na segunda, como sistema que não consegue. O resto (sem agente de senha na sessão, por exemplo) vai para a pasta de downloads.
+  - **Falhou depois de a API parar:** a causa do gerenciador (`packageCause`) vai para a tela, a anotação é apagada e, até reabrir, o
+    pacote passa a ir para a pasta de downloads (`stopInstallingItself`), para a pessoa nunca ficar presa numa instalação que não anda.
+  - **Os testes** usam arquivos e processos de verdade, com o `pkexec`, o `apt-get` e o `rpm` de mentira no `PATH`.
 - **A rede é o `net.request` do Electron** (`net-transport.ts`), numa sessão só do atualizador (`session.fromPartition("prism-update")`,
   em memória), e não o `fetch` do Node nem o `net.fetch`. Motivos, todos medidos: o `net.fetch` com `redirect: "manual"` falha com
   "Redirect was cancelled" sem dizer para onde era, então não dá para conferir o destino; o `fetch` do Node não usa o proxy nem os

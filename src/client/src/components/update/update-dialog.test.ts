@@ -20,6 +20,7 @@ const offer: UpdateOffer = {
   checkId: 1,
   current: "0.1.0",
   format: "nsis",
+  automatic: true,
   forAllUsers: false,
   omitted: 0,
   releases: [
@@ -81,7 +82,7 @@ describe("o diálogo de versão nova (RN-ATUALIZA-003)", () => {
   it("antes de baixar, diz o que 'Atualizar agora' vai fazer nesta instalação", () => {
     expect(markup).toContain("o Prism fecha, instala a versão nova e abre de novo");
     expect(markup).not.toContain("administrador");
-    expect(render({ status: "available", ...offer, format: "deb" })).toContain("deixa-o na sua pasta de downloads");
+    expect(render({ status: "available", ...offer, automatic: false, format: "deb" })).toContain("deixa-o na sua pasta de downloads");
   });
 
   it("com exportações em andamento, a frase delas entra no aviso da instalação que encerra o Prism (RN-EXPORT-023); na que é da pessoa, não", () => {
@@ -89,7 +90,7 @@ describe("o diálogo de versão nova (RN-ATUALIZA-003)", () => {
 
     expect(render({ status: "available", ...offer }, note)).toContain("O texto das abas de SQL abertas não é salvo. As 2 exportações em andamento serão canceladas.");
     expect(render({ status: "ready", ...offer }, note)).toContain("abrir de novo. As 2 exportações em andamento serão canceladas.");
-    expect(render({ status: "available", ...offer, format: "deb" }, note)).not.toContain("exportações");
+    expect(render({ status: "available", ...offer, automatic: false, format: "deb" }, note)).not.toContain("exportações");
     expect(render({ status: "available", ...offer })).not.toContain("exportações");
   });
 
@@ -100,6 +101,21 @@ describe("o diálogo de versão nova (RN-ATUALIZA-003)", () => {
     expect(forAll).toContain("Sem ela, nada muda");
     expect(render({ status: "installing", ...offer, forAllUsers: true })).toContain("o Windows pede a permissão de administrador");
     expect(render({ status: "installing", ...offer })).not.toContain("administrador");
+  });
+
+  it("Linux, instalando sozinho: o AppImage diz o mesmo que o Windows; o deb e o rpm avisam antes da senha, e o que acontece sem ela", () => {
+    const appImage = render({ status: "available", ...offer, format: "AppImage" });
+    expect(appImage).toContain("o Prism fecha, instala a versão nova e abre de novo");
+    expect(appImage).not.toContain("administrador");
+
+    for (const format of ["deb", "rpm"] as const) {
+      const packaged = render({ status: "available", ...offer, format });
+      expect(packaged).toContain("o sistema pede a senha de administrador. Com ela, a versão nova é instalada, e o Prism fecha e abre de novo. Sem ela, nada muda.");
+      expect(packaged).not.toContain("Windows");
+      expect(render({ status: "installing", ...offer, format })).toContain("O sistema pede a senha de administrador.");
+      expect(render({ status: "available", ...offer, format }, { exportsNote: "As 2 exportações em andamento serão canceladas." })).toContain("As 2 exportações em andamento serão canceladas.");
+    }
+    expect(render({ status: "installing", ...offer, format: "AppImage" })).toContain("O Prism vai fechar e abrir de novo sozinho.");
   });
 
   it("sem pacote para este sistema, 'Atualizar agora' fica desligado e a tela diz por quê", () => {
@@ -182,7 +198,7 @@ describe("o diálogo abre sozinho: nada nele age sem a pessoa escolher", () => {
     expect(buttonLabeled(failed, "Depois")?.props.autoFocus).toBe(true);
     expect(buttonLabeled(failed, "Tentar de novo")?.props.autoFocus).toBeFalsy();
 
-    const ready = treeOf({ status: "ready", ...offer, format: "deb" });
+    const ready = treeOf({ status: "ready", ...offer, automatic: false, format: "deb" });
     expect(buttonLabeled(ready, "Depois")?.props.autoFocus).toBe(true);
     expect(buttonLabeled(ready, "Mostrar na pasta de downloads")?.props.autoFocus).toBeFalsy();
   });
@@ -241,34 +257,34 @@ describe("o diálogo durante e depois do download (RN-ATUALIZA-005 e 006)", () =
     expect(markup).toContain("&lt;img src=x onerror=alert(1)&gt;");
   });
 
-  it("pronta no Windows: instalar; no Linux e no macOS: mostrar na pasta de downloads", () => {
+  it("pronta: instalar, quando o Prism instala sozinho; mostrar na pasta de downloads, quando não", () => {
     expect(buttons(render({ status: "ready", ...offer }))).toEqual(["Depois", "Instalar agora"]);
-    expect(buttons(render({ status: "ready", ...offer, format: "AppImage" }))).toEqual(["Depois", "Mostrar na pasta de downloads"]);
+    expect(buttons(render({ status: "ready", ...offer, automatic: false, format: "AppImage" }))).toEqual(["Depois", "Mostrar na pasta de downloads"]);
     expect(render({ status: "ready", ...offer })).toContain("Atualização baixada e conferida.");
   });
 
   it("entregue: o nome do pacote na pasta de downloads e o que fazer com ele, por formato", () => {
-    const deb = render({ status: "delivered", fileName: "Prism-0.3.0-linux-amd64.deb", ...offer, format: "deb" });
+    const deb = render({ status: "delivered", fileName: "Prism-0.3.0-linux-amd64.deb", ...offer, automatic: false, format: "deb" });
 
     expect(deb).toContain("O pacote conferido está na sua pasta de downloads: Prism-0.3.0-linux-amd64.deb");
     expect(deb).toContain("sudo apt install");
     expect(buttons(deb)).toEqual(["Fechar"]);
-    expect(render({ status: "delivered", fileName: "Prism-0.3.0-mac-arm64.dmg", ...offer, format: "dmg" })).toContain("arraste o Prism para a pasta Aplicativos");
-    expect(render({ status: "delivered", fileName: "Prism-0.3.0-linux-x86_64.AppImage", ...offer, format: "AppImage" })).toContain("permissão de execução");
+    expect(render({ status: "delivered", fileName: "Prism-0.3.0-mac-arm64.dmg", ...offer, automatic: false, format: "dmg" })).toContain("arraste o Prism para a pasta Aplicativos");
+    expect(render({ status: "delivered", fileName: "Prism-0.3.0-linux-x86_64.AppImage", ...offer, automatic: false, format: "AppImage" })).toContain("permissão de execução");
   });
 
   it("zip portátil do Windows: o texto é o de quem instala à mão, e não o de fechar e instalar", () => {
-    const zip = render({ status: "available", ...offer, format: "zip" });
+    const zip = render({ status: "available", ...offer, automatic: false, format: "zip" });
 
     expect(zip).toContain("deixa-o na sua pasta de downloads");
     expect(zip).not.toContain("fecha, instala a versão nova e abre de novo");
-    expect(buttons(render({ status: "ready", ...offer, format: "zip" }))).toEqual(["Depois", "Mostrar na pasta de downloads"]);
-    expect(render({ status: "delivered", fileName: "Prism-0.3.0-win-x64.zip", ...offer, format: "zip" })).toContain("extraia o arquivo por cima da pasta onde o Prism está");
+    expect(buttons(render({ status: "ready", ...offer, automatic: false, format: "zip" }))).toEqual(["Depois", "Mostrar na pasta de downloads"]);
+    expect(render({ status: "delivered", fileName: "Prism-0.3.0-win-x64.zip", ...offer, automatic: false, format: "zip" })).toContain("extraia o arquivo por cima da pasta onde o Prism está");
   });
 
-  it("só o instalador do Windows segue sozinho do download para a instalação; o resto espera o clique", () => {
-    expect(installsRightAway({ status: "ready", ...offer, format: "nsis" })).toBe(true);
-    for (const format of ["zip", "AppImage", "deb", "rpm", "tar.gz", "dmg"] as const) expect(installsRightAway({ status: "ready", ...offer, format })).toBe(false);
+  it("quando o Prism instala sozinho, segue do download para a instalação; quando o pacote é entregue, espera o clique", () => {
+    for (const format of ["nsis", "AppImage", "deb", "rpm"] as const) expect(installsRightAway({ status: "ready", ...offer, format })).toBe(true);
+    for (const format of ["zip", "AppImage", "deb", "rpm", "tar.gz", "dmg"] as const) expect(installsRightAway({ status: "ready", ...offer, automatic: false, format })).toBe(false);
     expect(installsRightAway({ status: "failed", reason: "x", ...offer })).toBe(false);
     expect(installsRightAway({ status: "available", ...offer })).toBe(false);
   });

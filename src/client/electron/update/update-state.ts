@@ -15,13 +15,15 @@ export type UpdateRelease = { version: string; prerelease: boolean; date: string
 /**
  * O que a última consulta achou: a versão instalada e TODAS as mais novas, da mais recente para a mais antiga
  * (RN-ATUALIZA-003). `checkId` sobe a cada consulta que acha algo: é como a tela sabe que há um achado novo para mostrar.
- * `format` é o pacote da mais recente para a instalação em uso (o instalador no Windows; no Linux e no macOS, o que vai para a
+ * `format` é o pacote da mais recente para a instalação em uso (o instalador no Windows, por exemplo; no macOS, o que vai para a
  * pasta de downloads), ou `null` se não há pacote para este sistema: a tela diz o que "Atualizar agora" vai fazer antes de baixar.
+ * `automatic`: o Prism instala sozinho e se reabre (o instalador do Windows, e o Linux quando dá); senão, o pacote vai para a pasta
+ * de downloads e quem instala é a pessoa.
  * `releases` leva no máximo as 20 mais recentes: `omitted` é quantas mais antigas (ainda acima da instalada) ficaram de fora.
  * `forAllUsers`: o Prism foi instalado pelo instalador do Windows para todos os usuários da máquina, e o Windows pede a permissão
  * de administrador a cada atualização (RN-INSTALA-003); a tela diz isso antes de baixar.
  */
-export type UpdateOffer = { checkId: number; current: string; format: InstallFormat | null; forAllUsers: boolean; releases: UpdateRelease[]; omitted: number };
+export type UpdateOffer = { checkId: number; current: string; format: InstallFormat | null; automatic: boolean; forAllUsers: boolean; releases: UpdateRelease[]; omitted: number };
 
 /**
  * A atualização do Windows que não foi instalada (RN-INSTALA-003): o Prism mandou instalar `version` e abriu de novo em
@@ -33,7 +35,7 @@ export type UpdateNotice = { version: string; current: string; forAllUsers: bool
 /**
  * O estado da atualização, que mora no processo principal e que a tela só espelha. Nenhum estado leva endereço nem caminho
  * de arquivo: `fileName`, em `delivered`, é só o nome do que foi deixado na pasta de downloads, para a tela dizê-lo.
- * `installing` é o Windows entre o pedido de instalar e a saída do app: a API está sendo parada ou o instalador já roda, e a
+ * `installing` vai do pedido de instalar à saída do app: a senha está sendo pedida, a API está sendo parada ou a instalação já roda, e a
  * tela não oferece mais nada.
  */
 export type UpdateState =
