@@ -449,6 +449,7 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
         autoRefresh={<AutoRefreshControl state={auto.state} blocker={auto.blocker} opensUp onChoose={auto.choose} />}
         exporter={{ blocker: exportBlocker, onExport: openExport }}
         importer={{ blocker: importBlocker, onImport: openImport }}
+        engine={engine}
         nullText={preferences.results.nullText}
         // RN-CONFIG-005 e RN-GRADE-014: com a atualização automática ligada, a página seguinte espera o botão (cada execução volta à primeira página).
         autoLoadMore={preferences.results.autoLoadMore && auto.state.status !== "on"}

@@ -1,6 +1,6 @@
 import { engineRules } from "./build-engines";
 import { emptyModel } from "./build-model";
-import { buildEngines, type BuildEngine, type BuildModel } from "./build-model.schema";
+import { defaultBuildEngines, type BuildEngine, type BuildModel } from "./build-model.schema";
 import { readDbml } from "./dbml";
 import { readModelSql } from "./sql-model";
 import { applyTextRead, type TextError } from "./text-merge";
@@ -22,7 +22,7 @@ function detectDbmlEngine(text: string): BuildEngine | null {
   if (!dbTypeMatch) return null;
   const raw = (dbTypeMatch[2] ?? "").trim().toLowerCase().replace(/[\s_-]+/g, "");
   if (raw === "postgresql" || raw === "postgres") return "postgresql";
-  for (const engine of buildEngines) {
+  for (const engine of defaultBuildEngines) {
     if (raw === engine) return engine;
   }
   return null;

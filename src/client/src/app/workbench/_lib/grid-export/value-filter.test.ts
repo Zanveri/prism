@@ -6,7 +6,7 @@ import type { QueryColumn } from "../query.schema";
 import { isInsideComment, statementCount } from "../sql-statements";
 import { equalsCondition } from "../table-sql";
 import { chars, column, hostile, hostileValues, randomText, seededRandom } from "./test-fixtures";
-import { likeEscape, likePattern, mergeCondition, valueFilterOptions, type ValueFilterId, type ValueFilterOption } from "./value-filter";
+import { customPrefix, likeEscape, likePattern, mergeCondition, valueFilterOptions, type ValueFilterId, type ValueFilterOption } from "./value-filter";
 
 const engines: Engine[] = [1, 2, 3];
 const ids: ValueFilterId[] = ["eq", "ne", "gt", "lt", "like", "isNull", "isNotNull"];
@@ -119,6 +119,19 @@ describe("valueFilterOptions: as opções da RN-GRADE-005 para uma célula", () 
   it("nome de coluna hostil vai entre aspas, com a aspa de dentro dobrada", () => {
     expect(conditionsOf(optionsOf("1", column('a"b; --'))).eq).toBe(`"a""b; --" = '1'`);
     expect(conditionsOf(optionsOf(null, column("n\nl"))).isNull).toBe(`"n\nl" IS NULL`);
+  });
+});
+
+describe("no MySQL e no MariaDB o nome da coluna vai entre crases, e a crase de dentro é dobrada", () => {
+  it("nas sete opções da célula e no rótulo do Personalizado", () => {
+    for (const engine of [5, 6] as Engine[]) {
+      const options = optionsOf("ana", column("no`me"), false, engine);
+
+      for (const option of options) expect(option.condition, option.id).toMatch(/^`no``me` /);
+      for (const option of options) expect(option.label, option.id).toMatch(/^`no``me` /);
+      expect(customPrefix(engine, column("no`me"), "eq")).toBe("`no``me` =");
+    }
+    expect(customPrefix(1, column("nome"), "eq")).toBe('"nome" =');
   });
 });
 

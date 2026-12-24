@@ -7,6 +7,7 @@ import { appFonts } from "@/app/settings/_lib/fonts";
 import type { GridZoom } from "@/app/settings/_lib/preferences";
 import type { ThemeId } from "@/app/settings/_lib/theme";
 import { ArrowDownIcon, ArrowsUpDownIcon, ArrowUpIcon, KeyIcon, useHost } from "@/components/ui";
+import type { Engine } from "@/components/ui/engine-tag";
 import { isElement } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
 import { isMacPlatform } from "@/lib/utils/platform";
@@ -438,6 +439,8 @@ export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort
 
 type ResultGridProps = {
   columns: QueryColumn[];
+  /** O banco das linhas: o nome da coluna arrastada para o editor sai com o delimitador dele (crases no MySQL e no MariaDB). */
+  engine?: Engine;
   rows: QueryRow[];
   /** Quantidade atual de linhas em `rows` (permite que `memo(ResultGrid)` reaja ao crescimento amortizado do array em `loadMore`). */
   rowCount?: number;
@@ -520,7 +523,7 @@ type ColumnDragState = {
 /** Distância mínima (em px) antes de um clique no cabeçalho virar arraste de reordenação ou soltura no editor SQL. */
 const columnDragThresholdPx = 5;
 
-export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions, rows: read, truncated, generated, nullText = copy.null, onReachEnd, links, onFollow, linkable, widths: chosen = noWidths, onResize, columnOrder, onReorderColumns, showTypes = true, zoom = 100, font = appFonts.ui, onZoom, dataColors = defaultDataColors, dataFormat = defaultDataFormat, themeId = "dark", editing }: ResultGridProps) {
+export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDescriptions, rows: read, truncated, generated, nullText = copy.null, onReachEnd, links, onFollow, linkable, widths: chosen = noWidths, onResize, columnOrder, onReorderColumns, showTypes = true, zoom = 100, font = appFonts.ui, onZoom, dataColors = defaultDataColors, dataFormat = defaultDataFormat, themeId = "dark", editing }: ResultGridProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const [columnDrag, setColumnDrag] = useState<ColumnDragState | null>(null);
   const suppressCornerClick = useRef(false);
@@ -763,7 +766,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
     drag.current?.();
     const doc = element.ownerDocument;
     const view = doc.defaultView ?? window;
-    const formatted = formatDraggedColumns(columns, draggedColumns, geometry.current.order);
+    const formatted = formatDraggedColumns(columns, engine, draggedColumns, geometry.current.order);
     let dragging = false;
     let pointer = startPoint;
     let lastState: ColumnDragState | null = null;
@@ -857,7 +860,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
       const endPoint = event ? { x: event.clientX, y: event.clientY } : pointer;
       const sqlTarget = sqlEditorDropTargets.findAt(endPoint, doc);
       if (sqlTarget !== null) {
-        const textToInsert = formatDraggedColumns(columns, draggedColumns, geometry.current.order);
+        const textToInsert = formatDraggedColumns(columns, engine, draggedColumns, geometry.current.order);
         if (textToInsert !== "") sqlTarget.dropText(endPoint, textToInsert);
         return;
       }

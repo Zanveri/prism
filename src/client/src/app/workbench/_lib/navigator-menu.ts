@@ -1,3 +1,5 @@
+import type { Engine } from "@/components/ui/engine-tag";
+
 import { dbeaverCopy } from "@/app/connections/_lib/dbeaver.copy";
 import { transferCopy } from "@/app/connections/_lib/transfer.copy";
 
@@ -68,6 +70,8 @@ export type MenuState = {
   status: "connected" | "connecting" | "disconnected" | "failed";
   busy: boolean;
   readOnly?: boolean;
+  /** O banco da conexão da tabela ou da visão: o "Copiar nome qualificado" escreve o nome como ele o lê (crases no MySQL e no MariaDB). */
+  engine?: Engine;
   /** Há processo principal para procurar o DBeaver? Fora do Electron o "Importar do DBeaver" fica desabilitado, com o motivo (RN-DBEAVER-003). Ausente vale sim. */
   dbeaverAvailable?: boolean;
   /** O grupo de irmãos deste item está fora da ordenação padrão da API? Se sim, oferece "Voltar à ordenação padrão". */
@@ -211,7 +215,7 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
       // aplicam, e não somem; o nome cru continua habilitado.
       const target = tableTargetOf(node);
       const disabled = target === null;
-      const qualified = target === null ? "" : `${quoteIdentifier(target.schema)}.${quoteIdentifier(target.name)}`;
+      const qualified = target === null ? "" : `${quoteIdentifier(target.schema, state.engine)}.${quoteIdentifier(target.name, state.engine)}`;
 
       return [
         [

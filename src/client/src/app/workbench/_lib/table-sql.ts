@@ -9,9 +9,10 @@ const isMySqlFamily = (engine: Engine | undefined) => engine === 5 || engine ===
 /**
  * O nome de um esquema, tabela ou coluna no texto de um comando (RN-TABELA-002): entre aspas duplas (ou crase no MySQL/MariaDB),
  * com o delimitador de dentro dobrado, exatamente como o catálogo o devolve. O delimitador faz do nome um pedaço só:
- * nada nele (`;`, `--`, `/*`, `{`, `#`, espaço, barra invertida) separa comandos nem vira comentário.
+ * nada nele (`;`, `--`, `/*`, `{`, `#`, espaço, barra invertida) separa comandos nem vira comentário. O banco é sempre dito (ou `undefined`, quando ainda não se sabe qual é): no MySQL e no MariaDB
+ * `"nome"` é um TEXTO, e não uma coluna, e a condição escrita com aspas duplas compara dois textos sem dar erro.
  */
-export function quoteIdentifier(name: string, engine?: Engine): string {
+export function quoteIdentifier(name: string, engine: Engine | undefined): string {
   if (isMySqlFamily(engine)) return `\`${name.replaceAll("`", "``")}\``;
   return `"${name.replaceAll('"', '""')}"`;
 }

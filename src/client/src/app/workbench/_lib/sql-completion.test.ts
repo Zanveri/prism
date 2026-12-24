@@ -119,7 +119,7 @@ describe("sqlName: o nome como vai ao SQL (cru só o que o banco lê como está 
     });
 
     it("todo o resto, por quoteIdentifier: caixa mista, maiúsculas, espaço, número no começo, aspa, ponto e vírgula, comentário", () => {
-      expect(sqlName("Pedidos", engine)).toBe(quoteIdentifier("Pedidos"));
+      expect(sqlName("Pedidos", engine)).toBe(quoteIdentifier("Pedidos", engine));
       expect(sqlName("CLIENTES", engine)).toBe('"CLIENTES"');
       expect(sqlName("ordem de serviço", engine)).toBe('"ordem de serviço"');
       expect(sqlName("2fa", engine)).toBe('"2fa"');
@@ -427,16 +427,16 @@ describe("o que a sugestão insere nunca muda o comando (RN-TABELA-002: a mesma 
     });
 
     it.each(hostile)("%j: com as aspas já abertas pela pessoa a sugestão entra inteira e bem escrita (a biblioteca trocaria o rótulo sem dobrar a aspa de dentro)", (name) => {
-      const top = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name), { engine, dialect });
-      expect(top).toBe(`delete from ${quoteIdentifier(name)} where id = 5`);
+      const top = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name, engine), { engine, dialect });
+      expect(top).toBe(`delete from ${quoteIdentifier(name, engine)} where id = 5`);
       expect(statementCount(top, engine), top).toBe(1);
 
-      const topAlways = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name), { engine, dialect, schemaCompletion: "always" });
-      expect(topAlways).toBe(`delete from ${sqlName(schema, engine)}.${quoteIdentifier(name)} where id = 5`);
+      const topAlways = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name, engine), { engine, dialect, schemaCompletion: "always" });
+      expect(topAlways).toBe(`delete from ${sqlName(schema, engine)}.${quoteIdentifier(name, engine)} where id = 5`);
       expect(statementCount(topAlways, engine), topAlways).toBe(1);
 
-      const nested = accept(`delete from ${schema}."|" where id = 5`, levels, quoteIdentifier(name), { engine, dialect });
-      expect(nested).toBe(`delete from ${schema}.${quoteIdentifier(name)} where id = 5`);
+      const nested = accept(`delete from ${schema}."|" where id = 5`, levels, quoteIdentifier(name, engine), { engine, dialect });
+      expect(nested).toBe(`delete from ${schema}.${quoteIdentifier(name, engine)} where id = 5`);
       expect(statementCount(nested, engine), nested).toBe(1);
     });
   });

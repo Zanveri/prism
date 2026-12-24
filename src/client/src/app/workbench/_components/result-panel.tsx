@@ -5,6 +5,7 @@ import { InstallDriverLink } from "@/app/drivers/_components/install-driver-link
 import { appliedTheme, subscribeSystemScheme, systemPrefersLight } from "@/app/settings/_lib/theme";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import { Button, DownloadIcon, RefreshIcon, StopIcon, UndoIcon, UploadIcon } from "@/components/ui";
+import type { Engine } from "@/components/ui/engine-tag";
 import { isElement } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
 
@@ -216,6 +217,8 @@ type ResultPanelProps = {
    * qualquer lugar em que a área esteja). Nos Registros, quem diz é `records`.
    */
   follow?: Pick<RecordsMode, "links" | "onFollow" | "linkable">;
+  /** O banco das linhas, para o nome da coluna arrastada da grade para o editor. */
+  engine?: Engine;
   /** O texto do valor nulo na grade (`results.nullText`, RN-CONFIG-005); sem ele, "NULL". */
   nullText?: string;
   /** Buscar a página seguinte ao rolar até o fim da grade (`results.autoLoadMore`, RN-CONFIG-005). Quem chama passa `onLoadMore` com identidade estável. */
@@ -315,7 +318,7 @@ export function VariableErrorsView({ state, onGoTo }: { state: VariableErrorsSta
  * do banco como ele veio. É estado da tela, e não aviso: fica até o próximo comando (RN-AVISO-005).
  * Tudo o que vem do banco entra como texto (RN-SHELL-002).
  */
-export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, plan, onGoTo, onViewSent, kept, exporter, importer, columns: columnsOverride, columnDescriptions, pinControl, pinnedNote, onTitleContextMenu }: ResultPanelProps) {
+export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, engine, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, plan, onGoTo, onViewSent, kept, exporter, importer, columns: columnsOverride, columnDescriptions, pinControl, pinnedNote, onTitleContextMenu }: ResultPanelProps) {
   // As Estatísticas, Variáveis e Plano de execução tomam o corpo da área da mesma forma: nem grade, nem resumo das linhas na barra.
   const statistics = scriptStatistics ?? variables ?? plan;
   // O comando que a área mostra rodando ("Executando…", a grade esmaecida). A execução da atualização automática (RN-GRADE-014) não: a cada 5 s a grade
@@ -535,6 +538,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
               <div key={rows.id} ref={watchGridFocus} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <ResultGrid
                   columns={columnsOverride ?? rows.columns}
+                  engine={engine}
                   columnDescriptions={columnDescriptions}
                 rows={rows.rows}
                 rowCount={rows.rows.length}

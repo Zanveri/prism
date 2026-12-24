@@ -778,10 +778,12 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
     const connectionId = node.kind === "connection" ? ownerConnectionId(node) : null;
     // RN-IMPORT-001: na tabela, a conexão dela somente leitura desabilita o "Importar dados…".
     const owner = node.kind === "table" ? ownerConnectionId(node) : null;
+    const objectOwner = node.kind === "table" || node.kind === "view" ? ownerConnectionId(node) : null;
     return {
       status: (connectionId === null ? undefined : statuses.get(connectionId)) ?? "disconnected",
       busy: connectionId !== null && disconnecting === connectionId,
       readOnly: owner !== null && readOnlyHints.has(owner),
+      engine: objectOwner === null ? undefined : connectionById.get(objectOwner)?.engine,
       dbeaverAvailable: dbeaverAvailable(),
       customOrder: isCustomOrderedNode(node),
     } as const;
