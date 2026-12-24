@@ -14,7 +14,8 @@ import { getSharedSchemaCompletion } from "./sql-catalog-cache";
 import { completionCopy as copy } from "./sql-completion.copy";
 import { uppercaseWords } from "./sql-keyword-case";
 import { statementUsesSchema } from "./sql-references";
-import { quoteIdentifier } from "./table-sql";
+import { nameClosings } from "./sql-statements";
+import { quoteIdentifier, quoteOpened } from "./table-sql";
 
 const postgres: Engine = 1;
 const db2: Engine = 2;
@@ -253,19 +254,20 @@ export function namesSource(
     // A fonte do `lang-sql` é síncrona.
     const result = source(context) as CompletionResult | null;
     const opening = result === null ? "" : context.state.sliceDoc(result.from, result.from + 1);
-    if (result === null || (opening !== '"' && opening !== "`")) return result;
+    if (result === null || nameClosings[opening] === undefined) return result;
 
     // A pessoa já abriu as aspas: a biblioteca troca o rótulo por `"` + nome + `"` sem dobrar a aspa de dentro (`a"b` viraria `"a"b"`, e um nome com `;`
-    // sairia do nome) e deixa de lado o esquema do nível de cima. Cada sugestão volta a ser o nome como `quoteIdentifier` o escreve, com o esquema na frente quando ativo.
-    return { ...result, options: result.options.map((option) => requoted(option, engine)) };
+    // sairia do nome) e deixa de lado o esquema do nível de cima. Cada sugestão volta a ser o nome como `quoteOpened` o escreve, com o esquema na frente quando ativo.
+    return { ...result, options: result.options.map((option) => requoted(option, engine, opening)) };
   };
 }
 
-export function requoted(option: Completion, engine?: Engine): Completion {
+/** A sugestão de um nome que a pessoa já abriu com `opening`: o nome inteiro entre os delimitadores (`quoteOpened`). */
+export function requoted(option: Completion, engine: Engine | undefined, opening: string): Completion {
   const { raw, prefix } = option as Partial<NameCompletion>;
   if (raw === undefined || prefix === undefined) return option;
 
-  const label = quoteIdentifier(raw, engine);
+  const label = quoteOpened(raw, engine, opening);
   return { ...option, label, apply: prefix === "" ? undefined : prefix + label };
 }
 

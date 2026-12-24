@@ -5,17 +5,15 @@ using static Prism.Infrastructure.Databases.Clients.EditableSql;
 namespace Prism.Infrastructure.Databases.Clients;
 
 /// <summary>
-/// Um marcador de parâmetro do texto: onde começa e termina (`$12` ou `?`), no PostgreSQL o número (no Db2 e no Informix é 0) e a posição dele entre os marcadores
+/// Um marcador de parâmetro do texto: onde começa e termina (`$12` ou `?`), no PostgreSQL o número (nos outros bancos é 0) e a posição dele entre os marcadores
 /// do texto, a partir de 0.
 /// </summary>
 internal readonly record struct ParameterMarker(int Start, int End, int Number, int Index);
 
 /// <summary>
-/// RN-VAR-032: os marcadores de parâmetro de um comando, contados pelo leitor do texto da API, o de cada banco, que não conta texto entre aspas simples (também o
-/// `E'...'` com a barra, o `U&amp;'...'` e o `N'...'`), identificador entre aspas duplas, comentário (os de cada banco: `--`, `/* */` com ou sem outro dentro e,
-/// no Informix, `{ }`) nem `$marca$ ... $marca$` (RN-PROT-005). No PostgreSQL o marcador é o `$n` (o `?` é o operador do `jsonb`), e um `$` que fecha um
-/// nome (`k$1`) é do nome; no Db2 e no Informix é o `?`. A tela conta o texto com a regra deste mesmo leitor (as fixtures `src/test-fixtures/variables/markers*.json`
-/// são lidas pelos dois).
+/// RN-VAR-032: os marcadores de parâmetro de um comando, contados pelo leitor do texto da API, com as aspas, os nomes e os comentários de cada banco
+/// (<see cref="SqlLexis"/>): o que está dentro deles não é marcador. No PostgreSQL o marcador é o `$n` (o `?` é o operador do `jsonb`), e um `$` que fecha um nome
+/// (`k$1`) é do nome; nos outros bancos é o `?`. A tela conta o texto com a mesma regra (a fixture `src/test-fixtures/variables/markers.json` é lida pelos dois).
 /// </summary>
 internal static class ParameterMarkers
 {
@@ -28,6 +26,7 @@ internal static class ParameterMarkers
     /// <summary>Os marcadores do texto, na ordem em que aparecem.</summary>
     public static List<ParameterMarker> Find(string sql, ESqlDialect dialect)
     {
+        var lexis = SqlLexis.Of(dialect);
         var markers = new List<ParameterMarker>();
         var position = 0;
 
@@ -35,36 +34,18 @@ internal static class ParameterMarkers
         {
             var character = sql[position];
 
-            if (SqlText.SkipComment(sql, position, dialect) is var afterComment && afterComment > position)
-                position = afterComment;
-            else if (character == '\'' || character == '"' || (dialect == ESqlDialect.MySql && character == '`'))
-                position = SqlText.SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.MySql && character != '`');
+            if (SqlText.SpanAt(sql, position, lexis) is { Kind: not ESqlSpan.None } span)
+                position = span.End;
             else if (character == '?' && dialect != ESqlDialect.PostgreSql)
             {
                 markers.Add(new ParameterMarker(position, position + 1, 0, markers.Count));
                 position++;
             }
             else if (character == '$' && dialect == ESqlDialect.PostgreSql)
-            {
-                if (SqlText.SkipDollarQuoted(sql, position) is var afterText && afterText > position + 1)
-                    position = afterText;
-                else
-                    position = ReadParameter(sql, position, markers);
-            }
-            else if (SqlText.IsWordCharacter(character))
-            {
-                // O nome com `$` no meio (`k$1`, `é$a$`) é um nome só; o prefixo de um texto (`E'...'`, `N'...'`, `X'...'`, `B'...'`, `U&'...'`) leva o texto junto.
-                var start = position;
-                while (position < sql.Length && (SqlText.IsWordCharacter(sql[position]) || sql[position] == '$'))
-                    position++;
-
-                if (position - start == 1 && position < sql.Length && sql[position] == '\'')
-                    position = SqlText.SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.PostgreSql && sql[start] is 'E' or 'e');
-                else if (position - start == 1 && sql[start] is 'U' or 'u' && position + 1 < sql.Length && sql[position] == '&' && sql[position + 1] == '\'')
-                    position = SqlText.SkipQuoted(sql, position + 1, backslashEscapes: false);
-            }
+                position = ReadParameter(sql, position, markers);
             else
-                position++;
+                // O nome com `$` no meio (`k$1`, `é$a$`) é um nome só.
+                position = SqlText.IsWordCharacter(character) ? SqlText.SkipWord(sql, position) : position + 1;
         }
 
         return markers;
@@ -75,8 +56,8 @@ internal static class ParameterMarkers
         => Find(sql, dialect).Count;
 
     /// <summary>
-    /// RN-VAR-032: o texto bate com `values` valores? No PostgreSQL os `$n` têm de ser exatamente `$1` a `$N`, cada um ao menos uma vez, com N os valores; no Db2
-    /// e no Informix o número de `?` é o dos valores. A recusa leva os dois números (`markers` e `values` da resposta) e a frase.
+    /// RN-VAR-032: o texto bate com `values` valores? No PostgreSQL os `$n` têm de ser exatamente `$1` a `$N`, cada um ao menos uma vez, com N os valores; nos
+    /// outros bancos o número de `?` é o dos valores. A recusa leva os dois números (`markers` e `values` da resposta) e a frase.
     /// </summary>
     public static ParameterMismatch? Mismatch(string sql, ESqlDialect dialect, int values)
     {

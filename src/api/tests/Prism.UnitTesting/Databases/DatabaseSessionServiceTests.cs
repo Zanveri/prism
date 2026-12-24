@@ -727,6 +727,16 @@ public sealed partial class DatabaseSessionServiceTests
             return Respond();
         }
 
+        /// <summary>RN-PROT-002: os comandos do "Explicar" que chegaram, na ordem, e se a conexão era somente leitura.</summary>
+        public List<(string Sql, bool ReadOnly)> Explained { get; } = [];
+
+        public Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainAsync(string sql, ExplainOptions options, bool readOnly, IReadOnlyList<QueryParameter>? parameters, CancellationToken cancellationToken)
+        {
+            Explained.Add((sql, readOnly));
+
+            return Task.FromResult(Result.Failure<ExecutionPlanResult, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "sem plano")));
+        }
+
         /// <summary>O desfecho que o teste deu, com o cursor aberto quando a página tem mais linhas; sem ele, o comando nunca volta.</summary>
         private Task<Result<QueryOutcome, DatabaseFailure>> Respond()
         {

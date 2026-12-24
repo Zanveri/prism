@@ -49,7 +49,7 @@ public sealed class MySqlSupportTests
     }
 
     [Trait("MySql", "ReadOnly")]
-    [Theory(DisplayName = "OK modo somente leitura do MySQL aceita consultas e comandos de inspeção")]
+    [Theory(DisplayName = "OK modo somente leitura do MySQL e do MariaDB aceita consultas e comandos de inspeção")]
     [InlineData("SELECT * FROM `vendas`.`pedidos`")]
     [InlineData("SHOW TABLES")]
     [InlineData("DESCRIBE `vendas`.`pedidos`")]
@@ -59,10 +59,11 @@ public sealed class MySqlSupportTests
     public void ReadOnlySql_MySql_ShouldAllowReadStatements(string sql)
     {
         Assert.Null(ReadOnlySql.Refusal(sql, EDatabaseEngine.MySql));
+        Assert.Null(ReadOnlySql.Refusal(sql, EDatabaseEngine.MariaDb));
     }
 
     [Trait("MySql", "ReadOnly")]
-    [Theory(DisplayName = "ERRO modo somente leitura do MySQL recusa gravação e EXPLAIN ANALYZE")]
+    [Theory(DisplayName = "ERRO modo somente leitura do MySQL e do MariaDB recusa gravação e EXPLAIN ANALYZE")]
     [InlineData("INSERT INTO `pedidos` (`id`) VALUES (1)")]
     [InlineData("UPDATE `pedidos` SET `status` = 'ok'")]
     [InlineData("DELETE FROM `pedidos` WHERE `id` = 1")]
@@ -70,6 +71,7 @@ public sealed class MySqlSupportTests
     public void ReadOnlySql_MySql_ShouldRefuseWriteStatements(string sql)
     {
         Assert.NotNull(ReadOnlySql.Refusal(sql, EDatabaseEngine.MySql));
+        Assert.NotNull(ReadOnlySql.Refusal(sql, EDatabaseEngine.MariaDb));
     }
 
     [Trait("MySql", "SqlText")]

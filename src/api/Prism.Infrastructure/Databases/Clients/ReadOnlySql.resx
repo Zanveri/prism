@@ -36,8 +36,56 @@
   <data name="Db2ExplainMessage" xml:space="preserve">
     <value>no Db2, o EXPLAIN grava nas tabelas de explicação</value>
   </data>
+  <data name="OracleExplainMessage" xml:space="preserve">
+    <value>no Oracle, o EXPLAIN PLAN grava na tabela de planos</value>
+  </data>
+  <data name="OracleRoutineMessage" xml:space="preserve">
+    <value>no Oracle, o WITH {0} traz uma rotina que pode gravar</value>
+  </data>
+  <data name="ProcedureMessage" xml:space="preserve">
+    <value>no Firebird, {0}(...) no FROM é um procedimento, que pode gravar</value>
+  </data>
+  <data name="ProcedureArgumentMessage" xml:space="preserve">
+    <value>a rotina {0} só passa com argumentos escritos no próprio comando: textos entre aspas e números</value>
+  </data>
+  <data name="SpaceUsedMessage" xml:space="preserve">
+    <value>a rotina sp_spaceused só passa com o nome do objeto: os outros argumentos podem acertar as contagens guardadas no catálogo</value>
+  </data>
+  <data name="OraclePackageMessage" xml:space="preserve">
+    <value>no Oracle, {0} não está entre as rotinas dos pacotes do banco que se sabe que só leem</value>
+  </data>
+  <data name="ChainedMessage" xml:space="preserve">
+    <value>no SQL Server, o {0} começa outro comando, mesmo sem ponto e vírgula antes</value>
+  </data>
+  <data name="RemoteMessage" xml:space="preserve">
+    <value>o {0} executa um comando em outro servidor, e ele pode gravar</value>
+  </data>
+  <data name="ScriptMessage" xml:space="preserve">
+    <value>o USING com um texto executa um programa no servidor</value>
+  </data>
+  <data name="LockWordMessage" xml:space="preserve">
+    <value>o {0} trava as linhas, e é para as alterar</value>
+  </data>
+  <data name="SequenceWordMessage" xml:space="preserve">
+    <value>o {0} muda uma sequência, e isso não volta atrás</value>
+  </data>
+  <data name="ExecutableCommentMessage" xml:space="preserve">
+    <value>o que está num comentário /*! ... */ o banco executa</value>
+  </data>
+  <data name="UnclosedMessage" xml:space="preserve">
+    <value>há um texto, um nome entre aspas ou um comentário que não fecha</value>
+  </data>
+  <data name="OddCharacterMessage" xml:space="preserve">
+    <value>há um caractere invisível ou fora do comum (um espaço, uma pontuação, uma aspa curva), que cada banco lê de um jeito</value>
+  </data>
+  <data name="UnknownEngineMessage" xml:space="preserve">
+    <value>o Prism não tem a regra do que é leitura neste banco</value>
+  </data>
   <data name="ExplainAnalyzeMessage" xml:space="preserve">
     <value>o EXPLAIN ANALYZE executa o comando</value>
+  </data>
+  <data name="ExplainWriteMessage" xml:space="preserve">
+    <value>neste banco, o EXPLAIN de um comando que grava é recusado em somente leitura, mesmo sem executar o comando</value>
   </data>
   <data name="SeveralStatementsMessage" xml:space="preserve">
     <value>o texto tem mais de um comando</value>

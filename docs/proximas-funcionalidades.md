@@ -23,12 +23,12 @@ Esta lista não é especificação. Cada item vira regra em `docs/superpowers/sp
 
 ## Consertar antes
 
-O mapeamento esbarrou em cinco defeitos do próprio Prism. Quatro já foram consertados: o filtro da grade no MySQL e no MariaDB, os drivers que não abriam, o Construir nos bancos sem DDL próprio e a aba SSL no Oracle e no Firebird. Falta o quinto, e os consertos mostraram outros:
+O mapeamento esbarrou em cinco defeitos do próprio Prism, já consertados: o filtro da grade no MySQL e no MariaDB, os drivers que não abriam, o Construir nos bancos sem DDL próprio, a aba SSL no Oracle e no Firebird e o somente leitura nos bancos sem regra própria. Os consertos mostraram outros, que ficam aqui:
 
-- **A conexão somente leitura usa as regras do Db2 nos bancos sem regra própria.** Comandos que gravam passam, e leituras comuns são recusadas. *Visto rodando em dez bancos.*
 - **O `verify-full` do Db2 e do Informix não confere o nome do servidor.** Todo modo que não é `disable` vira o mesmo SSL. *Visto lendo o `BuildConnectionString`.*
 - **O SQL Server ignora o certificado de cliente da aba SSL, e o ClickHouse, os três certificados.** *Visto lendo o `ApplySsl`.*
 - **No DuckDB, a chave primária não aparece na lista de colunas e a lista de índices vem vazia.** *Visto lendo o `ManagedEngineDatabaseConnection`.*
+- **O "Formatar SQL" muda o comando em três casos.** O número `1e5` vira `1 e5` (o 1 com o nome `e5`), e `0x1F`, `0 x1F`; o `;` na linha de baixo de um comentário `--` vai para dentro dele; e `:nome` vira `: nome`. *Visto rodando.*
 
 ## Ordem sugerida
 

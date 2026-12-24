@@ -270,7 +270,7 @@ internal sealed class MySqlDatabaseConnection(ConnectionSettings settings, ILogg
         => $"`{name.Replace("`", "``", StringComparison.Ordinal)}`";
 
     protected override void ConfigureUserCommand(DbCommand command)
-        => command.CommandText = SqlText.Statement(command.CommandText, QueryDialect);
+        => command.CommandText = SqlText.Sent(command.CommandText, QueryDialect);
 
     protected override string ColumnKind(DbDataReader reader, int ordinal)
     {

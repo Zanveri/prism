@@ -24,7 +24,43 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
 
     protected override ESqlDialect QueryDialect => ReadOnlySql.DialectOf(engine);
 
-    protected override string? BeginReadOnlySql => null;
+    /// <summary>
+    /// RN-PROT-006: a transação só de leitura do banco. A do MariaDB vale para toda leitura, como a do MySQL. A do DuckDB só entra no comando que só pode ler: ela
+    /// recusa também o plano de um `DELETE`, que a conexão comum pede. O SQLite tem o modo da sessão, o Firebird, a transação do driver, e o ClickHouse, o ajuste do
+    /// comando. O SQL Server, o Oracle, o BigQuery e o Databricks não têm nenhuma, e ficam com a recusa pelo texto.
+    /// </summary>
+    protected override string? BeginReadOnlySql => engine switch
+    {
+        EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => "START TRANSACTION READ ONLY",
+        EDatabaseEngine.DuckDb when ReadOnlyCommand => "BEGIN TRANSACTION READ ONLY",
+        _ => null
+    };
+
+    protected override string? SessionModeSql(bool readOnly)
+        => engine switch
+        {
+            EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => readOnly ? "SET SESSION TRANSACTION READ ONLY" : "SET SESSION TRANSACTION READ WRITE",
+            EDatabaseEngine.Sqlite => readOnly ? "PRAGMA query_only = 1" : "PRAGMA query_only = 0",
+            _ => null
+        };
+
+    /// <summary>O driver do Firebird abre a transação pela própria opção dele; o tipo só existe no driver baixado, e por isso vem por reflexão.</summary>
+    protected override async Task<DbTransaction?> BeginReadOnlyTransactionAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (engine != EDatabaseEngine.Firebird)
+            return null;
+
+        var driver = connection.GetType();
+        var optionsType = driver.Assembly.GetType($"{driver.Namespace}.FbTransactionOptions", throwOnError: true)!;
+        var behavior = optionsType.GetProperty("TransactionBehavior")!;
+        var options = Activator.CreateInstance(optionsType)!;
+        behavior.SetValue(options, Enum.Parse(Nullable.GetUnderlyingType(behavior.PropertyType) ?? behavior.PropertyType, "Read, ReadCommitted, RecVersion, Wait"));
+
+        var begun = (Task)driver.GetMethod("BeginTransactionAsync", [optionsType, typeof(CancellationToken)])!.Invoke(connection, [options, cancellationToken])!;
+        await begun;
+
+        return (DbTransaction)begun.GetType().GetProperty(nameof(Task<object>.Result))!.GetValue(begun)!;
+    }
 
     /// <summary>RN-TX-013: os motores analíticos não têm transação, e o driver deles recusa a do ADO.NET.</summary>
     protected override bool HasTransactions => engine is not (EDatabaseEngine.ClickHouse or EDatabaseEngine.BigQuery or EDatabaseEngine.Databricks);
@@ -824,10 +860,16 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         => SqlText.IsSingleRead(sql, QueryDialect);
 
     protected override bool IsWriteRefusal(DatabaseFailure failure)
-        => false;
+        => engine is EDatabaseEngine.MySql or EDatabaseEngine.MariaDb && failure.SqlState is "25006" or "25001";
 
     protected override void ConfigureUserCommand(DbCommand command)
-        => command.CommandText = SqlText.RewriteDoubleQuotedLiterals(SqlText.Statement(command.CommandText, QueryDialect), QueryDialect);
+    {
+        command.CommandText = SqlText.Sent(command.CommandText, QueryDialect);
+
+        // RN-PROT-006: com `readonly = 2` o ClickHouse recusa a gravação do comando e deixa os ajustes que o próprio driver manda.
+        if (engine == EDatabaseEngine.ClickHouse && ReadOnlyCommand && command.GetType().GetProperty("CustomSettings")?.GetValue(command) is IDictionary<string, object> custom)
+            custom["readonly"] = 2;
+    }
 
     protected override string QuotedName(string name)
         => engine is EDatabaseEngine.MySql or EDatabaseEngine.MariaDb or EDatabaseEngine.ClickHouse or EDatabaseEngine.BigQuery or EDatabaseEngine.Databricks

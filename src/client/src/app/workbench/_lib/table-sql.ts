@@ -1,20 +1,32 @@
 import type { Engine } from "@/components/ui/engine-tag";
 
 import type { QueryColumn } from "./query.schema";
-import { sqlTokens, statementCount } from "./sql-statements";
+import { delimitedName, sqlTokens, statementCount } from "./sql-statements";
 
-/** MySQL (5) e MariaDB (6) delimitam identificadores com crase e escapam barra invertida em strings. */
-const isMySqlFamily = (engine: Engine | undefined) => engine === 5 || engine === 6;
+/** Os bancos em que `"nome"` é um texto, e o nome vai entre crases: MySQL (5), MariaDB (6), BigQuery (12) e Databricks (13). */
+const usesBackticks = (engine: Engine | undefined) => engine === 5 || engine === 6 || engine === 12 || engine === 13;
 
 /**
- * O nome de um esquema, tabela ou coluna no texto de um comando (RN-TABELA-002): entre aspas duplas (ou crase no MySQL/MariaDB),
+ * O nome de um esquema, tabela ou coluna no texto de um comando (RN-TABELA-002): entre aspas duplas (ou crase no MySQL, no MariaDB, no BigQuery e no Databricks),
  * com o delimitador de dentro dobrado, exatamente como o catálogo o devolve. O delimitador faz do nome um pedaço só:
- * nada nele (`;`, `--`, `/*`, `{`, `#`, espaço, barra invertida) separa comandos nem vira comentário. O banco é sempre dito (ou `undefined`, quando ainda não se sabe qual é): no MySQL e no MariaDB
- * `"nome"` é um TEXTO, e não uma coluna, e a condição escrita com aspas duplas compara dois textos sem dar erro.
+ * nada nele (`;`, `--`, `/*`, `{`, `#`, espaço, barra invertida) separa comandos nem vira comentário. O banco é sempre dito (ou `undefined`, quando ainda não se sabe qual é): nos quatro da crase
+ * `"nome"` é um TEXTO, e não uma coluna, e a condição escrita com aspas duplas compara dois textos sem dar erro. No ClickHouse (11) e no BigQuery a barra invertida escapa também dentro do nome,
+ * e vai dobrada; no BigQuery é ela, e não a crase dobrada, que mantém a crase no nome.
  */
 export function quoteIdentifier(name: string, engine: Engine | undefined): string {
-  if (isMySqlFamily(engine)) return `\`${name.replaceAll("`", "``")}\``;
-  return `"${name.replaceAll('"', '""')}"`;
+  if (engine === 12) return `\`${name.replaceAll("\\", "\\\\").replaceAll("`", "\\`")}\``;
+  if (usesBackticks(engine)) return `\`${name.replaceAll("`", "``")}\``;
+  return `"${(engine === 11 ? name.replaceAll("\\", "\\\\") : name).replaceAll('"', '""')}"`;
+}
+
+/**
+ * O nome com o delimitador que a pessoa já abriu no editor (RN-SQL-025), `opening`: a crase e o colchete, onde o banco também os tem. No resto, e no nome que não
+ * cabe nele (o `]` entre colchetes no SQLite), é o de `quoteIdentifier`.
+ */
+export function quoteOpened(name: string, engine: Engine | undefined, opening: string): string {
+  if (opening === "[" && (engine === 7 || !name.includes("]"))) return `[${name.replaceAll("]", "]]")}]`;
+  if (opening === "`" && !usesBackticks(engine)) return `\`${(engine === 11 ? name.replaceAll("\\", "\\\\") : name).replaceAll("`", "``")}\``;
+  return quoteIdentifier(name, engine);
 }
 
 export type SortDirection = "asc" | "desc";
@@ -115,18 +127,11 @@ export function sortOf(text: string, columns: readonly { name: string }[], engin
   if (column === undefined || more.length > 0) return null;
   if (direction !== undefined && !(direction.word && (direction.text === "asc" || direction.text === "desc"))) return null;
 
-  const written = text.slice(column.start, column.end);
-  const doubleQuoted = written.length > 1 && written.startsWith('"') && written.endsWith('"');
-  const backtickQuoted = isMySqlFamily(engine) && written.length > 1 && written.startsWith("`") && written.endsWith("`");
-  const quoted = doubleQuoted || backtickQuoted;
-  if (!quoted && !column.word) return null;
+  const quoted = delimitedName(text, column);
+  if (quoted === null && !column.word) return null;
 
-  const name = doubleQuoted
-    ? written.slice(1, -1).replaceAll('""', '"')
-    : backtickQuoted
-      ? written.slice(1, -1).replaceAll("``", "`")
-      : written;
-  const found = columns.find((candidate) => candidate.name === name) ?? (quoted ? undefined : columns.find((candidate) => candidate.name.toLowerCase() === name.toLowerCase()));
+  const name = quoted ?? text.slice(column.start, column.end);
+  const found = columns.find((candidate) => candidate.name === name) ?? (quoted !== null ? undefined : columns.find((candidate) => candidate.name.toLowerCase() === name.toLowerCase()));
   return found === undefined ? null : { column: found.name, direction: direction?.text === "desc" ? "desc" : "asc" };
 }
 
@@ -237,7 +242,9 @@ function informixLiteral(kind: "boolean" | "datetime", value: string): string | 
  * compatibilidade ORA e MYS da instância; Informix 14.10 pela DRDA; Ruling 133). É também como a contagem de comandos da tela (`sql-statements.ts`)
  * e a da API leem a barra nesses dois bancos, e o driver da IBM divide `VALUES 'a\'; VALUES 'b'` em dois: o texto fecha na aspa, e só a aspa
  * dobrada a mantém dentro dele. Nunca sobra uma aspa solta, então o literal não vira outro comando. `null` só quando o valor tem caractere de
- * controle (quebra de linha, tabulação): não cabe numa linha de filtro. No Informix o lógico e a data e hora têm a forma que o servidor aceita (`informixLiteral`).
+ * controle (quebra de linha, tabulação): não cabe numa linha de filtro. No MySQL e no MariaDB ela vai dobrada; no ClickHouse, no BigQuery e no Databricks (11 a 13)
+ * também, e a aspa vai como `\'`, porque a dobrada (`'a''b'`) são dois textos no BigQuery e, no Databricks, pode sair sem a aspa. No Informix o lógico e a data e hora
+ * têm a forma que o servidor aceita (`informixLiteral`).
  */
 export function sqlLiteral(engine: Engine, value: string, kind: QueryColumn["kind"]): string | null {
   if (!fitsFilter(value)) return null;
@@ -246,7 +253,8 @@ export function sqlLiteral(engine: Engine, value: string, kind: QueryColumn["kin
 
   const quoted = value.replaceAll("'", "''");
   if (engine === 1 && value.includes("\\")) return `E'${quoted.replaceAll("\\", "\\\\")}'`;
-  if (isMySqlFamily(engine) && value.includes("\\")) return `'${quoted.replaceAll("\\", "\\\\")}'`;
+  if ((engine === 5 || engine === 6) && value.includes("\\")) return `'${quoted.replaceAll("\\", "\\\\")}'`;
+  if (engine >= 11) return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
   return `'${quoted}'`;
 }
 

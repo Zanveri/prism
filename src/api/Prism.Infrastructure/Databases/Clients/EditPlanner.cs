@@ -149,7 +149,7 @@ internal static class EditPlanner
         => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
     internal static string Quote(string name, ESqlDialect dialect)
-        => dialect == ESqlDialect.MySql
+        => dialect.QuotesNamesWithBackticks()
             ? $"`{name.Replace("`", "``", StringComparison.Ordinal)}`"
             : Quote(name);
 

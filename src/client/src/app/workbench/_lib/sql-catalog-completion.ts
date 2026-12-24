@@ -302,7 +302,7 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
     const answer = (nodes: NavNode[] | null): CompletionResult | null => {
       if (nodes === null) return null;
       const options: Completion[] = columnOptions(nodes, engine);
-      return replacing(context, from, quoted, quoted ? options.map((option) => requoted(option, engine)) : options, quoted ? validForQuoted : validForWord);
+      return replacing(context, from, quoted, quoted ? options.map((option) => requoted(option, engine, '"')) : options, quoted ? validForQuoted : validForWord);
     };
 
     const resolve = () => resolveQualifier(qualifier, analysis.references, catalog(), defaultSchemas(), analysis.outerReferences);

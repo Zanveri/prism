@@ -23,6 +23,7 @@ vi.mock("@codemirror/autocomplete", async (importOriginal) => {
 });
 
 import { filterCompletion, filterCompletionSource, filterKeywords, type FilterColumn } from "./filter-completion";
+import { sqlDialectOf } from "./sql-dialect";
 
 freezeParseBudget();
 
@@ -96,6 +97,18 @@ describe("filterCompletionSource: as colunas e as palavras do filtro", () => {
 
     expect(result?.from).toBe(0);
     expect(labelsOf(result)).toEqual(['"id"', '"code"', '"CodigoBarras"', '"order"', '"valor total"']);
+  });
+
+  it.each<[string, Engine, string, string]>([
+    ["SQL Server", 7, "[", "[valor total]"],
+    ["SQLite", 4, "[", "[valor total]"],
+    ["SQLite", 4, "`", "`valor total`"],
+    ["Databricks", 13, "`", "`valor total`"],
+  ])("com o delimitador do %s (banco %i) já aberto, %s, o nome volta com ele", (_, engine, opening, expected) => {
+    const state = EditorState.create({ doc: `${opening}val`, extensions: [sql({ dialect: sqlDialectOf(engine) })] });
+    const result = filterCompletionSource(() => columns, () => engine)(new CompletionContext(state, 4, false)) as CompletionResult | null;
+    expect(result?.from).toBe(0);
+    expect(labelsOf(result)).toContain(expected);
   });
 
   it("dentro de texto entre aspas simples, de comentário e depois de um ponto, nada", () => {

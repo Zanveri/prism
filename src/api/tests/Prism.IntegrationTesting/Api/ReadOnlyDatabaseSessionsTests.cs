@@ -100,6 +100,34 @@ public sealed class ReadOnlyDatabaseSessionsTests
     }
 
     /// <summary>
+    /// RN-PROT-002: o "Explicar" da conexão somente leitura. O plano de uma leitura vem, com e sem `ANALYZE`; o que não é leitura e o segundo comando são recusados
+    /// sem ir ao banco, também sem `ANALYZE`; e a função que grava, que o texto não mostra, é recusada pelo PostgreSQL.
+    /// </summary>
+    [Test]
+    public async Task ReadOnlyConnection_ExplainsOnlyReads()
+    {
+        await using var host = await ApiHost.StartAsync();
+        var (connectionID, _) = await CreateConnectionAsync(host, readOnly: true);
+        var session = await host.Client.OpenSessionAsync(connectionID);
+        Task<HttpResponseMessage> ExplainAsync(string sql, bool analyze)
+            => host.Client.PostAsJsonAsync($"{PrismCalls.SessionsPath}/{session}/explain", new { sql, analyze });
+
+        var planned = await ExplainAsync($"SELECT * FROM {Tabela}", analyze: false);
+        var analyzed = await ExplainAsync($"SELECT * FROM {Tabela}", analyze: true);
+        var deleted = await ExplainAsync($"DELETE FROM {Tabela}", analyze: false);
+        var several = await ExplainAsync($"SELECT 1; DELETE FROM {Tabela}", analyze: false);
+        var written = await ExplainAsync($"SELECT {Grava}", analyze: true);
+
+        Assert.That(planned.StatusCode, Is.EqualTo(HttpStatusCode.OK), await planned.Content.ReadAsStringAsync());
+        Assert.That(analyzed.StatusCode, Is.EqualTo(HttpStatusCode.OK), await analyzed.Content.ReadAsStringAsync());
+        await AssertProblemAsync(deleted, HttpStatusCode.UnprocessableEntity, "CONNECTION_READ_ONLY");
+        await AssertProblemAsync(several, HttpStatusCode.UnprocessableEntity, "MULTIPLE_STATEMENTS_NOT_SUPPORTED");
+        var refused = await AssertProblemAsync(written, HttpStatusCode.UnprocessableEntity, "SQL_EXECUTION_FAILED");
+        Assert.That(refused.GetProperty("sqlState").GetString(), Is.EqualTo("25006"), refused.ToString());
+        Assert.That(await _observer.CountAsync($"SELECT COUNT(*) FROM {Tabela}"), Is.EqualTo(2));
+    }
+
+    /// <summary>
     /// RN-GRADE-020: o `edit-target` do "Gerar SQL" (`purpose: sql`) vale na conexão somente leitura: as tabelas, o tipo, a chave pelo nome e as colunas como
     /// numa conexão comum, com tudo só leitura pelo motivo da conexão. Esse alvo não serve à edição: o "Salvar" continua recusado, e, desmarcado o somente
     /// leitura, o `edit-target` da edição pergunta de novo e vem editável. O `purpose` fora da lista é 422 `EDIT_INVALID` no campo.

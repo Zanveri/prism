@@ -128,8 +128,8 @@ internal static partial class EditValues
             return dialect switch
             {
                 ESqlDialect.PostgreSql => $"decode('{System.Convert.ToHexString(bytes)}', 'hex')",
-                ESqlDialect.Db2 or ESqlDialect.MySql => $"X'{System.Convert.ToHexString(bytes)}'",
-                _ => null
+                ESqlDialect.Informix => null,
+                _ => $"X'{System.Convert.ToHexString(bytes)}'"
             };
         }
 
@@ -146,12 +146,12 @@ internal static partial class EditValues
         return type switch
         {
             EEditType.Int16 or EEditType.Int32 or EEditType.Int64 or EEditType.Decimal or EEditType.Float when PlainNumber().IsMatch(text) => text,
-            EEditType.Date when dialect == ESqlDialect.Db2 => $"DATE {quoted}",
-            EEditType.Time when dialect == ESqlDialect.Db2 => $"TIME {quoted}",
-            EEditType.Timestamp when dialect == ESqlDialect.Db2 => $"TIMESTAMP {quoted}",
+            EEditType.Date when dialect.UsesDb2Rules() => $"DATE {quoted}",
+            EEditType.Time when dialect.UsesDb2Rules() => $"TIME {quoted}",
+            EEditType.Timestamp when dialect.UsesDb2Rules() => $"TIMESTAMP {quoted}",
             EEditType.Timestamp when dialect == ESqlDialect.MySql => quoted,
             EEditType.Timestamp when Timestamp().Match(text) is { Success: true } match => $"DATETIME ({match.Groups[1].Value} {match.Groups[2].Value}.{match.Groups[3].Value.PadRight(5, '0')[..5]}) YEAR TO FRACTION(5)",
-            EEditType.Boolean when BooleanText(text) is { } flag => dialect is ESqlDialect.Db2 or ESqlDialect.MySql ? flag ? "TRUE" : "FALSE" : flag ? "'t'" : "'f'",
+            EEditType.Boolean when BooleanText(text) is { } flag => dialect.UsesDb2Rules() || dialect == ESqlDialect.MySql ? (flag ? "TRUE" : "FALSE") : flag ? "'t'" : "'f'",
             _ => quoted
         };
     }
@@ -203,7 +203,7 @@ internal static partial class EditValues
     /// </summary>
     private static Result<EditParameter, string> TimestampOf(ESqlDialect dialect, string text)
     {
-        var maximum = dialect == ESqlDialect.Db2 ? 12 : MaxDateTimeFraction;
+        var maximum = dialect.UsesDb2Rules() ? 12 : MaxDateTimeFraction;
         var match = Timestamp().Match(text);
         if (!match.Success || match.Groups[3].Length > maximum || !DateTime.TryParseExact($"{match.Groups[1].Value} {match.Groups[2].Value}", "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var value))
             return Texts.Get("NotATimestamp", text, maximum);
@@ -219,9 +219,9 @@ internal static partial class EditValues
     private static Result<EditParameter, string> BooleanOf(ESqlDialect dialect, string text)
     {
         if (BooleanText(text) is not { } flag)
-            return Texts.Get(dialect is ESqlDialect.Db2 or ESqlDialect.MySql ? "NotABooleanWords" : "NotABooleanNumbers", text);
+            return Texts.Get(dialect.UsesDb2Rules() || dialect == ESqlDialect.MySql ? "NotABooleanWords" : "NotABooleanNumbers", text);
 
-        return dialect is ESqlDialect.Db2 or ESqlDialect.MySql ? new EditParameter(flag) : new EditParameter(flag ? "t" : "f");
+        return dialect.UsesDb2Rules() || dialect == ESqlDialect.MySql ? new EditParameter(flag) : new EditParameter(flag ? "t" : "f");
     }
 
     private static bool? BooleanText(string text)

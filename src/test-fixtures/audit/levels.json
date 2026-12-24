@@ -1,5 +1,5 @@
 {
-  "rule": "RN-AUDIT-005, RN-AUDIT-006, RN-AUDIT-007 e RN-AUDIT-008: nível de perigo, motivo e ação principal de cada comando SQL nos três bancos; a tela confere o nível critical contra o leitor de irreversível.",
+  "rule": "RN-AUDIT-005, RN-AUDIT-006, RN-AUDIT-007 e RN-AUDIT-008: nível de perigo, motivo e ação principal de cada comando SQL em cada banco; a tela confere o nível critical contra o leitor de irreversível.",
   "cases": [
     {
       "name": "PostgreSQL: SELECT simples é leitura",
@@ -496,6 +496,758 @@
       "level": "critical",
       "reason": "DELETE sem WHERE: apaga todas as linhas de apontamento.",
       "action": "DELETE"
+    },
+    {
+      "name": "SQLite: o comentário aberto dentro do nome entre colchetes não esconde o DELETE",
+      "sql": "SELECT 1 AS [/*]; DELETE FROM t; --*/",
+      "engine": "sqlite",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "SQLite: a aspa dentro do nome entre crases não esconde o DROP",
+      "sql": "SELECT 1 AS `'`; DROP TABLE t; --'",
+      "engine": "sqlite",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQLite: nomes entre colchetes, crases e aspas são leitura",
+      "sql": "SELECT [drop], `delete`, \"update\" FROM t",
+      "engine": "sqlite",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "SQLite: PRAGMA de consulta",
+      "sql": "PRAGMA table_info(pedido)",
+      "engine": "sqlite",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "PRAGMA"
+    },
+    {
+      "name": "SQLite: PRAGMA que grava",
+      "sql": "PRAGMA user_version = 7",
+      "engine": "sqlite",
+      "level": "warning",
+      "reason": "Comando não reconhecido pelo leitor: classificado como Atenção.",
+      "action": "PRAGMA"
+    },
+    {
+      "name": "MySQL: dois hifens sem espaço são uma conta, e não um comentário",
+      "sql": "SELECT 5--1; DROP TABLE t",
+      "engine": "mysql",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "MySQL: o comentário executável é código",
+      "sql": "SELECT 1 /*!50000 ; TRUNCATE TABLE t */",
+      "engine": "mysql",
+      "level": "critical",
+      "reason": "TRUNCATE: apaga todas as linhas de t.",
+      "action": "TRUNCATE"
+    },
+    {
+      "name": "MySQL: o WHERE num comentário executável de outra versão não conta",
+      "sql": "DELETE FROM t /*!99999 WHERE id = 1 */",
+      "engine": "mysql",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "MySQL: a barra invertida segura a aspa",
+      "sql": "SELECT '\\''; DROP TABLE t; -- '",
+      "engine": "mysql",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "MySQL: com o escape desligado na sessão, a barra invertida não segura a aspa",
+      "sql": "SELECT '\\'; DELETE FROM t; -- '",
+      "engine": "mysql",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "MySQL: o retorno de carro não acaba o comentário",
+      "sql": "SELECT 1 -- a\r; DELETE FROM t",
+      "engine": "mysql",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "MySQL: comentário com cerquilha",
+      "sql": "SELECT 1 # ; DELETE FROM t",
+      "engine": "mysql",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "MySQL: SHOW e DESCRIBE são leitura",
+      "sql": "SHOW TABLES; DESCRIBE pedido",
+      "engine": "mysql",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SHOW"
+    },
+    {
+      "name": "MySQL: trava de linha à moda antiga",
+      "sql": "SELECT * FROM t LOCK IN SHARE MODE",
+      "engine": "mysql",
+      "level": "warning",
+      "reason": "Leitura com trava de linha.",
+      "action": "SELECT"
+    },
+    {
+      "name": "MariaDB: o comentário executável próprio é código",
+      "sql": "/*M!100100 DROP TABLE `a b` */",
+      "engine": "mariadb",
+      "level": "critical",
+      "reason": "DROP: exclui `a b`.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "MariaDB: ANALYZE executa o DELETE que explica",
+      "sql": "ANALYZE DELETE FROM t",
+      "engine": "mariadb",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "MariaDB: SETVAL muda a sequência",
+      "sql": "SELECT SETVAL(s, 1)",
+      "engine": "mariadb",
+      "level": "warning",
+      "reason": "Avança sequência.",
+      "action": "SELECT"
+    },
+    {
+      "name": "SQL Server: comando emendado sem ponto e vírgula",
+      "sql": "SELECT 1 DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: comando emendado num número",
+      "sql": "SELECT 1DELETE FROM t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "SQL Server: o WHERE é do comando de baixo",
+      "sql": "DELETE FROM t SELECT 1 WHERE 1 = 1",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "SQL Server: a aspa dentro do nome entre colchetes não esconde o UPDATE",
+      "sql": "SELECT 1 AS [a]]'] UPDATE [dbo].[a]]b] SET nome = 'x' --'",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "UPDATE sem WHERE: altera todas as linhas de [dbo].[a]]b].",
+      "action": "UPDATE"
+    },
+    {
+      "name": "SQL Server: o retorno de carro acaba o comentário",
+      "sql": "SELECT 1 --\rDELETE FROM t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "SQL Server: o comentário de bloco aninha",
+      "sql": "SELECT 1 /* a /* b */ DELETE FROM t */",
+      "engine": "sqlserver",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "SQL Server: rotina emendada na leitura",
+      "sql": "SELECT 1 EXEC fechar_mes",
+      "engine": "sqlserver",
+      "level": "warning",
+      "reason": "Execução de rotina (EXEC).",
+      "action": "EXEC"
+    },
+    {
+      "name": "SQL Server: criação emendada na leitura",
+      "sql": "SELECT 1 CREATE TABLE x (id INT)",
+      "engine": "sqlserver",
+      "level": "high",
+      "reason": "Criação de estrutura (CREATE TABLE).",
+      "action": "CREATE TABLE"
+    },
+    {
+      "name": "SQL Server: nomes entre colchetes são leitura",
+      "sql": "SELECT [update], [drop] FROM t",
+      "engine": "sqlserver",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "SQL Server: rotina de consulta do servidor",
+      "sql": "EXEC sp_help 'dbo.pedido'",
+      "engine": "sqlserver",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "EXEC"
+    },
+    {
+      "name": "SQL Server: o corpo da rotina não executa com a criação dela",
+      "sql": "CREATE PROCEDURE limpar AS DELETE FROM t DROP TABLE #x",
+      "engine": "sqlserver",
+      "level": "high",
+      "reason": "Criação de estrutura (CREATE PROCEDURE).",
+      "action": "CREATE PROCEDURE"
+    },
+    {
+      "name": "SQL Server: a chave estrangeira em cascata não é um DELETE",
+      "sql": "CREATE TABLE x (id INT REFERENCES t (id) ON DELETE CASCADE ON UPDATE NO ACTION)",
+      "engine": "sqlserver",
+      "level": "high",
+      "reason": "Criação de estrutura (CREATE TABLE).",
+      "action": "CREATE TABLE"
+    },
+    {
+      "name": "SQL Server: a permissão de DELETE não é um DELETE",
+      "sql": "GRANT SELECT, DELETE, UPDATE ON t TO leitor",
+      "engine": "sqlserver",
+      "level": "high",
+      "reason": "Concessão de permissão (GRANT).",
+      "action": "GRANT"
+    },
+    {
+      "name": "Oracle: a aspa dentro do texto q não esconde o DROP",
+      "sql": "SELECT q'[']' FROM dual; DROP TABLE t; --'",
+      "engine": "oracle",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "Oracle: o comentário de bloco não aninha",
+      "sql": "SELECT 1 /* a /* b */ FROM dual; DELETE FROM t; --*/",
+      "engine": "oracle",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "Oracle: o texto q com aspa é leitura",
+      "sql": "SELECT q'[it's; DELETE]' AS a FROM dual",
+      "engine": "oracle",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "Oracle: EXPLAIN PLAN grava na tabela de planos",
+      "sql": "EXPLAIN PLAN FOR SELECT * FROM t",
+      "engine": "oracle",
+      "level": "warning",
+      "reason": "EXPLAIN com gravação ou execução.",
+      "action": "EXPLAIN"
+    },
+    {
+      "name": "Firebird: a aspa dentro do texto q não esconde o DELETE",
+      "sql": "SELECT q'[']' FROM RDB$DATABASE; DELETE FROM t; --'",
+      "engine": "firebird",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "Firebird: o retorno de carro acaba o comentário",
+      "sql": "SELECT 1 FROM RDB$DATABASE --\r; DELETE FROM t",
+      "engine": "firebird",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "Firebird: o texto q com aspa é leitura",
+      "sql": "SELECT q'[it's; DELETE]' AS a FROM RDB$DATABASE",
+      "engine": "firebird",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "Firebird: procedimento chamado no FROM",
+      "sql": "SELECT * FROM fechar_mes(1)",
+      "engine": "firebird",
+      "level": "warning",
+      "reason": "Procedimento no FROM do Firebird pode gravar.",
+      "action": "SELECT"
+    },
+    {
+      "name": "DuckDB: a aspa dentro do texto com cifrões não esconde o DELETE",
+      "sql": "SELECT $$'$$; DELETE FROM t; --'",
+      "engine": "duckdb",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "DuckDB: a barra invertida segura a aspa no texto E",
+      "sql": "SELECT E'\\''; DELETE FROM t; --'",
+      "engine": "duckdb",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "DuckDB: o retorno de carro acaba o comentário",
+      "sql": "SELECT 1 --\r; DELETE FROM t",
+      "engine": "duckdb",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "DuckDB: o texto com cifrões é leitura",
+      "sql": "SELECT $$it's; DELETE$$ AS a",
+      "engine": "duckdb",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "DuckDB: SUMMARIZE é leitura",
+      "sql": "SUMMARIZE pedido",
+      "engine": "duckdb",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SUMMARIZE"
+    },
+    {
+      "name": "ClickHouse: a barra invertida segura a aspa",
+      "sql": "SELECT 'a\\''; DROP TABLE t; --'",
+      "engine": "clickhouse",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "ClickHouse: a aspa dentro do comentário com cerquilha não esconde o DROP",
+      "sql": "SELECT 1 # '\n; DROP TABLE t # '",
+      "engine": "clickhouse",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "ClickHouse: comentário com cerquilha",
+      "sql": "SELECT 1 # ; DELETE FROM t",
+      "engine": "clickhouse",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "ClickHouse: EXISTS e SHOW são leitura",
+      "sql": "EXISTS TABLE t; SHOW TABLES",
+      "engine": "clickhouse",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "EXISTS"
+    },
+    {
+      "name": "BigQuery: a aspa dentro das aspas triplas não esconde o DROP",
+      "sql": "SELECT '''a'b'''; DROP TABLE d.t; --'",
+      "engine": "bigquery",
+      "level": "critical",
+      "reason": "DROP: exclui d.t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "BigQuery: a barra invertida não segura a aspa no texto cru",
+      "sql": "SELECT r'\\'; DROP TABLE d.t; --'",
+      "engine": "bigquery",
+      "level": "critical",
+      "reason": "DROP: exclui d.t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "BigQuery: o comentário dentro do nome entre crases não esconde o DROP",
+      "sql": "SELECT * FROM `d.t--x`; DROP TABLE `d.t`",
+      "engine": "bigquery",
+      "level": "critical",
+      "reason": "DROP: exclui `d.t`.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "BigQuery: o texto cru com expressão é leitura",
+      "sql": "SELECT r'\\d+; DELETE' AS a",
+      "engine": "bigquery",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "Databricks: a barra invertida segura a aspa",
+      "sql": "SELECT '\\''; DELETE FROM t; --'",
+      "engine": "databricks",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "Databricks: a dica é código, e o texto dela segura o fecho",
+      "sql": "WITH x AS (SELECT /*+ a('*/ ') */ 1) DELETE FROM t -- '",
+      "engine": "databricks",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "Databricks: a aspa dentro do nome entre crases não esconde o DROP",
+      "sql": "SELECT 1 AS `'`; DROP TABLE `a b`; --'",
+      "engine": "databricks",
+      "level": "critical",
+      "reason": "DROP: exclui `a b`.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "Databricks: DESCRIBE é leitura",
+      "sql": "DESCRIBE TABLE pedido",
+      "engine": "databricks",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "DESCRIBE"
+    },
+    {
+      "name": "Texto que não fecha: o leitor não sabe o que o banco vai ler",
+      "sql": "SELECT 'aberto",
+      "engine": "postgresql",
+      "level": "warning",
+      "reason": "Comando não reconhecido pelo leitor: classificado como Atenção.",
+      "action": "SELECT"
+    },
+    {
+      "name": "PostgreSQL: o que vem depois do ; de um EXPLAIN executa",
+      "sql": "EXPLAIN SELECT 1; DROP TABLE t",
+      "engine": "postgresql",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "PostgreSQL: o que vem depois do ; de um CREATE TABLE executa",
+      "sql": "CREATE TABLE x (id int); DELETE FROM t",
+      "engine": "postgresql",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "PostgreSQL: o ; de dentro da rotina é do corpo dela",
+      "sql": "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC DELETE FROM t; SELECT 1; END",
+      "engine": "postgresql",
+      "level": "high",
+      "reason": "Criação de estrutura (CREATE FUNCTION).",
+      "action": "CREATE FUNCTION"
+    },
+    {
+      "name": "MySQL: sem a barra invertida o DROP sai do texto do EXPLAIN",
+      "sql": "EXPLAIN SELECT '\\'; DROP TABLE t; -- '",
+      "engine": "mysql",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "MySQL: sem a barra invertida o DROP sai do valor padrão da coluna",
+      "sql": "CREATE TABLE x (a VARCHAR(9) DEFAULT '\\'); DROP TABLE t; -- ')",
+      "engine": "mysql",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "DuckDB: o espaço incomum separa as palavras",
+      "sql": "DELETE\u00a0FROM t",
+      "engine": "duckdb",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "ClickHouse: o espaço incomum separa as palavras",
+      "sql": "DROP\u2028TABLE t",
+      "engine": "clickhouse",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: o espaço incomum separa as palavras",
+      "sql": "SELECT 1 DELETE\u3000FROM t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "Databricks: o espaço incomum separa as palavras",
+      "sql": "DELETE\u00a0FROM t",
+      "engine": "databricks",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "Oracle: o espaço incomum separa as palavras",
+      "sql": "DROP\u3000TABLE t",
+      "engine": "oracle",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: o traço do expoente não abre comentário",
+      "sql": "SELECT 1e--2 DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: a palavra colada a um número com ponto",
+      "sql": "SELECT 1.eDROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: o ponto que fecha um número não segura o comando emendado",
+      "sql": "SELECT 1.DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: o sinal de moeda sozinho é um número, com o comando emendado",
+      "sql": "SELECT €drop TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: o sinal de moeda com ponto, com o comando emendado",
+      "sql": "SELECT $.DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: qualquer sinal de moeda é um número, com o comando emendado",
+      "sql": "SELECT ¥DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: a barra invertida é um sinal de moeda",
+      "sql": "SELECT \\DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: a barra invertida com ponto, com o comando emendado",
+      "sql": "SELECT \\.DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: o -- colado ao sinal de moeda não é comentário",
+      "sql": "SELECT $--1 DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: o -- depois do sinal de moeda e de espaços não é comentário",
+      "sql": "SELECT €  --1 DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "SQL Server: o -- depois da barra invertida não é comentário",
+      "sql": "SELECT * FROM t WHERE id > \\--1 DELETE FROM t",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "SQL Server: o WHERE depois do -- de um valor em dinheiro também executa",
+      "sql": "DELETE FROM t WHERE preco > $--1",
+      "engine": "sqlserver",
+      "level": "warning",
+      "reason": "DELETE com WHERE.",
+      "action": "DELETE"
+    },
+    {
+      "name": "SQL Server: o -- depois de uma tabulação é comentário",
+      "sql": "SELECT $\t--1 DROP TABLE t",
+      "engine": "sqlserver",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "SQL Server: o $ no fim de um nome não é sinal de moeda",
+      "sql": "SELECT a$ --1 DROP TABLE t\n FROM t",
+      "engine": "sqlserver",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "SQL Server: o número em dinheiro não tem expoente, e o -- é comentário",
+      "sql": "DELETE FROM t WHERE a = $1e--' WHERE\n DROP TABLE t --'",
+      "engine": "sqlserver",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "PostgreSQL: o texto com barra invertida continua na linha de baixo",
+      "sql": "SELECT E'a'\n'\\''; DROP TABLE t; --'",
+      "engine": "postgresql",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "PostgreSQL: o DROP dentro do texto que continua na linha de baixo não conta",
+      "sql": "SELECT E'a'\n'\\'; DROP TABLE t; --'",
+      "engine": "postgresql",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "PostgreSQL: com a barra invertida escapando em todo texto, o DROP executa",
+      "sql": "SELECT '\\''; DROP TABLE t; --'",
+      "engine": "postgresql",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "PostgreSQL: a barra invertida no fim de um texto não muda o comando",
+      "sql": "DELETE FROM t WHERE pasta = 'C:\\'",
+      "engine": "postgresql",
+      "level": "warning",
+      "reason": "DELETE com WHERE.",
+      "action": "DELETE"
+    },
+    {
+      "name": "DuckDB: o texto com barra invertida continua depois de um comentário de linha",
+      "sql": "SELECT E'a' -- c\n'\\''; DROP TABLE t; --'",
+      "engine": "duckdb",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "Oracle: o ponto e vírgula de largura inteira separa os comandos de um bloco",
+      "sql": "BEGIN UPDATE t SET a = 1 WHERE id = 1\uff1bDELETE FROM t; END;",
+      "engine": "oracle",
+      "level": "critical",
+      "reason": "DELETE sem WHERE: apaga todas as linhas de t.",
+      "action": "DELETE"
+    },
+    {
+      "name": "Oracle: a função que executa o comando dado como texto não é só leitura",
+      "sql": "SELECT DBMS_XMLGEN.GETXML('SELECT s.NEXTVAL FROM dual') FROM dual",
+      "engine": "oracle",
+      "level": "warning",
+      "reason": "Comando não reconhecido pelo leitor: classificado como Atenção.",
+      "action": "SELECT"
+    },
+    {
+      "name": "SQLite: a função de um PRAGMA que grava não é só leitura",
+      "sql": "SELECT * FROM pragma_optimize(65538)",
+      "engine": "sqlite",
+      "level": "warning",
+      "reason": "Comando não reconhecido pelo leitor: classificado como Atenção.",
+      "action": "SELECT"
+    },
+    {
+      "name": "ClickHouse: a função merge só lê",
+      "sql": "SELECT * FROM merge('default', '^t$')",
+      "engine": "clickhouse",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "MariaDB: a barra invertida segura a aspa simples dentro das duplas",
+      "sql": "SELECT * FROM t WHERE nome = \"it\\'s\"",
+      "engine": "mariadb",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
+    },
+    {
+      "name": "PostgreSQL: o $$ depois de um espaço de fora do ASCII é parte de um nome",
+      "sql": "SELECT ''\u00a0$$$$; DROP TABLE t",
+      "engine": "postgresql",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "MySQL: o */ de fora de um comentário executável não fecha nada",
+      "sql": "SELECT 1 */*\"*/ 1; COMMIT; DROP TABLE t; -- \"",
+      "engine": "mysql",
+      "level": "critical",
+      "reason": "DROP: exclui t.",
+      "action": "DROP TABLE"
+    },
+    {
+      "name": "MariaDB: o */ de fora de um comentário executável não fecha nada",
+      "sql": "SELECT 2 */* x */ 3",
+      "engine": "mariadb",
+      "level": "info",
+      "reason": "Leitura.",
+      "action": "SELECT"
     }
   ]
 }

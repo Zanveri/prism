@@ -1,9 +1,12 @@
 using CSharpFunctionalExtensions;
+using Moq;
+using Moq.Protected;
 using Prism.Infrastructure.Databases.Clients;
 using Prism.Infrastructure.Databases.Models;
 using Prism.TestingCore.Extensions;
 using Serilog;
 using Serilog.Core;
+using System.Data;
 using System.Data.Common;
 
 namespace Prism.UnitTesting.Databases;
@@ -61,6 +64,75 @@ public sealed partial class AdoDatabaseConnectionTests
         Assert.Equal(3, first.Value.RowsAffected);
         Assert.True(second.IsSuccess);
         Assert.Equal([ReadWriteMode, CountedCommand, CountedCommand], _sent);
+    }
+
+    /// <summary>
+    /// RN-PROT-006 e RN-TX-002: no Commit manual o modo muda antes de a transação abrir. Ela nasce com o que a sessão tem na hora: aberta no modo só de leitura, o
+    /// SQLite, o MySQL e o MariaDB recusariam o comando que a pessoa já pode executar.
+    /// </summary>
+    [Trait("AdoDatabaseConnection", "ExecuteAsync")]
+    [Fact(DisplayName = "OK no Commit manual a sessão sai do modo só de leitura antes de a transação abrir")]
+    public async Task Execute_ManualCommitAfterReadOnly_ShouldSetTheModeBeforeTheTransaction()
+    {
+        //Arrange
+        _rows = 1;
+        var connection = await OpenWithSessionModeAsync();
+        await connection.ExecuteReadOnlyAsync(ReadQuery, QueryPaging.DefaultPageSize, CancellationToken.None);
+        connection.ManualCommit = true;
+        _sent.Clear();
+        _driver.Protected()
+            .Setup<ValueTask<DbTransaction>>("BeginDbTransactionAsync", ItExpr.IsAny<IsolationLevel>(), ItExpr.IsAny<CancellationToken>())
+            .Callback(() => _sent.Add("TRANSACTION"))
+            .Returns(() => ValueTask.FromResult<DbTransaction>(new FakeTransaction(this)));
+
+        //Act
+        var executed = await connection.ExecuteAsync(CountedCommand, CancellationToken.None);
+
+        //Assert
+        Assert.True(executed.IsSuccess);
+        Assert.Equal([ReadWriteMode, "TRANSACTION", CountedCommand], _sent);
+    }
+
+    /// <summary>
+    /// RN-PROT-006: a consulta de uma variável e a de verificação só leem, em qualquer conexão. No banco sem transação só de leitura (o SQLite) elas vão no modo da
+    /// sessão, e o comando comum de depois a tira dele.
+    /// </summary>
+    [Trait("AdoDatabaseConnection", "ReadVariableAsync")]
+    [Fact(DisplayName = "OK sem transação só de leitura no banco, a consulta de variável e a de verificação vão no modo só de leitura da sessão")]
+    public async Task ReadVariable_WithoutReadOnlyTransaction_ShouldSetTheSessionMode()
+    {
+        //Arrange
+        _rows = 1;
+        var connection = (await new SessionModeOnlyEngineConnection(_driver.Object, BeginProbe, () => _probeRoundTrip(), Logger.None).OpenAsync(CancellationToken.None)).Value;
+
+        //Act
+        var variable = await connection.ReadVariableAsync(ReadQuery, [], 100, CancellationToken.None);
+        var verified = await connection.VerifyAsync("SELECT 2", CancellationToken.None);
+        var ping = await connection.VerifyAsync(null, CancellationToken.None);
+        var common = await connection.ExecuteAsync(CountedCommand, CancellationToken.None);
+
+        //Assert
+        Assert.True(variable.IsSuccess);
+        Assert.True(verified.IsSuccess);
+        Assert.True(ping.IsSuccess);
+        Assert.True(common.IsSuccess);
+        Assert.Equal([ReadOnlyMode, ReadQuery, "SELECT 2", "PING", ReadWriteMode, CountedCommand], _sent);
+    }
+
+    /// <summary>Com a transação só de leitura do banco ela basta: o modo de uma sessão que não é somente leitura não muda.</summary>
+    [Trait("AdoDatabaseConnection", "ReadVariableAsync")]
+    [Fact(DisplayName = "OK com transação só de leitura no banco, a consulta de variável não muda o modo da sessão")]
+    public async Task ReadVariable_WithReadOnlyTransaction_ShouldNotSetTheSessionMode()
+    {
+        //Arrange
+        _rows = 1;
+        var connection = await OpenWithSessionModeAsync();
+
+        //Act
+        await connection.ReadVariableAsync(ReadQuery, [], 100, CancellationToken.None);
+
+        //Assert
+        Assert.Equal(["BEGIN READ ONLY", ReadQuery, "COMMIT"], _sent);
     }
 
     /// <summary>A sessão de uma conexão que nunca foi somente leitura não recebe nada: vale o que o banco e o usuário dele já usam.</summary>
@@ -196,6 +268,91 @@ public sealed partial class AdoDatabaseConnectionTests
         Assert.Equal((EDatabaseFailure.ConnectionFailed, "relation \"nao_existe\" does not exist", "42P01"), (verified.Error.Kind, verified.Error.Message, verified.Error.SqlState));
         Assert.Equal(["BEGIN READ ONLY", "SELECT * FROM nao_existe", "ROLLBACK"], _sent);
         Assert.True(connection.IsOpen);
+    }
+
+    /// <summary>RN-PROT-006: a transação só de leitura do driver (o Firebird) vale para o comando que só pode ler, e termina com o cursor, como a do banco.</summary>
+    [Trait("AdoDatabaseConnection", "ExecuteReadOnlyAsync")]
+    [Fact(DisplayName = "OK a transação só de leitura do driver abre no comando somente leitura, confirma no fim da leitura e se desfaz no cursor abandonado")]
+    public async Task ExecuteReadOnly_ShouldUseTheTransactionOfTheDriver()
+    {
+        //Arrange
+        DbTransaction Begin()
+        {
+            _sent.Add("TRANSACTION");
+
+            return new FakeTransaction(this);
+        }
+
+        var connection = (await new DriverTransactionEngineConnection(_driver.Object, BeginProbe, () => _probeRoundTrip(), Begin, Logger.None).OpenAsync(CancellationToken.None)).Value;
+
+        //Act
+        await connection.ExecuteReadOnlyAsync(ReadQuery, QueryPaging.DefaultPageSize, CancellationToken.None);
+        await connection.FetchNextAsync(CancellationToken.None);
+        var readToTheEnd = _sent.ToList();
+        _sent.Clear();
+        await connection.ExecuteReadOnlyAsync(ReadQuery, QueryPaging.DefaultPageSize, CancellationToken.None);
+        await connection.ExecuteAsync(ReadQuery, CancellationToken.None);
+
+        //Assert
+        Assert.Equal(["TRANSACTION", ReadQuery, "COMMIT"], readToTheEnd);
+        Assert.Equal(["TRANSACTION", ReadQuery, "ROLLBACK", ReadQuery], _sent);
+    }
+
+    /// <summary>RN-PROT-006: o "Explicar" de uma conexão somente leitura põe a sessão no modo dela, e a recusa do banco é a resposta.</summary>
+    [Trait("AdoDatabaseConnection", "ExplainAsync")]
+    [Fact(DisplayName = "OK o Explicar somente leitura vai no modo só de leitura da sessão, e a recusa por gravar é a resposta")]
+    public async Task Explain_ReadOnly_ShouldSetTheSessionMode()
+    {
+        //Arrange
+        _commandFailure = sql => sql.StartsWith("EXPLAIN", StringComparison.Ordinal) ? WriteRefusal() : null;
+        var connection = await OpenWithSessionModeAsync();
+
+        //Act
+        var refused = await connection.ExplainAsync("SELECT 1", new ExplainOptions(Analyze: true, Costs: false), readOnly: true, null, CancellationToken.None);
+
+        //Assert
+        Assert.Equal("25006", refused.Error.SqlState);
+        Assert.Equal([ReadOnlyMode, "BEGIN READ ONLY"], _sent.Take(2));
+        Assert.Single(_sent, sql => sql.StartsWith("EXPLAIN", StringComparison.Ordinal));
+        Assert.Equal("ROLLBACK", _sent[^1]);
+    }
+
+    /// <summary>O MySQL recusa até o plano de um `DELETE` na transação só de leitura; sem `ANALYZE` ele não executa, e a conexão comum o pede fora dela.</summary>
+    [Trait("AdoDatabaseConnection", "ExplainAsync")]
+    [Fact(DisplayName = "OK numa conexão comum o plano recusado pela transação só de leitura é pedido fora dela, menos com ANALYZE")]
+    public async Task Explain_Common_ShouldAskAgainOutsideTheReadOnlyTransaction()
+    {
+        //Arrange
+        _commandFailure = sql => sql.StartsWith("EXPLAIN", StringComparison.Ordinal) ? WriteRefusal() : null;
+        var connection = await OpenWithSessionModeAsync();
+
+        //Act
+        await connection.ExplainAsync("DELETE FROM t", new ExplainOptions(Analyze: false), readOnly: false, null, CancellationToken.None);
+        var planned = _sent.Select(sql => sql.Split(' ')[0]).ToList();
+        _sent.Clear();
+        await connection.ExplainAsync("DELETE FROM t", new ExplainOptions(Analyze: true), readOnly: false, null, CancellationToken.None);
+
+        //Assert
+        Assert.Equal(["BEGIN", "EXPLAIN", "ROLLBACK", "EXPLAIN"], planned);
+        Assert.Equal(["EXPLAIN"], _sent.Select(sql => sql.Split(' ')[0]));
+    }
+
+    /// <summary>O banco de mentira sem transação só de leitura por comando, em que quem a abre é o driver, como o Firebird.</summary>
+    private sealed class DriverTransactionEngineConnection(DbConnection driver, Func<Exception?> beginProbe, Func<Exception?> probeRoundTrip, Func<DbTransaction> transaction, ILogger logger) : FakeEngineConnection(driver, beginProbe, probeRoundTrip, logger)
+    {
+        protected override string? BeginReadOnlySql => null;
+
+        protected override Task<DbTransaction?> BeginReadOnlyTransactionAsync(DbConnection connection, CancellationToken cancellationToken)
+            => Task.FromResult<DbTransaction?>(transaction());
+    }
+
+    /// <summary>O banco de mentira com o modo só de leitura da sessão e sem transação só de leitura, como o SQLite.</summary>
+    private sealed class SessionModeOnlyEngineConnection(DbConnection driver, Func<Exception?> beginProbe, Func<Exception?> probeRoundTrip, ILogger logger) : FakeEngineConnection(driver, beginProbe, probeRoundTrip, logger)
+    {
+        protected override string? BeginReadOnlySql => null;
+
+        protected override string? SessionModeSql(bool readOnly)
+            => readOnly ? ReadOnlyMode : ReadWriteMode;
     }
 
     /// <summary>O banco de mentira com o modo só de leitura da sessão e a recusa da transação só de leitura, como o PostgreSQL.</summary>

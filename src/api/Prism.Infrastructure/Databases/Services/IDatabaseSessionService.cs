@@ -193,7 +193,9 @@ public interface IDatabaseSessionService
     /// <summary>RN-VAR-035: os índices dos valores que não existem na coluna, na ordem, comparados pelo valor no tipo da coluna; as recusas são as dos valores.</summary>
     Task<Result<IReadOnlyList<int>, DatabaseFailure>> CheckColumnValuesAsync(Guid sessionID, string schema, string table, string column, IReadOnlyList<QueryParameter> values, CancellationToken cancellationToken);
 
-    /// <summary>Executa o <c>EXPLAIN</c> do comando na sessão, respeitando o modo somente leitura quando <c>ANALYZE</c> estiver ativo.</summary>
+    /// <summary>
+    /// Executa o <c>EXPLAIN</c> de um comando só na sessão. Numa conexão somente leitura o comando passa antes pela recusa da RN-PROT-002, com e sem <c>ANALYZE</c>.
+    /// </summary>
     Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainAsync(Guid sessionID, string sql, ExplainOptions options, bool readOnly, IReadOnlyList<QueryParameter> parameters, CancellationToken cancellationToken)
         => Task.FromResult(Result.Failure<ExecutionPlanResult, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "Plano de execução (EXPLAIN) ainda não está disponível para este banco.")));
 

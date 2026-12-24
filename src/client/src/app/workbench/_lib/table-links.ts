@@ -3,7 +3,7 @@ import type { Engine } from "@/components/ui";
 import type { ObjectNames } from "./database-sessions.schema";
 import { levelPathOf, type CachedLevel } from "./navigator-search";
 import { isReservedWord } from "./sql-completion";
-import { sqlTokens, type SqlToken } from "./sql-statements";
+import { delimitedName, sqlTokens, type SqlToken } from "./sql-statements";
 
 /**
  * RN-LINK-001: com Ctrl (⌘ no macOS), o nome de uma tabela ou visão no editor vira link para a aba dela nos Registros. Aqui fica o que decide, sem tocar o
@@ -55,13 +55,13 @@ export function defaultSchemasOf(engine: Engine | undefined, userName: string | 
 /** O banco só dobra o ASCII: o PostgreSQL e o Informix para minúsculas, o Db2 para maiúsculas. */
 const fold = (text: string, upper: boolean) => (upper ? text.replace(/[a-z]+/g, (part) => part.toUpperCase()) : text.replace(/[A-Z]+/g, (part) => part.toLowerCase()));
 
-const isQuotedName = (sql: string, token: SqlToken) => !token.word && sql.charCodeAt(token.start) === 34;
-export const isName = (sql: string, token: SqlToken | undefined): token is SqlToken => token !== undefined && (token.word || isQuotedName(sql, token));
+export const isName = (sql: string, token: SqlToken | undefined): token is SqlToken => token !== undefined && (token.word || delimitedName(sql, token) !== null);
 export const isDot = (token: SqlToken | undefined) => token !== undefined && !token.word && token.text === ".";
 
-/** O nome como o banco o lê: entre aspas duplas, como está escrito (a aspa de dentro é dobrada); sem elas, dobrado. `null`: a palavra reservada sem aspas não é nome. */
+/** O nome como o banco o lê: entre aspas duplas, crases ou colchetes, como está escrito (o fecho de dentro é dobrado); sem eles, dobrado. `null`: a palavra reservada sem aspas não é nome. */
 export function nameOf(sql: string, token: SqlToken, engine: Engine | undefined): string | null {
-  if (isQuotedName(sql, token)) return sql.slice(token.start + 1, token.end - 1).replaceAll('""', '"');
+  const delimited = delimitedName(sql, token);
+  if (delimited !== null) return delimited;
   const written = sql.slice(token.start, token.end);
   return isReservedWord(written) ? null : fold(written, engine === db2);
 }

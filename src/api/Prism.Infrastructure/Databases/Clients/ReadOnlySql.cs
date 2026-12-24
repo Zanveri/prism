@@ -1,5 +1,6 @@
 using Prism.Core.Extensions;
 using Prism.Infrastructure.Databases.Models;
+using System.Globalization;
 using System.Resources;
 using static Prism.Infrastructure.Databases.Clients.EditableSql;
 
@@ -7,15 +8,14 @@ namespace Prism.Infrastructure.Databases.Clients;
 
 /// <summary>
 /// RN-PROT-005: o que é leitura numa conexão somente leitura (RN-PROT-002) e numa consulta de verificação (RN-VERIF-001), pelo texto, sem ir ao banco.
-/// O texto é lido pelo leitor da edição e do filtro (<see cref="EditableSql.Lex"/>), com as aspas, os comentários e o `$marca$` de cada banco; no Db2,
-/// nas duas leituras do comentário de bloco, a do banco e a do driver (<see cref="SqlText.HasSeveralStatements"/>), e basta uma ver o que não é leitura.
-/// Cada comando separado por `;` tem de ser uma leitura.
+/// O texto é lido com as aspas, os nomes, os comentários e as outras formas de texto de cada banco (<see cref="SqlLexis"/>), e cada comando separado por `;` tem de
+/// ser uma leitura pela lista do banco (<see cref="ReadOnlyRules"/>).
 ///
-/// É uma lista do que passa, e não do que é recusado: leitura é o que começa (depois dos parênteses de abertura) por `SELECT`, `WITH` ou `VALUES` (e, no
-/// PostgreSQL, `TABLE`, `SHOW` e `EXPLAIN` sem `ANALYZE`) e não tem, como palavra inteira, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `INTO`, trava de linha
-/// nem o próximo valor de uma sequência; no Db2, nem função de tabela (`TABLE (`), que pode gravar sem que o texto mostre. Na dúvida não é leitura: uma
-/// coluna chamada `update` sem aspas é recusada. Quem afrouxar esta lista abre a porta da conexão somente leitura no Db2 e no Informix, em que só o texto
-/// a guarda (no PostgreSQL o banco também recusa, na transação só de leitura).
+/// Na dúvida não é leitura: uma coluna chamada `update` sem aspas é recusada, e também o texto, o nome ou o comentário que não fecha. Quando o banco pode ler o
+/// mesmo texto de mais de um jeito, conforme a sessão, a versão ou o driver (<see cref="SqlLexis.ReadingsOf"/>), basta uma das leituras ver o que não é leitura.
+/// Conta também o texto como a conexão o envia (<see cref="SqlText.Sent"/>), que nem sempre é o que foi escrito.
+/// Quem afrouxar isto abre a porta da conexão somente leitura nos bancos em que só o texto a guarda (Db2, Informix, SQL Server, Oracle, BigQuery e Databricks); nos
+/// outros o banco também recusa, com o que cada um deixa passar.
 ///
 /// Pública, como o `VaultFileName.IsAllowed`: os validators da Application a reaproveitam para a consulta de verificação, e o registro de sessões a aplica
 /// antes de qualquer comando de uma conexão somente leitura.
@@ -31,32 +31,16 @@ public static class ReadOnlySql
     /// <summary>RN-EDIT-002: o motivo do resultado inteiro só leitura de uma conexão somente leitura, que a grade mostra.</summary>
     public static string ResultReason => Texts.Get(nameof(ResultReason));
 
-    private static string WithoutAReadMessage => Texts.Get(nameof(WithoutAReadMessage));
-    private static string IntoMessage => Texts.Get(nameof(IntoMessage));
-    private static string LockMessage => Texts.Get(nameof(LockMessage));
-    private static string SequenceMessage => Texts.Get(nameof(SequenceMessage));
-    private static string Db2TableFunctionMessage => Texts.Get(nameof(Db2TableFunctionMessage));
-    private static string Db2ExplainMessage => Texts.Get(nameof(Db2ExplainMessage));
-    private static string ExplainAnalyzeMessage => Texts.Get(nameof(ExplainAnalyzeMessage));
-    private static string SeveralStatementsMessage => Texts.Get(nameof(SeveralStatementsMessage));
-
-    /// <summary>As palavras que gravam, em qualquer lugar do comando: o `WITH` que grava do PostgreSQL e o `FROM FINAL TABLE (UPDATE ...)` do Db2 também.</summary>
-    private static readonly HashSet<string> WriteWords = ["INSERT", "UPDATE", "DELETE", "MERGE"];
-
-    /// <summary>A palavra da trava de linha e as que vêm antes dela: `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE` e o `KEEP UPDATE LOCKS` do Db2.</summary>
-    private static readonly HashSet<string> LockWords = ["UPDATE", "SHARE", "EXCLUSIVE"];
-    private static readonly HashSet<string> LockLeads = ["FOR", "KEY", "KEEP"];
-
     /// <summary>
     /// RN-PROT-002: por que o comando não é uma leitura no banco dado, ou nulo quando é. O texto sem comando nenhum (só comentários, só `;`) não é
     /// recusado: quem responde é o banco.
     /// </summary>
     public static string? Refusal(string sql, EDatabaseEngine engine)
-        => Refusal(sql, DialectOf(engine));
+        => Refusal(sql, FindDialect(engine));
 
     /// <summary>RN-VERIF-001: por que a consulta de verificação não é uma leitura só (um comando só, e leitura), ou nula quando é.</summary>
     public static string? VerificationRefusal(string sql, EDatabaseEngine engine)
-        => Refusal(sql, DialectOf(engine), singleStatement: true);
+        => Refusal(sql, FindDialect(engine), singleStatement: true);
 
     /// <summary>RN-PROT-002: a recusa de `CONNECTION_READ_ONLY`, com o motivo da <see cref="Refusal(string, EDatabaseEngine)"/>.</summary>
     public static string Message(string reason)
@@ -67,40 +51,161 @@ public static class ReadOnlySql
     /// uma leitura só, pela mesma lista do somente leitura: é o que diz o `read` da página do resultado e o que o começo da exportação confere de novo.
     /// </summary>
     public static string? ExportRefusal(string sql, EDatabaseEngine engine)
-        => Refusal(sql, DialectOf(engine), singleStatement: true);
+        => Refusal(sql, FindDialect(engine), singleStatement: true);
 
     /// <summary>
-    /// RN-EXPORT-016: o texto tem mais de um comando, separados por `;` fora de aspas e de comentário, como o banco os lê (no Db2, em qualquer das duas
-    /// leituras do comentário de bloco). Os `;` soltos nas pontas não contam. É a recusa `MULTIPLE_STATEMENTS_NOT_SUPPORTED`, que vem antes da de leitura.
+    /// RN-EXPORT-016: o texto tem mais de um comando, separados por `;` fora de aspas e de comentário, em qualquer das leituras dele
+    /// (<see cref="SqlLexis.ReadingsOf"/>). Os `;` soltos nas pontas não contam. É a recusa `MULTIPLE_STATEMENTS_NOT_SUPPORTED`, que vem antes da de leitura.
     /// </summary>
     public static bool HasSeveralStatements(string sql, EDatabaseEngine engine)
     {
         var dialect = DialectOf(engine);
 
-        return StatementsOf(Lex(sql, dialect)).Count > 1 || (dialect == ESqlDialect.Db2 && StatementsOf(Lex(sql, dialect, asTheDriver: true)).Count > 1);
+        return SqlLexis.ReadingsOf(sql, dialect).Select((reading, index) => StatementsOf(TokensOf(sql, reading, dialect, other: index > 0))).Any(statements => statements.Count > 1);
     }
 
-    internal static string? Refusal(string sql, ESqlDialect dialect, bool singleStatement = false)
-        => Read(Lex(sql, dialect), dialect, singleStatement) ?? (dialect == ESqlDialect.Db2 ? Read(Lex(sql, dialect, asTheDriver: true), dialect, singleStatement) : null);
+    /// <param name="dialect">Nulo quando o Prism não conhece as regras do banco: aí nada passa.</param>
+    internal static string? Refusal(string sql, ESqlDialect? dialect, bool singleStatement = false)
+    {
+        if (dialect is not { } known)
+            return Texts.Get("UnknownEngineMessage");
+
+        return RefusalOf(sql, known, singleStatement) ?? (SqlText.Sent(sql, known) is var sent && sent != sql ? RefusalOf(sent, known, singleStatement) : null);
+    }
+
+    /// <summary>A recusa de um texto só, em todas as leituras dele.</summary>
+    private static string? RefusalOf(string sql, ESqlDialect dialect, bool singleStatement)
+    {
+        if (UnreadableReason(sql, dialect) is { } unreadable)
+            return unreadable;
+
+        var readings = SqlLexis.ReadingsOf(sql, dialect);
+        if (readings.Any(reading => SqlText.Spans(sql, reading).Any(span => span.Executable)))
+            return Texts.Get("ExecutableCommentMessage");
+
+        return readings.Select((reading, index) => Read(sql, reading, dialect, other: index > 0, singleStatement)).FirstOrDefault(reason => reason is not null);
+    }
+
+    /// <summary>Por que não dá para saber, pelo texto, o que o banco vai executar, ou nulo quando dá.</summary>
+    internal static string? UnreadableReason(string sql, ESqlDialect dialect)
+    {
+        // O caractere nulo acaba o texto em alguns bancos, e o que vem depois dele em outros é comando.
+        if (sql.Contains('\0') || HasOddCharacter(sql, dialect))
+            return Texts.Get("OddCharacterMessage");
+
+        return SqlText.Spans(sql, SqlLexis.Of(dialect)).Any(span => !span.Closed) ? Texts.Get("UnclosedMessage") : null;
+    }
+
+    /// <summary>
+    /// Os pedaços do texto numa das leituras dele. Numa que não é a da tabela (`other`), o comando que fica com um texto ou um nome aberto é descartado: quem lesse
+    /// assim o recusaria por erro de sintaxe, sem o executar. O comentário aberto não, porque há banco que o aceita, nem o que o driver da IBM envia dividido.
+    /// </summary>
+    internal static List<Token> TokensOf(string sql, SqlLexis lexis, ESqlDialect dialect, bool other)
+    {
+        var tokens = ReadOnlyRules.Unglue(Lex(sql, lexis));
+        if (other && dialect != ESqlDialect.Db2 && SqlText.Spans(sql, lexis).LastOrDefault() is { Kind: ESqlSpan.Text or ESqlSpan.Name, Closed: false })
+            tokens.RemoveRange(tokens.FindLastIndex(token => token.Is(";")) + 1, tokens.Count - tokens.FindLastIndex(token => token.Is(";")) - 1);
+
+        return tokens;
+    }
 
     internal static ESqlDialect DialectOf(EDatabaseEngine engine)
+        => FindDialect(engine) ?? throw new NotSupportedException($"{engine}");
+
+    /// <summary>Um dialeto por banco, sem caso padrão: um banco novo sem regra não cai nas de outro.</summary>
+    private static ESqlDialect? FindDialect(EDatabaseEngine engine)
         => engine switch
         {
             EDatabaseEngine.PostgreSql => ESqlDialect.PostgreSql,
             EDatabaseEngine.Db2 => ESqlDialect.Db2,
             EDatabaseEngine.Informix => ESqlDialect.Informix,
+            EDatabaseEngine.Sqlite => ESqlDialect.Sqlite,
             EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => ESqlDialect.MySql,
-            _ => ESqlDialect.Db2
+            EDatabaseEngine.SqlServer => ESqlDialect.SqlServer,
+            EDatabaseEngine.Oracle => ESqlDialect.Oracle,
+            EDatabaseEngine.Firebird => ESqlDialect.Firebird,
+            EDatabaseEngine.DuckDb => ESqlDialect.DuckDb,
+            EDatabaseEngine.ClickHouse => ESqlDialect.ClickHouse,
+            EDatabaseEngine.BigQuery => ESqlDialect.BigQuery,
+            EDatabaseEngine.Databricks => ESqlDialect.Databricks,
+            _ => null
         };
 
-    private static string? Read(IEnumerable<Token> tokens, ESqlDialect dialect, bool singleStatement)
+    /// <summary>A recusa numa das leituras do texto.</summary>
+    private static string? Read(string sql, SqlLexis lexis, ESqlDialect dialect, bool other, bool singleStatement)
     {
-        var statements = StatementsOf(tokens);
+        var statements = StatementsOf(TokensOf(sql, lexis, dialect, other));
         if (singleStatement && statements.Count > 1)
-            return SeveralStatementsMessage;
+            return Texts.Get("SeveralStatementsMessage");
 
-        return statements.Select(statement => StatementRefusal(statement, dialect)).FirstOrDefault(reason => reason is not null);
+        return statements.Select(statement => ReadOnlyRules.Refusal(statement, dialect) ?? (ReadOnlyRules.ExplainsAWriteTheBankRefuses(statement, dialect) ? Texts.Get("ExplainWriteMessage") : null)).FirstOrDefault(reason => reason is not null);
     }
+
+    /// <summary>
+    /// Um espaço que não é o comum, um caractere invisível ou uma aspa curva, fora de texto, de nome e de comentário: uns bancos separam as palavras ali, e outros o
+    /// leem como parte do nome. O PostgreSQL, o Db2 e o Informix leem todo caractere fora do ASCII como letra, que é também como o Prism lê.
+    /// </summary>
+    private static bool HasOddCharacter(string sql, ESqlDialect dialect)
+    {
+        if (dialect is ESqlDialect.PostgreSql or ESqlDialect.Db2 or ESqlDialect.Informix)
+            return false;
+
+        var at = 0;
+        foreach (var span in SqlText.Spans(sql, SqlLexis.Of(dialect)))
+        {
+            if (sql.AsSpan(at, span.Start - at).ContainsOdd(dialect))
+                return true;
+
+            at = span.End;
+        }
+
+        return sql.AsSpan(at).ContainsOdd(dialect);
+    }
+
+    private static bool ContainsOdd(this ReadOnlySpan<char> code, ESqlDialect dialect)
+    {
+        foreach (var character in code)
+        {
+            if (character is >= '\u2018' and <= '\u201f' || IsOddSpace(character) || (dialect == ESqlDialect.Oracle && character > '~' && !IsPlainLetter(character)))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Uma letra, com ou sem acento, que o Oracle só pode ler como parte de um nome. A pontuação de largura inteira ele lê como a comum (`s．NEXTVAL` é `s.NEXTVAL`), e o
+    /// `ı` e o `ſ`, sem aspas, viram o `I` e o `S` do nome.
+    /// </summary>
+    private static bool IsPlainLetter(char character)
+        => character is not ('\u0131' or '\u017f') && (char.IsLetter(character) || char.GetUnicodeCategory(character) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark);
+
+    /// <summary>Um espaço que não é o comum ou um caractere invisível.</summary>
+    private static bool IsOddSpace(char character)
+        => character is (> '~' or < ' ') and not ('\t' or '\n' or '\v' or '\f' or '\r')
+            && (char.IsWhiteSpace(character) || char.GetUnicodeCategory(character) is UnicodeCategory.Format or UnicodeCategory.Control);
+
+    /// <summary>
+    /// O texto com o espaço comum no lugar de cada um dos incomuns, nas mesmas posições (no Oracle, também com a pontuação comum no lugar da de largura inteira), ou
+    /// nulo quando não há nenhum. É para os bancos em que ele separa as palavras
+    /// (provado com `DROP`, o espaço e `TABLE t`, menos no BigQuery, que fica por segurança); nos outros ele é parte do nome.
+    /// </summary>
+    internal static string? WithPlainSpaces(string sql, ESqlDialect dialect)
+        => dialect is ESqlDialect.SqlServer or ESqlDialect.Oracle or ESqlDialect.DuckDb or ESqlDialect.ClickHouse or ESqlDialect.BigQuery or ESqlDialect.Databricks && HasOddCharacter(sql, dialect) ? string.Create(sql.Length, sql, (plain, original) =>
+        {
+            for (var index = 0; index < plain.Length; index++)
+                plain[index] = IsOddSpace(original[index]) ? ' ' : dialect == ESqlDialect.Oracle ? OracleReadsAs(original[index]) : original[index];
+        }) : null;
+
+    /// <summary>O caractere que o Oracle lê no lugar deste: medido, um a um, fora de texto e de nome entre aspas.</summary>
+    private static char OracleReadsAs(char character)
+        => character switch
+        {
+            '\uff08' or '\uff09' or '\uff0a' or '\uff0b' or '\uff0c' or '\uff0d' or '\uff0e' or '\uff0f' or '\uff1b' or '\uff1c' or '\uff1d' or '\uff1e' => (char)(character - 0xfee0),
+            '\u0131' => 'I',
+            '\u017f' => 'S',
+            _ => character
+        };
 
     /// <summary>Os comandos do texto, divididos nos `;` do nível de código, sem os vazios.</summary>
     private static List<List<Token>> StatementsOf(IEnumerable<Token> tokens)
@@ -117,64 +222,5 @@ public static class ReadOnlySql
         statements.RemoveAll(statement => statement.Count == 0);
 
         return statements;
-    }
-
-    private static string? StatementRefusal(List<Token> tokens, ESqlDialect dialect)
-    {
-        // A consulta entre parênteses, `(SELECT ...)`: eles não mudam o que ela faz.
-        var start = 0;
-        while (start < tokens.Count && tokens[start].Is("("))
-            start++;
-
-        if (start == tokens.Count || tokens[start].Kind != ETokenKind.Word)
-            return WithoutAReadMessage;
-
-        var first = tokens[start].Upper;
-        var postgres = dialect == ESqlDialect.PostgreSql;
-        var mysql = dialect == ESqlDialect.MySql;
-
-        // O `EXPLAIN` sem `ANALYZE` só planeja: não executa o comando, nem o de um `DELETE`. Com `ANALYZE` (também entre as opções, e na grafia
-        // britânica), executa. No Db2 ele grava o plano nas tabelas de explicação.
-        if (first == "EXPLAIN" && (postgres || mysql))
-            return tokens.Any(token => token.IsWord("ANALYZE") || token.IsWord("ANALYSE")) ? ExplainAnalyzeMessage : null;
-
-        if (first == "EXPLAIN" && dialect == ESqlDialect.Db2)
-            return Db2ExplainMessage;
-
-        if ((postgres || mysql) && first == "SHOW")
-            return null;
-
-        if (mysql && first is "DESCRIBE" or "DESC")
-            return null;
-
-        if (first is not ("SELECT" or "WITH" or "VALUES") && !((postgres || mysql) && first == "TABLE"))
-            return Texts.Get("NotARead", first);
-
-        var words = tokens.Skip(start + 1).Where(token => token.Kind == ETokenKind.Word).Select(token => token.Upper).ToList();
-
-        for (var index = 0; index < words.Count; index++)
-        {
-            var word = words[index];
-            var previous = index > 0 ? words[index - 1] : string.Empty;
-
-            if (LockWords.Contains(word) && LockLeads.Contains(previous))
-                return LockMessage;
-
-            if (WriteWords.Contains(word))
-                return Texts.Get("HasWriteWord", word);
-
-            if (word == "INTO")
-                return IntoMessage;
-
-            if (word == "NEXTVAL" || (word == "VALUE" && previous == "NEXT"))
-                return SequenceMessage;
-        }
-
-        // A função de tabela do Db2, com qualquer espaço ou comentário entre as duas partes (o leitor já os pulou). Vem depois das palavras que gravam:
-        // `FROM FINAL TABLE (UPDATE ...)` é dito pelo `UPDATE`.
-        if (dialect == ESqlDialect.Db2 && tokens.Skip(start).Zip(tokens.Skip(start + 1)).Any(pair => pair.First.IsWord("TABLE") && pair.Second.Is("(")))
-            return Db2TableFunctionMessage;
-
-        return null;
     }
 }

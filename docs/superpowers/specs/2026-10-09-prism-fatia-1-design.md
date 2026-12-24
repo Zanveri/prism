@@ -452,6 +452,8 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
   O texto `E'…'` do PostgreSQL, em que a barra escapa a aspa (`E'it\'s'`), é texto também para o leitor da
   tela, como já era para o da API: o `;` e o `@nome` de dentro dele não contam (RN-VAR-015). *Alterada a pedido do dono em 2026-10-20 (seção 41): a
   declaração termina o comando, e o leitor da tela passou a conhecer o `E'…'`.*
+  Cada banco é lido com as regras de texto, nome e comentário dele, as da tabela da RN-PROT-005, na tela e na API; o destaque, o
+  autocompletar e o "Formatar SQL" seguem as mesmas. *Alterada a pedido do dono em 2026-12-24.*
 - **RN-SQL-003.** Qualquer comando SQL é aceito e enviado como está ao banco, sem ser dividido
   nem reescrito. Se o banco não aceita mais de um comando por envio, a recusa é a dele. A
   exceção são os comandos de controle de transação (`BEGIN`, `START TRANSACTION`, `COMMIT`,
@@ -1463,6 +1465,10 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   200, "carregar mais", contar o total, cancelar. Os registros são editáveis pelas RN-EDIT-001 a
   016. *Alterada a pedido do dono em 2026-10-16 (seção 33): entraram a barra de edição e o duplicar
   linha (RN-EDIT-013 a 016).*
+  No MySQL, no MariaDB, no BigQuery e no Databricks, em que `"nome"` é um texto, o nome vai entre crases. No BigQuery e no
+  ClickHouse a barra invertida de dentro do nome vai dobrada, e no BigQuery a crase vai com uma barra na frente. Nos valores do
+  filtro, no ClickHouse, no BigQuery e no Databricks, a aspa e a barra invertida também vão com uma barra na frente. *Alterada a
+  pedido do dono em 2026-12-24.*
 - **RN-TABELA-003.** Estrutura: colunas (nome, tipo, nulo, chave; o padrão entra quando a API o devolver), chaves estrangeiras
   (nome, colunas, tabela e colunas referenciadas) e índices (nome, colunas, único), pelas três
   consultas de catálogo que a API já tem. O DDL da tabela fica para depois.
@@ -3904,6 +3910,10 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
     `WHERE` no nível de fora (também quando vêm depois de um `WITH`). A tela lê o comando com o
     leitor da RN-SQL-002 (texto, nomes entre aspas, comentários e `$tag$` não contam) e, na dúvida,
     pergunta.
+  - O texto é lido com as regras do banco da conexão, e o que ele pode ler de mais de um jeito pergunta se uma das leituras for
+    irreversível (RN-PROT-005). Contam também: no SQL Server, o comando emendado sem `;`, colado a um número ou a um sinal de moeda
+    (`SELECT 1DROP TABLE t`); no MySQL e no MariaDB, o `ANALYZE DELETE` e o `DESCRIBE ANALYZE DELETE`, que executam; e, em todos, o comando
+    depois do `;` de um `EXPLAIN` ou de um `CREATE` de tabela, visão ou índice. *Alterada a pedido do dono em 2026-12-24.*
   - A pergunta é um aviso que ocupa a janela (o `ConfirmarComando` do canvas), antes de o comando
     sair da tela. No topo, o ambiente da conexão (próprio ou herdado, RN-PASTA-005), com a cor
     dele, e a conexão e o banco da aba. Depois o título ("Executar comando irreversível?" ou, em
@@ -4010,6 +4020,25 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
     mostra, o banco recusa: no Db2 a função escalar criada com `MODIFIES SQL DATA` não pode ser
     chamada por um `SELECT` (SQL0740N), e no Informix a rotina que grava chamada de dentro de um
     `SELECT` é recusada (-675, como na RN-SQL-013).
+  - Nos outros bancos, o que o servidor (ou o motor) recusa por conta própria, depois do texto:
+
+    | Banco | Segunda barreira | O que ela deixa passar, e só o texto recusa |
+    | --- | --- | --- |
+    | MySQL, MariaDB | transação só de leitura e a sessão nesse modo | `INTO OUTFILE`, `SET GLOBAL` |
+    | SQLite | `PRAGMA query_only` na sessão, também na verificação e na consulta da variável | `ATTACH`, `VACUUM INTO` |
+    | DuckDB | transação só de leitura | `COPY ... TO`, `EXPORT DATABASE`, `ATTACH` |
+    | Firebird | transação só de leitura do driver | `GEN_ID`, o próximo valor de sequência, `SET GENERATOR`, `RDB$PROFILER.START_SESSION` |
+    | ClickHouse | `readonly = 2` em cada comando | `KILL QUERY`, `SYSTEM STOP MERGES` |
+    | SQL Server, Oracle, BigQuery, Databricks | nenhuma | tudo: quem impõe é só o texto |
+
+    A função do usuário dentro de um `SELECT` passa pelo texto em todos os bancos, porque nada no comando diz que ela
+    grava; no Firebird também o procedimento sem parênteses no `FROM` (`SELECT * FROM grava`). O PostgreSQL, o MySQL, o
+    MariaDB, o Firebird, o Db2 e o Informix recusam o que ela grava. No Oracle a função com transação própria grava, e
+    nada a segura. A exportação roda numa conexão à parte: nela a barreira é a do PostgreSQL, a do MySQL e a do MariaDB,
+    e nos outros vale só o texto. *Alterada a pedido do dono em 2026-12-24.*
+  - O "Explicar" passa pela mesma recusa, com e sem `ANALYZE`, e roda na segunda barreira. Em qualquer conexão ele vale
+    para um comando só: com mais de um, 422 `MULTIPLE_STATEMENTS_NOT_SUPPORTED`, porque o `EXPLAIN` só alcança o primeiro
+    e os outros seriam executados. *Alterada a pedido do dono em 2026-12-24.*
   - A proteção que o banco garante para qualquer cliente continua sendo a do usuário do banco: para
     produção, o mais seguro é uma conta só com `SELECT`. O somente leitura do Prism protege de um
     engano no Prism, e não de quem tem a senha do banco.
@@ -4079,6 +4108,31 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
   - Na dúvida, não é leitura: uma coluna chamada `update` sem aspas faz a leitura ser recusada (com
     aspas, ela passa). E o `SET` é recusado também quando só muda o esquema ou o caminho de busca da
     sessão: para ler outro esquema, escreva o nome dele no comando (`esquema.tabela`).
+  - Cada banco é lido com as regras dele, e nenhum com as de outro (banco sem regra: nada passa). *Alterada a pedido do dono em 2026-12-24.*
+
+    | Banco | Texto, nome e comentário, além de `'...'`, `"..."`, `--` e `/* */` | Leituras a mais | Recusas a mais |
+    | --- | --- | --- | --- |
+    | SQLite | nomes entre `[ ]` e crases; o parêntese colado a um parâmetro, `$a(...)`, é parte dele | `EXPLAIN` do que ele só planeja; `PRAGMA` de uma lista fechada, sem valor | a função de tabela de um `PRAGMA` de fora da lista (`pragma_optimize(...)`) |
+    | MySQL, MariaDB | crases, `#`, barra invertida; `--` só com espaço depois | `SHOW`, `DESCRIBE`, `TABLE`, `CHECKSUM`, `HELP`, `EXPLAIN` sem `ANALYZE` de uma consulta | o `EXPLAIN` de uma gravação, que o servidor também recusa na transação só de leitura; `/*! */` e `/*M! */`, `LOCK IN SHARE MODE`, `SETVAL` |
+    | SQL Server | nomes entre `[ ]`; comentário aninhado; o `--` depois do `e` de um número não é comentário (`1e--2`), nem o que vem depois de um sinal de moeda (`$--1`); o sinal de moeda é um número, também sozinho (`SELECT €DROP TABLE t` são dois comandos) | as rotinas de catálogo (`sp_help`, `sp_columns`…), com argumentos escritos; a `sp_spaceused`, só com o nome do objeto (o segundo argumento atualiza o catálogo) | outro comando emendado sem `;`, `UPDLOCK`, `XLOCK`, `TABLOCKX`, `OPENQUERY`, `OPENROWSET`, `OPENDATASOURCE` |
+    | Oracle | `q'[...]'`, `nq'[...]'` | | `WITH FUNCTION`, `WITH PROCEDURE`, `EXPLAIN PLAN`; a rotina de um pacote que vem com o banco (`DBMS_...`, `UTL_...`) e não está na lista das que só leem |
+    | Firebird | `q'[...]'` | | nome seguido de `(` no `FROM` e no `JOIN`, `GEN_ID` que avança, `WITH LOCK`, as rotinas do `RDB$PROFILER` |
+    | DuckDB | `$tag$`, `E'...'`, com a parte que continua na linha de baixo; comentário aninhado | `FROM`, `TABLE`, `PIVOT`, `SHOW`, `DESCRIBE`, `SUMMARIZE`, `EXPLAIN` de uma consulta, `PRAGMA` de uma lista fechada | funções que mandam um comando a outro banco |
+    | ClickHouse | crases, `#`, `$tag$`, barra invertida; comentário aninhado | `FROM`, `SHOW`, `DESCRIBE`, `EXISTS`, `CHECK TABLE`, `EXPLAIN` de uma consulta; a função `merge(...)` | `PARALLEL WITH` |
+    | BigQuery | crases, `#`, três aspas, `r'...'`, barra invertida | `FROM` | `EXTERNAL_QUERY`, `\|> CREATE`, `\|> EXPORT` |
+    | Databricks | crases, `r'...'`, barra invertida; comentário aninhado | `FROM`, `TABLE`, `SHOW`, `DESCRIBE`, `EXPLAIN` de uma consulta | `USING` com um programa, `REMOTE_QUERY` |
+
+  - No PostgreSQL o texto `E'...'` continua na linha de baixo com o mesmo escape, e o espaço de fora do ASCII (o U+00A0, que
+    vem no texto colado de uma página) é uma letra, como ele o lê. No Informix também são recusadas a `task`, a `admin` e a
+    `lotofile`, que executam ou gravam o que recebem como texto. *Alterada a pedido do dono em 2026-12-24.*
+  - O texto conferido é o que vai ao banco: a troca das aspas duplas pelas do banco, onde o Prism a faz, vem antes da
+    conferência. No MySQL e no MariaDB não há troca, porque `"..."` já é um texto deles. *Alterada a pedido do dono em 2026-12-24.*
+  - O texto, o nome ou o comentário que não fecha é recusado. Fora do PostgreSQL, do Db2 e do Informix também o caractere
+    invisível, o espaço fora do comum e a aspa curva no meio do comando. Quando o banco pode ler o mesmo texto de mais de um
+    jeito, conforme a sessão, a versão ou o driver (a barra invertida no MySQL e no PostgreSQL, por exemplo), basta um deles gravar para o
+    comando ser recusado. *Alterada a pedido do dono em 2026-12-24.*
+  - Os casos de cada banco estão numa fixture escrita à mão, `src/test-fixtures/read-only/statements.json`, lida pelos
+    testes da API: os que passam e os que são recusados. *Alterada a pedido do dono em 2026-12-24.*
 - **RN-PROT-006.** As sessões abertas. Mudar as proteções (na conexão, numa pasta acima, ou movendo uma das duas)
   não fecha nenhuma sessão: o comando seguinte de cada sessão já segue a regra nova, porque a API lê as proteções do
   cofre a cada comando. O cursor aberto continua sendo lido ("Carregar mais"): ele é de uma leitura que já rodou. O
@@ -4101,6 +4155,10 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
     banco e o usuário dele já usam.
   - O que a própria sessão mudar no modo (um `set_config` num `SELECT`) não abre a porta: a leitura
     roda na transação só de leitura que o Prism abre, e a recusa do banco é a resposta (RN-PROT-002).
+  - O MySQL, o MariaDB (`SET SESSION TRANSACTION READ ONLY` ou `READ WRITE`) e o SQLite (`PRAGMA query_only`) têm o mesmo
+    modo da sessão. O DuckDB, o Firebird e o ClickHouse não o têm: a barreira deles vai em cada comando. O "Explicar" também
+    põe a sessão no modo. O modo é posto antes de o Prism abrir a transação do Commit manual, porque o MySQL e o MariaDB só o
+    aplicam às transações que começam depois dele. *Alterada a pedido do dono em 2026-12-24.*
 
 ### Verificação periódica
 
@@ -4120,7 +4178,9 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
     mandar, com as mesmas frases; a leitura, só a API. Ela é lida até o fim a cada verificação: a
     que devolve muitas linhas custa isso a cada intervalo, e o texto de ajuda do campo pede uma que
     devolva uma linha. No PostgreSQL ela roda numa transação só de leitura: nem uma função chamada
-    por ela grava.
+    por ela grava. Nos outros bancos ela roda na segunda barreira deles (RN-PROT-002); a do SQLite é o modo da sessão, que o
+    comando seguinte da pessoa desfaz numa conexão que não é somente leitura, e dentro de uma transação do Commit manual vale
+    só a leitura do texto. *Alterada a pedido do dono em 2026-12-24.*
   - "Testar conexão" (RN-CONN-013) usa a consulta do formulário, quando há uma.
   - O intervalo e a consulta são da conexão; a pasta não os tem, e a cópia da conexão (RN-CONN-016)
     os leva.
@@ -11589,7 +11649,8 @@ SELECT p.id, p.criado, p.valor
     marcador do banco e manda os valores ao lado, com o tipo (RN-VAR-032). No PostgreSQL o marcador é `$1`, `$2`…, na
     ordem em que aparecem no texto final, um número por ocorrência (o mesmo `@x` duas vezes são `$1` e `$2`, com o
     mesmo valor); no Db2 e no Informix é `?`, um por ocorrência, na mesma ordem. O valor que é uma tentativa de
-    injeção (`'; DROP TABLE pedido; --`) é só um texto comparado com a coluna.
+    injeção (`'; DROP TABLE pedido; --`) é só um texto comparado com a coluna. O marcador é procurado com as regras de
+    texto, nome e comentário de cada banco (RN-PROT-005), as mesmas na tela e na API (`markers.json`). *Alterada a pedido do dono em 2026-12-24.*
   - **A lista** vira uma lista de marcadores, um por item, separados por `, `: `IN (@ids)`, com 3 itens, é `IN ($1,
     $2, $3)` ou `IN (?, ?, ?)`; o `null` da lista é um parâmetro nulo. A lista só entra como item de uma lista entre
     parênteses: o caractere antes dela (sem os espaços) é `(` ou `,`, e o de depois é `)` ou `,`; noutro lugar é o erro
@@ -12162,7 +12223,8 @@ SELECT p.id, p.criado, p.valor
     (422 `VARIABLE_QUERY_NOT_READ`, com o motivo no detalhe: "A consulta de uma variável tem de ser uma leitura: um
     DELETE não é."). No PostgreSQL em Auto-commit ela roda numa transação só de leitura, como a leitura de um comando
     (RN-SQL-013), e o que o banco recusar ali é a recusa dele; no Commit manual, dentro da transação da aba, e no Db2 e
-    no Informix, vale a leitura do texto.
+    no Informix, vale a leitura do texto. Nos outros bancos, em Auto-commit, vale também a segunda barreira deles
+    (RN-PROT-002), como na RN-VERIF-001. *Alterada a pedido do dono em 2026-12-24.*
   - Lê até `maxRows` linhas e mais uma: com a linha a mais, ou com mais de 100 colunas, ou com mais de 16 MiB de
     valores, para de ler, fecha a leitura e responde 422 `VARIABLE_QUERY_TOO_LARGE`, com `reason` (`rows`, `columns`
     ou `bytes`) e o limite. O binário vem no texto da grade (`0x…`), e a tela o recusa (RN-VAR-011).
@@ -13085,9 +13147,9 @@ Cada mudança está escrita, inteira, na própria regra; aqui fica só a lista.
 | **Alto** | DDL que não destrói: `CREATE`, `ALTER` sem `DROP`, `RENAME`, `GRANT`, `REVOKE`, `COMMENT`; Salvar da coluna inteira (RN-EDIT-019) | Senha da conexão revelada, somente leitura desligado, confirmação afrouxada, troca de senha, exportar conexões com as senhas, entradas com senha errada, guarda encurtada |
 | **Crítico** | Irreversível (RN-PROT-001): `DROP` (também dentro de `ALTER`), `TRUNCATE`, `DELETE` e `UPDATE` sem `WHERE` no nível de fora (também depois de `WITH`); importação que esvazia a tabela antes | Quinto erro de senha, registros apagados, diário ilegível substituído |
 
-- **RN-AUDIT-006.** Quem decide é a API, pelo texto que foi ao banco, com o leitor da RN-PROT-005 (`EditableSql.Lex`: texto, nomes entre aspas, comentários e `$tag$` não contam). O que o leitor não entende sobe para Atenção, no mínimo; o que pode ser irreversível e o leitor não tem certeza é Crítico, como a confirmação, que "na dúvida, pergunta". Um comando com vários `;` fica com o nível do mais perigoso.
+- **RN-AUDIT-006.** Quem decide é a API, pelo texto que foi ao banco, com o leitor da RN-PROT-005 (`EditableSql.Lex`: texto, nomes entre aspas, comentários e `$tag$` não contam). O que o leitor não entende sobe para Atenção, no mínimo; o que pode ser irreversível e o leitor não tem certeza é Crítico, como a confirmação, que "na dúvida, pergunta". Um comando com vários `;` fica com o nível do mais perigoso. O que o somente leitura recusa nunca é Informativo, em nenhum banco, e o texto que o banco pode ler de mais de um jeito fica com o nível da leitura mais perigosa; no Db2 vale só a leitura do banco, que é a da confirmação. *Alterada a pedido do dono em 2026-12-24.*
 - **RN-AUDIT-007.** O motivo do nível vai junto e aparece no detalhe, no mesmo texto da confirmação quando há: "DELETE sem WHERE: apaga todas as linhas de producao.apontamento.", "DROP COLUMN dentro de ALTER TABLE.", "Leitura."
-- **RN-AUDIT-008.** Os níveis estão numa fixture de ouro escrita à mão, `src/test-fixtures/audit/levels.json` (comando, banco, nível, motivo), lida pelos testes da API e da tela. A tela confere a parte do Crítico contra o seu leitor de irreversível (`protections.ts`), para a confirmação e a auditoria nunca discordarem. Mudar uma regra é mudar a fixture; nunca se regera a partir do código.
+- **RN-AUDIT-008.** Os níveis estão numa fixture de ouro escrita à mão, `src/test-fixtures/audit/levels.json` (comando, banco, nível, motivo), com casos de todos os bancos (*alterada a pedido do dono em 2026-12-24*), lida pelos testes da API e da tela. A tela confere a parte do Crítico contra o seu leitor de irreversível (`protections.ts`), para a confirmação e a auditoria nunca discordarem. Mudar uma regra é mudar a fixture; nunca se regera a partir do código.
 
 ### 43.4. Histórico (área de trabalho)
 

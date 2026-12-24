@@ -13,119 +13,222 @@ export type SqlStatement = { text: string; start: number; end: number };
 type Scanned = SqlStatement & { boundary: number; cut: boolean };
 
 /**
- * O que muda de um banco para o outro na hora de separar os comandos (RN-SQL-002): no PostgreSQL e no
- * Db2 o comentário de bloco aceita outro dentro dele; no Informix o primeiro fecho o encerra e
- * `{ ... }` também é comentário. Só o PostgreSQL tem o bloco `$tag$ ... $tag$` (nos outros `$` é um
- * caractere qualquer) e só nele o `--` acaba também no retorno de carro; no Db2 e no Informix, só na
- * quebra de linha. `body` é o que cada banco entende por bloco com `;` no corpo (RN-SQL-001). `beginBlock` diz que o `BEGIN` abre um bloco que vai
- * até o fim do texto (no Db2, `db2Body`): para a linha em branco (RN-SQL-018), também quando ele não é a primeira palavra do comando.
+ * O que muda de um banco para o outro na hora de separar os comandos (RN-SQL-002): o que ele lê como texto, como nome entre delimitadores e como comentário. É o
+ * mesmo da API, e a confirmação de irreversível (RN-PROT-001) e os marcadores (RN-VAR-017) leem por aqui: um comando que o banco executa e que a tela tomasse por
+ * texto passaria sem pergunta. Por isso não há dialeto emprestado: cada banco diz o seu.
  */
 type Dialect = {
-  nestedComments: boolean;
+  /** O comentário de bloco aceita outro dentro dele (em `exceptHints`, menos o `/*+` de uma dica); sem isto, o primeiro fecho o encerra. */
+  nestedComments: boolean | "exceptHints";
+  /** O `{ ... }` do Informix. */
   braceComments: boolean;
-  /** O `#` até o fim da linha (MySQL e MariaDB). */
-  hashComments: boolean;
-  dollarQuotes: boolean;
-  /** Identificadores delimitados por crase (`tabela`) no MySQL, MariaDB e SQLite. */
-  backtickIdentifiers: boolean;
-  /** A barra invertida escapa caracteres em strings `'...'` no MySQL e MariaDB. */
-  backslashStrings: boolean;
-  carriageReturnEndsComment: boolean;
-  body: () => Body;
-  beginBlock: boolean;
-  /** O `E'...'` do PostgreSQL, em que a barra invertida escapa a aspa (RN-SQL-002). */
-  escapeStrings: boolean;
+  /** O `#` até o fim da linha; em `spaced`, só com um espaço ou um `!` depois dele (ClickHouse). */
+  hashComments: boolean | "spaced";
+  /** O `//` até o fim da linha, em qualquer ponto dela (ClickHouse). */
+  doubleSlashComments: boolean;
   /** O `//` no começo de uma linha é comentário (RN-VAR-001): só no modo das declarações. */
   slashComments: boolean;
+  /** O `--` só é comentário com um espaço, um caractere de controle ou o fim do texto depois dele: `5--1` é uma conta (MySQL e MariaDB). */
+  dashNeedsSpace: boolean;
+  /** O traço colado ao `e` de um número é do expoente, mesmo sem um dígito depois: `1e--2` é a conta `1e-` menos 2, e não um comentário (SQL Server). */
+  exponentTakesDash: boolean;
+  /**
+   * O sinal de moeda é um número, também sozinho, e a barra invertida é um deles (SQL Server): `€DROP` são dois pedaços, e o traço depois dele, com espaços comuns no
+   * meio ou não, é o sinal desse número, e não o começo de um comentário (`$--1` é `$-` menos 1).
+   */
+  currencySigns: boolean;
+  /** O comentário de linha acaba também no retorno de carro. */
+  carriageReturnEndsComment: boolean;
+  /** A barra invertida no fim da linha continua o comentário `--` na linha seguinte. */
+  backslashContinuesComment: boolean;
+  /**
+   * O que o banco faz com o `/*! ... *\/` e o `/*M! ... *\/` do MySQL e do MariaDB: `code`, o que está dentro é comando; `skipped`, o servidor o pula (a versão
+   * pedida é maior que a dele), com um comentário dentro do outro; `false`, é um comentário como os demais.
+   */
+  executableComments: "code" | "skipped" | false;
+  /** O que está na dica, `/*+ ... *\/`, é lido como código, e só a marca e o fecho são comentário (Databricks). */
+  hintCode: boolean;
+  /** O `$tag$ ... $tag$`: `tag` não começa com dígito, e sem o fecho fica aberto; `word` aceita o dígito, e sem o fecho é um nome (ClickHouse). */
+  dollarQuotes: "tag" | "word" | false;
+  /** Os nomes entre crases. */
+  backtickIdentifiers: boolean;
+  /** Os nomes entre colchetes: em `plain` o primeiro `]` fecha (SQLite); em `doubled`, o `]]` é um `]` do nome (SQL Server). */
+  bracketIdentifiers: "plain" | "doubled" | false;
+  /** O texto entre ‘ ’ e o nome entre “ ”, como o ClickHouse os lê. */
+  curlyQuotes: boolean;
+  /** Os delimitadores em que a barra invertida escapa o caractere seguinte, o fecho inclusive. */
+  backslashQuotes: string;
+  /** A aspa dobrada é uma aspa do texto. Sem isto (BigQuery), `'a''b'` são dois textos. */
+  doubledQuotes: boolean;
+  /** O texto e o nome entre três aspas, em que uma ou duas não fecham (BigQuery). */
+  tripleQuotes: boolean;
+  /** As letras que, coladas antes da aspa simples, ligam o escape da barra invertida: o `E'...'`. O texto continua na aspa da linha de baixo, com o mesmo escape. */
+  escapePrefixes: readonly string[];
+  /** As letras que, coladas antes da aspa, fazem o texto cru: o `r'...'`, em que a barra invertida não escapa nada. */
+  rawPrefixes: readonly string[];
+  /** A barra invertida do texto cru fica no texto, mas a aspa depois dela não o fecha. */
+  rawBackslash: boolean;
+  /** As letras do texto com delimitador escolhido: o `q'[...]'`, em que só o delimitador seguido da aspa fecha. */
+  quotePrefixes: readonly string[];
+  /** O parêntese colado ao nome de um parâmetro, `$a(...)`, faz parte dele, com o que houver dentro (SQLite). */
+  parameterArguments: boolean;
+  /** O espaço de fora do ASCII (`wideSpace`) também separa as palavras; sem isto ele é parte do nome em que está. */
+  wideSpaces: boolean;
+  /** O que cada banco entende por bloco com `;` no corpo (RN-SQL-001). */
+  body: () => Body;
+  /** O `BEGIN` abre um bloco que vai até o fim do texto (`db2Body`): para a linha em branco (RN-SQL-018), também quando ele não é a primeira palavra do comando. */
+  beginBlock: boolean;
 };
 
-const postgres: Dialect = {
-  nestedComments: true,
-  braceComments: false,
-  hashComments: false,
-  dollarQuotes: true,
-  backtickIdentifiers: false,
-  backslashStrings: false,
-  carriageReturnEndsComment: true,
-  body: standardBody,
-  beginBlock: false,
-  escapeStrings: true,
-  slashComments: false,
-};
-
+/** O Db2, que é também o que os outros têm em comum: `'...'` e `"..."` com a aspa dobrada, e o `--` até a quebra de linha. */
 const db2Dialect: Dialect = {
   nestedComments: true,
   braceComments: false,
   hashComments: false,
+  doubleSlashComments: false,
+  slashComments: false,
+  dashNeedsSpace: false,
+  exponentTakesDash: false,
+  currencySigns: false,
+  carriageReturnEndsComment: false,
+  backslashContinuesComment: false,
+  executableComments: false,
+  hintCode: false,
   dollarQuotes: false,
   backtickIdentifiers: false,
-  backslashStrings: false,
-  carriageReturnEndsComment: false,
+  bracketIdentifiers: false,
+  curlyQuotes: false,
+  backslashQuotes: "",
+  doubledQuotes: true,
+  tripleQuotes: false,
+  escapePrefixes: [],
+  rawPrefixes: [],
+  rawBackslash: false,
+  quotePrefixes: [],
+  parameterArguments: false,
+  wideSpaces: false,
   body: db2Body,
   beginBlock: true,
-  escapeStrings: false,
-  slashComments: false,
 };
 
-const sqliteDialect: Dialect = {
-  nestedComments: false,
-  braceComments: false,
-  hashComments: false,
-  dollarQuotes: false,
-  backtickIdentifiers: true,
-  backslashStrings: false,
-  carriageReturnEndsComment: true,
-  body: standardBody,
-  beginBlock: false,
-  escapeStrings: false,
-  slashComments: false,
-};
+const postgres: Dialect = { ...db2Dialect, carriageReturnEndsComment: true, dollarQuotes: "tag", escapePrefixes: ["e"], body: standardBody, beginBlock: false };
 
 const mysqlDialect: Dialect = {
+  ...db2Dialect,
   nestedComments: false,
-  braceComments: false,
   hashComments: true,
-  dollarQuotes: false,
+  dashNeedsSpace: true,
+  executableComments: "code",
   backtickIdentifiers: true,
-  backslashStrings: true,
-  carriageReturnEndsComment: true,
+  backslashQuotes: `'"`,
   body: mysqlBody,
   beginBlock: false,
-  escapeStrings: false,
-  slashComments: false,
 };
 
 /** Pelo número do banco na API: PostgreSQL 1, Db2 2, Informix 3, SQLite 4, MySQL 5, MariaDB 6... */
 const dialects: Record<Engine, Dialect> = {
   1: postgres,
   2: db2Dialect,
-  3: {
-    nestedComments: false,
-    braceComments: true,
-    hashComments: false,
-    dollarQuotes: false,
-    backtickIdentifiers: false,
-    backslashStrings: false,
-    carriageReturnEndsComment: false,
-    body: informixBody,
-    beginBlock: false,
-    escapeStrings: false,
-    slashComments: false,
-  },
-  4: sqliteDialect,
+  3: { ...db2Dialect, nestedComments: false, braceComments: true, body: informixBody, beginBlock: false },
+  4: { ...db2Dialect, nestedComments: false, backtickIdentifiers: true, bracketIdentifiers: "plain", parameterArguments: true, body: standardBody, beginBlock: false },
   5: mysqlDialect,
   6: mysqlDialect,
-  7: db2Dialect,
-  8: db2Dialect,
-  9: db2Dialect,
-  10: db2Dialect,
-  11: db2Dialect,
-  12: db2Dialect,
-  13: db2Dialect,
+  // SQL Server.
+  7: { ...db2Dialect, carriageReturnEndsComment: true, exponentTakesDash: true, currencySigns: true, bracketIdentifiers: "doubled" },
+  // Oracle.
+  8: { ...db2Dialect, nestedComments: false, quotePrefixes: ["q", "nq"] },
+  // Firebird.
+  9: { ...db2Dialect, nestedComments: false, carriageReturnEndsComment: true, quotePrefixes: ["q"] },
+  // DuckDB: o leitor dele nasceu do leitor do PostgreSQL.
+  10: { ...postgres, body: routineBody },
+  // ClickHouse.
+  11: {
+    ...db2Dialect,
+    hashComments: "spaced",
+    doubleSlashComments: true,
+    dollarQuotes: "word",
+    backtickIdentifiers: true,
+    curlyQuotes: true,
+    backslashQuotes: "'\"`",
+    body: routineBody,
+    beginBlock: false,
+  },
+  // BigQuery.
+  12: {
+    ...db2Dialect,
+    carriageReturnEndsComment: true,
+    nestedComments: false,
+    hashComments: true,
+    backtickIdentifiers: true,
+    backslashQuotes: `'"`,
+    doubledQuotes: false,
+    tripleQuotes: true,
+    rawPrefixes: ["r", "rb", "br"],
+  },
+  // Databricks.
+  13: { ...db2Dialect, carriageReturnEndsComment: true, backtickIdentifiers: true, backslashQuotes: `'"`, rawPrefixes: ["r"] },
 };
 
 /** Sem o banco, vale o PostgreSQL. */
 const dialectOf = (engine: Engine | undefined): Dialect => (engine === undefined ? postgres : dialects[engine]);
+
+/**
+ * O que o texto sozinho não decide: quando ele tem `sign`, o banco pode lê-lo como o dialeto diz ou com uma das `changes`, conforme a configuração ou a versão do
+ * servidor. Quem pergunta se um comando é perigoso (`sqlReadings`) passa por todas; quem separa os comandos usa só a do dialeto.
+ */
+type Doubt = { sign: RegExp; changes: readonly Partial<Dialect>[] };
+
+const mysqlDoubts: readonly Doubt[] = [
+  // O `sql_mode` da sessão pode desligar o escape da barra invertida (`NO_BACKSLASH_ESCAPES`) ou fazer do `"..."` um nome (`ANSI_QUOTES`).
+  { sign: /\\/, changes: [{ backslashQuotes: "'" }, { backslashQuotes: "" }] },
+  // O servidor pula o comentário que pede uma versão maior que a dele, e o MySQL lê o do MariaDB como um comentário qualquer.
+  { sign: /\/\*M?!/, changes: [{ executableComments: "skipped" }, { executableComments: false }] },
+];
+
+/** Os espaços de fora do ASCII, que vêm no texto copiado de uma página. */
+const wideSpace = /[\u0085\u00a0\u1680\u180e\u2000-\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff]/;
+
+/** Medido com `DROP`, o espaço e `TABLE t`: separam palavras em cada um destes bancos, uns mais, outros menos (no Oracle, só o U+3000). No BigQuery não há como medir. */
+const wideSpaceDoubt: Doubt = { sign: wideSpace, changes: [{ wideSpaces: true }] };
+
+const doubts: Partial<Record<Engine, readonly Doubt[]>> = {
+  // Com `standard_conforming_strings` desligado, que a sessão pode mudar no meio de um `SELECT`, a barra invertida escapa a aspa em todo texto.
+  1: [{ sign: /\\/, changes: [{ backslashQuotes: "'" }] }],
+  5: mysqlDoubts,
+  6: mysqlDoubts,
+  7: [wideSpaceDoubt],
+  8: [wideSpaceDoubt],
+  // O retorno de carro acaba com o `--` no Firebird 5; das versões de antes não há prova.
+  9: [{ sign: /\r/, changes: [{ carriageReturnEndsComment: false }] }],
+  // A crase é um sinal qualquer nas versões antigas do DuckDB (1.2) e delimita um nome nas novas (2.0).
+  10: [{ sign: /`/, changes: [{ backtickIdentifiers: true }] }, wideSpaceDoubt],
+  // O ClickHouse de hoje recusa o `#` colado, e o comentário dentro do outro é o das versões novas.
+  11: [
+    { sign: /#/, changes: [{ hashComments: true }] },
+    { sign: /\/\*/, changes: [{ nestedComments: false }] },
+    wideSpaceDoubt,
+  ],
+  12: [
+    // A documentação do BigQuery diz que a barra invertida segura a aspa também no texto cru e no nome entre crases, e não há como conferir sem o serviço.
+    { sign: /\\/, changes: [{ rawBackslash: true }, { backslashQuotes: "'\"`" }, { rawBackslash: true, backslashQuotes: "'\"`" }] },
+    { sign: /\r/, changes: [{ carriageReturnEndsComment: false }] },
+    wideSpaceDoubt,
+  ],
+  // O leitor do Spark, que o Databricks usa, continua o `--` na linha seguinte quando a barra invertida termina a linha, não conta o `/*+` dentro de um comentário e, fora
+  // dele, lê a dica como código: o fecho dentro de um texto dela não a encerra.
+  13: [
+    { sign: /\\\n/, changes: [{ backslashContinuesComment: true }] },
+    { sign: /\/\*\+/, changes: [{ nestedComments: "exceptHints" }, { nestedComments: "exceptHints", hintCode: true }] },
+    wideSpaceDoubt,
+  ],
+};
+
+/**
+ * O texto como o Oracle o lê: fora de texto e de nome entre aspas, a pontuação de largura inteira vale como a comum, o `ı` como I e o `ſ` como S (medido, um a um).
+ * As posições não mudam.
+ */
+const asOracleReads = (sql: string) =>
+  sql.replace(/[\uff08-\uff0f\uff1b-\uff1e]/g, (sign) => String.fromCharCode(sign.charCodeAt(0) - 0xfee0)).replaceAll("\u0131", "i").replaceAll("\u017f", "s");
 
 const isWhitespace = (code: number) => code === 32 || (code >= 9 && code <= 13) || code === 160 || code === 0xfeff;
 
@@ -134,54 +237,138 @@ const isNameChar = (code: number) => (code >= 48 && code <= 57) || (code >= 65 &
 
 const isDigit = (code: number) => code >= 48 && code <= 57;
 
-/** A posição logo depois da próxima ocorrência de `closing`, ou o fim do texto quando o trecho não fecha. */
-function after(sql: string, closing: string, from: number): number {
-  const found = sql.indexOf(closing, from);
-  return found < 0 ? sql.length : found + closing.length;
+/** O que o SQL Server lê como sinal de moeda: os do Unicode e a barra invertida. */
+export const isCurrencySign = (character: string) => character === "\\" || character === "$" || (character > "~" && /^\p{Sc}$/u.test(character));
+
+/**
+ * Se o que vem antes de `end`, com espaços comuns no meio ou não, é o sinal de moeda de um número. Só o espaço comum: depois de uma tabulação ou de uma quebra de linha
+ * o `--` já é o comentário. O `$` de um nome (`a$`, `@$`) não é o de moeda.
+ */
+function endsInCurrencySign(sql: string, end: number): boolean {
+  while (end > 0 && sql[end - 1] === " ") end--;
+  if (end === 0 || !isCurrencySign(sql[end - 1])) return false;
+
+  const before = sql.charAt(end - 2);
+  return !(sql[end - 1] === "$" && before !== "" && ("$#@".includes(before) || (isNameChar(before.charCodeAt(0)) && !isCurrencySign(before))));
 }
 
-/** Texto entre aspas: a aspa dobrada (`''`, `""`) é uma aspa dentro do texto, e não o fim dele. */
-function afterQuoted(sql: string, quote: string, from: number): number {
-  let position = from;
-  for (;;) {
-    const found = sql.indexOf(quote, position);
-    if (found < 0) return sql.length;
-    if (sql[found + 1] !== quote) return found + 1;
-    position = found + 2;
-  }
+/** Onde começa o número que acaba no `e` logo antes de `end` (`1e`, `1.5E`, `.5e`), ou menos um: o fim de um nome (`a1e`, `t.e`) e o de um `0x1e` não são. */
+function exponentOf(sql: string, end: number): number {
+  if (sql[end - 1] !== "e" && sql[end - 1] !== "E") return -1;
+  let start = end - 1;
+  while (start > 0 && (isDigit(sql.charCodeAt(start - 1)) || sql[start - 1] === ".")) start--;
+
+  const before = sql.charAt(start - 1);
+  const alone = before === "" || wideSpace.test(before) || endsInCurrencySign(sql, start) || !(isNameChar(before.charCodeAt(0)) || "$#@".includes(before));
+  return alone && /^(?:\d+\.?\d*|\.\d+)$/.test(sql.slice(start, end - 1)) ? start : -1;
 }
 
 /**
- * O texto `E'...'` do PostgreSQL (RN-SQL-002): a barra invertida escapa o caractere seguinte, a aspa inclusive (`E'it\\'s'` é um texto só), e a aspa dobrada continua
- * sendo uma aspa. É como a API o lê (`SqlText.SkipQuoted` com `backslashEscapes`). `from` é a posição depois da aspa que abre.
+ * Se o traço em `end` é o do expoente do número colado antes. O número com sinal de moeda não tem expoente (`$1e` é o `$1` e o nome `e`), e o que já teve o dele não
+ * tem outro (`1e-1e` é o `1e-1` e o nome `e`).
  */
-function afterEscaped(sql: string, from: number): number {
+function endsInExponent(sql: string, end: number): boolean {
+  // Cada passo é o número de antes do traço: se ele acaba num expoente, o de depois é o expoente dele.
+  let takes = true;
+  for (let start = exponentOf(sql, end); start >= 0; start = exponentOf(sql, start - 1)) {
+    if (endsInMoney(sql, start)) return !takes;
+    if (sql[start - 1] !== "-" && sql[start - 1] !== "+") return takes;
+    takes = !takes;
+  }
+  return !takes;
+}
+
+/** Se o número que começa em `start` é o de um sinal de moeda: `$1`, `$ -1`. A vírgula não faz parte dele: em `$1,000e--1` o segundo número tem expoente. */
+function endsInMoney(sql: string, start: number): boolean {
+  while (start > 0 && sql[start - 1] === " ") start--;
+  return endsInCurrencySign(sql, sql[start - 1] === "-" || sql[start - 1] === "+" ? start - 1 : start);
+}
+
+/** O que fica aberto no fim do texto: um texto entre aspas simples, um nome entre aspas duplas, um comentário ou um `$tag$`. */
+export type Unclosed = "text" | "quoted" | "comment" | "dollar";
+
+/** Um trecho do texto que não é código: o que ele é, a posição logo depois dele e se ele fecha (sem o fecho, vai até o fim do texto). */
+type Span = { kind: Unclosed; end: number; closed: boolean };
+
+/** O trecho que vai até o próximo `closing`, a partir de `from`. */
+function until(sql: string, kind: Unclosed, closing: string, from: number): Span {
+  const found = sql.indexOf(closing, from);
+  return found < 0 ? { kind, end: sql.length, closed: false } : { kind, end: found + closing.length, closed: true };
+}
+
+/**
+ * O texto ou o nome entre delimitadores, com `from` logo depois do que abre: `doubled` faz do fecho dobrado (`''`, `""`, `]]`) um caractere do trecho, e
+ * `backslash`, do caractere depois da barra invertida, o fecho inclusive.
+ */
+function quotedSpan(sql: string, kind: Unclosed, quote: string, from: number, doubled: boolean, backslash: boolean): Span {
   let position = from;
   while (position < sql.length) {
-    const code = sql.charCodeAt(position);
-    if (code === 92) position += 2;
-    else if (code === 39) {
-      if (sql.charCodeAt(position + 1) !== 39) return position + 1;
-      position += 2;
-    } else position++;
+    if (backslash) {
+      // Uma passada, caractere a caractere: procurar o fecho de novo a cada barra invertida custava o texto inteiro vezes o número delas.
+      while (position < sql.length && !sql.startsWith(quote, position)) position += sql.charCodeAt(position) === 92 ? 2 : 1;
+    } else position = sql.indexOf(quote, position);
+    if (position < 0 || position >= sql.length) break;
+
+    position += quote.length;
+    if (!doubled || !sql.startsWith(quote, position)) return { kind, end: position, closed: true };
+    position += quote.length;
   }
-  return sql.length;
+  return { kind, end: sql.length, closed: false };
 }
 
-/** Se a aspa em `at` abre um `E'...'`: um `E` (em qualquer caixa) logo antes, que não faz parte de um nome mais comprido (`NE'x'` e `a$E'x'` não são). */
-function opensEscapeString(sql: string, at: number): boolean {
-  const letter = sql.charCodeAt(at - 1);
-  if (letter !== 69 && letter !== 101) return false;
-  if (at < 2) return true;
-  const before = sql.charCodeAt(at - 2);
-  return !isNameChar(before) && before !== 36;
+/** As letras coladas antes da aspa em `at`, em minúsculas: o `e` do `E'...'`. Parte de um nome mais comprido (`NE'x'` e `a$E'x'`), não é prefixo nenhum. */
+function prefixAt(sql: string, at: number): string {
+  let start = at;
+  // Nenhum prefixo passa de duas letras: a terceira já diz que é um nome.
+  while (start > 0 && at - start < 3 && (isNameChar(sql.charCodeAt(start - 1)) || sql.charCodeAt(start - 1) === 36)) start--;
+  return sql.slice(start, at).toLowerCase();
 }
 
-/** A posição logo depois do texto entre aspas simples que abre em `at`, com a barra invertida do `E'...'` (PostgreSQL) ou strings do MySQL/MariaDB. */
-function afterString(sql: string, at: number, dialect: Dialect): number {
-  return dialect.backslashStrings || (dialect.escapeStrings && opensEscapeString(sql, at))
-    ? afterEscaped(sql, at + 1)
-    : afterQuoted(sql, "'", at + 1);
+/** O fecho de cada delimitador do `q'[...]'`; qualquer outro caractere fecha com ele mesmo. */
+const closingDelimiters: Record<string, string> = { "[": "]", "{": "}", "(": ")", "<": ">" };
+
+/**
+ * A aspa em que continua o texto que acaba de fechar em `from`, ou menos um quando ele acaba mesmo ali: entre os dois só pode haver espaços e comentários de linha, com
+ * uma quebra de linha ao menos. Na mesma linha, ou com um comentário de bloco no meio, o banco recusa o comando.
+ */
+function continuationAt(sql: string, from: number): number {
+  let broken = false;
+  for (let position = from; position < sql.length; position++) {
+    const character = sql[position];
+    if (character === "\r" || character === "\n") broken = true;
+    else if (sql.startsWith("--", position)) while (position + 1 < sql.length && sql[position + 1] !== "\r" && sql[position + 1] !== "\n") position++;
+    else if (!" \t\v\f".includes(character)) return broken && character === "'" ? position : -1;
+  }
+  return -1;
+}
+
+/** O `E'...'` que abre em `at`, com as partes das linhas de baixo: a barra invertida escapa em todas, e `E'a'`, a quebra de linha e `'\''` são um texto só. */
+function escapeSpan(sql: string, at: number): Span {
+  let span = quotedSpan(sql, "text", "'", at + 1, true, true);
+  while (span.closed) {
+    const next = continuationAt(sql, span.end);
+    if (next < 0) break;
+    span = quotedSpan(sql, "text", "'", next + 1, true, true);
+  }
+  return span;
+}
+
+/** O texto entre aspas simples ou o trecho entre aspas duplas que abre em `at`, com o prefixo dele e as três aspas do BigQuery. */
+function stringSpan(sql: string, at: number, quote: "'" | '"', dialect: Dialect): Span {
+  const kind = quote === "'" ? "text" : "quoted";
+  const prefix = dialect.escapePrefixes.length + dialect.rawPrefixes.length + dialect.quotePrefixes.length === 0 ? "" : prefixAt(sql, at);
+
+  if (quote === "'" && dialect.quotePrefixes.includes(prefix)) {
+    const open = String.fromCodePoint(sql.codePointAt(at + 1) ?? 39);
+    return until(sql, kind, `${closingDelimiters[open] ?? open}'`, at + 1 + open.length);
+  }
+
+  if (quote === "'" && dialect.escapePrefixes.includes(prefix)) return escapeSpan(sql, at);
+
+  const raw = dialect.rawPrefixes.includes(prefix);
+  const triple = dialect.tripleQuotes && sql.startsWith(quote.repeat(3), at);
+  const backslash = raw ? dialect.rawBackslash : dialect.backslashQuotes.includes(quote);
+  return quotedSpan(sql, kind, triple ? quote.repeat(3) : quote, at + (triple ? 3 : 1), !raw && !triple && dialect.doubledQuotes, backslash);
 }
 
 /** Se a linha de `at` só tem espaços e tabulações antes dele. */
@@ -191,20 +378,21 @@ function startsLine(sql: string, at: number): boolean {
   return position < 0 || sql.charCodeAt(position) === 10 || sql.charCodeAt(position) === 13;
 }
 
-/** A posição logo depois do fim da linha de um comentário `--`: a quebra de linha e, onde o banco também a aceita, o retorno de carro. */
-function afterLine(sql: string, from: number, carriageReturn: boolean): number {
-  if (!carriageReturn) return after(sql, "\n", from);
+/** O comentário até o fim da linha, com `from` logo depois do que o abre: acaba na quebra de linha e, onde o banco também o aceita, no retorno de carro. */
+function lineComment(sql: string, from: number, dialect: Dialect): Span {
+  if (!dialect.carriageReturnEndsComment && !dialect.backslashContinuesComment) return until(sql, "comment", "\n", from);
 
   // Um laço curto, e não `indexOf("\r")`: sem nenhum `\r` no texto, cada comentário o leria até o fim.
   for (let position = from; position < sql.length; position++) {
     const code = sql.charCodeAt(position);
-    if (code === 10 || code === 13) return position + 1;
+    if (code === 92 && dialect.backslashContinuesComment && sql.charCodeAt(position + 1) === 10) position++;
+    else if (code === 10 || (code === 13 && dialect.carriageReturnEndsComment)) return { kind: "comment", end: position + 1, closed: true };
   }
-  return sql.length;
+  return { kind: "comment", end: sql.length, closed: false };
 }
 
-/** Comentário de bloco que aceita outro dentro dele (PostgreSQL e Db2): só o fecho do primeiro o encerra. */
-function afterNestedComment(sql: string, from: number): number {
+/** Comentário de bloco que aceita outro dentro dele: só o fecho do primeiro o encerra. `hints` diz se o `/*+` também conta como outro. */
+function nestedComment(sql: string, from: number, hints = true): Span {
   // Uma passada, com a profundidade num contador: `hasStatement` roda a cada tecla, e procurar o próximo `/*` a cada fecho custava
   // o texto inteiro vezes a profundidade.
   let depth = 1;
@@ -214,51 +402,134 @@ function afterNestedComment(sql: string, from: number): number {
     const next = sql.charCodeAt(position + 1);
 
     if (code === 47 && next === 42) {
-      depth++;
+      if (hints || sql.charCodeAt(position + 2) !== 43) depth++;
       position += 2;
     } else if (code === 42 && next === 47) {
       position += 2;
-      if (--depth === 0) return position;
+      if (--depth === 0) return { kind: "comment", end: position, closed: true };
     } else position++;
   }
-  return sql.length;
+  return { kind: "comment", end: sql.length, closed: false };
 }
 
-/**
- * A posição logo depois do comentário que começa em `at`, ou `null` quando ali não começa um:
- * `-- até o fim da linha`, o de bloco e, no Informix, `{ ... }`.
- */
-function afterComment(sql: string, at: number, dialect: Dialect): number | null {
-  const code = sql.charCodeAt(at);
-
-  if (code === 45) return sql.charCodeAt(at + 1) === 45 ? afterLine(sql, at + 2, dialect.carriageReturnEndsComment) : null;
-  if (code === 47) {
-    // O `//` só é comentário no modo das declarações, no começo de uma linha (RN-VAR-001); nos três bancos ele não é comentário.
-    if (sql.charCodeAt(at + 1) === 47) return dialect.slashComments && startsLine(sql, at) ? afterLine(sql, at + 2, dialect.carriageReturnEndsComment) : null;
-    if (sql.charCodeAt(at + 1) !== 42) return null;
-    return dialect.nestedComments ? afterNestedComment(sql, at + 2) : after(sql, "*/", at + 2);
-  }
-  if (code === 35 && dialect.hashComments) return afterLine(sql, at + 1, dialect.carriageReturnEndsComment);
-  return code === 123 && dialect.braceComments ? after(sql, "}", at + 1) : null;
-}
+/** A marca do comentário executável do MySQL e do MariaDB, com a versão que ele pede. Com menos de cinco dígitos o número já é do comando: `/*!2*\/`. */
+const executableMark = /\/\*M?!(?:\d{5,6})?/y;
 
 /**
- * O `$tag$` que abre um bloco do PostgreSQL em `at`, ou `null`. `$1` é parâmetro (a marca não
- * começa com dígito) e o `$` no meio de um nome (`a$b`) faz parte do nome.
+ * O `$tag$` que abre um bloco em `at`, ou `null`. `$1` é parâmetro (a marca não começa com dígito, menos no ClickHouse) e o `$` no meio de um nome (`a$b`, `a$$`)
+ * faz parte do nome; `floor` é onde o trecho anterior acaba, e o `$` dele não é de nome nenhum.
  */
-function dollarTag(sql: string, at: number): string | null {
-  if (at > 0 && isNameChar(sql.charCodeAt(at - 1))) return null;
+function dollarTag(sql: string, at: number, floor: number, dialect: Dialect): string | null {
+  if (at > floor && (isNameChar(sql.charCodeAt(at - 1)) || sql.charCodeAt(at - 1) === 36)) return null;
 
   let end = at + 1;
-  if (isDigit(sql.charCodeAt(end))) return null;
+  if (dialect.dollarQuotes === "tag" && isDigit(sql.charCodeAt(end))) return null;
   while (end < sql.length && isNameChar(sql.charCodeAt(end))) end++;
 
   return sql[end] === "$" ? sql.slice(at, end + 1) : null;
 }
 
+/** O nome de um parâmetro do SQLite no fim do texto: `$a`, `@a`, `:a`, `#a`, também com `::` no meio. O `$` no meio de um nome não abre um. */
+const parameterName = /(?:[@#:]|(?<![\w$\u0080-\uffff])\$)(?:[\w$\u0080-\uffff]|::)+$/;
+
+/** O parêntese colado ao nome de um parâmetro do SQLite: tudo até o `)` faz parte do nome, a aspa inclusive. Com um espaço dentro, ou sem o `)`, o SQLite recusa o texto. */
+function parameterArguments(sql: string, at: number): Span | null {
+  let start = at;
+  while (start > 0 && (isNameChar(sql.charCodeAt(start - 1)) || "$@#:".includes(sql[start - 1]))) start--;
+  if (start === at || !parameterName.test(sql.slice(start, at))) return null;
+
+  const argument = /[^\s)]*/y;
+  argument.lastIndex = at + 1;
+  argument.test(sql);
+  return sql[argument.lastIndex] === ")" ? { kind: "text", end: argument.lastIndex + 1, closed: true } : { kind: "text", end: argument.lastIndex, closed: false };
+}
+
+/** Os caracteres do ASCII que podem abrir um texto, um nome ou um comentário em algum banco: o resto do texto não paga a pergunta. */
+const openers = new Uint8Array(128);
+for (const character of "'\"`[$(-/{#*") openers[character.charCodeAt(0)] = 1;
+
+/**
+ * O leitor do que não é código (RN-SQL-002), um para cada passada, do começo para o fim: `at` diz o trecho que começa numa posição de código, ou `null` quando
+ * ali não começa nenhum. É o único lugar da tela que sabe onde um texto, um nome entre delimitadores ou um comentário acaba. Do comentário executável do
+ * MySQL (e da dica do Databricks) só a marca e o fecho são comentário, e `open` diz se ele ficou aberto.
+ */
+function spanReader(sql: string, dialect: Dialect): { at: (position: number) => Span | null; open: () => boolean } {
+  let executable = false;
+  let floor = 0;
+
+  function read(at: number): Span | null {
+    const next = sql.charCodeAt(at + 1);
+    switch (sql.charCodeAt(at)) {
+      case 39:
+        return stringSpan(sql, at, "'", dialect);
+      case 34:
+        return stringSpan(sql, at, '"', dialect);
+      case 96:
+        return dialect.backtickIdentifiers ? quotedSpan(sql, "quoted", "`", at + 1, dialect.doubledQuotes, dialect.backslashQuotes.includes("`")) : null;
+      case 91:
+        return dialect.bracketIdentifiers === false ? null : quotedSpan(sql, "quoted", "]", at + 1, dialect.bracketIdentifiers === "doubled", false);
+      case 0x2018:
+        return until(sql, "text", "\u2019", at + 1);
+      case 0x201c:
+        return until(sql, "quoted", "\u201d", at + 1);
+      case 36: {
+        const tag = dialect.dollarQuotes === false ? null : dollarTag(sql, at, floor, dialect);
+        if (tag === null) return null;
+        const span = until(sql, "dollar", tag, at + tag.length);
+        return span.closed || dialect.dollarQuotes === "tag" ? span : null;
+      }
+      case 40:
+        return dialect.parameterArguments ? parameterArguments(sql, at) : null;
+      case 45:
+        // `<= 32` e o 127 são o espaço e os caracteres de controle; no fim do texto não há caractere, e a comparação com `NaN` é falsa.
+        if (next !== 45 || (dialect.dashNeedsSpace && sql.charCodeAt(at + 2) > 32 && sql.charCodeAt(at + 2) !== 127)) return null;
+        if ((dialect.currencySigns && endsInCurrencySign(sql, at)) || (dialect.exponentTakesDash && endsInExponent(sql, at))) return null;
+        return lineComment(sql, at + 2, dialect);
+      case 35:
+        return dialect.hashComments === true || (dialect.hashComments === "spaced" && (next === 32 || next === 33)) ? lineComment(sql, at + 1, dialect) : null;
+      case 123:
+        return dialect.braceComments ? until(sql, "comment", "}", at + 1) : null;
+      case 42:
+        if (!executable || next !== 47) return null;
+        executable = false;
+        return { kind: "comment", end: at + 2, closed: true };
+      case 47:
+        // O `//` do modo das declarações só vale no começo de uma linha (RN-VAR-001).
+        if (next === 47) return dialect.doubleSlashComments || (dialect.slashComments && startsLine(sql, at)) ? lineComment(sql, at + 2, dialect) : null;
+        if (next !== 42) return null;
+        if (dialect.executableComments !== false) {
+          executableMark.lastIndex = at;
+          if (executableMark.test(sql)) {
+            if (dialect.executableComments === "skipped") return nestedComment(sql, at + 2);
+            executable = true;
+            return { kind: "comment", end: executableMark.lastIndex, closed: true };
+          }
+        }
+        if (dialect.hintCode && sql.charCodeAt(at + 2) === 43) {
+          executable = true;
+          return { kind: "comment", end: at + 3, closed: true };
+        }
+        return dialect.nestedComments !== false ? nestedComment(sql, at + 2, dialect.nestedComments === true) : until(sql, "comment", "*/", at + 2);
+      default:
+        return null;
+    }
+  }
+
+  return {
+    at(position) {
+      const code = sql.charCodeAt(position);
+      if (code < 128 ? openers[code] === 0 : !dialect.curlyQuotes || (code !== 0x2018 && code !== 0x201c)) return null;
+      const span = read(position);
+      if (span !== null) floor = span.end;
+      return span;
+    },
+    open: () => executable,
+  };
+}
+
 /**
  * Percorre o texto uma vez, pulando o que não separa: texto entre aspas simples, nome entre aspas
- * duplas, comentário e bloco `$tag$ ... $tag$` (RN-SQL-002). Os saltos usam `indexOf`, para um
+ * duplas, comentário e bloco `$tag$ ... $tag$` (RN-SQL-002, `spanReader`). Os saltos usam `indexOf`, para um
  * texto de 1 MB separar em poucos milissegundos. Trecho que só tem espaços e comentários não é
  * comando: depois do último `;`, um comentário solto não vira o "comando do cursor".
  *
@@ -282,6 +553,7 @@ function scan(sql: string, dialect: Dialect, cuts: readonly number[] = [], inner
     hasCode = false;
   }
 
+  const spans = spanReader(sql, dialect);
   let position = 0;
   let cut = 0;
   while (position < sql.length) {
@@ -301,22 +573,9 @@ function scan(sql: string, dialect: Dialect, cuts: readonly number[] = [], inner
       continue;
     }
 
-    // Só `-`, `/`, `{` e `#` podem abrir um comentário: o resto do texto não paga a pergunta.
-    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
-    if (comment !== null) {
-      position = comment;
-      continue;
-    }
-
-    if (!isWhitespace(code)) hasCode = true;
-
-    if (code === 39) position = afterString(sql, position, dialect);
-    else if (code === 34) position = afterQuoted(sql, '"', position + 1);
-    else if (code === 96 && dialect.backtickIdentifiers) position = afterQuoted(sql, "`", position + 1);
-    else if (code === 36 && dialect.dollarQuotes) {
-      const tag = dollarTag(sql, position);
-      position = tag === null ? position + 1 : after(sql, tag, position + tag.length);
-    } else position++;
+    const span = spans.at(position);
+    if (span === null ? !isWhitespace(code) : span.kind !== "comment") hasCode = true;
+    position = span === null ? position + 1 : span.end;
   }
   close(sql.length, sql.length);
 
@@ -380,7 +639,7 @@ export function splitStatements(sql: string, engine?: Engine, options: Statement
 }
 
 /**
- * Um pedaço do comando: a palavra (em minúsculas), o texto entre aspas, o nome entre aspas duplas ou `$tag$ ... $tag$` (sempre `'`) ou um caractere
+ * Um pedaço do comando: a palavra (em minúsculas), o texto entre aspas, o nome entre delimitadores ou `$tag$ ... $tag$` (sempre `'`) ou um caractere
  * qualquer. `start` e `end` dizem onde ele está no texto: `sql.slice(start, end)` é o pedaço como foi escrito.
  */
 export type SqlToken = { text: string; word: boolean; start: number; end: number };
@@ -392,24 +651,24 @@ const piece = (text: string, start: number, end: number): SqlToken => ({ text, w
  * execução: o caminho de cada tecla (`hasStatement`) não passa por aqui.
  */
 function* tokens(sql: string, dialect: Dialect, from = 0): Generator<SqlToken> {
+  const spans = spanReader(sql, dialect);
+  const isWide = (at: number) => dialect.wideSpaces && sql.charCodeAt(at) > 127 && wideSpace.test(sql[at]);
+  // O sinal de moeda de fora do ASCII separa a palavra onde ele é um número; o `$` nunca começa uma, e no meio é parte do nome.
+  const isSign = (at: number) => dialect.currencySigns && sql.charCodeAt(at) > 127 && isCurrencySign(sql[at]);
+  const takesDollar = dialect.dollarQuotes !== false || dialect.currencySigns;
   let position = from;
   while (position < sql.length) {
     const start = position;
     const code = sql.charCodeAt(position);
-    const comment = afterComment(sql, position, dialect);
-    const tag = code === 36 && dialect.dollarQuotes ? dollarTag(sql, position) : null;
+    const span = spans.at(position);
 
-    if (comment !== null) position = comment;
-    else if (isWhitespace(code)) position++;
-    else if (code === 39 || code === 34 || (code === 96 && dialect.backtickIdentifiers)) {
-      position = code === 39 ? afterString(sql, position, dialect) : afterQuoted(sql, code === 96 ? "`" : '"', position + 1);
-      yield piece("'", start, position);
-    } else if (tag !== null) {
-      position = after(sql, tag, position + tag.length);
-      yield piece("'", start, position);
-    } else if (isNameChar(code)) {
-      // No PostgreSQL o `$` continua o nome (`a$b`), como em `dollarTag`.
-      while (position < sql.length && (isNameChar(sql.charCodeAt(position)) || (dialect.dollarQuotes && sql.charCodeAt(position) === 36))) position++;
+    if (span !== null) {
+      position = span.end;
+      if (span.kind !== "comment") yield piece("'", start, position);
+    } else if (isWhitespace(code) || isWide(position)) position++;
+    else if (isNameChar(code) && !isSign(position)) {
+      // Onde há `$tag$`, o `$` continua o nome (`a$b`), como em `dollarTag`.
+      while (position < sql.length && !isWide(position) && !isSign(position) && (isNameChar(sql.charCodeAt(position)) || (takesDollar && sql.charCodeAt(position) === 36))) position++;
       // O banco só iguala maiúsculas e minúsculas do ASCII, e `toLowerCase` basta: nenhum caractere de fora do ASCII vira uma palavra da
       // regra (o İ do turco vira `i` mais um acento, `BEGİN` não é `begin`; o K de Kelvin, U+212A, vira `k`, e nenhuma delas tem `k`).
       // Se uma palavra com `k` entrar na regra, comparar só palavras inteiras de ASCII.
@@ -430,6 +689,36 @@ export function sqlTokens(sql: string, engine?: Engine): SqlToken[] {
   return [...tokens(sql, dialectOf(engine))];
 }
 
+/** O fecho de cada delimitador de nome: as aspas duplas, a crase e o colchete. */
+export const nameClosings: Readonly<Record<string, string>> = { '"': '"', "`": "`", "[": "]" };
+
+/** O nome que um pedaço entre delimitadores escreve, com o fecho dobrado desfeito, ou nulo quando o pedaço não é um nome (é palavra, sinal, texto entre aspas simples ou `$tag$`). */
+export function delimitedName(sql: string, token: SqlToken): string | null {
+  const closing = nameClosings[sql[token.start]];
+  if (token.text !== "'" || closing === undefined || token.end - token.start < 2 || sql[token.end - 1] !== closing) return null;
+  return sql.slice(token.start + 1, token.end - 1).replaceAll(closing + closing, closing);
+}
+
+/**
+ * Os pedaços do texto em cada leitura que o banco pode fazer dele: a de `sqlTokens` e, no texto que o banco lê de outro jeito conforme a configuração ou a versão
+ * do servidor (`doubts`), as outras. É para quem pergunta se um comando é perigoso (RN-PROT-001): basta que uma delas o mostre. Quando uma das outras deixa um texto
+ * ou um nome aberto, o servidor que lesse assim recusaria o comando em que ele fica: dela contam só os comandos de antes, até o último `;`.
+ */
+export function sqlReadings(sql: string, engine?: Engine): SqlToken[][] {
+  let readings = [dialectOf(engine)];
+  for (const { sign, changes } of (engine === undefined ? undefined : doubts[engine]) ?? []) {
+    if (sign.test(sql)) readings = readings.flatMap((dialect) => [dialect, ...changes.map((change) => ({ ...dialect, ...change }))]);
+  }
+  const plain = engine === 8 ? asOracleReads(sql) : sql;
+  return (plain === sql ? [sql] : [sql, plain]).flatMap((text) =>
+    readings.map((dialect, index) => {
+      const list = [...tokens(text, dialect)];
+      const unclosed = index === 0 ? null : unclosedIn(text, dialect);
+      return unclosed === null || unclosed === "comment" ? list : list.slice(0, list.findLastIndex((token) => token.text === ";") + 1);
+    }),
+  );
+}
+
 /**
  * O corpo de um comando que pode ter `;` dentro (RN-SQL-001), um novo a cada comando. `next` recebe os pedaços do
  * comando, `;` inclusive; `open` diz se um `;` agora ainda é do corpo e não separa; `extra` são os comandos a mais que um
@@ -447,6 +736,11 @@ const isRoutine = (kind: string | undefined) => kind === "procedure" || kind ===
  * texto. O driver da IBM manda inteiro o que começa assim, e o banco recusa, sem executar nada, o que vier depois do fim do bloco.
  */
 function db2Body(): Body {
+  return routineBody(true);
+}
+
+/** O corpo do `CREATE [OR REPLACE] PROCEDURE|FUNCTION|TRIGGER`, do Db2 e dos bancos em que o `BEGIN` só abre a transação, e o `;` depois dele separa (DuckDB e ClickHouse). */
+function routineBody(begin = false): Body {
   const words: string[] = [];
   let block = false;
 
@@ -454,7 +748,7 @@ function db2Body(): Body {
     next({ text }) {
       if (block || words.length === 2 || beforeKind.has(text)) return;
       words.push(text);
-      block = words[0] === "begin" || (words[0] === "create" && (isRoutine(words[1]) || words[1] === "trigger"));
+      block = (begin && words[0] === "begin") || (words[0] === "create" && (isRoutine(words[1]) || words[1] === "trigger"));
     },
     open: () => block,
     extra: () => 0,
@@ -615,6 +909,7 @@ function blankLinesBetween(sql: string, from: number, to: number, dialect: Diale
   let loose: number | null = null;
   let commented = false;
 
+  const spans = spanReader(sql, dialect);
   let position = from;
   while (position < to) {
     const code = sql.charCodeAt(position);
@@ -627,12 +922,12 @@ function blankLinesBetween(sql: string, from: number, to: number, dialect: Diale
       continue;
     }
 
-    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
-    if (comment === null) position++;
+    const span = spans.at(position);
+    if (span === null) position++;
     else {
       commented = true;
-      line = sql.charCodeAt(comment - 1) === 10 ? comment : -1;
-      position = comment;
+      line = sql.charCodeAt(span.end - 1) === 10 ? span.end : -1;
+      position = span.end;
     }
   }
   return first === null ? null : { first, loose };
@@ -812,7 +1107,7 @@ function afterTopComments(sql: string, first: SqlStatement, dialect: Dialect): n
   for (;;) {
     let position = start;
     while (position < first.end && isWhitespace(sql.charCodeAt(position))) position++;
-    if (sql.startsWith("//", position) && startsLine(sql, position)) start = afterLine(sql, position + 2, dialect.carriageReturnEndsComment);
+    if (sql.startsWith("//", position) && startsLine(sql, position)) start = lineComment(sql, position + 2, dialect).end;
     else return position;
   }
 }
@@ -969,14 +1264,14 @@ export function scriptItems(sql: string, engine?: Engine, options: StatementOpti
  * "Executar", feita a cada tecla, e por isso para no primeiro caractere de comando que achar.
  */
 export function hasStatement(sql: string, engine?: Engine): boolean {
-  const dialect = dialectOf(engine);
+  const spans = spanReader(sql, dialectOf(engine));
 
   let position = 0;
   while (position < sql.length) {
     const code = sql.charCodeAt(position);
-    const comment = afterComment(sql, position, dialect);
+    const span = spans.at(position);
 
-    if (comment !== null) position = comment;
+    if (span?.kind === "comment") position = span.end;
     else if (code === 59 || isWhitespace(code)) position++;
     else return true;
   }
@@ -990,12 +1285,12 @@ export function hasStatement(sql: string, engine?: Engine): boolean {
  * tamanho do texto.
  */
 export function commandStart(sql: string, engine?: Engine): number {
-  const dialect = dialectOf(engine);
+  const spans = spanReader(sql, dialectOf(engine));
 
   let position = 0;
   while (position < sql.length) {
-    const comment = afterComment(sql, position, dialect);
-    if (comment !== null) position = comment;
+    const span = spans.at(position);
+    if (span?.kind === "comment") position = span.end;
     else if (isWhitespace(sql.charCodeAt(position))) position++;
     else return position;
   }
@@ -1009,29 +1304,13 @@ export function commandStart(sql: string, engine?: Engine): number {
  * comentário não abre nada: o texto é lido desde o começo, como em `scan`, e pára no primeiro trecho que cobre `index`.
  */
 export function isInsideComment(sql: string, index: number, engine?: Engine): boolean {
-  const dialect = dialectOf(engine);
+  const spans = spanReader(sql, dialectOf(engine));
 
   let position = 0;
   while (position <= index && position < sql.length) {
-    const code = sql.charCodeAt(position);
-
-    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
-    if (comment !== null) {
-      if (index < comment) return true;
-      position = comment;
-      continue;
-    }
-
-    let end = position + 1;
-    if (code === 39) end = afterString(sql, position, dialect);
-    else if (code === 34) end = afterQuoted(sql, '"', position + 1);
-    else if (code === 96 && dialect.backtickIdentifiers) end = afterQuoted(sql, "`", position + 1);
-    else if (code === 36 && dialect.dollarQuotes) {
-      const tag = dollarTag(sql, position);
-      if (tag !== null) end = after(sql, tag, position + tag.length);
-    }
-
-    if (index < end) return false;
+    const span = spans.at(position);
+    const end = span?.end ?? position + 1;
+    if (index < end) return span?.kind === "comment";
     position = end;
   }
   return false;
@@ -1043,136 +1322,58 @@ export function isInsideComment(sql: string, index: number, engine?: Engine): bo
  * (RN-VAR-032): quem quer achar um caractere no SQL a faz por aqui, e não com outro leitor.
  */
 export function visitCode(sql: string, engine: Engine | undefined, visit: (position: number, code: number) => void): void {
-  const dialect = dialectOf(engine);
+  const spans = spanReader(sql, dialectOf(engine));
 
   let position = 0;
   while (position < sql.length) {
-    const code = sql.charCodeAt(position);
-
-    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
-    if (comment !== null) {
-      position = comment;
-      continue;
-    }
-
-    if (code === 39) position = afterString(sql, position, dialect);
-    else if (code === 34) position = afterQuoted(sql, '"', position + 1);
-    else if (code === 96 && dialect.backtickIdentifiers) position = afterQuoted(sql, "`", position + 1);
-    else if (code === 36 && dialect.dollarQuotes) {
-      const tag = dollarTag(sql, position);
-      if (tag === null) {
-        visit(position, code);
-        position++;
-      } else position = after(sql, tag, position + tag.length);
-    } else {
-      visit(position, code);
+    const span = spans.at(position);
+    if (span === null) {
+      visit(position, sql.charCodeAt(position));
       position++;
-    }
+    } else position = span.end;
   }
 }
 
-/** O que fica aberto no fim do texto: um texto entre aspas simples, um nome entre aspas duplas, um comentário ou um `$tag$`. */
-export type Unclosed = "text" | "quoted" | "comment" | "dollar";
+/**
+ * Os trechos do texto que não são código, na ordem, pelas regras do banco (RN-SQL-002): o texto, o nome entre delimitadores, o comentário e o `$tag$`. O comentário
+ * executável do MySQL vem inteiro, da marca ao fecho. Quem pergunta é quem reescreve o comando (o "Formatar SQL"), que não pode mexer no que está dentro deles.
+ */
+export function opaqueSpans(sql: string, engine?: Engine): { kind: Unclosed; start: number; end: number }[] {
+  const spans = spanReader(sql, dialectOf(engine));
+  const list: { kind: Unclosed; start: number; end: number }[] = [];
+
+  let position = 0;
+  while (position < sql.length) {
+    const inside = spans.open();
+    const span = spans.at(position);
+    if (span !== null) {
+      if (inside) list[list.length - 1].end = span.end;
+      else list.push({ kind: span.kind, start: position, end: span.end });
+    }
+    position = span?.end ?? position + 1;
+  }
+  if (spans.open()) list[list.length - 1].end = sql.length;
+  return list;
+}
 
 /**
  * Se o texto, lido sozinho pelas regras do banco, termina dentro de um texto, de um nome entre aspas, de um comentário (de linha ou de bloco) ou de um `$tag$`
  * (RN-VAR-004): o valor `sql` que faria isso engoliria o resto do comando. Nulo quando tudo o que abre fecha.
  */
 export function unclosedConstruct(sql: string, engine?: Engine): Unclosed | null {
-  const dialect = dialectOf(engine);
+  return unclosedIn(sql, dialectOf(engine));
+}
+
+function unclosedIn(sql: string, dialect: Dialect): Unclosed | null {
+  const spans = spanReader(sql, dialect);
 
   let position = 0;
   while (position < sql.length) {
-    const code = sql.charCodeAt(position);
-    const next = sql.charCodeAt(position + 1);
-
-    if (code === 45 && next === 45) {
-      let end = position + 2;
-      while (end < sql.length && sql.charCodeAt(end) !== 10 && !(dialect.carriageReturnEndsComment && sql.charCodeAt(end) === 13)) end++;
-      if (end >= sql.length) return "comment";
-      position = end + 1;
-    } else if (code === 47 && next === 42) {
-      let depth = 1;
-      let end = position + 2;
-      while (end < sql.length && depth > 0) {
-        if (dialect.nestedComments && sql.charCodeAt(end) === 47 && sql.charCodeAt(end + 1) === 42) {
-          depth++;
-          end += 2;
-        } else if (sql.charCodeAt(end) === 42 && sql.charCodeAt(end + 1) === 47) {
-          depth--;
-          end += 2;
-        } else end++;
-      }
-      if (depth > 0) return "comment";
-      position = end;
-    } else if (code === 35 && dialect.hashComments) {
-      let end = position + 1;
-      while (end < sql.length && sql.charCodeAt(end) !== 10 && !(dialect.carriageReturnEndsComment && sql.charCodeAt(end) === 13)) end++;
-      if (end >= sql.length) return "comment";
-      position = end + 1;
-    } else if (code === 123 && dialect.braceComments) {
-      const close = sql.indexOf("}", position + 1);
-      if (close < 0) return "comment";
-      position = close + 1;
-    } else if (code === 39) {
-      let end = position + 1;
-      const escaped = dialect.backslashStrings || (dialect.escapeStrings && opensEscapeString(sql, position));
-      let closed = false;
-      while (end < sql.length) {
-        const current = sql.charCodeAt(end);
-        if (escaped && current === 92) end += 2;
-        else if (current === 39) {
-          if (sql.charCodeAt(end + 1) === 39) end += 2;
-          else {
-            closed = true;
-            end++;
-            break;
-          }
-        } else end++;
-      }
-      if (!closed) return "text";
-      position = end;
-    } else if (code === 34) {
-      let end = position + 1;
-      let closed = false;
-      while (end < sql.length) {
-        if (sql.charCodeAt(end) === 34) {
-          if (sql.charCodeAt(end + 1) === 34) end += 2;
-          else {
-            closed = true;
-            end++;
-            break;
-          }
-        } else end++;
-      }
-      if (!closed) return "quoted";
-      position = end;
-    } else if (code === 96 && dialect.backtickIdentifiers) {
-      let end = position + 1;
-      let closed = false;
-      while (end < sql.length) {
-        if (sql.charCodeAt(end) === 96) {
-          if (sql.charCodeAt(end + 1) === 96) end += 2;
-          else {
-            closed = true;
-            end++;
-            break;
-          }
-        } else end++;
-      }
-      if (!closed) return "quoted";
-      position = end;
-    } else if (code === 36 && dialect.dollarQuotes) {
-      const tag = dollarTag(sql, position);
-      if (tag === null) position++;
-      else {
-        const close = sql.indexOf(tag, position + tag.length);
-        if (close < 0) return "dollar";
-        position = close + tag.length;
-      }
-    } else position++;
+    const span = spans.at(position);
+    if (span?.closed === false) return span.kind;
+    position = span?.end ?? position + 1;
   }
-  return null;
+  return spans.open() ? "comment" : null;
 }
 
 /**
@@ -1200,29 +1401,21 @@ export function statementHasBody(sql: string, engine?: Engine): boolean {
  * (também o `E'...'`), de nome entre aspas duplas, de comentário (também o `{ ... }` do Informix) e de `$tag$ ... $tag$` não conta.
  */
 export function matchingParenthesis(sql: string, open: number, engine?: Engine): number | null {
-  const dialect = dialectOf(engine);
-  let depth = 0;
+  const spans = spanReader(sql, dialectOf(engine));
+  let depth = 1;
 
-  let position = open;
+  let position = open + 1;
   while (position < sql.length) {
-    const code = sql.charCodeAt(position);
-
-    const comment = code === 45 || code === 47 || code === 123 || code === 35 ? afterComment(sql, position, dialect) : null;
-    if (comment !== null) {
-      position = comment;
+    const span = spans.at(position);
+    if (span !== null) {
+      position = span.end;
       continue;
     }
 
+    const code = sql.charCodeAt(position);
     if (code === 40) depth++;
     else if (code === 41 && --depth === 0) return position;
-
-    if (code === 39) position = afterString(sql, position, dialect);
-    else if (code === 34) position = afterQuoted(sql, '"', position + 1);
-    else if (code === 96 && dialect.backtickIdentifiers) position = afterQuoted(sql, "`", position + 1);
-    else if (code === 36 && dialect.dollarQuotes) {
-      const tag = dollarTag(sql, position);
-      position = tag === null ? position + 1 : after(sql, tag, position + tag.length);
-    } else position++;
+    position++;
   }
   return null;
 }

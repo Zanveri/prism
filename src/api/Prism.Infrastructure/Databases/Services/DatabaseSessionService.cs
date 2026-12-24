@@ -31,6 +31,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// <summary>RN-SQL-010: o comando que esperava o fim de uma verificação (RN-VERIF-002) e foi cancelado antes de ir ao banco.</summary>
     private static string CanceledBeforeItRanMessage => Texts.Get(nameof(CanceledBeforeItRanMessage));
 
+    /// <summary>O "Explicar" é de um comando só: o `EXPLAIN` só alcança o primeiro.</summary>
+    private static string ExplainSeveralStatementsMessage => Texts.Get(nameof(ExplainSeveralStatementsMessage));
+
     /// <summary>RN-VAR-034: a consulta de uma variável é um comando só.</summary>
     private static string VariableSeveralStatementsMessage => Texts.Get(nameof(VariableSeveralStatementsMessage));
 
@@ -499,8 +502,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             var dialect = DialectOf(session);
             sql = SqlText.RewriteDoubleQuotedLiterals(sql, dialect);
 
-            if (SqlText.HasSeveralStatements(sql, dialect))
-                return new DatabaseFailure(EDatabaseFailure.MultipleStatementsNotSupported, VariableSeveralStatementsMessage);
+            // O EXPLAIN só alcança o primeiro comando: o que viesse depois do `;` seria executado.
+            if (ReadOnlySql.HasSeveralStatements(sql, session.Info.Engine))
+                return new DatabaseFailure(EDatabaseFailure.MultipleStatementsNotSupported, ExplainSeveralStatementsMessage);
 
             if (SqlText.IsTransactionControl(sql, dialect))
                 return new DatabaseFailure(EDatabaseFailure.TransactionControlNotSupported, "Comandos de controle de transação não têm plano de execução.");
@@ -508,13 +512,14 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             if (QueryParameterRules.Refusal(sql, session.Info.Engine, parameters, "params") is { } invalid)
                 return invalid;
 
-            if (readOnly && options.Analyze && ReadOnlySql.Refusal(sql, session.Info.Engine) is { } reason)
+            // RN-PROT-002: com e sem ANALYZE, porque é o texto que diz se o EXPLAIN alcança tudo o que o banco vai ler.
+            if (readOnly && ReadOnlySql.Refusal(sql, session.Info.Engine) is { } reason)
                 return new DatabaseFailure(EDatabaseFailure.ConnectionReadOnly, ReadOnlySql.Message(reason));
 
             return await InTheTransactionAsync(
                 session,
                 _ => false,
-                () => session.Connection.ExplainAsync(sql, options, readOnly || !options.Analyze, parameters, cancellationToken));
+                () => session.Connection.ExplainAsync(sql, options, readOnly, parameters, cancellationToken));
         }, cancellationToken);
 
     public string? FilterRefusal(Guid sessionID, string? filter)

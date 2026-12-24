@@ -7,7 +7,8 @@ import type { Engine } from "@/components/ui/engine-tag";
 import { gridFilterCopy } from "./grid-filter.copy";
 import { completionCopy } from "./sql-completion.copy";
 import { sqlName } from "./sql-completion";
-import { quoteIdentifier } from "./table-sql";
+import { nameClosings } from "./sql-statements";
+import { quoteOpened } from "./table-sql";
 
 const copy = gridFilterCopy.completion;
 
@@ -31,7 +32,7 @@ const quiet = new Set(["String", "LineComment", "BlockComment"]);
  * As sugestões do campo de filtro (RN-TABELA-011): os nomes das colunas (nos Registros, as da tabela; no resultado da aba de consulta, as do resultado) e
  * as palavras do filtro (`AND`, `OR`, `NOT`, `IS NULL`, `IS NOT NULL`, `LIKE`, `IN`, `BETWEEN`, `ORDER BY`, `ASC`, `DESC`). O nome é escrito como o banco
  * pede (`sqlName`, a regra do autocompletar do editor: cru só quando o banco o lê como está, e entre aspas em todo outro caso); com as aspas já abertas
- * (`"Cod`), o nome inteiro entre aspas (`quoteIdentifier`), sem palavras. Dentro de texto entre aspas simples, de comentário e depois de um ponto, nada.
+ * (`"Cod`), o nome inteiro entre aspas (`quoteOpened`), sem palavras. Dentro de texto entre aspas simples, de comentário e depois de um ponto, nada.
  * As colunas e o banco são lidos na hora do pedido: a lista de colunas muda com o resultado na tela.
  */
 export function filterCompletionSource(columns: () => readonly FilterColumn[], engine: () => Engine | undefined): CompletionSource {
@@ -40,9 +41,9 @@ export function filterCompletionSource(columns: () => readonly FilterColumn[], e
     if (quiet.has(node.name)) return null;
 
     const opening = context.state.sliceDoc(node.from, node.from + 1);
-    if (node.name === "QuotedIdentifier" && (opening === '"' || opening === "`")) {
+    if (node.name === "QuotedIdentifier" && nameClosings[opening] !== undefined) {
       const currentEngine = engine();
-      const options = columns().map((column): Completion => ({ label: quoteIdentifier(column.name, currentEngine), type: "property", ...(column.type === undefined ? {} : { detail: column.type }) }));
+      const options = columns().map((column): Completion => ({ label: quoteOpened(column.name, currentEngine, opening), type: "property", ...(column.type === undefined ? {} : { detail: column.type }) }));
       return { from: node.from, to: context.pos, options, filter: true };
     }
 

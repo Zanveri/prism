@@ -267,3 +267,25 @@ describe("as tabelas que a junção pode usar (RN-SQL-025)", () => {
     expect(scoped(text)).toEqual(expected);
   });
 });
+
+describe("os nomes entre os delimitadores de cada banco (RN-SQL-025)", () => {
+  it.each<[string, Engine, string]>([
+    ["SQL Server", 7, "select * from [erp].[Pedidos] p where |"],
+    ["SQLite", 4, "select * from `erp`.[Pedidos] p where |"],
+    ["MySQL", 5, "select * from `erp`.`Pedidos` p where |"],
+    ["Databricks", 13, "select * from `erp`.`Pedidos` p where |"],
+  ])("a tabela no %s", (_, engine, text) => {
+    expect(shown(read(text, engine)?.references ?? [])).toEqual(["from:erp.Pedidos p"]);
+  });
+
+  it.each<[string, Engine, string]>([
+    ["SQL Server", 7, "select p.[No|] from pedidos p"],
+    ["SQLite", 4, "select p.[No| from pedidos p"],
+    ["MySQL", 5, "select p.`No|` from pedidos p"],
+    ["PostgreSQL", 1, 'select p."No|" from pedidos p'],
+  ])("o nome aberto sob o cursor no %s, com o fecho que o editor já pôs", (_, engine, text) => {
+    const analysis = read(text, engine);
+    expect(analysis?.context).toMatchObject({ kind: "member", qualifier: ["p"], from: 9, quoted: true });
+    expect(shown(analysis?.references ?? [])).toEqual(["from:pedidos p"]);
+  });
+});

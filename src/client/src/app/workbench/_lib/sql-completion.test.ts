@@ -30,8 +30,9 @@ vi.mock("@codemirror/autocomplete", async (importOriginal) => {
 
 import { cachedLevels, completionNamespace, namesSource, sqlCompletion, sqlName } from "./sql-completion";
 import { uppercaseWords } from "./sql-keyword-case";
-import { isInsideComment, statementCount } from "./sql-statements";
-import { quoteIdentifier } from "./table-sql";
+import { sqlDialectOf } from "./sql-dialect";
+import { isInsideComment, sqlTokens, statementCount } from "./sql-statements";
+import { quoteIdentifier, quoteOpened } from "./table-sql";
 
 freezeParseBudget();
 
@@ -439,6 +440,27 @@ describe("o que a sugestão insere nunca muda o comando (RN-TABELA-002: a mesma 
       expect(nested).toBe(`delete from ${schema}.${quoteIdentifier(name, engine)} where id = 5`);
       expect(statementCount(nested, engine), nested).toBe(1);
     });
+  });
+
+  it.each([
+    ["SQLite", 4, "["],
+    ["SQLite", 4, "`"],
+    ["SQL Server", 7, "["],
+    ["ClickHouse", 11, "`"],
+    ["BigQuery", 12, "`"],
+    ["Databricks", 13, "`"],
+  ] as const)("%s (banco %i): o nome já aberto com %s volta com ele, e nenhum nome escapa", (_, engine, opening) => {
+    // O nome do BigQuery não aceita a crase nem a barra invertida.
+    const names = [...hostile, "a]b", "a`b", "a\\"].filter((name) => engine !== 12 || !/[`\\]/.test(name));
+    const levels = [level(["tree", "c1", "schemas"], [node("schema", "erp")]), level(["tree", "c1", "schema", "erp", "objects", "tables"], names.map((name) => node("table", name)))];
+
+    for (const name of names) {
+      const written = quoteOpened(name, engine, opening);
+      const after = accept(`delete from ${opening}|${opening === "[" ? "]" : opening} where id = 5`, levels, written, { engine, dialect: sqlDialectOf(engine) });
+      expect(after).toBe(`delete from ${written} where id = 5`);
+      expect(statementCount(after, engine), after).toBe(1);
+      expect(sqlTokens(after, engine).map((token) => token.text)).toEqual(["delete", "from", "'", "where", "id", "=", "5"]);
+    }
   });
 });
 
