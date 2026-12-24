@@ -1635,7 +1635,7 @@ export function BuildPage() {
                   role="dialog"
                   aria-modal="true"
                   aria-labelledby="file-engine-dialog-title"
-                  className="flex w-full max-w-md flex-col gap-4 rounded-lg border border-border-strong bg-overlay p-5 text-sm text-ink shadow-xl"
+                  className="flex w-full max-w-md flex-col gap-4 rounded-lg border border-border-strong bg-raised p-5 text-sm text-ink shadow-xl"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h2 id="file-engine-dialog-title" className="m-0 text-base font-semibold">

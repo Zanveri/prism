@@ -52,6 +52,10 @@ describe("publishArgs", () => {
   it("é autocontida, para o app não depender de .NET instalado", () => {
     expect(after(publishArgs({ ...options, runtimeId: "win-x64" }), "--self-contained")).toBe("true");
   });
+
+  it("pré-compila a API em todas as plataformas (RN-API-006)", () => {
+    for (const runtimeId of ["win-x64", "linux-x64", "osx-arm64", "osx-x64"]) expect(publishArgs({ ...options, runtimeId })).toContain("-p:PublishReadyToRun=true");
+  });
 });
 
 // Cabeçalhos mínimos, só com os campos que a leitura usa.

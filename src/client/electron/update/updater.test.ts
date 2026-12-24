@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeHttp, type FakeStep } from "./http.fake";
+import type { InstallOutcome, SelfInstall } from "./linux-install";
 import type { InstallFacts } from "./packages";
 import type { UpdateProgress, UpdateState } from "./update-state";
 import { createUpdater } from "./updater";
@@ -1333,7 +1334,7 @@ describe("o atualizador", () => {
       });
     });
 
-    it("Linux: move o pacote conferido para a pasta de downloads, mostra-o e diz o formato; nada é executado", async () => {
+    it("Linux, sem poder instalar sozinho: move o pacote conferido para a pasta de downloads, mostra-o e diz o formato; nada é executado", async () => {
       const subject = updater(world({ file: deb }), { facts: debian });
       await subject.check();
       await expect(subject.download("0.3.0")).resolves.toMatchObject({ status: "ready", format: "deb" });
@@ -1345,6 +1346,174 @@ describe("o atualizador", () => {
       expect(quit).not.toHaveBeenCalled();
       // O app continua aberto: a API não é parada.
       expect(stopApi).not.toHaveBeenCalled();
+    });
+
+    describe("Linux, quando dá para instalar sozinho", () => {
+      const steps: string[] = [];
+      const apply = vi.fn<() => Promise<void>>();
+      const discard = vi.fn<() => Promise<void>>();
+      const prepare = vi.fn<SelfInstall["prepare"]>();
+      const reopen = vi.fn();
+      const selfInstall: SelfInstall = { prepare, reopen };
+      const attemptFile = () => join(dir, "update-attempt.json");
+
+      beforeEach(() => {
+        steps.length = 0;
+        apply.mockReset().mockImplementation(async () => void steps.push(`instala com ${readFileSync(attemptFile(), "utf8")}`));
+        discard.mockReset().mockImplementation(async () => void steps.push("desiste"));
+        prepare.mockReset().mockImplementation(async () => {
+          steps.push("prepara");
+          return { status: "ready", apply, discard };
+        });
+        reopen.mockReset().mockImplementation(() => void steps.push("reabre"));
+        stopApi.mockImplementation(async () => void steps.push("para a API"));
+        quit.mockImplementation(() => void steps.push("sai"));
+      });
+      async function readyToInstall() {
+        const subject = updater(world({ file: deb }), { facts: debian, selfInstall });
+        await subject.check();
+        await subject.download("0.3.0");
+        return subject;
+      }
+      const refuses = (outcome: InstallOutcome) => prepare.mockResolvedValue(outcome);
+
+      it("a oferta diz que o Prism instala sozinho; sem isso (a pasta sem permissão, o sistema sem pkexec), diz que não", async () => {
+        expect((await readyToInstall()).state()).toMatchObject({ status: "ready", format: "deb", automatic: true });
+
+        const manual = updater(world({ file: deb }), { facts: debian });
+        await manual.check();
+        expect(manual.state()).toMatchObject({ status: "available", format: "deb", automatic: false });
+        const nsis = updater(world());
+        await nsis.check();
+        expect(nsis.state()).toMatchObject({ format: "nsis", automatic: true });
+        const zip = updater(world({ file: "Prism-0.3.0-win-x64.zip" }), { facts: { ...windows, nsisInstalled: false } });
+        await zip.check();
+        expect(zip.state()).toMatchObject({ format: "zip", automatic: false });
+      });
+
+      it("prepara (a senha), para a API, anota a tentativa, instala, manda reabrir e sai, nessa ordem", async () => {
+        const subject = await readyToInstall();
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "installing" });
+
+        expect(steps).toEqual(["prepara", "para a API", 'instala com {"from":"0.1.0","to":"0.3.0","forAllUsers":false}', "reabre", "sai"]);
+        expect(prepare).toHaveBeenCalledWith({ path: join(updatesDir(), deb), sha256: good });
+        expect(filesIn(join(dir, "Downloads"))).toEqual([]);
+      });
+
+      it("enquanto a senha é pedida, a tela já diz que está instalando, e a API continua de pé", async () => {
+        let answer: (outcome: InstallOutcome) => void = () => {};
+        prepare.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+        const subject = await readyToInstall();
+        const installing = subject.install("0.3.0");
+        await vi.waitFor(() => expect(prepare).toHaveBeenCalled());
+        expect(subject.state().status).toBe("installing");
+        expect(stopApi).not.toHaveBeenCalled();
+
+        answer({ status: "denied" });
+        await installing;
+      });
+
+      it("a permissão negada: nada muda, a API nem para, e 'Tentar de novo' instala sem baixar outra vez", async () => {
+        refuses({ status: "denied" });
+        const subject = await readyToInstall();
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "failed", automatic: true, reason: "A permissão de administrador não foi dada, e nada mudou: o Prism continua na versão 0.1.0." });
+        expect(stopApi).not.toHaveBeenCalled();
+        expect(quit).not.toHaveBeenCalled();
+        expect(existsSync(attemptFile())).toBe(false);
+
+        prepare.mockResolvedValue({ status: "ready", apply, discard });
+        await subject.download("0.3.0");
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "installing" });
+        expect(quit).toHaveBeenCalledTimes(1);
+      });
+
+      it("o arquivo mudou no caminho: é apagado, e nada é instalado", async () => {
+        refuses({ status: "changed" });
+        const subject = await readyToInstall();
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "failed", reason: expect.stringContaining("mudou depois de conferido") });
+        expect(filesIn(updatesDir())).toEqual([]);
+        expect(stopApi).not.toHaveBeenCalled();
+      });
+
+      it("o sistema não consegue pedir a senha: o pacote vai para a pasta de downloads, com o que fazer, e daí em diante a oferta é essa", async () => {
+        refuses({ status: "unavailable", detail: "No authentication agent found." });
+        const subject = await readyToInstall();
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "delivered", fileName: deb, automatic: false });
+        expect(readFileSync(join(dir, "Downloads", deb))).toEqual(Buffer.concat(installer));
+        expect(stopApi).not.toHaveBeenCalled();
+        expect(quit).not.toHaveBeenCalled();
+        expect(logs.join("\n")).toContain("No authentication agent found.");
+
+        await subject.check();
+        expect(subject.state()).toMatchObject({ status: "available", automatic: false });
+      });
+
+      it("o preparo que falha (o disco cheio na pasta do AppImage) também: a pessoa não fica repetindo o que não anda", async () => {
+        prepare.mockRejectedValue(Object.assign(new Error("ENOSPC: no space left on device, copyfile '/a' -> '/b'"), { code: "ENOSPC" }));
+        const subject = await readyToInstall();
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "delivered", fileName: deb, automatic: false });
+        expect(stopApi).not.toHaveBeenCalled();
+        expect(logs.join("\n")).toContain("ENOSPC");
+      });
+
+      it("trocado enquanto a senha era pedida, o pacote não vai nem para a pasta de downloads", async () => {
+        prepare.mockImplementation(async ({ path }) => {
+          writeFileSync(path, "trocado");
+          return { status: "unavailable", detail: "sem agente" };
+        });
+        const subject = await readyToInstall();
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "failed", reason: expect.stringContaining("mudou depois de conferido") });
+        expect(filesIn(join(dir, "Downloads"))).toEqual([]);
+      });
+
+      it("a API não termina no prazo: desiste do que preparou, e nada é instalado", async () => {
+        stopApi.mockImplementation(() => new Promise(() => {}));
+        const subject = updater(world({ file: deb }), { facts: debian, selfInstall, apiStopTimeoutMs: 20 });
+        await subject.check();
+        await subject.download("0.3.0");
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "failed", reason: expect.stringContaining("não encerrou a tempo") });
+        expect(discard).toHaveBeenCalledTimes(1);
+        expect(apply).not.toHaveBeenCalled();
+      });
+
+      it("a parada que falha também", async () => {
+        stopApi.mockRejectedValue(new Error("não parou"));
+        const subject = await readyToInstall();
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "failed" });
+        expect(discard).toHaveBeenCalledTimes(1);
+        expect(apply).not.toHaveBeenCalled();
+      });
+
+      it("o gerenciador de pacotes falha: a causa aparece, a anotação sai, o app fica aberto, e tentar de novo deixa o pacote na pasta de downloads", async () => {
+        apply.mockRejectedValue(new Error("E: Could not get lock."));
+        const subject = await readyToInstall();
+        const failed = await subject.install("0.3.0");
+        expect(failed).toMatchObject({ status: "failed", automatic: false });
+        expect((failed as { reason: string }).reason).toBe('A versão nova não foi instalada (E: Could not get lock.). O serviço do Prism foi parado para instalar. Use "Reiniciar" para trazer o serviço de volta. O pacote baixado continua guardado: "Tentar de novo" o deixa na sua pasta de downloads, para você instalar.');
+        expect(existsSync(attemptFile())).toBe(false);
+        expect(reopen).not.toHaveBeenCalled();
+        expect(quit).not.toHaveBeenCalled();
+
+        await expect(subject.download("0.3.0")).resolves.toMatchObject({ status: "ready", automatic: false });
+        await expect(subject.install("0.3.0")).resolves.toMatchObject({ status: "delivered" });
+        expect(prepare).toHaveBeenCalledTimes(1);
+      });
+
+      it("a causa com um caminho do sistema de arquivos não vai à tela: só o código", async () => {
+        apply.mockRejectedValue(Object.assign(new Error(`EACCES: permission denied, rename '${dir}/a' -> '${dir}/b'`), { code: "EACCES", syscall: "rename", path: `${dir}/a` }));
+        const failed = await (await readyToInstall()).install("0.3.0");
+        expect(JSON.stringify(failed)).not.toContain(dir);
+        expect(failed).toMatchObject({ status: "failed", reason: expect.stringContaining("(EACCES)") });
+      });
+
+      it("instalada a versão nova, não conseguir reabrir não segura a saída: ela já está no lugar", async () => {
+        reopen.mockImplementation(() => {
+          throw new Error("spawn ENOENT");
+        });
+        await (await readyToInstall()).install("0.3.0");
+        expect(quit).toHaveBeenCalledTimes(1);
+        expect(logs.join("\n")).toContain("não será reaberto sozinho");
+      });
     });
 
     it("Windows rodando do zip portátil: baixa o zip, confere e o deixa na pasta de downloads; o instalador nunca roda", async () => {
@@ -1439,7 +1608,7 @@ describe("o atualizador", () => {
       expect(existsSync(attemptFile())).toBe(false);
     });
 
-    it("Linux e macOS não rodam instalador nenhum: nada é anotado", async () => {
+    it("sem instalar sozinho (Linux e macOS), nada é anotado", async () => {
       const subject = updater(world({ file: deb }), { facts: debian });
       await subject.check();
       await subject.download("0.3.0");

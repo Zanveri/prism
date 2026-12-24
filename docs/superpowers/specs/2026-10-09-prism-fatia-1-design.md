@@ -160,6 +160,8 @@ com `@codemirror/lang-sql` (editor), fontes IBM Plex empacotadas no app (sem Goo
   não sobrar processo órfão com conexões abertas.
 - **RN-API-005.** Rotas `api/user/...` respondem 401 `VAULT_LOCKED` enquanto não houver cofre
   aberto. Rotas `api/public/...` exigem só o token de lançamento.
+- **RN-API-006.** A API do pacote vai pré-compilada (ReadyToRun do .NET) em todas as plataformas.
+  Em desenvolvimento nada muda. *Acrescentada a pedido do dono em 2026-12-23.*
 
 ### 4.2 Cofre por usuário
 
@@ -236,6 +238,11 @@ com `@codemirror/lang-sql` (editor), fontes IBM Plex empacotadas no app (sem Goo
   resultado.*
 - **RN-SHELL-002.** Tudo o que vem de um banco (nomes de objetos, valores, mensagens de erro) é
   desenhado como texto, nunca como HTML.
+- **RN-SHELL-003.** O JavaScript e o CSS da tela vão minificados no app construído. O do processo
+  principal e o do preload não, para o log de erro continuar legível. Os avisos de licença das
+  bibliotecas da tela continuam no pacote: os `@license`, que só existem dentro do JavaScript,
+  ficam nele, e a licença das bibliotecas cujo aviso a minificação apaga (o do Tailwind, que só existe
+  no CSS, e os que não são marcados com `@license`) vai como arquivo, ao lado das licenças das fontes. *Acrescentada a pedido do dono em 2026-12-23.*
 - **RN-LOG-001.** O log (arquivo em `<PRISM_DATA_DIR>/logs/`, rotação diária, 7 dias) não
   registra senha, string de conexão, texto de SQL nem dados de resultado. Registra sessão,
   duração, quantidade de linhas e a classe do erro. Também não registra a senha de exportação, o
@@ -1341,17 +1348,31 @@ dia.
   *Alterada a pedido do dono em 2026-10-20: a falha do pacote de uma plataforma não segura o
   lançamento das outras.*
 - **RN-ATUALIZA-006.** Instalar: no Windows, o Prism roda o instalador conferido e se encerra; o
-  instalador atualiza a instalação e abre o Prism de novo. No Linux e no macOS, onde instalar
-  pede senha de administrador ou assinatura, e no Windows quando o Prism roda da cópia portátil
-  (`.zip`, sem instalação), o Prism confere o pacote e, com um clique do usuário, o deixa na
-  pasta de downloads e a mostra, dizendo o que fazer. O app só se encerra para instalar depois
-  de a API ter terminado. Antes de instalar a atualização, vale a RN-TX-006. A instalação que encerra
+  instalador atualiza a instalação e abre o Prism de novo. No Linux, o Prism instala sozinho e se
+  reabre na versão nova, do jeito do formato em uso:
+  - **AppImage**: o arquivo conferido toma o lugar do que está em uso, no mesmo caminho e com o mesmo
+    nome (os atalhos continuam valendo), sem pedir senha;
+  - **`deb` e `rpm`**: o sistema pede a senha de administrador na janela dele (`pkexec`), e o
+    gerenciador de pacotes do sistema instala. A soma é conferida de novo numa cópia que só o
+    administrador altera, e é essa cópia que se instala. Sem a permissão nada muda: o Prism continua
+    aberto, com o cofre como estava e as transferências em andamento, e dá para tentar de novo.
+
+  No macOS, na cópia portátil do Windows (`.zip`) e na do Linux (`tar.gz`), e no Linux quando não dá
+  para instalar sozinho (o AppImage numa pasta sem permissão de gravação; o sistema sem o `pkexec` ou
+  que não consegue pedir a senha), o Prism confere o pacote e, com um clique do usuário, o deixa na
+  pasta de downloads e a mostra, dizendo o que fazer. Se o gerenciador de pacotes não instalar, o
+  Prism diz a causa, continua na versão de antes e, até ser reaberto, passa a deixar o pacote na pasta
+  de downloads. A tela diz, antes de baixar, qual dos jeitos vale. O app só se encerra (e, no Linux,
+  só troca os arquivos) depois de a API ter terminado. Antes de instalar a atualização, vale a
+  RN-TX-006. A instalação que encerra
   o Prism, com transferências em andamento (exportações de dados, importações, cópias para outro banco),
-  pergunta antes por elas, e o aviso de antes do instalador diz "As 2 exportações em andamento serão
+  pergunta antes por elas, e o aviso de antes da instalação diz "As 2 exportações em andamento serão
   canceladas." (RN-EXPORT-023), ou, com importações ou cópias, a frase da RN-IMPORT-021. No Linux o pacote
   baixado é o do mesmo formato da instalação em uso (AppImage, `deb`, `rpm` ou `tar.gz`). *Alterada a
   pedido do dono em 2026-10-16 (seção 35): a instalação pergunta pelas exportações de dados em
-  andamento. Alterada a pedido do dono em 2026-10-16 (seção 36): e pelas importações e cópias.*
+  andamento. Alterada a pedido do dono em 2026-10-16 (seção 36): e pelas importações e cópias. Alterada
+  a pedido do dono em 2026-12-23: no Linux o Prism instala e se reabre sozinho, como no Windows; antes
+  ele só deixava o pacote na pasta de downloads.*
 - **RN-ATUALIZA-007.** As preferências de atualização (não verificar ao abrir, versão pulada, a
   hora da última consulta) ficam num arquivo da pasta de dados, fora do cofre: valem para a
   instalação, não para um usuário.
@@ -1384,8 +1405,8 @@ Com esta seção, a RN-DRIVER-008 passa a valer assim: a API só faz chamada de 
 `api.nuget.org`, quando o usuário manda instalar um driver; o processo principal só faz chamada
 de saída para a origem das atualizações, nas condições acima. Não há telemetria.
 
-Fica para depois: aplicar a atualização sozinho no Linux e no macOS, atualização em segundo
-plano, e assinatura das releases.
+Fica para depois: aplicar a atualização sozinho no macOS, atualização em segundo plano, e
+assinatura das releases.
 
 ## 18. Área de trabalho — complemento de 2026-10-11
 
@@ -1536,6 +1557,9 @@ Só da tela:
   linhas ao rolar até o fim da grade" (a grade pede a página seguinte sozinha, uma por vez, e
   para se o usuário cancelar; com a atualização automática do resultado ligada, RN-GRADE-014, a
   página seguinte espera o botão "Carregar mais", pelo pedido do dono em 2026-10-15, issue #11).
+  "Buscar mais linhas" vem ligado, e a primeira versão com esta regra o liga uma vez para todos os
+  usuários que já existem, tenham ou não escolhido antes; quem o desligar depois disso fica com ele
+  desligado. *Alterada a pedido do dono em 2026-12-23: antes vinha desligado.*
   "Linhas por busca" depende da API (RN-SQL-016).
 - **RN-SEG-001.** Bloqueio por inatividade, ligado por padrão em 10 minutos (de 1 a 240, e pode ser desligado). Sem
   tecla nem ponteiro em nenhuma janela do Prism por esse tempo (as janelas do resultado contam, RN-ABAS-015), e sem comando em andamento em nenhuma aba (o tempo conta a partir do
@@ -1654,6 +1678,11 @@ Com a API (tarefas próprias):
   a senha antiga e a memória igual ao disco; uma falha só na segunda mantém a troca (204) e vai
   ao log como aviso. A resposta de senha errada custa a mesma derivação que a de uma entrada
   errada. Nada das senhas vai a log. A troca de senha troca também a chave do diário (RN-DIARIO-004). *Alterada a pedido do dono em 2026-10-30 (seção 43): a troca de senha troca também a chave do diário.*
+- **RN-COFRE-014.** Toda derivação de chave a partir de senha devolve ao sistema a memória que
+  usou, assim que a chave sai e antes de responder: ao criar a conta, entrar, desbloquear,
+  conferir ou trocar a senha, exportar e importar conexões. Vale para a senha certa e para a
+  errada, com o mesmo trabalho nos dois casos (RN-COFRE-006). O resultado da derivação e o
+  formato do cofre não mudam. *Acrescentada a pedido do dono em 2026-12-23.*
 - **RN-SQL-016.** Linhas por busca: `POST …/queries` aceita `pageSize`, inteiro de 50 a 1000
   (sem ele, 200; fora da faixa, 422 `QUERY_INVALID` no campo). O tamanho vale para a primeira
   página e para as de "carregar mais" daquele cursor (`queries/next` não recebe tamanho), e é
@@ -2249,10 +2278,24 @@ Marca (pedido do dono em 2026-10-12):
   entrada pulsa, a ponta de cada faixa clareia na sua vez, e partículas de luz vêm pelo raio,
   ganham a cor da faixa ao entrar no prisma, andam mais devagar dentro do vidro e saem pela
   faixa até o cilindro. A animação usa o desenho de `assets/` sem mudar nada nele
-  (RN-MARCA-007), e só existe no login: a barra, o bloqueio, o splash e o ícone ficam parados.
-  Com "reduzir movimento" ligado no sistema, o login mostra a ilustração parada e inteira,
-  sem partículas. A frase do painel e do splash é "Abra, conecte, consulte.", e o painel não
-  lista mais os bancos.
+  (RN-MARCA-007), e só existe completa no login: a tela inicial mostra só a abertura dela, uma
+  vez (RN-MARCA-010), e a barra, o bloqueio, o splash e o ícone ficam parados. Com "reduzir
+  movimento" ligado no sistema, o login mostra a ilustração parada e inteira, sem partículas. A
+  frase do painel e do splash é "Abra, conecte, consulte.", e o painel não lista mais os bancos.
+  *Alterada a pedido do dono em 2026-12-23: a tela inicial mostra a abertura.*
+- **RN-MARCA-010.** A tela inicial da área de trabalho mostra a marca com a abertura do login,
+  uma vez, cada vez que ela aparece: o prisma acende, o raio atravessa e as faixas se abrem, em
+  menos de três segundos. Depois fica parada, sem brilho que respira, ponto que pulsa, faixa que
+  clareia nem partículas. Com "reduzir movimento" ligado, já aparece parada e inteira.
+  *Acrescentada a pedido do dono em 2026-12-23.*
+- **RN-MARCA-011.** A janela principal é criada e carrega, escondida, logo depois do splash, ao
+  mesmo tempo que a API sobe. Ela só aparece quando as duas coisas terminaram: a API respondeu
+  (ou falhou) e a tela está pronta. Abrir o Prism de novo nesse meio-tempo não a mostra antes, e
+  fechar o splash continua encerrando o app. O aviso da atualização que não foi instalada
+  (RN-INSTALA-003) só começa a contar o tempo dele quando a janela pode aparecer. Os textos e a
+  ordem dos passos do splash (RN-MARCA-003) não mudam: o passo 2 aparece quando a API responde, e
+  some logo se a tela já está pronta. Se a API não sobe, vale a RN-MARCA-004.
+  *Acrescentada a pedido do dono em 2026-12-23.*
 
 Janela e zoom (pedido do dono em 2026-10-12):
 

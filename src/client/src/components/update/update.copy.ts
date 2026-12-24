@@ -52,9 +52,11 @@ const pt = {
 
     // O que "Atualizar agora" faz, dito antes de baixar (RN-ATUALIZA-006).
     next: {
-      nsis: "Depois de baixar e conferir, o Prism fecha, instala a versão nova e abre de novo. O texto das abas de SQL abertas não é salvo.",
+      automatic: "Depois de baixar e conferir, o Prism fecha, instala a versão nova e abre de novo. As abas de SQL voltam quando você entrar de novo. Uma transação aberta é desfeita, e as alterações não salvas na grade se perdem.",
       // RN-INSTALA-003: a instalação para todos os usuários pede a permissão de administrador a cada atualização.
-      nsisForAll: "O Prism está instalado para todos os usuários: depois de baixar e conferir, ele fecha e o Windows pede a permissão de administrador. Com ela, a versão nova é instalada e o Prism abre de novo. Sem ela, nada muda, e ele abre na versão de agora. O texto das abas de SQL abertas não é salvo.",
+      automaticForAll: "O Prism está instalado para todos os usuários: depois de baixar e conferir, ele fecha e o Windows pede a permissão de administrador. Com ela, a versão nova é instalada e o Prism abre de novo. Sem ela, nada muda, e ele abre na versão de agora. As abas de SQL voltam quando você entrar de novo. Uma transação aberta é desfeita, e as alterações não salvas na grade se perdem.",
+      // RN-ATUALIZA-006: o `deb` e o `rpm`, que o gerenciador do sistema instala com a senha de administrador.
+      withPassword: "Depois de baixar e conferir, o sistema pede a senha de administrador. Com ela, a versão nova é instalada, e o Prism fecha e abre de novo. Sem ela, nada muda. As abas de SQL voltam quando você entrar de novo. Uma transação aberta é desfeita, e as alterações não salvas na grade se perdem.",
       manual: "O Prism baixa e confere o pacote e, quando você mandar, deixa-o na sua pasta de downloads e a mostra. A instalação é feita por você.",
       unavailable: "Não há pacote desta versão para o sistema e a arquitetura deste computador.",
     },
@@ -65,12 +67,13 @@ const pt = {
     receivedOf: (received: string, total: string) => `${received} de ${total}`,
 
     ready: "Atualização baixada e conferida.",
-    readyNsis: "O Prism vai fechar para instalar a versão nova e abrir de novo.",
+    readyAutomatic: "O Prism vai fechar para instalar a versão nova e abrir de novo.",
     readyManual: "Falta deixar o pacote na sua pasta de downloads: é o botão abaixo.",
 
     installing: "Instalando a versão nova.",
     installingDetail: "O Prism vai fechar e abrir de novo sozinho. Não é preciso fazer nada.",
     installingDetailForAll: "O Prism vai fechar, e o Windows pede a permissão de administrador. Com ela, a versão nova é instalada e o Prism abre de novo.",
+    installingDetailWithPassword: "O sistema pede a senha de administrador. Com ela, a versão nova é instalada, e o Prism fecha e abre de novo sozinho.",
 
     failed: "A atualização não foi concluída.",
 
@@ -96,7 +99,7 @@ const pt = {
     macHint: "No macOS os betas não têm pacote: as atualizações chegam pelas versões estáveis, e ligar esta opção não muda o que o Prism oferece aqui.",
   },
 
-  // Linux e macOS: o que fazer com o pacote que ficou na pasta de downloads (RN-ATUALIZA-006).
+  // O que fazer com o pacote que ficou na pasta de downloads, onde o Prism não instala sozinho (RN-ATUALIZA-006).
   instructions: {
     AppImage: "Feche o Prism, dê permissão de execução ao arquivo e abra-o no lugar do AppImage antigo.",
     deb: "Feche o Prism e instale o pacote com o gerenciador do sistema (por exemplo, sudo apt install ./ seguido do nome do arquivo).",

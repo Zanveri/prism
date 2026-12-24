@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
@@ -16,7 +16,7 @@ import { WorkbenchPage } from "./page";
 vi.mock("@/components/layout/top-bar", () => ({ TopBar: () => createElement("header", { "data-top-bar": "" }) }));
 vi.mock("./_components/navigator", () => ({ Navigator: () => createElement("div", { "data-navigator": "" }) }));
 vi.mock("./_components/scripts-section", () => ({ ScriptsSection: () => createElement("section", { "data-scripts": "" }) }));
-vi.mock("./_components/workbench-tabs", () => ({ WorkbenchTabs: () => createElement("div", { "data-tabs": "" }) }));
+vi.mock("./_components/workbench-tabs", () => ({ WorkbenchTabs: ({ empty }: { empty?: ReactNode }) => createElement("div", { "data-tabs": "" }, empty) }));
 vi.mock("./_components/status-bar", () => ({ StatusBar: () => createElement("footer", { "data-status-bar": "" }) }));
 vi.mock("./_lib/workbench-state", () => ({ useWorkbench: () => ({ tabs: [], activeTabId: null }) }));
 
@@ -50,12 +50,11 @@ describe("o primeiro uso da área de trabalho (RN-NAV-007 e RN-DBEAVER-001)", ()
   const panel = 'aria-label="Comece por aqui"';
   const empty = "Nenhuma conexão salva";
 
-  it("sem conexão e com o convite por fazer, o \"Comece por aqui\" ocupa o lugar das abas e do estado vazio", () => {
+  it("sem conexão e com o convite por fazer, o \"Comece por aqui\" ocupa a área das abas, no lugar do estado vazio", () => {
     const markup = render({ connections: [], state: { invitedAt: null, lastImportAt: null } });
 
     expect(markup).toContain(panel);
     expect(markup).not.toContain(empty);
-    expect(markup).not.toContain("data-tabs");
   });
 
   it("sem conexão e com o convite feito, fica o estado vazio, com os atalhos para importar", () => {
@@ -72,7 +71,13 @@ describe("o primeiro uso da área de trabalho (RN-NAV-007 e RN-DBEAVER-001)", ()
 
     expect(markup).not.toContain(panel);
     expect(markup).not.toContain(empty);
-    expect(markup).not.toContain("data-tabs");
+  });
+
+  // RN-ABAS-004: quem responde ao fechar da janela é a área das abas. Trocada pelo primeiro uso, o pedido do processo principal ficava sem resposta, e o
+  // botão de fechar da janela não fazia nada enquanto não houvesse conexão.
+  it("a área das abas está montada com ou sem conexão, em cada passo do primeiro uso", () => {
+    const setups: Setup[] = [{ connections: [] }, { connections: [], state: { invitedAt: null, lastImportAt: null } }, { connections: [], state: { invitedAt: "2026-10-20T12:00:00Z", lastImportAt: null } }, {}];
+    for (const setup of setups) expect(render(setup), JSON.stringify(setup)).toContain("data-tabs");
   });
 
   it("com alguma conexão são as abas, convite feito ou não", () => {

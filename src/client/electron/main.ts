@@ -30,8 +30,10 @@ import { cleanExternalEditorTempDir, openCellInExternalEditor } from "./external
 import { createTransferDesk } from "./transfer-desk";
 import { createTransferSource } from "./transfer-source";
 import { installedForAllUsers } from "./update/install-scope";
+import { createLinuxInstall, runningAppImage } from "./update/linux-install";
 import { createHttpGet } from "./update/net-transport";
 import { resolveOrigin, updatesBlocked, type UpdateOrigin } from "./update/origin";
+import { formatOf, type InstallFacts } from "./update/packages";
 import { createUpdater, type Updater } from "./update/updater";
 import { navigationAllowed, preferencesMatch, resultWindowOptions } from "./web-lockdown";
 import { boundsMatch, createWindowHub, newWindowBounds, type HubWindow, type Point, type Rect } from "./window-hub";
@@ -338,6 +340,9 @@ function adoptResultWindow(openerId: number, opener: BrowserWindow, child: Brows
  */
 let quitting: "no" | "closing" | "ready" = "no";
 
+/** A abertura inteira, do splash à janela principal na tela (`startUp`). Termina sempre, também quando falha (RN-MARCA-011). */
+let opening: Promise<void> = Promise.resolve();
+
 /** A API em uso. Trocar ou zerar esta referência antes de parar é o que distingue "parei" de "caiu". */
 let api: Promise<ApiProcess> | null = null;
 
@@ -602,23 +607,39 @@ function startUpdater() {
 
   const linux = process.platform === "linux";
   const nsisInstalled = process.platform === "win32" && existsSync(join(dirname(process.execPath), `Uninstall ${basename(process.execPath)}`));
+  // O formato da instalação em uso (RN-ATUALIZA-006): o AppImage define `APPIMAGE`; o dpkg guarda a lista de arquivos do
+  // pacote `prism` (o `packageName` do `electron-builder.yml`); no Windows, o instalador deixa o desinstalador ao lado do
+  // executável (`Uninstall <executável>`), e quem roda do zip portátil não o tem.
+  const appImage = linux ? runningAppImage(process.env, process.execPath) : null;
+  const facts: InstallFacts = {
+    platform: process.platform,
+    arch: process.arch,
+    appImage: appImage !== null,
+    execPath: process.execPath,
+    debInstalled: linux && existsSync("/var/lib/dpkg/info/prism.list"),
+    hasRpm: linux && (existsSync("/usr/bin/rpm") || existsSync("/bin/rpm")),
+    nsisInstalled,
+  };
   updater = createUpdater({
     locale: appLocale,
     origin,
     blocked,
     currentVersion: app.getVersion(),
-    // O formato da instalação em uso (RN-ATUALIZA-006): o AppImage define `APPIMAGE`; o dpkg guarda a lista de arquivos do
-    // pacote `prism` (o `packageName` do `electron-builder.yml`); no Windows, o instalador deixa o desinstalador ao lado do
-    // executável (`Uninstall <executável>`), e quem roda do zip portátil não o tem.
-    facts: {
-      platform: process.platform,
-      arch: process.arch,
-      appImage: linux && (process.env.APPIMAGE ?? "") !== "",
-      execPath: process.execPath,
-      debInstalled: linux && existsSync("/var/lib/dpkg/info/prism.list"),
-      hasRpm: linux && (existsSync("/usr/bin/rpm") || existsSync("/bin/rpm")),
-      nsisInstalled,
-    },
+    facts,
+    // No Linux o Prism instala a si mesmo e se reabre, quando dá (`update/linux-install.ts`): o AppImage troca o próprio arquivo; o `deb` e o
+    // `rpm` passam pelo `pkexec`, que pede a senha de administrador na janela do sistema.
+    selfInstall: linux
+      ? createLinuxInstall({
+          format: formatOf(facts),
+          appImage,
+          pkexec: ["/usr/bin/pkexec", "/bin/pkexec"].find((path) => existsSync(path)) ?? null,
+          execPath: process.execPath,
+          args: process.argv.slice(1),
+          pid: process.pid,
+          env: process.env,
+          spawn,
+        })
+      : null,
     // O modo da instalação do Windows (RN-INSTALA-003): a chave que o instalador grava em HKLM na instalação para todos, lida pelo
     // `reg.exe` do sistema, sem shell (`update/install-scope.ts`). O atualizador só pergunta na instalação feita pelo instalador.
     installedForAllUsers: () =>
@@ -638,8 +659,8 @@ function startUpdater() {
     now: () => new Date(),
     log: (message) => console.log(`[prism] ${message}`),
     spawn: (command, args, options) => spawn(command, args, options),
-    // Antes de o instalador rodar: o mesmo fechamento do `before-quit` (grava as abas, fecha o cofre e para a API), que só volta quando o
-    // processo da API terminou. O instalador desinstala a versão antiga, e a API viva seguraria os arquivos dela.
+    // Antes de o instalador rodar (e, no Linux, de os arquivos serem trocados): o mesmo fechamento do `before-quit` (grava as abas,
+    // fecha o cofre e para a API), que só volta quando o processo da API terminou. O instalador desinstala a versão antiga, e a API viva seguraria os arquivos dela.
     stopApi: () => Promise.all([transferDesk.releaseAll(), transferSource.releaseAll(), dbeaverSource.releaseAll(), workspaceHub.flush()]).then(() => stopApi((running) => closeVaultAndStop(running, (message) => console.log(`[prism] ${message}`)))),
     // O caminho normal de saída. No caminho de instalar a API já parou, e o `before-quit` não tem o que esperar.
     quit: () => app.quit(),
@@ -680,7 +701,12 @@ ipcMain.handle("prism:update-preferences", (event) => updates(event).preferences
 ipcMain.handle("prism:update-check-on-startup", (event, value: unknown) => updates(event).setCheckOnStartup(value));
 ipcMain.handle("prism:update-receive-beta", (event, value: unknown) => updates(event).setReceiveBeta(value));
 ipcMain.handle("prism:update-skip", (event, version: unknown) => updates(event).skipVersion(version));
-ipcMain.handle("prism:update-notice", (event) => updates(event).takeNotice());
+// RN-MARCA-011: a tela pede o aviso assim que carrega, com a janela ainda escondida, e o tempo dele só pode contar com ela à vista.
+ipcMain.handle("prism:update-notice", async (event) => {
+  const current = updates(event);
+  await opening;
+  return current.takeNotice();
+});
 
 /** Entrega os arquivos de `out/renderer` em `app://prism/`, e nada de fora dessa pasta. */
 function serveRenderer() {
@@ -1101,11 +1127,14 @@ ipcMain.handle("prism:trim-memory", async (event) => {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  // RN-MARCA-011: durante a abertura a janela principal já existe, escondida, e o foco a mostraria antes da hora.
   app.on("second-instance", () => {
-    const [window] = liveWindows();
-    if (window === undefined) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
+    void opening.then(() => {
+      const [window] = liveWindows();
+      if (window === undefined) return;
+      if (window.isMinimized()) window.restore();
+      window.focus();
+    });
   });
 
   // Sem o menu padrão do Electron no app empacotado: o Ctrl+R dele recarrega a janela, e o texto
@@ -1143,7 +1172,7 @@ if (!app.requestSingleInstanceLock()) {
       });
   });
 
-  void app.whenReady().then(() => {
+  opening = app.whenReady().then(() => {
     // O Windows agrupa a barra de tarefas e guarda o ícone fixado por este identificador.
     app.setAppUserModelId("com.zanveri.prism");
     // O caminho não é segredo; quem confere onde o app guarda os cofres lê esta linha.
@@ -1161,13 +1190,16 @@ if (!app.requestSingleInstanceLock()) {
       console.log(`[prism] atualização: o atualizador não iniciou: ${error instanceof Error ? error.message : String(error)}`);
     }
 
-    // RN-MARCA-002 a 004. A falha da API já foi para o log em `launchApi`, e a janela principal
+    // RN-MARCA-002 a 004 e 011. A falha da API já foi para o log em `launchApi`, e a janela principal
     // mostra o motivo com "Reiniciar"; um erro de outra parte da abertura vai para o log também.
     return startUp({
       // RN-ZOOM-001: o splash já aparece no zoom do programa, do tamanho que couber na tela.
-      showSplash: () => createSplash({ iconPath, version: app.getVersion(), locale: appLocale, geometry: splashGeometry(zoomFactor(appZoom), screen.getPrimaryDisplay().workAreaSize) }),
+      showSplash: (onClosed) =>
+        createSplash({ iconPath, version: app.getVersion(), locale: appLocale, geometry: splashGeometry(zoomFactor(appZoom), screen.getPrimaryDisplay().workAreaSize), onClosed }),
       startApi: launchApi,
       createMainWindow,
+      quit: () => app.quit(),
+      isQuitting: () => quitting !== "no",
     });
   }).catch((error: unknown) => console.log(`[prism] abertura falhou: ${error instanceof Error ? error.message : String(error)}`));
 }

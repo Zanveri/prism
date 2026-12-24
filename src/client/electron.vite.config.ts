@@ -18,8 +18,13 @@ export default defineConfig({
     resolve: { alias: { "@": resolve("src"), "@assets": brandAssets } },
     server: { fs: { allow: [searchForWorkspaceRoot(resolve(".")), brandAssets] } },
     build: {
+      // RN-SHELL-003: só a tela vai minificada. O `main` e o `preload` ficam como o electron-vite os gera, para o log de erro continuar legível.
+      minify: true,
       rollupOptions: {
         input: resolve("index.html"),
+        // Os avisos `@license` das bibliotecas só existem dentro do JavaScript, e o minificador os apagaria. O do Tailwind mora no CSS, onde
+        // esta opção não vale, e os de umas poucas bibliotecas não são marcados: a licença delas vai como arquivo (`scripts/licenses.mjs`).
+        output: { comments: { legal: true, annotation: false, jsdoc: false } },
         // O `"use client"` que o react-router e o react-query trazem não quer dizer nada aqui; o
         // aviso de que ele foi ignorado, um por arquivo, esconderia os avisos que importam.
         onwarn(warning, warn) {

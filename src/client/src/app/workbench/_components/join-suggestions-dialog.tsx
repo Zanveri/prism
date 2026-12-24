@@ -278,7 +278,7 @@ export function JoinSuggestionsDialog({
       <div key={node.id} className="flex flex-col">
         <label
           style={{ paddingLeft: `${(node.depth - 1) * 20 + 8}px` }}
-          className="flex cursor-pointer items-center gap-2.5 rounded-[5px] py-1.5 pr-2 text-[12.5px] text-fg select-none hover:bg-interactive"
+          className="flex cursor-pointer items-center gap-2.5 rounded-[5px] py-1.5 pr-2 text-[12.5px] text-ink select-none hover:bg-selected"
         >
           <input
             type="checkbox"
@@ -286,15 +286,15 @@ export function JoinSuggestionsDialog({
             onChange={(event) => handleToggleNode(node, event.target.checked)}
             className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent"
           />
-          <ForeignKeyIcon className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
-          <span className="font-mono font-medium text-fg">{displayTable}</span>
-          <span className="truncate font-mono text-[11.5px] text-fg-muted">{columnsDetail}</span>
+          <ForeignKeyIcon className="h-3.5 w-3.5 shrink-0 text-subtle" />
+          <span className="font-mono font-medium text-ink">{displayTable}</span>
+          <span className="truncate font-mono text-[11.5px] text-muted">{columnsDetail}</span>
         </label>
 
         {node.checked && node.loading && (
           <div
             style={{ paddingLeft: `${node.depth * 20 + 12}px` }}
-            className="py-1 text-[11.5px] text-fg-muted"
+            className="py-1 text-[11.5px] text-muted"
           >
             {copy.loadingChildren}
           </div>
@@ -303,14 +303,14 @@ export function JoinSuggestionsDialog({
         {node.checked && node.loaded && node.children.length === 0 && (
           <div
             style={{ paddingLeft: `${node.depth * 20 + 12}px` }}
-            className="py-1 text-[11.5px] text-fg-subtle"
+            className="py-1 text-[11.5px] text-subtle"
           >
             {copy.noLinks}
           </div>
         )}
 
         {node.checked && node.children.length > 0 && (
-          <div className="flex flex-col border-l border-border-subtle ml-3">
+          <div className="flex flex-col border-l border-border ml-3">
             {node.children.map((child) => renderNode(child, rootQualified))}
           </div>
         )}
@@ -342,29 +342,29 @@ export function JoinSuggestionsDialog({
     >
       <div className="flex flex-col gap-3">
         {connectionId === null ? (
-          <p className="text-[12.5px] text-fg-muted">{copy.noConnection}</p>
+          <p className="text-[12.5px] text-muted">{copy.noConnection}</p>
         ) : plan === null || plan.references.length === 0 ? (
-          <p className="text-[12.5px] text-fg-muted">{copy.noFromTable}</p>
+          <p className="text-[12.5px] text-muted">{copy.noFromTable}</p>
         ) : loadingInitial ? (
-          <p className="text-[12.5px] text-fg-muted">{copy.loading}</p>
+          <p className="text-[12.5px] text-muted">{copy.loading}</p>
         ) : (
           <>
             {unresolvedNames.length > 0 && (
-              <p className="text-[12px] text-fg-muted">{copy.unresolvedTables(unresolvedNames.join(", "))}</p>
+              <p className="text-[12px] text-muted">{copy.unresolvedTables(unresolvedNames.join(", "))}</p>
             )}
 
-            <div className="flex max-h-[320px] flex-col gap-3 overflow-y-auto rounded-[6px] border border-border bg-bg p-2.5">
+            <div className="flex max-h-[320px] flex-col gap-3 overflow-y-auto rounded-[6px] border border-border bg-background p-2.5">
               {roots.map((root) => {
                 const rootDisplay = root.qualified ? `${root.schema}.${root.name}` : root.name;
                 return (
                   <div key={root.key} className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2 px-1 py-1 text-[12px] font-medium text-fg-muted">
-                      <TableIcon className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
-                      <span className="font-mono text-fg">{rootDisplay}</span>
-                      <span className="font-mono text-[11px] text-fg-subtle">({root.schema})</span>
+                    <div className="flex items-center gap-2 px-1 py-1 text-[12px] font-medium text-muted">
+                      <TableIcon className="h-3.5 w-3.5 shrink-0 text-subtle" />
+                      <span className="font-mono text-ink">{rootDisplay}</span>
+                      <span className="font-mono text-[11px] text-subtle">({root.schema})</span>
                     </div>
                     {root.nodes.length === 0 ? (
-                      <p className="pl-6 py-1 text-[12px] text-fg-subtle">{copy.noLinks}</p>
+                      <p className="pl-6 py-1 text-[12px] text-subtle">{copy.noLinks}</p>
                     ) : (
                       <div className="flex flex-col">
                         {root.nodes.map((node) => renderNode(node, root.qualified))}
@@ -377,8 +377,8 @@ export function JoinSuggestionsDialog({
 
             {selectedJoins.length > 0 && (
               <div className="flex flex-col gap-1.5">
-                <span className="text-[11.5px] font-medium text-fg-muted">{copy.previewLabel}</span>
-                <pre className="max-h-[140px] overflow-x-auto overflow-y-auto rounded-[6px] border border-border bg-bg px-3 py-2 font-mono text-[12px] text-fg">
+                <span className="text-[11.5px] font-medium text-muted">{copy.previewLabel}</span>
+                <pre className="max-h-[140px] overflow-x-auto overflow-y-auto rounded-[6px] border border-border bg-background px-3 py-2 font-mono text-[12px] text-ink">
                   {selectedJoins.map((join) => join.clause).join("\n")}
                 </pre>
               </div>

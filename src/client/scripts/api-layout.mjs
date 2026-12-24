@@ -41,12 +41,13 @@ export function resolveRuntimeId(requested, platform, arch) {
 
 /**
  * Os argumentos do `dotnet publish` (RN-VERSAO-003): a API recebe a versão do `package.json`, porque nenhum `.csproj`
- * declara versão.
+ * declara versão. Vai pré-compilada (RN-API-006): sem isso o .NET compila cada método na primeira vez que ele roda, a cada abertura.
+ * O `PublishTests` da API repete estas opções, para conferir a pasta que a pipeline publica.
  *
  * @param {{ project: string; runtimeId: string; version: string; outDir: string; artifactsPath: string }} options
  */
 export function publishArgs({ project, runtimeId, version, outDir, artifactsPath }) {
-  return ["publish", project, "-c", "Release", "-r", runtimeId, "--self-contained", "true", `-p:Version=${version}`, "-o", outDir, "--artifacts-path", artifactsPath];
+  return ["publish", project, "-c", "Release", "-r", runtimeId, "--self-contained", "true", "-p:PublishReadyToRun=true", `-p:Version=${version}`, "-o", outDir, "--artifacts-path", artifactsPath];
 }
 
 const systems = { windows: { rid: "win", label: "Windows" }, linux: { rid: "linux", label: "Linux" }, macos: { rid: "osx", label: "macOS" } };

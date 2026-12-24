@@ -1,3 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { compile } from "tailwindcss";
 import { describe, expect, it } from "vitest";
 
 import { themeModes } from "@/app/settings/_lib/preferences";
@@ -329,6 +333,56 @@ describe("todos os temas", () => {
   it("são quarenta, e cada modo de tema (menos o do sistema) é um deles", () => {
     expect(themes.map((theme) => theme.id).sort()).toEqual(themeModes.filter((mode) => mode !== "system").sort());
     expect(themes).toHaveLength(40);
+  });
+});
+
+describe("as classes de cor da tela", () => {
+  // Só as cores do Prism existem (`--color-*: initial`), e o Tailwind não avisa da classe que não conhece: ele não a gera. Foi assim que o menu
+  // "Exportar" do diagrama ficou sem fundo, com o desenho aparecendo por trás das opções.
+  it("cada uma existe: a cor que não é do tema não pinta nada, e o que devia ter fundo fica transparente", async () => {
+    const src = join(import.meta.dirname, "..");
+    // Nomes e valores de propriedade de CSS, que aparecem em transições e animações e não são classe.
+    const properties = new Set(["stroke-width", "border-color", "outline-color", "fill-box"]);
+    const usedIn = new Map<string, string>();
+    for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
+      if (!/\.tsx?$/.test(file) || /\.(test|copy)\./.test(file)) continue;
+      // Uma palavra inteira dentro de um texto, com as variantes (`hover:`) na frente e a opacidade (`/50`) atrás. Seguida de `:` é uma propriedade de CSS.
+      const classes = readFileSync(join(src, file), "utf8").matchAll(/(?<=["'`\s:])(?:bg|text|border|ring|outline|fill|stroke|divide|caret|decoration|shadow)-[a-z][a-z-]*[a-z](?=(?:\/\d+)?["'`\s])/g);
+      for (const [name] of classes) if (!properties.has(name)) usedIn.set(name, file);
+    }
+
+    const require = createRequire(import.meta.url);
+    const { build } = await compile(css, { loadStylesheet: async (id, base) => ({ path: id, base, content: readFileSync(require.resolve(`${id}/index.css`), "utf8") }) });
+    const generated = build([...usedIn.keys()]);
+
+    expect(usedIn.size).toBeGreaterThan(40);
+    expect([...usedIn].filter(([name]) => !new RegExp(`\\.${name}(?![\\w-])`).test(generated)).map(([name, file]) => `${name} (${file})`)).toEqual([]);
+  });
+});
+
+describe("a abertura da tela inicial toca uma vez (RN-MARCA-010)", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const start = plain.lastIndexOf("@media (prefers-reduced-motion: no-preference) {", plain.indexOf(".prism-opening"));
+  const end = plain.indexOf("\n}\n", start);
+  const rules = [...plain.slice(start, end).matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector, body }));
+  const opening = rules.filter(({ selector }) => selector.includes(".prism-opening"));
+  const endless = rules.filter(({ body }) => body.includes("infinite"));
+
+  it("tem as seis animações da abertura do login, e nenhuma sem fim", () => {
+    const names = new Set(opening.flatMap(({ body }) => [...body.matchAll(/prism-[\w-]+/g)].map(([name]) => name)));
+
+    expect([...names].sort()).toEqual(["prism-arrive", "prism-glass", "prism-glow-in", "prism-reveal", "prism-rim", "prism-spark"]);
+    for (const { selector, body } of opening) expect(body, selector).not.toContain("infinite");
+  });
+
+  it("o repouso (três animações sem fim) continua só no login", () => {
+    expect(endless).toHaveLength(3);
+    for (const { selector } of endless) expect(selector).toContain(".prism-scene");
+  });
+
+  it("com 'reduzir movimento' não há animação: nenhuma regra da abertura fica fora do bloco", () => {
+    expect(opening.length).toBeGreaterThan(0);
+    expect(plain.slice(0, start) + plain.slice(end)).not.toContain(".prism-opening");
   });
 });
 

@@ -81,7 +81,7 @@ export function ConnectionTabBar({ activeTab, onSelectTab, enabledTabs, onEnable
           onClick={() => onSelectTab("main")}
           className={cn(
             "cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-            activeTab === "main" ? "bg-selected text-ink" : "text-muted hover:bg-hover hover:text-ink",
+            activeTab === "main" ? "bg-selected text-ink" : "text-muted hover:bg-selected hover:text-ink",
           )}
         >
           {copy.tabs.main}
@@ -97,7 +97,7 @@ export function ConnectionTabBar({ activeTab, onSelectTab, enabledTabs, onEnable
               key={tab.id}
               className={cn(
                 "flex items-center rounded-md text-sm font-medium transition-colors",
-                isSelected ? "bg-selected text-ink" : "text-muted hover:bg-hover hover:text-ink",
+                isSelected ? "bg-selected text-ink" : "text-muted hover:bg-selected hover:text-ink",
                 hasError && "ring-1 ring-danger/60",
               )}
             >
@@ -131,7 +131,7 @@ export function ConnectionTabBar({ activeTab, onSelectTab, enabledTabs, onEnable
             aria-label={copy.tabs.addMenuLabel}
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-hover"
+            className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-selected"
           >
             <PlusIcon className="size-3.5 text-success" />
             <span>{addButtonLabel}</span>
@@ -141,7 +141,7 @@ export function ConnectionTabBar({ activeTab, onSelectTab, enabledTabs, onEnable
           {menuOpen ? (
             <div
               role="menu"
-              className="absolute right-0 z-20 mt-1 flex min-w-36 flex-col rounded-md border border-border-strong bg-elevated p-1 shadow-lg"
+              className="absolute right-0 z-20 mt-1 flex min-w-36 flex-col rounded-md border border-border-strong bg-raised p-1 shadow-lg"
             >
               {availableToAdd.map((tab) => (
                 <button

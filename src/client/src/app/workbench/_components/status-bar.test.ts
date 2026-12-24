@@ -11,7 +11,7 @@ const rt = vi.hoisted(() => ({
   folders: [] as { id: string; name: string }[],
   availableUpdate: undefined as { available: boolean; version: string | null; isBeta: boolean; releaseUrl: string | null; checkedAt: string | null } | undefined,
   receiveBeta: undefined as boolean | undefined,
-  updateSnapshot: { state: { status: "none" } as { status: "none" } | { status: "available"; checkId: number; current: string; format: "nsis"; forAllUsers: boolean; releases: { version: string; prerelease: boolean; date: string | null; notes: string; sums: [] }[]; omitted: number }, dismissed: 0 },
+  updateSnapshot: { state: { status: "none" } as { status: "none" } | { status: "available"; checkId: number; current: string; format: "nsis"; automatic: boolean; forAllUsers: boolean; releases: { version: string; prerelease: boolean; date: string | null; notes: string; sums: [] }[]; omitted: number }, dismissed: 0 },
 }));
 
 // RN-TX-003: o executor da aba só é entregue ao `TransactionStatus`, que este teste não desenha.
@@ -130,6 +130,7 @@ describe("StatusBar: versão do app no rodapé", () => {
         checkId: 1,
         current: "0.8.1-beta.1",
         format: "nsis",
+        automatic: true,
         forAllUsers: false,
         releases: [{ version: "0.8.1-beta.2", prerelease: true, date: "2026-12-22", notes: "", sums: [] }],
         omitted: 0,

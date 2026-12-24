@@ -31,7 +31,8 @@ index.html       entrada da tela, com a política de conteúdo e o script do tem
 É o layout da seção 3.3 da especificação, **não o padrão do electron-vite** (`src/main`,
 `src/preload`, `src/renderer`). Por isso `electron.vite.config.ts` declara as três entradas e a
 raiz da tela é a própria pasta. A saída vai para `out/main/main.js`, `out/preload/preload.js` e
-`out/renderer/`.
+`out/renderer/`. Só a tela vai minificada (RN-SHELL-003), com os avisos `@license` das bibliotecas
+(`output.comments`); o `main` e o `preload` não, para o log de erro continuar legível.
 
 ## Comandos
 
@@ -282,7 +283,10 @@ img-src 'self' data:; font-src 'self'`, no `index.html`. Consequências que não
   pela posição no arquivo (`:nth-child`, com a lista do que é cada posição no comentário), e as partículas de luz ficam num `<svg>` à parte,
   por cima, seguindo `lightPaths` (de `prism-mark.tsx`, que tira os pontos do próprio desenho). Mudou a ordem dos elementos de
   `assets/prism-logo.svg`, mude as posições nas duas. Tudo fica dentro de `prefers-reduced-motion: no-preference`, e as partículas somem
-  com `motion-reduce:hidden`: com "reduzir movimento" a ilustração fica parada e inteira. A barra, o bloqueio e o splash não se animam.
+  com `motion-reduce:hidden`: com "reduzir movimento" a ilustração fica parada e inteira. A barra, o bloqueio e o splash não se animam. A
+  tela inicial usa `PrismMark` com `opening` (`.prism-opening`, RN-MARCA-010): a abertura do login, uma vez, sem o repouso e sem
+  partículas. Fora do login, nenhuma animação da marca pode ser sem fim (`infinite`): ela redesenha a janela a cada quadro, e com o app
+  parado isso custava 43% de um núcleo.
 - Ids de filtro e gradiente: fixos nos `.svg` e no `splash.html` (cada um é uma página só);
   `useId()` no `PrismMark`, que aparece mais de uma vez na mesma tela.
 - `pnpm icons` roda o `scripts/make-icons.mjs` **dentro do Electron**: cada tamanho é o SVG numa
@@ -301,10 +305,16 @@ img-src 'self' data:; font-src 'self'`, no `index.html`. Consequências que não
   de 512 px é também o `<link rel="icon">` do `index.html`.
 - `app.setAppUserModelId("com.zanveri.prism")` agrupa a barra de tarefas e fixa o ícone.
 - **Abertura:** `startUp` (`startup.ts`, sem Electron, testado com dependências falsas) mostra o
-  splash, passo `api`, inicia a API; pronta ou não, passo `ui` e cria a janela principal
-  escondida; quando ela está pronta, mostra e fecha o splash. Se a API falha, o caminho é o mesmo e
-  a tela de abertura (`ApiGate`) mostra o erro com "Reiniciar". A janela principal também se mostra
-  se a página falhar ao carregar, para o splash não ficar para sempre.
+  splash, passo `api`, inicia a API e, sem esperar por ela, cria a janela principal escondida, que
+  carrega enquanto a API sobe (RN-MARCA-011); a API pronta ou não, passo `ui`; quando a tela também
+  está pronta, mostra a janela e fecha o splash. A API começa antes da janela porque a tela pergunta
+  por ela assim que carrega, e `describeApi` responde "não está em execução" enquanto `api` é `null`.
+  Se a API falha, o caminho é o mesmo e a tela de abertura (`ApiGate`) mostra o erro com "Reiniciar".
+  A janela principal também se mostra se a página falhar ao carregar, para o splash não ficar para
+  sempre. Fechar o splash no meio chama `quit()`: a janela escondida já existe, e o
+  `window-all-closed` não dispararia. Em `main.ts`, `opening` é a promessa da abertura inteira: quem
+  depende de a janela estar à vista espera por ela (`prism:update-notice` e `second-instance`), e
+  nada mais mostra nem foca a janela antes disso.
 - **O splash é uma página estática** (`splash.html`, embutida no `main.js` por `?raw` e aberta
   como `data:`): sem script, sem preload, sem token, política `default-src 'none'; style-src
   'unsafe-inline'; img-src 'self' data:`. O texto, a posição e a barra de cada passo são CSS que o
@@ -3459,7 +3469,7 @@ processo principal leva o arquivo pronto ao destino que a pessoa escolheu (ver "
   janelas e de todos os tipos (`transfersInProgress`: as exportações que rodam e as prontas não entregues, e as importações e as cópias que rodam; pela
   conexão, as em que ela é a da origem ou a do destino), e só com a área de trabalho montada e o cofre aberto: fora disso, nenhuma, sem pedir (o pedido com
   o cofre bloqueado esperaria o desbloqueio). "Sair" (`top-bar.tsx`) pergunta antes, com "Continuar exportando" (ou importando, copiando, transferindo) no
-  foco e no Esc; o reinício do serviço (o diálogo e a faixa, `useDriverActions`) e a instalação que encerra o Prism (só o instalador do Windows,
+  foco e no Esc; o reinício do serviço (o diálogo e a faixa, `useDriverActions`) e a instalação que encerra o Prism (`automatic`,
   `update-dialog.tsx`) põem a frase no aviso que já existe (`canceledAheadNote`, com a conta de `useTransfersAhead`, relida a cada 3 s enquanto o aviso está
   na tela). Com só exportações, os textos são os de antes (`exitQuestion` cai nos de `dataExportCopy.exits`). Confirmada a saída, `cancelForExit` lê a
   lista de novo, cancela as das outras janelas pelo `DELETE` e as desta pelos acompanhamentos (o das exportações solta os destinos), e só então a saída
@@ -3789,7 +3799,9 @@ fechar não apaga as abas.
 - **Densidade do navegador** (RN-NAV-011), em Aparência, ao lado do zoom: dois botões de opção, "Confortável" (o padrão, o desenho do canvas) e
   "Compacta", em `ui.navigatorDensity`. As medidas são do navegador (ver "Navegador: clique, menu e busca").
 - **Resultados** (RN-CONFIG-005; `results-section.tsx`): o texto do valor nulo na grade (de 1 a 12 caracteres, que não sejam só espaços nem
-  tenham caractere de controle ou de direção de texto) e "buscar mais linhas ao rolar até o fim" (`autoLoadMore`, desligado de saída).
+  tenham caractere de controle ou de direção de texto) e "buscar mais linhas ao rolar até o fim" (`autoLoadMore`, ligado de saída). O que
+  foi gravado sem `revision` (antes da mudança do padrão) é lido com ele ligado, uma vez para cada usuário: toda gravação leva a revisão, e quem o
+  desliga depois fica com ele desligado (`upgradeRevision`, em `preferences.ts`; o próximo padrão que tiver de valer para todos sobe esse número).
   Com ele ligado a grade pede a página seguinte sozinha (`autoLoadArmed`, em `result-paging.ts`): uma por vez, com linhas na tela, mais a
   ler e nada em andamento (página, contagem, comando ou cancelamento), e o cursor fechado é o fim; com a atualização automática do resultado
   ligada, a aba o desliga (RN-GRADE-014). "Linhas por busca" depende da API
@@ -3970,7 +3982,8 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   e pré-lançamento são ignorados antes de virar comparação, pasta ou endereço), `origin.ts` (a origem e os ÚNICOS construtores de
   endereço), `packages.ts` (a lista de pacotes e a escolha pela instalação em uso), `releases.ts` (lê o JSON das releases campo a
   campo), `checksums.ts` (as somas das notas e do `SHA256SUMS`), `download.ts` (prazo, tetos, redirecionamento, soma do que gravou),
-  `preferences.ts`, `install.ts`, `updater.ts` (o estado e a ordem das coisas; confere tudo o que chega da tela), `update-state.ts` (só
+  `preferences.ts`, `install.ts` (o instalador do Windows e a pasta de downloads), `linux-install.ts` (a instalação sozinha no Linux),
+  `updater.ts` (o estado e a ordem das coisas; confere tudo o que chega da tela), `update-state.ts` (só
   tipos: é o que a tela importa, porque `updater.ts` traz consigo módulos do Node e um `.mjs`, que o `tsconfig.json` da tela não aceita),
   `http.fake.ts` (o transporte de mentira dos testes) e `net-transport.ts`, **o único que importa o Electron** e por isso sem teste de
   unidade (conferido por sonda e de ponta a ponta).
@@ -4051,12 +4064,39 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   "Reiniciar", e, quando o instalador não iniciou, que o pacote continua guardado (ele NÃO é apagado: "Tentar de novo" o confere de
   novo, sem baixar). Em `installing`, `check` responde `busy` e `skipVersion` é recusado (`isBusy`): nada troca a oferta por baixo de
   uma instalação em andamento. Os argumentos são os mesmos nos dois modos do instalador (só do usuário ou para todos; ver "O instalador do
-  Windows", abaixo): o modo vem do registro, e a anotação `update-attempt.json` é gravada logo antes do `spawn` (RN-INSTALA-003). **Os outros formatos** são copiados para a pasta de downloads (sem
-  gravar por cima de nada) e mostrados no gerenciador de arquivos, e a tela diz o que fazer por formato; o app continua aberto.
+  Windows", abaixo): o modo vem do registro, e a anotação `update-attempt.json` é gravada logo antes do `spawn` (RN-INSTALA-003). **Onde o
+  Prism não instala sozinho** (macOS, zip portátil, `tar.gz` e o Linux sem condições, abaixo) o pacote é copiado para a pasta de downloads (sem
+  gravar por cima de nada) e mostrado no gerenciador de arquivos, e a tela diz o que fazer por formato; o app continua aberto. Quem
+  decide é o processo principal, e a tela lê `automatic` na oferta: não deduza do formato.
   O formato é o da instalação em uso (`choosePackage`, pura e testada): no Windows, o instalador se o desinstalador está ao lado do
   executável (`Uninstall <executável>`, que o instalador deixa), senão o **zip portátil** (o instalador criaria OUTRA instalação);
-  AppImage se a variável `APPIMAGE` existe; em `/opt/`, `deb` se o dpkg tem o pacote (`/var/lib/dpkg/info/prism.list`), senão `rpm`
-  se há `rpm`; senão `tar.gz`; macOS, o `dmg` da arquitetura.
+  AppImage se o app roda de um (`runningAppImage`); em `/opt/Prism/`, onde os dois pacotes instalam, `deb` se o dpkg tem o pacote (`/var/lib/dpkg/info/prism.list`), senão `rpm`
+  se há `rpm`; senão `tar.gz`, também o descompactado em outra pasta de `/opt` (instalar o pacote criaria OUTRA instalação); macOS, o `dmg` da arquitetura.
+- **Instalar sozinho no Linux (`linux-install.ts`, RN-ATUALIZA-006).** `createLinuxInstall` devolve como instalar nesta máquina, ou
+  `null` (e aí é a pasta de downloads). São duas etapas, para a API só parar depois da permissão: `prepare` deixa tudo pronto sem mudar
+  nada; o `updater.ts` para a API, com o mesmo prazo do Windows; `apply` instala; `reopen` deixa um `/bin/sh` desanexado esperando
+  este processo terminar (a trava de instância única) para abrir o Prism com os mesmos argumentos. Ele não pode segurar o antigo: os
+  arquivos que o Chromium deixa os filhos herdarem viram `/dev/null` (`inherited-files.ts`), e os caminhos do AppImage antigo saem das
+  variáveis (`reopenEnv`). As transferências em andamento só são canceladas depois da permissão, pelo fechamento do cofre em `stopApi`;
+  no Windows, onde mandar instalar já é a confirmação, a tela as cancela antes (`cancelsTransfersFirst`).
+  - **AppImage:** copia o arquivo novo para a mesma pasta (`.<nome>.novo`), confere a soma na cópia e troca por `rename`. O nome fica o
+    mesmo, ainda que traga a versão antiga: é o caminho dos atalhos. Pasta sem permissão de gravação: `null`. A cópia que sobrou de uma
+    instalação interrompida sai na abertura seguinte. O AppImage em uso só é
+    `APPIMAGE` se o executável está dentro de `APPDIR` (`runningAppImage`): o Prism instalado, aberto de um terminal que é um AppImage,
+    herda a variável DELE, e gravaria por cima do programa errado.
+  - **`deb` e `rpm`:** um só `pkexec` com um roteiro de `sh` (`packageScript`), para a senha ser pedida uma vez. O roteiro copia o pacote
+    para uma pasta que só o administrador abre e confere a soma NA CÓPIA (o arquivo da pasta de dados é da pessoa, e qualquer programa
+    dela o trocaria entre a conferência e a instalação), diz "pronto", espera a ordem pela entrada e instala. Nada da linha de comando
+    vem da rede: só o caminho, a soma conferida e o formato, como argumentos, nunca dentro do texto do roteiro. O `umask` do roteiro é o de
+    sempre (022): com um fechado, o `dnf` deixa os arquivos dele ilegíveis para quem não é administrador.
+  - **O `rpm` tem o próprio `afterRemove`** (`build/linux/after-remove-rpm.sh`): o do electron-builder apaga o comando `prism` a cada
+    atualização, porque no `rpm` a versão antiga sai depois de a nova entrar.
+  - **O que o `pkexec` responde:** 126, a janela da senha fechada: nada muda. 127 com "Not authorized", a senha errada até o fim (há
+    janelas que só dão três chances) ou uma regra do sistema que nunca deixa, sem distinção: na primeira vez vale como a permissão não dada;
+    na segunda, como sistema que não consegue. O resto (sem agente de senha na sessão, por exemplo) vai para a pasta de downloads.
+  - **Falhou depois de a API parar:** a causa do gerenciador (`packageCause`) vai para a tela, a anotação é apagada e, até reabrir, o
+    pacote passa a ir para a pasta de downloads (`stopInstallingItself`), para a pessoa nunca ficar presa numa instalação que não anda.
+  - **Os testes** usam arquivos e processos de verdade, com o `pkexec`, o `apt-get` e o `rpm` de mentira no `PATH`.
 - **A rede é o `net.request` do Electron** (`net-transport.ts`), numa sessão só do atualizador (`session.fromPartition("prism-update")`,
   em memória), e não o `fetch` do Node nem o `net.fetch`. Motivos, todos medidos: o `net.fetch` com `redirect: "manual"` falha com
   "Redirect was cancelled" sem dizer para onde era, então não dá para conferir o destino; o `fetch` do Node não usa o proxy nem os
@@ -4093,7 +4133,7 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   foco a "Depois" a cada mudança de estado, e a devolução do fim. Não há DOM no vitest: o uso nos três lugares é conferido de ponta a
   ponta (`document.activeElement` ao abrir, depois de Enter e de Espaço, e com um `[role=dialog]` posto por cima). (3) A linha de confiança (RN-ATUALIZA-009) e
   o aviso do que "Atualizar agora" vai fazer ficam no **cabeçalho** do diálogo (`description`), que não rola: depois das notas, com
-  notas longas, ficavam fora da vista. (4) Só o instalador do Windows segue sozinho do download para a instalação
+  notas longas, ficavam fora da vista. (4) Onde o Prism instala sozinho (`automatic`), ele segue do download para a instalação
   (`installsRightAway`); nos formatos entregues na pasta de downloads o diálogo para em `ready` e espera o clique em "Mostrar na
   pasta de downloads".
 - **As notas (RN-ATUALIZA-004)** passam por `release-notes.tsx`, o interpretador do projeto: título, lista, parágrafo, ênfase e código,
@@ -4152,8 +4192,8 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
 
 - `build:api -- <identificador>` (`scripts/publish-api.mjs`; `win-x64`, `linux-x64`, `osx-arm64` ou `osx-x64`, sem argumento o da
   máquina, desconhecido falha com a lista dos válidos) roda `dotnet publish ../api/Prism.Api -c Release -r <identificador>
-  --self-contained true -p:Version=<versão do package.json> -o resources/api` com `--artifacts-path .api-publish` (fora do git):
-  `bin` e `obj` dele não se misturam com os de `dotnet build` e `dotnet test` da solução (MSB3021), como no `.api-dev` do
+  --self-contained true -p:PublishReadyToRun=true -p:Version=<versão do package.json> -o resources/api` (pré-compilada, RN-API-006)
+  com `--artifacts-path .api-publish` (fora do git): `bin` e `obj` dele não se misturam com os de `dotnet build` e `dotnet test` da solução (MSB3021), como no `.api-dev` do
   `pnpm dev`. A API recebe a versão do app (RN-VERSAO-003): nenhum `.csproj` a declara. Apaga `resources/api` antes. Há uma API
   só em `resources/api`: a do identificador que foi publicado por último. **Efeito colateral conhecido:** o restore com `-r`
   acrescenta o alvo vazio `"net10.0/<identificador>": {}` aos quatro `packages.lock.json` de `src/api` (há
@@ -4199,10 +4239,12 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   `*.staticwebassets.endpoints.json`), o ícone da janela de cada plataforma (`icon.ico` no Windows, `icon.png` no Linux) e os
   avisos de licença, em `resources/` (RN-ABERTO-001; o `nsis` não ganha tela de licença, só os arquivos): `LICENSE` e `NOTICE` da
   raiz do repositório; `licenses/ibm-plex-sans/LICENSE` e `licenses/ibm-plex-mono/LICENSE` (as fontes vão dentro do app, e a
-  SIL OFL 1.1 pede o texto junto; os dois textos diferem); `licenses/dotnet/LICENSE.txt` e `ThirdPartyNotices.txt` (o runtime do
+  SIL OFL 1.1 pede o texto junto; os dois textos diferem); `licenses/tailwindcss/LICENSE` (o aviso dele mora no CSS, e a
+  minificação o apaga); `licenses/class-variance-authority`, `licenses/clsx` e `licenses/tailwind-merge` (o aviso está num comentário
+  comum, sem `@license`, e sai do JavaScript do mesmo jeito: uma biblioteca nova da tela assim entra em `screenLicenses`); `licenses/dotnet/LICENSE.txt` e `ThirdPartyNotices.txt` (o runtime do
   .NET vai junto da API autocontida). Todos copiados como estão, sem editar. Os caminhos estão no `electron-builder.yml` e em
-  `scripts/licenses.mjs`, e um teste confere que batem. O `dist` **falha** se o `LICENSE`, o `NOTICE` ou o de uma fonte
-  não existem (o electron-builder só avisaria e geraria um pacote sem licença). Os do .NET moram na raiz da instalação do
+  `scripts/licenses.mjs`, e um teste confere que batem. O `dist` **falha** se o `LICENSE`, o `NOTICE`, o de uma fonte ou um de
+  `screenLicenses` não existe (o electron-builder só avisaria e geraria um pacote sem licença). Os do .NET moram na raiz da instalação do
   `dotnet` (achada por `dotnet --list-sdks`): o `build:api` os copia para `resources/licenses/dotnet` (fora do git) e o `dist`,
   se não os acha lá, tenta de novo; sem `dotnet`, avisa e o pacote sai sem eles. **Quem leva a API de um job a outro precisa levar
   `resources/licenses/dotnet` junto de `resources/api`.** Os avisos de terceiros do Electron (`LICENSE.electron.txt` e

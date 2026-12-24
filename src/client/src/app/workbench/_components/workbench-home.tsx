@@ -98,7 +98,7 @@ export function WorkbenchHome({ connections, scripts, environmentOf }: Workbench
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-8 py-8">
         {/* Destaque centralizado para o logo da aplicação, acima do card de estatísticas */}
         <header className="flex flex-col items-center gap-2.5 pt-2 pb-1 text-center">
-          <PrismMark height={88} animated className="mx-auto" />
+          <PrismMark height={88} opening className="mx-auto" />
           <div className="flex flex-col items-center gap-0.5">
             <h2 className="text-lg font-semibold tracking-tight text-ink">Área de trabalho</h2>
             <p className="text-xs text-muted">

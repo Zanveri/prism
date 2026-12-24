@@ -2,6 +2,9 @@
 //   LICENSE, NOTICE                      o do projeto, copiados da raiz do repositório
 //   licenses/ibm-plex-sans/LICENSE       as fontes vão dentro do app, e a SIL OFL 1.1 pede o texto junto de cada cópia
 //   licenses/ibm-plex-mono/LICENSE
+//   licenses/tailwindcss/LICENSE         o CSS do Tailwind vai dentro do app, e a minificação apaga o aviso que ele traz (RN-SHELL-003)
+//   licenses/class-variance-authority/LICENSE, licenses/clsx/LICENSE, licenses/tailwind-merge/LICENSE.md
+//                                        bibliotecas da tela cujo aviso está num comentário comum, que a minificação também apaga
 //   licenses/dotnet/LICENSE.txt          o runtime do .NET vai junto da API autocontida, e a licença dele (MIT) pede o aviso
 //   licenses/dotnet/ThirdPartyNotices.txt
 // Os arquivos são copiados como estão. Quem os leva ao pacote é o `extraResources` do `electron-builder.yml`; aqui ficam os
@@ -15,6 +18,18 @@ export const projectNotices = ["../../LICENSE", "../../NOTICE"];
 
 /** A licença de cada pacote de fontes (os dois textos diferem: cada um traz o nome do desenho). */
 export const fontLicenses = ["node_modules/@fontsource/ibm-plex-sans/LICENSE", "node_modules/@fontsource/ibm-plex-mono/LICENSE"];
+
+/**
+ * A licença das bibliotecas da tela cujo aviso a minificação apaga: o Tailwind, que o traz no CSS, e as que o trazem num comentário
+ * comum (o `tailwind-merge` leva dentro dele uma cópia do `clsx`). O aviso marcado com `@license` fica no JavaScript
+ * (`electron.vite.config.ts`).
+ */
+export const screenLicenses = [
+  "node_modules/tailwindcss/LICENSE",
+  "node_modules/class-variance-authority/LICENSE",
+  "node_modules/clsx/license",
+  "node_modules/tailwind-merge/LICENSE.md",
+];
 
 /** Onde `build:api` deixa os avisos do .NET, e o `extraResources` os pega (`from`). Fora do git. */
 export const dotnetStaging = "resources/licenses/dotnet";
