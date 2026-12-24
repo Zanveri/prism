@@ -477,6 +477,7 @@ describe("Drivers (RN-NAV-006: a lista que era a tela de Drivers)", () => {
     version: "12.1.3",
     sizeBytes: 115343360,
     license: { name: "Licença IBM", url: "https://exemplo.local/licenca" },
+    dependencyLicenses: [],
     platformNote: null,
     progress: null,
     error: null,

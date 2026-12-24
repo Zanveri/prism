@@ -62,4 +62,22 @@ public sealed class ManagedEngineDatabaseClientTests
         //Assert
         Assert.Contains("Password='a;b\"c'", connectionString);
     }
+
+    [Trait("ManagedEngineDatabaseConnection", "OpenAsync")]
+    [Theory(DisplayName = "Erro conexão gravada de um banco em que o Prism ainda não conecta")]
+    [InlineData(EDatabaseEngine.BigQuery, "O Prism ainda não conecta no Google BigQuery.")]
+    [InlineData(EDatabaseEngine.Databricks, "O Prism ainda não conecta no Databricks.")]
+    public async Task OpenAsync_ShouldBeConnectionFailed_WhenTheEngineIsComingSoon(EDatabaseEngine engine, string message)
+    {
+        //Arrange
+        var client = new ManagedEngineDatabaseClient(engine, Logger.None);
+
+        //Act
+        var opened = await client.OpenAsync(new ConnectionSettings(engine, "db.exemplo.local", 443, "estoque", "analista", "segredo"), CancellationToken.None);
+
+        //Assert
+        Assert.True(opened.IsFailure);
+        Assert.Equal(EDatabaseFailure.ConnectionFailed, opened.Error.Kind);
+        Assert.Equal(message, opened.Error.Message);
+    }
 }

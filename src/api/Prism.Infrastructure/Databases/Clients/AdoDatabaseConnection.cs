@@ -416,6 +416,13 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>Cria a conexão do driver, ainda fechada. Roda dentro do <see cref="Send{T}"/>: montar a string de conexão também pode lançar.</summary>
     protected abstract DbConnection CreateConnection();
 
+    /// <summary>A versão do servidor, lida logo depois de abrir. Por padrão, a que o driver diz; o driver que não a diz pergunta ao banco.</summary>
+    protected virtual Task<string> ReadServerVersionAsync(DbConnection connection, CancellationToken cancellationToken)
+        => Task.FromResult(connection.ServerVersion);
+
+    /// <summary>RN-IMPORT-015: o comando da carga é preparado uma vez. Falso no banco cujo driver só prepara parâmetro com tamanho declarado.</summary>
+    protected virtual bool PreparesTheLoad => true;
+
     /// <summary>Tempo limite dos comandos desta sessão em segundos (0 = sem limite).</summary>
     protected virtual int CommandTimeoutSeconds => ConnectionTimeoutDefaults.CommandSeconds;
 
@@ -749,7 +756,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
             _connection = CreateConnection();
             await _connection.OpenAsync(cancellationToken);
-            ServerVersion = _connection.ServerVersion;
+            ServerVersion = await ReadServerVersionAsync(_connection, cancellationToken);
 
             return this;
         });
@@ -2635,7 +2642,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (!prepared)
         {
             PrepareCommand(command);
-            await command.PrepareAsync(cancellationToken);
+            if (PreparesTheLoad)
+                await command.PrepareAsync(cancellationToken);
+
             _loadCommand = command;
         }
 

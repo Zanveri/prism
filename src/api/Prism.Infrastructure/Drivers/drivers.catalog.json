@@ -210,35 +210,212 @@
       "vendor": "Microsoft",
       "kind": "downloadable",
       "engines": [7],
-      "version": "6.0.1",
+      "version": "8.0.0",
       "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS com Apple Silicon.",
       "packages": {
         "win-x64": {
           "id": "Microsoft.Data.SqlClient",
-          "sha512": "/oKEKGlb+c1hXVeh0CKtxETsakn0DWsv5c2PcW+R9i/mN2yHJDSyWI8MrnLI4s6jgPwEgfp3uTEPrIy0H/Nang==",
-          "sizeBytes": 8863887,
+          "sha512": "8moZGxgSQ8P2lddDTCYeEJFDx/6SZFFNM00gqc02xBS3rauFwgN1ViXRg+tAwpPaO1j/hw7zt1wwrbmXS9uQWA==",
+          "sizeBytes": 3562273,
           "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/net9.0/Microsoft.Data.SqlClient.dll", "to": "Microsoft.Data.SqlClient.dll" } ],
+          "files": [ { "from": "lib/net10.0/Microsoft.Data.SqlClient.dll", "to": "Microsoft.Data.SqlClient.dll" } ],
           "trees": [],
-          "managedAssembly": "Microsoft.Data.SqlClient.dll"
+          "managedAssembly": "Microsoft.Data.SqlClient.dll",
+          "dependencies": [
+            {
+              "id": "Microsoft.Data.SqlClient.Extensions.Abstractions",
+              "version": "8.0.0",
+              "sha512": "rcpAWLCZWWHZha+VgRKqNBXY1FX5MCXN85G/j4ehgZVXkvsQ2r8kleg0WKAfWsi8OS0nSpdBuXNtwd+J/2pT6w==",
+              "sizeBytes": 523628,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/Microsoft.Data.SqlClient.Extensions.Abstractions.dll", "to": "Microsoft.Data.SqlClient.Extensions.Abstractions.dll" } ],
+              "managedAssembly": "Microsoft.Data.SqlClient.Extensions.Abstractions.dll"
+            },
+            {
+              "id": "Microsoft.Data.SqlClient.Internal.Logging",
+              "version": "8.0.0",
+              "sha512": "1I4V/dOg6mvDMRLy4AwLLOvgKv6eKOuZb+xTbU5nGwqJH2HTp32PCRiccZhSEl9qwJowbwl0HepXivNuS4k9nw==",
+              "sizeBytes": 60754,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/netstandard2.0/Microsoft.Data.SqlClient.Internal.Logging.dll", "to": "Microsoft.Data.SqlClient.Internal.Logging.dll" } ],
+              "managedAssembly": "Microsoft.Data.SqlClient.Internal.Logging.dll"
+            },
+            {
+              "id": "Microsoft.SqlServer.Server",
+              "version": "1.0.0",
+              "sha512": "G9kLCMlPrfO7YRLJX200puElH0cQgj+plcui7NZXFGoeWU3jOO224YrTUeMABS6CTsge0C9I0/8thYUWmppCYA==",
+              "sizeBytes": 68652,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/netstandard2.0/Microsoft.SqlServer.Server.dll", "to": "Microsoft.SqlServer.Server.dll" } ],
+              "managedAssembly": "Microsoft.SqlServer.Server.dll"
+            },
+            {
+              "id": "Microsoft.Bcl.Cryptography",
+              "version": "10.0.16",
+              "sha512": "UGN1n/AIGO/UMYJrdDU/WAiJMRjSUGAtJ+a3blms/PkwbPLCn3IfJisIGnUb5otPmQTIvfmTSDPpJFtU0KNaig==",
+              "sizeBytes": 770566,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/Microsoft.Bcl.Cryptography.dll", "to": "Microsoft.Bcl.Cryptography.dll" } ],
+              "managedAssembly": "Microsoft.Bcl.Cryptography.dll"
+            },
+            {
+              "id": "System.Configuration.ConfigurationManager",
+              "version": "10.0.16",
+              "sha512": "69MkzxV8uhKmjBmRqYJ73/oCcSaI53nFicRuG3ZAkDtjCFwqvlI5qfGBTS4lHwL1R4uGNHo1HAHBtWR1jYwGOA==",
+              "sizeBytes": 987749,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/System.Configuration.ConfigurationManager.dll", "to": "System.Configuration.ConfigurationManager.dll" } ],
+              "managedAssembly": "System.Configuration.ConfigurationManager.dll"
+            },
+            {
+              "id": "System.Security.Cryptography.ProtectedData",
+              "version": "10.0.16",
+              "sha512": "O80ZfQJ5ZVUudW8tS01p79wM4LVGc1av1FLDjWcw2yXZtU0Yvwh1z0Ez532SJ/ZFi96EOIh4QOK4QWFJKJ9vfA==",
+              "sizeBytes": 155106,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/System.Security.Cryptography.ProtectedData.dll", "to": "System.Security.Cryptography.ProtectedData.dll" } ],
+              "managedAssembly": "System.Security.Cryptography.ProtectedData.dll"
+            },
+            {
+              "id": "Microsoft.Data.SqlClient.SNI.runtime",
+              "version": "8.0.0",
+              "sha512": "OPWTT/dwq84r0SWmkB8NzUEWcSW6+NI8fkSxXQ5c3R5GugFvAhnijqziMIto87bMriQ886N4HC9d65xrfcEPUA==",
+              "sizeBytes": 697934,
+              "license": { "name": "Microsoft Software License Terms (Microsoft.Data.SqlClient.SNI)", "url": "https://www.nuget.org/packages/Microsoft.Data.SqlClient.SNI.runtime/8.0.0/license" },
+              "files": [ { "from": "runtimes/win-x64/native/Microsoft.Data.SqlClient.SNI.dll", "to": "Microsoft.Data.SqlClient.SNI.dll" } ],
+              "nativeLibrary": "Microsoft.Data.SqlClient.SNI.dll"
+            }
+          ]
         },
         "linux-x64": {
           "id": "Microsoft.Data.SqlClient",
-          "sha512": "/oKEKGlb+c1hXVeh0CKtxETsakn0DWsv5c2PcW+R9i/mN2yHJDSyWI8MrnLI4s6jgPwEgfp3uTEPrIy0H/Nang==",
-          "sizeBytes": 8863887,
+          "sha512": "8moZGxgSQ8P2lddDTCYeEJFDx/6SZFFNM00gqc02xBS3rauFwgN1ViXRg+tAwpPaO1j/hw7zt1wwrbmXS9uQWA==",
+          "sizeBytes": 3562273,
           "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/net9.0/Microsoft.Data.SqlClient.dll", "to": "Microsoft.Data.SqlClient.dll" } ],
+          "files": [ { "from": "lib/net10.0/Microsoft.Data.SqlClient.dll", "to": "Microsoft.Data.SqlClient.dll" } ],
           "trees": [],
-          "managedAssembly": "Microsoft.Data.SqlClient.dll"
+          "managedAssembly": "Microsoft.Data.SqlClient.dll",
+          "dependencies": [
+            {
+              "id": "Microsoft.Data.SqlClient.Extensions.Abstractions",
+              "version": "8.0.0",
+              "sha512": "rcpAWLCZWWHZha+VgRKqNBXY1FX5MCXN85G/j4ehgZVXkvsQ2r8kleg0WKAfWsi8OS0nSpdBuXNtwd+J/2pT6w==",
+              "sizeBytes": 523628,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/Microsoft.Data.SqlClient.Extensions.Abstractions.dll", "to": "Microsoft.Data.SqlClient.Extensions.Abstractions.dll" } ],
+              "managedAssembly": "Microsoft.Data.SqlClient.Extensions.Abstractions.dll"
+            },
+            {
+              "id": "Microsoft.Data.SqlClient.Internal.Logging",
+              "version": "8.0.0",
+              "sha512": "1I4V/dOg6mvDMRLy4AwLLOvgKv6eKOuZb+xTbU5nGwqJH2HTp32PCRiccZhSEl9qwJowbwl0HepXivNuS4k9nw==",
+              "sizeBytes": 60754,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/netstandard2.0/Microsoft.Data.SqlClient.Internal.Logging.dll", "to": "Microsoft.Data.SqlClient.Internal.Logging.dll" } ],
+              "managedAssembly": "Microsoft.Data.SqlClient.Internal.Logging.dll"
+            },
+            {
+              "id": "Microsoft.SqlServer.Server",
+              "version": "1.0.0",
+              "sha512": "G9kLCMlPrfO7YRLJX200puElH0cQgj+plcui7NZXFGoeWU3jOO224YrTUeMABS6CTsge0C9I0/8thYUWmppCYA==",
+              "sizeBytes": 68652,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/netstandard2.0/Microsoft.SqlServer.Server.dll", "to": "Microsoft.SqlServer.Server.dll" } ],
+              "managedAssembly": "Microsoft.SqlServer.Server.dll"
+            },
+            {
+              "id": "Microsoft.Bcl.Cryptography",
+              "version": "10.0.16",
+              "sha512": "UGN1n/AIGO/UMYJrdDU/WAiJMRjSUGAtJ+a3blms/PkwbPLCn3IfJisIGnUb5otPmQTIvfmTSDPpJFtU0KNaig==",
+              "sizeBytes": 770566,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/Microsoft.Bcl.Cryptography.dll", "to": "Microsoft.Bcl.Cryptography.dll" } ],
+              "managedAssembly": "Microsoft.Bcl.Cryptography.dll"
+            },
+            {
+              "id": "System.Configuration.ConfigurationManager",
+              "version": "10.0.16",
+              "sha512": "69MkzxV8uhKmjBmRqYJ73/oCcSaI53nFicRuG3ZAkDtjCFwqvlI5qfGBTS4lHwL1R4uGNHo1HAHBtWR1jYwGOA==",
+              "sizeBytes": 987749,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/System.Configuration.ConfigurationManager.dll", "to": "System.Configuration.ConfigurationManager.dll" } ],
+              "managedAssembly": "System.Configuration.ConfigurationManager.dll"
+            },
+            {
+              "id": "System.Security.Cryptography.ProtectedData",
+              "version": "10.0.16",
+              "sha512": "O80ZfQJ5ZVUudW8tS01p79wM4LVGc1av1FLDjWcw2yXZtU0Yvwh1z0Ez532SJ/ZFi96EOIh4QOK4QWFJKJ9vfA==",
+              "sizeBytes": 155106,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/System.Security.Cryptography.ProtectedData.dll", "to": "System.Security.Cryptography.ProtectedData.dll" } ],
+              "managedAssembly": "System.Security.Cryptography.ProtectedData.dll"
+            }
+          ]
         },
         "osx-arm64": {
           "id": "Microsoft.Data.SqlClient",
-          "sha512": "/oKEKGlb+c1hXVeh0CKtxETsakn0DWsv5c2PcW+R9i/mN2yHJDSyWI8MrnLI4s6jgPwEgfp3uTEPrIy0H/Nang==",
-          "sizeBytes": 8863887,
+          "sha512": "8moZGxgSQ8P2lddDTCYeEJFDx/6SZFFNM00gqc02xBS3rauFwgN1ViXRg+tAwpPaO1j/hw7zt1wwrbmXS9uQWA==",
+          "sizeBytes": 3562273,
           "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/net9.0/Microsoft.Data.SqlClient.dll", "to": "Microsoft.Data.SqlClient.dll" } ],
+          "files": [ { "from": "lib/net10.0/Microsoft.Data.SqlClient.dll", "to": "Microsoft.Data.SqlClient.dll" } ],
           "trees": [],
-          "managedAssembly": "Microsoft.Data.SqlClient.dll"
+          "managedAssembly": "Microsoft.Data.SqlClient.dll",
+          "dependencies": [
+            {
+              "id": "Microsoft.Data.SqlClient.Extensions.Abstractions",
+              "version": "8.0.0",
+              "sha512": "rcpAWLCZWWHZha+VgRKqNBXY1FX5MCXN85G/j4ehgZVXkvsQ2r8kleg0WKAfWsi8OS0nSpdBuXNtwd+J/2pT6w==",
+              "sizeBytes": 523628,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/Microsoft.Data.SqlClient.Extensions.Abstractions.dll", "to": "Microsoft.Data.SqlClient.Extensions.Abstractions.dll" } ],
+              "managedAssembly": "Microsoft.Data.SqlClient.Extensions.Abstractions.dll"
+            },
+            {
+              "id": "Microsoft.Data.SqlClient.Internal.Logging",
+              "version": "8.0.0",
+              "sha512": "1I4V/dOg6mvDMRLy4AwLLOvgKv6eKOuZb+xTbU5nGwqJH2HTp32PCRiccZhSEl9qwJowbwl0HepXivNuS4k9nw==",
+              "sizeBytes": 60754,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/netstandard2.0/Microsoft.Data.SqlClient.Internal.Logging.dll", "to": "Microsoft.Data.SqlClient.Internal.Logging.dll" } ],
+              "managedAssembly": "Microsoft.Data.SqlClient.Internal.Logging.dll"
+            },
+            {
+              "id": "Microsoft.SqlServer.Server",
+              "version": "1.0.0",
+              "sha512": "G9kLCMlPrfO7YRLJX200puElH0cQgj+plcui7NZXFGoeWU3jOO224YrTUeMABS6CTsge0C9I0/8thYUWmppCYA==",
+              "sizeBytes": 68652,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/netstandard2.0/Microsoft.SqlServer.Server.dll", "to": "Microsoft.SqlServer.Server.dll" } ],
+              "managedAssembly": "Microsoft.SqlServer.Server.dll"
+            },
+            {
+              "id": "Microsoft.Bcl.Cryptography",
+              "version": "10.0.16",
+              "sha512": "UGN1n/AIGO/UMYJrdDU/WAiJMRjSUGAtJ+a3blms/PkwbPLCn3IfJisIGnUb5otPmQTIvfmTSDPpJFtU0KNaig==",
+              "sizeBytes": 770566,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/Microsoft.Bcl.Cryptography.dll", "to": "Microsoft.Bcl.Cryptography.dll" } ],
+              "managedAssembly": "Microsoft.Bcl.Cryptography.dll"
+            },
+            {
+              "id": "System.Configuration.ConfigurationManager",
+              "version": "10.0.16",
+              "sha512": "69MkzxV8uhKmjBmRqYJ73/oCcSaI53nFicRuG3ZAkDtjCFwqvlI5qfGBTS4lHwL1R4uGNHo1HAHBtWR1jYwGOA==",
+              "sizeBytes": 987749,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/System.Configuration.ConfigurationManager.dll", "to": "System.Configuration.ConfigurationManager.dll" } ],
+              "managedAssembly": "System.Configuration.ConfigurationManager.dll"
+            },
+            {
+              "id": "System.Security.Cryptography.ProtectedData",
+              "version": "10.0.16",
+              "sha512": "O80ZfQJ5ZVUudW8tS01p79wM4LVGc1av1FLDjWcw2yXZtU0Yvwh1z0Ez532SJ/ZFi96EOIh4QOK4QWFJKJ9vfA==",
+              "sizeBytes": 155106,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net10.0/System.Security.Cryptography.ProtectedData.dll", "to": "System.Security.Cryptography.ProtectedData.dll" } ],
+              "managedAssembly": "System.Security.Cryptography.ProtectedData.dll"
+            }
+          ]
         }
       }
     },
@@ -324,35 +501,134 @@
       "vendor": "DuckDB Foundation",
       "kind": "downloadable",
       "engines": [10],
-      "version": "1.2.0",
+      "version": "1.5.6.1",
       "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS com Apple Silicon.",
       "packages": {
         "win-x64": {
           "id": "DuckDB.NET.Data.Full",
-          "sha512": "wyIiO5kDkv3jG1lDmov8n5GmFNr5ry0tI0DqO3ekv7RMKLnPjkF2AJ+tIcAD437+DePWzSxV9R6sXHUh8e3PLw==",
-          "sizeBytes": 241507,
+          "sha512": "IgsVf+Aho2cjlUAMCBBlWGOMxwM8RUGqglF7ZIiSYuDFgcJythrOlGp9svL8Li9bffKTw+xCCOPCv7lkWuss1Q==",
+          "sizeBytes": 295183,
           "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/netstandard2.0/DuckDB.NET.Data.dll", "to": "DuckDB.NET.Data.dll" } ],
+          "files": [ { "from": "lib/net10.0/DuckDB.NET.Data.dll", "to": "DuckDB.NET.Data.dll" } ],
           "trees": [],
-          "managedAssembly": "DuckDB.NET.Data.dll"
+          "managedAssembly": "DuckDB.NET.Data.dll",
+          "dependencies": [
+            {
+              "id": "DuckDB.NET.Bindings.Full",
+              "version": "1.5.6.1",
+              "sha512": "bYOJGMU5zf2G8fWKluRRBmEX9SbYMrtPz29//kjLGSRUQ0rk14r7VO0NzfSBNCauultX51Xj8YMMlHwIS8w9nQ==",
+              "sizeBytes": 109901212,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [
+                { "from": "lib/net10.0/DuckDB.NET.Bindings.dll", "to": "DuckDB.NET.Bindings.dll" },
+                { "from": "runtimes/win-x64/native/duckdb.dll", "to": "duckdb.dll" }
+              ],
+              "managedAssembly": "DuckDB.NET.Bindings.dll",
+              "nativeLibrary": "duckdb.dll"
+            },
+            {
+              "id": "Apache.Arrow",
+              "version": "23.0.0",
+              "sha512": "wFn3TJnSL88qZIZrHt3X4bXnteWpZNi4LrOq4835o+w5yWojdwk4L9hL55mh3kbzyBlhnfFZ/O10jbl4rRxTCw==",
+              "sizeBytes": 591924,
+              "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
+              "files": [ { "from": "lib/net8.0/Apache.Arrow.dll", "to": "Apache.Arrow.dll" } ],
+              "managedAssembly": "Apache.Arrow.dll"
+            },
+            {
+              "id": "Apache.Arrow.Scalars",
+              "version": "23.0.0",
+              "sha512": "kKq1c/dHHHLzwqgHgTzMEm/IwGtKAnNhgQA0W7Tze//qoZNZlTK3lufWlXDoh1kAEDZqZc83rikkfI61pxMgSg==",
+              "sizeBytes": 119071,
+              "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
+              "files": [ { "from": "lib/net8.0/Apache.Arrow.Scalars.dll", "to": "Apache.Arrow.Scalars.dll" } ],
+              "managedAssembly": "Apache.Arrow.Scalars.dll"
+            }
+          ]
         },
         "linux-x64": {
           "id": "DuckDB.NET.Data.Full",
-          "sha512": "wyIiO5kDkv3jG1lDmov8n5GmFNr5ry0tI0DqO3ekv7RMKLnPjkF2AJ+tIcAD437+DePWzSxV9R6sXHUh8e3PLw==",
-          "sizeBytes": 241507,
+          "sha512": "IgsVf+Aho2cjlUAMCBBlWGOMxwM8RUGqglF7ZIiSYuDFgcJythrOlGp9svL8Li9bffKTw+xCCOPCv7lkWuss1Q==",
+          "sizeBytes": 295183,
           "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/netstandard2.0/DuckDB.NET.Data.dll", "to": "DuckDB.NET.Data.dll" } ],
+          "files": [ { "from": "lib/net10.0/DuckDB.NET.Data.dll", "to": "DuckDB.NET.Data.dll" } ],
           "trees": [],
-          "managedAssembly": "DuckDB.NET.Data.dll"
+          "managedAssembly": "DuckDB.NET.Data.dll",
+          "dependencies": [
+            {
+              "id": "DuckDB.NET.Bindings.Full",
+              "version": "1.5.6.1",
+              "sha512": "bYOJGMU5zf2G8fWKluRRBmEX9SbYMrtPz29//kjLGSRUQ0rk14r7VO0NzfSBNCauultX51Xj8YMMlHwIS8w9nQ==",
+              "sizeBytes": 109901212,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [
+                { "from": "lib/net10.0/DuckDB.NET.Bindings.dll", "to": "DuckDB.NET.Bindings.dll" },
+                { "from": "runtimes/linux-x64/native/libduckdb.so", "to": "libduckdb.so" }
+              ],
+              "managedAssembly": "DuckDB.NET.Bindings.dll",
+              "nativeLibrary": "libduckdb.so"
+            },
+            {
+              "id": "Apache.Arrow",
+              "version": "23.0.0",
+              "sha512": "wFn3TJnSL88qZIZrHt3X4bXnteWpZNi4LrOq4835o+w5yWojdwk4L9hL55mh3kbzyBlhnfFZ/O10jbl4rRxTCw==",
+              "sizeBytes": 591924,
+              "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
+              "files": [ { "from": "lib/net8.0/Apache.Arrow.dll", "to": "Apache.Arrow.dll" } ],
+              "managedAssembly": "Apache.Arrow.dll"
+            },
+            {
+              "id": "Apache.Arrow.Scalars",
+              "version": "23.0.0",
+              "sha512": "kKq1c/dHHHLzwqgHgTzMEm/IwGtKAnNhgQA0W7Tze//qoZNZlTK3lufWlXDoh1kAEDZqZc83rikkfI61pxMgSg==",
+              "sizeBytes": 119071,
+              "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
+              "files": [ { "from": "lib/net8.0/Apache.Arrow.Scalars.dll", "to": "Apache.Arrow.Scalars.dll" } ],
+              "managedAssembly": "Apache.Arrow.Scalars.dll"
+            }
+          ]
         },
         "osx-arm64": {
           "id": "DuckDB.NET.Data.Full",
-          "sha512": "wyIiO5kDkv3jG1lDmov8n5GmFNr5ry0tI0DqO3ekv7RMKLnPjkF2AJ+tIcAD437+DePWzSxV9R6sXHUh8e3PLw==",
-          "sizeBytes": 241507,
+          "sha512": "IgsVf+Aho2cjlUAMCBBlWGOMxwM8RUGqglF7ZIiSYuDFgcJythrOlGp9svL8Li9bffKTw+xCCOPCv7lkWuss1Q==",
+          "sizeBytes": 295183,
           "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
-          "files": [ { "from": "lib/netstandard2.0/DuckDB.NET.Data.dll", "to": "DuckDB.NET.Data.dll" } ],
+          "files": [ { "from": "lib/net10.0/DuckDB.NET.Data.dll", "to": "DuckDB.NET.Data.dll" } ],
           "trees": [],
-          "managedAssembly": "DuckDB.NET.Data.dll"
+          "managedAssembly": "DuckDB.NET.Data.dll",
+          "dependencies": [
+            {
+              "id": "DuckDB.NET.Bindings.Full",
+              "version": "1.5.6.1",
+              "sha512": "bYOJGMU5zf2G8fWKluRRBmEX9SbYMrtPz29//kjLGSRUQ0rk14r7VO0NzfSBNCauultX51Xj8YMMlHwIS8w9nQ==",
+              "sizeBytes": 109901212,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [
+                { "from": "lib/net10.0/DuckDB.NET.Bindings.dll", "to": "DuckDB.NET.Bindings.dll" },
+                { "from": "runtimes/osx/native/libduckdb.dylib", "to": "libduckdb.dylib" }
+              ],
+              "managedAssembly": "DuckDB.NET.Bindings.dll",
+              "nativeLibrary": "libduckdb.dylib"
+            },
+            {
+              "id": "Apache.Arrow",
+              "version": "23.0.0",
+              "sha512": "wFn3TJnSL88qZIZrHt3X4bXnteWpZNi4LrOq4835o+w5yWojdwk4L9hL55mh3kbzyBlhnfFZ/O10jbl4rRxTCw==",
+              "sizeBytes": 591924,
+              "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
+              "files": [ { "from": "lib/net8.0/Apache.Arrow.dll", "to": "Apache.Arrow.dll" } ],
+              "managedAssembly": "Apache.Arrow.dll"
+            },
+            {
+              "id": "Apache.Arrow.Scalars",
+              "version": "23.0.0",
+              "sha512": "kKq1c/dHHHLzwqgHgTzMEm/IwGtKAnNhgQA0W7Tze//qoZNZlTK3lufWlXDoh1kAEDZqZc83rikkfI61pxMgSg==",
+              "sizeBytes": 119071,
+              "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
+              "files": [ { "from": "lib/net8.0/Apache.Arrow.Scalars.dll", "to": "Apache.Arrow.Scalars.dll" } ],
+              "managedAssembly": "Apache.Arrow.Scalars.dll"
+            }
+          ]
         }
       }
     },
@@ -362,35 +638,110 @@
       "vendor": "ClickHouse, Inc.",
       "kind": "downloadable",
       "engines": [11],
-      "version": "7.14.0",
+      "version": "1.7.0",
       "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS com Apple Silicon.",
       "packages": {
         "win-x64": {
-          "id": "ClickHouse.Client",
-          "sha512": "r8ddtdKrJaoiTVDaGBPoBa5Fbha+KHAh7haSJyqtIMqMKmjbD0dDZG5J4zwg4dUfHnJX5R//UVyB0gnEahKrSQ==",
-          "sizeBytes": 329197,
-          "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
-          "files": [ { "from": "lib/netstandard2.1/ClickHouse.Client.dll", "to": "ClickHouse.Client.dll" } ],
+          "id": "ClickHouse.Driver",
+          "sha512": "BVHrPU+g334gILKbbTS7W92kC7x1G2jfwSZLdVRG+hn9EPSvwtKenTXh6h8F7VVnh9EuthRInOsZqKIOhxClgw==",
+          "sizeBytes": 2153985,
+          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+          "files": [
+            { "from": "lib/net10.0/ClickHouse.Driver.dll", "to": "ClickHouse.Driver.dll" },
+            { "from": "lib/net10.0/ClickHouse.Driver.Common.dll", "to": "ClickHouse.Driver.Common.dll" },
+            { "from": "lib/net10.0/ClickHouse.Driver.Tcp.dll", "to": "ClickHouse.Driver.Tcp.dll" }
+          ],
           "trees": [],
-          "managedAssembly": "ClickHouse.Client.dll"
+          "managedAssembly": "ClickHouse.Driver.dll",
+          "otherAssemblies": [ "ClickHouse.Driver.Common.dll", "ClickHouse.Driver.Tcp.dll" ],
+          "dependencies": [
+            {
+              "id": "Microsoft.IO.RecyclableMemoryStream",
+              "version": "3.0.1",
+              "sha512": "xXlOonyQi1+yRC+qRB6fP4H/o9wp1BoxO1QmQ5I65hBwkFscFcLsrZgJLGubKjtCOsqXnnHtl5covVcrafIKRg==",
+              "sizeBytes": 177094,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net6.0/Microsoft.IO.RecyclableMemoryStream.dll", "to": "Microsoft.IO.RecyclableMemoryStream.dll" } ],
+              "managedAssembly": "Microsoft.IO.RecyclableMemoryStream.dll"
+            },
+            {
+              "id": "NodaTime",
+              "version": "3.3.7",
+              "sha512": "LP2+4/wa/gW7qrzJp6VnMxmlFfqjHeqBsTQo8hUWebuZOaxP8VYAR1dEjujQWxT33MBBEUKB91J5KXISmracGg==",
+              "sizeBytes": 810390,
+              "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
+              "files": [ { "from": "lib/net8.0/NodaTime.dll", "to": "NodaTime.dll" } ],
+              "managedAssembly": "NodaTime.dll"
+            }
+          ]
         },
         "linux-x64": {
-          "id": "ClickHouse.Client",
-          "sha512": "r8ddtdKrJaoiTVDaGBPoBa5Fbha+KHAh7haSJyqtIMqMKmjbD0dDZG5J4zwg4dUfHnJX5R//UVyB0gnEahKrSQ==",
-          "sizeBytes": 329197,
-          "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
-          "files": [ { "from": "lib/netstandard2.1/ClickHouse.Client.dll", "to": "ClickHouse.Client.dll" } ],
+          "id": "ClickHouse.Driver",
+          "sha512": "BVHrPU+g334gILKbbTS7W92kC7x1G2jfwSZLdVRG+hn9EPSvwtKenTXh6h8F7VVnh9EuthRInOsZqKIOhxClgw==",
+          "sizeBytes": 2153985,
+          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+          "files": [
+            { "from": "lib/net10.0/ClickHouse.Driver.dll", "to": "ClickHouse.Driver.dll" },
+            { "from": "lib/net10.0/ClickHouse.Driver.Common.dll", "to": "ClickHouse.Driver.Common.dll" },
+            { "from": "lib/net10.0/ClickHouse.Driver.Tcp.dll", "to": "ClickHouse.Driver.Tcp.dll" }
+          ],
           "trees": [],
-          "managedAssembly": "ClickHouse.Client.dll"
+          "managedAssembly": "ClickHouse.Driver.dll",
+          "otherAssemblies": [ "ClickHouse.Driver.Common.dll", "ClickHouse.Driver.Tcp.dll" ],
+          "dependencies": [
+            {
+              "id": "Microsoft.IO.RecyclableMemoryStream",
+              "version": "3.0.1",
+              "sha512": "xXlOonyQi1+yRC+qRB6fP4H/o9wp1BoxO1QmQ5I65hBwkFscFcLsrZgJLGubKjtCOsqXnnHtl5covVcrafIKRg==",
+              "sizeBytes": 177094,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net6.0/Microsoft.IO.RecyclableMemoryStream.dll", "to": "Microsoft.IO.RecyclableMemoryStream.dll" } ],
+              "managedAssembly": "Microsoft.IO.RecyclableMemoryStream.dll"
+            },
+            {
+              "id": "NodaTime",
+              "version": "3.3.7",
+              "sha512": "LP2+4/wa/gW7qrzJp6VnMxmlFfqjHeqBsTQo8hUWebuZOaxP8VYAR1dEjujQWxT33MBBEUKB91J5KXISmracGg==",
+              "sizeBytes": 810390,
+              "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
+              "files": [ { "from": "lib/net8.0/NodaTime.dll", "to": "NodaTime.dll" } ],
+              "managedAssembly": "NodaTime.dll"
+            }
+          ]
         },
         "osx-arm64": {
-          "id": "ClickHouse.Client",
-          "sha512": "r8ddtdKrJaoiTVDaGBPoBa5Fbha+KHAh7haSJyqtIMqMKmjbD0dDZG5J4zwg4dUfHnJX5R//UVyB0gnEahKrSQ==",
-          "sizeBytes": 329197,
-          "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
-          "files": [ { "from": "lib/netstandard2.1/ClickHouse.Client.dll", "to": "ClickHouse.Client.dll" } ],
+          "id": "ClickHouse.Driver",
+          "sha512": "BVHrPU+g334gILKbbTS7W92kC7x1G2jfwSZLdVRG+hn9EPSvwtKenTXh6h8F7VVnh9EuthRInOsZqKIOhxClgw==",
+          "sizeBytes": 2153985,
+          "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+          "files": [
+            { "from": "lib/net10.0/ClickHouse.Driver.dll", "to": "ClickHouse.Driver.dll" },
+            { "from": "lib/net10.0/ClickHouse.Driver.Common.dll", "to": "ClickHouse.Driver.Common.dll" },
+            { "from": "lib/net10.0/ClickHouse.Driver.Tcp.dll", "to": "ClickHouse.Driver.Tcp.dll" }
+          ],
           "trees": [],
-          "managedAssembly": "ClickHouse.Client.dll"
+          "managedAssembly": "ClickHouse.Driver.dll",
+          "otherAssemblies": [ "ClickHouse.Driver.Common.dll", "ClickHouse.Driver.Tcp.dll" ],
+          "dependencies": [
+            {
+              "id": "Microsoft.IO.RecyclableMemoryStream",
+              "version": "3.0.1",
+              "sha512": "xXlOonyQi1+yRC+qRB6fP4H/o9wp1BoxO1QmQ5I65hBwkFscFcLsrZgJLGubKjtCOsqXnnHtl5covVcrafIKRg==",
+              "sizeBytes": 177094,
+              "license": { "name": "MIT License", "url": "https://licenses.nuget.org/MIT" },
+              "files": [ { "from": "lib/net6.0/Microsoft.IO.RecyclableMemoryStream.dll", "to": "Microsoft.IO.RecyclableMemoryStream.dll" } ],
+              "managedAssembly": "Microsoft.IO.RecyclableMemoryStream.dll"
+            },
+            {
+              "id": "NodaTime",
+              "version": "3.3.7",
+              "sha512": "LP2+4/wa/gW7qrzJp6VnMxmlFfqjHeqBsTQo8hUWebuZOaxP8VYAR1dEjujQWxT33MBBEUKB91J5KXISmracGg==",
+              "sizeBytes": 810390,
+              "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
+              "files": [ { "from": "lib/net8.0/NodaTime.dll", "to": "NodaTime.dll" } ],
+              "managedAssembly": "NodaTime.dll"
+            }
+          ]
         }
       }
     },
@@ -398,77 +749,13 @@
       "id": "bigquery",
       "name": "Google BigQuery",
       "vendor": "Google",
-      "kind": "downloadable",
-      "engines": [12],
-      "version": "3.11.0",
-      "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS com Apple Silicon.",
-      "packages": {
-        "win-x64": {
-          "id": "Google.Cloud.BigQuery.V2",
-          "sha512": "g24bapZcMglw/RCw5gEWflO8U1lhoDSDwf/YF5zFhzPfF0oFxboUj6sNSRWnG3aohxOxUcljwW41aJ8XxOQtIw==",
-          "sizeBytes": 384116,
-          "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
-          "files": [ { "from": "lib/netstandard2.0/Google.Cloud.BigQuery.V2.dll", "to": "Google.Cloud.BigQuery.V2.dll" } ],
-          "trees": [],
-          "managedAssembly": "Google.Cloud.BigQuery.V2.dll"
-        },
-        "linux-x64": {
-          "id": "Google.Cloud.BigQuery.V2",
-          "sha512": "g24bapZcMglw/RCw5gEWflO8U1lhoDSDwf/YF5zFhzPfF0oFxboUj6sNSRWnG3aohxOxUcljwW41aJ8XxOQtIw==",
-          "sizeBytes": 384116,
-          "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
-          "files": [ { "from": "lib/netstandard2.0/Google.Cloud.BigQuery.V2.dll", "to": "Google.Cloud.BigQuery.V2.dll" } ],
-          "trees": [],
-          "managedAssembly": "Google.Cloud.BigQuery.V2.dll"
-        },
-        "osx-arm64": {
-          "id": "Google.Cloud.BigQuery.V2",
-          "sha512": "g24bapZcMglw/RCw5gEWflO8U1lhoDSDwf/YF5zFhzPfF0oFxboUj6sNSRWnG3aohxOxUcljwW41aJ8XxOQtIw==",
-          "sizeBytes": 384116,
-          "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
-          "files": [ { "from": "lib/netstandard2.0/Google.Cloud.BigQuery.V2.dll", "to": "Google.Cloud.BigQuery.V2.dll" } ],
-          "trees": [],
-          "managedAssembly": "Google.Cloud.BigQuery.V2.dll"
-        }
-      }
+      "kind": "comingSoon"
     },
     {
       "id": "databricks",
       "name": "Databricks",
       "vendor": "Databricks",
-      "kind": "downloadable",
-      "engines": [13],
-      "version": "0.23.0",
-      "unavailableNote": "Este driver está disponível para Windows x64, Linux x64 e macOS com Apple Silicon.",
-      "packages": {
-        "win-x64": {
-          "id": "Apache.Arrow.Adbc.Drivers.Databricks",
-          "sha512": "OcLxbXiB82RCVmaJhgpdrPHqXs6zm+OZTRwC0nB/JeLZbD3yZF/kZhTUSO5iCb76+Efn00tksg5v6bPKFcZ+0Q==",
-          "sizeBytes": 274579,
-          "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
-          "files": [ { "from": "lib/netstandard2.0/Apache.Arrow.Adbc.Drivers.Databricks.dll", "to": "Apache.Arrow.Adbc.Drivers.Databricks.dll" } ],
-          "trees": [],
-          "managedAssembly": "Apache.Arrow.Adbc.Drivers.Databricks.dll"
-        },
-        "linux-x64": {
-          "id": "Apache.Arrow.Adbc.Drivers.Databricks",
-          "sha512": "OcLxbXiB82RCVmaJhgpdrPHqXs6zm+OZTRwC0nB/JeLZbD3yZF/kZhTUSO5iCb76+Efn00tksg5v6bPKFcZ+0Q==",
-          "sizeBytes": 274579,
-          "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
-          "files": [ { "from": "lib/netstandard2.0/Apache.Arrow.Adbc.Drivers.Databricks.dll", "to": "Apache.Arrow.Adbc.Drivers.Databricks.dll" } ],
-          "trees": [],
-          "managedAssembly": "Apache.Arrow.Adbc.Drivers.Databricks.dll"
-        },
-        "osx-arm64": {
-          "id": "Apache.Arrow.Adbc.Drivers.Databricks",
-          "sha512": "OcLxbXiB82RCVmaJhgpdrPHqXs6zm+OZTRwC0nB/JeLZbD3yZF/kZhTUSO5iCb76+Efn00tksg5v6bPKFcZ+0Q==",
-          "sizeBytes": 274579,
-          "license": { "name": "Apache License 2.0", "url": "https://licenses.nuget.org/Apache-2.0" },
-          "files": [ { "from": "lib/netstandard2.0/Apache.Arrow.Adbc.Drivers.Databricks.dll", "to": "Apache.Arrow.Adbc.Drivers.Databricks.dll" } ],
-          "trees": [],
-          "managedAssembly": "Apache.Arrow.Adbc.Drivers.Databricks.dll"
-        }
-      }
+      "kind": "comingSoon"
     }
   ]
 }

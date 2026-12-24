@@ -1,3 +1,4 @@
+using Prism.Core.Extensions;
 using Prism.Infrastructure.Databases.Models;
 using System.Data;
 using System.Data.Common;
@@ -66,7 +67,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                             GROUP BY ROUTINE_SCHEMA) AS r ON r.ROUTINE_SCHEMA = s.SCHEMA_NAME
                                                                ORDER BY is_system, s.SCHEMA_NAME",
         EDatabaseEngine.SqlServer => @"SELECT s.name AS schema_name,
-                                              CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db_%' THEN 1 ELSE 0 END AS is_system,
+                                              CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db[_]%' THEN 1 ELSE 0 END AS is_system,
                                               COALESCE(SUM(CASE WHEN o.type = 'U' THEN 1 ELSE 0 END), 0) AS tables,
                                               COALESCE(SUM(CASE WHEN o.type = 'V' THEN 1 ELSE 0 END), 0) AS views,
                                               COALESCE(SUM(CASE WHEN o.type IN ('P', 'FN', 'IF', 'TF') THEN 1 ELSE 0 END), 0) AS routines
@@ -101,8 +102,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                          ORDER BY is_system, d.name",
         _ => @"SELECT s.schema_name AS schema_name,
                       CASE WHEN LOWER(s.schema_name) IN ('information_schema', 'pg_catalog', 'sys') THEN 1 ELSE 0 END AS is_system,
-                      COALESCE(t.tables, 0) AS tables,
-                      COALESCE(t.views, 0) AS views,
+                      CAST(COALESCE(t.tables, 0) AS BIGINT) AS tables,
+                      CAST(COALESCE(t.views, 0) AS BIGINT) AS views,
                       0 AS routines
                  FROM information_schema.schemata AS s
                  LEFT JOIN (SELECT table_schema,
@@ -472,6 +473,15 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                              FROM RDB$RELATIONS
                                             WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0
                                               AND TRIM(RDB$RELATION_NAME) = ?", [table.Name]),
+            // O ClickHouse não tem transação, e a edição e a carga dependem dela para desfazer o que falha: nenhuma tabela dele se edita pela grade.
+            EDatabaseEngine.ClickHouse => ($@"SELECT table_schema,
+                                                     table_name,
+                                                     CASE table_type WHEN 'VIEW' THEN 'view' ELSE 'other' END,
+                                                     CAST(NULL AS Nullable(Int64)),
+                                                     0
+                                                FROM information_schema.tables
+                                               WHERE table_schema = {(table.Schema is null ? "currentDatabase()" : "?")}
+                                                 AND table_name = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
             _ => ($@"SELECT table_schema,
                             table_name,
                             CASE table_type WHEN 'BASE TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' ELSE 'other' END,
@@ -757,7 +767,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                     LIMIT {rows}",
             EDatabaseEngine.SqlServer => $@"SELECT TOP ({rows})
                                                    s.name AS schema_name,
-                                                   CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db_%' THEN 1 ELSE 0 END AS is_system,
+                                                   CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db[_]%' THEN 1 ELSE 0 END AS is_system,
                                                    o.name AS object_name,
                                                    CASE WHEN o.type = 'V' THEN 'view' ELSE 'table' END AS object_kind
                                               FROM sys.objects AS o
@@ -862,7 +872,10 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         {
             command.Parameters[i].ParameterName = engine switch
             {
-                EDatabaseEngine.Sqlite or EDatabaseEngine.DuckDb => $"${i + 1}",
+                EDatabaseEngine.Sqlite => $"${i + 1}",
+
+                // O DuckDB guarda o nome do parâmetro sem o `$` do texto.
+                EDatabaseEngine.DuckDb => (i + 1).ToString(CultureInfo.InvariantCulture),
                 EDatabaseEngine.SqlServer => $"@p{i + 1}",
                 EDatabaseEngine.Oracle or EDatabaseEngine.ClickHouse => $"p{i + 1}",
                 _ => command.Parameters[i].ParameterName
@@ -870,7 +883,35 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         }
     }
 
+    /// <summary>O driver do ClickHouse fala HTTP e não diz a versão do servidor (`ServerVersion` lança): quem diz é o banco.</summary>
+    protected override async Task<string> ReadServerVersionAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (engine != EDatabaseEngine.ClickHouse)
+            return await base.ReadServerVersionAsync(connection, cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT version()";
+
+        return Convert.ToString(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture) ?? string.Empty;
+    }
+
+    /// <summary>O `SqlCommand` recusa preparar um texto ou um binário sem tamanho declarado, e o da carga muda a cada linha.</summary>
+    protected override bool PreparesTheLoad => engine != EDatabaseEngine.SqlServer;
+
+    /// <summary>RN-IMPORT-015: o SQL Server aceita até 2.100 parâmetros num comando.</summary>
+    protected override int RowsPerLoadCommand(int columns)
+        => engine == EDatabaseEngine.SqlServer ? Math.Clamp(2_000 / Math.Max(1, columns), 1, 500) : base.RowsPerLoadCommand(columns);
+
     protected override ConnectionSettings? TunnelSettings => settings;
+
+    /// <summary>RN-DRIVER-002: o banco "em breve" pode ter uma conexão gravada de antes, e ela diz isso em vez de falhar pelo driver que falta.</summary>
+    protected override string? SettingsRefusal
+        => engine switch
+        {
+            EDatabaseEngine.BigQuery => Texts.Get("EngineNotConnectedYet", "Google BigQuery"),
+            EDatabaseEngine.Databricks => Texts.Get("EngineNotConnectedYet", "Databricks"),
+            _ => null
+        };
 
     protected override DbConnection CreateConnection()
     {

@@ -1197,7 +1197,13 @@ licença é mostrada e o aceite é exigido; o SQLite é o primeiro da fila dos p
   em todas as plataformas — nenhum driver usa o estado `bundled`, que fica no contrato —; "IBM Data Server" para Db2 e
   Informix, baixável no Windows x64, no Linux x64 e no macOS Apple Silicon, e `unavailable` no
   macOS Intel; e, como `comingSoon`, SQLite (o próximo), MySQL, MariaDB, Microsoft SQL Server,
-  Oracle, Firebird, DuckDB e ClickHouse.
+  Oracle, Firebird, DuckDB e ClickHouse. Um driver pode ser mais de um pacote do nuget.org: o
+  catálogo traz, por plataforma, também os pacotes de que ele depende, cada um com a versão exata,
+  o SHA-512, o tamanho e a licença próprios, e o tamanho mostrado é o de todos. *Alterada a pedido do
+  dono em 2026-12-24: sem os pacotes de que dependem, o SQL Server, o DuckDB e o ClickHouse
+  instalavam e não abriam. O BigQuery e o Databricks, que pedem um ODBC do sistema e dados que o
+  formulário não tem, passam a `comingSoon`, e a conexão gravada de um deles responde "O Prism ainda
+  não conecta no <banco>."*
 - **RN-DRIVER-003.** Instalar um driver exige o aceite da licença dele: sem o aceite, 422
   `DRIVER_LICENSE_NOT_ACCEPTED`. A API baixa o pacote só de `api.nuget.org`, por HTTPS, na
   versão exata do catálogo; confere o SHA-512 do arquivo antes de abrir (se não bate, nada é
@@ -1205,9 +1211,11 @@ licença é mostrada e o aceite é exigido; o SQLite é o primeiro da fila dos p
   esperadas, recusando caminho que saia da pasta de destino; grava em
   `<pasta de drivers>/<id>/<versão>/` (RN-DRIVER-009); e registra ao lado o aceite (licença,
   versão, data). Nada do pacote é executado durante a instalação. A instalação é atômica: uma
-  instalação interrompida não deixa driver pela metade dado como instalado.
+  instalação interrompida não deixa driver pela metade dado como instalado. O driver de vários
+  pacotes (RN-DRIVER-002) é uma instalação só: o diálogo do aceite mostra a licença de cada um, e um
+  que não confere desfaz todos. *Alterada a pedido do dono em 2026-12-24.*
 - **RN-DRIVER-004.** O download pode ser grande (o da IBM tem perto de 45 MB e ocupa mais de 100 MB depois de
-  extraído): a tela mostra o
+  extraído; o do DuckDB passa de 110 MB): a tela mostra o
   progresso e permite cancelar. Só uma instalação por driver de cada vez. Falha de rede deixa o
   estado em `failed` com `DRIVER_DOWNLOAD_FAILED` e a causa, e o usuário pode tentar de novo.
 - **RN-DRIVER-005.** Um driver instalado pela primeira vez passa a valer na hora, sem reiniciar nada: como o driver

@@ -29,7 +29,7 @@ public sealed class DriversTests
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     /// <summary>As chaves do `driverSchema` da tela, na ordem da especificação.</summary>
-    private static readonly string[] ItemKeys = ["id", "name", "vendor", "engines", "state", "version", "sizeBytes", "license", "platformNote", "progress", "error", "restartRequired"];
+    private static readonly string[] ItemKeys = ["id", "name", "vendor", "engines", "state", "version", "sizeBytes", "license", "dependencyLicenses", "platformNote", "progress", "error", "restartRequired"];
 
     private static readonly byte[] Package = DriverPackageFakers.CreateValidPackage();
 
@@ -154,7 +154,7 @@ public sealed class DriversTests
         Assert.That(IsNull(unavailable, "license"), Is.True);
 
         // "Um driver `comingSoon` tem `engines` vazio e `version` nulo", e o resto vai como `null`, escrito.
-        Assert.That(drivers[3].GetRawText(), Is.EqualTo($$"""{"id":"{{DriverPackageFakers.ComingSoonDriverID}}","name":"Em Breve","vendor":"Fabricante D","engines":[],"state":"comingSoon","version":null,"sizeBytes":null,"license":null,"platformNote":null,"progress":null,"error":null,"restartRequired":false}"""));
+        Assert.That(drivers[3].GetRawText(), Is.EqualTo($$"""{"id":"{{DriverPackageFakers.ComingSoonDriverID}}","name":"Em Breve","vendor":"Fabricante D","engines":[],"state":"comingSoon","version":null,"sizeBytes":null,"license":null,"dependencyLicenses":[],"platformNote":null,"progress":null,"error":null,"restartRequired":false}"""));
         Assert.That(server.Requests, Is.Empty, "consultar a lista não baixa nada (RN-DRIVER-008)");
     }
 

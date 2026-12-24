@@ -14,6 +14,7 @@ function driver(id: string, overrides: Partial<Driver> = {}): Driver {
     version: "1.0.0",
     sizeBytes: 115343360,
     license: { name: "Licença", url: "https://exemplo.local/licenca" },
+    dependencyLicenses: [],
     platformNote: null,
     progress: null,
     error: null,

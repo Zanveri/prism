@@ -24,6 +24,7 @@ const item = (state: Driver["state"], extra: Partial<Driver> = {}): Driver => ({
   version: "12.1.3",
   sizeBytes: 115343360,
   license: { name: "Licença", url: "https://exemplo.local/licenca" },
+  dependencyLicenses: [],
   platformNote: null,
   progress: null,
   error: null,

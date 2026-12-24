@@ -26,9 +26,9 @@ const fabrica: Folder = { id: "7d2f9a10-aaaa-4bbb-8ccc-0000000000f1", parentID: 
 const mes: Connection = { id: "7d2f9a10-aaaa-4bbb-8ccc-000000000001", folderID: fabrica.id, name: "MES Produção", engine: 2, host: "srv-db2", port: 50000, database: "MES", userName: "mes", hasPassword: true, environmentName: "Produção", environmentColor: "#FF8A7A", confirmCommands: null, readOnly: false, ...newVerification, protections: unprotected, createdAt: now, updatedAt: now };
 const license = { name: "Licença", url: "https://exemplo.local/licenca" };
 const catalog: Driver[] = [
-  { id: "postgresql", name: "PostgreSQL", vendor: "Npgsql", engines: [1], state: "bundled", version: "10.0.3", sizeBytes: null, license: null, platformNote: null, progress: null, error: null, restartRequired: false },
-  { id: "ibm-data-server", name: "IBM Data Server", vendor: "IBM", engines: [2, 3], state: "available", version: "12.1.3", sizeBytes: 1, license, platformNote: null, progress: null, error: null, restartRequired: false },
-  { id: "sqlite", name: "SQLite", vendor: "SQLite", engines: [], state: "comingSoon", version: null, sizeBytes: null, license: null, platformNote: null, progress: null, error: null, restartRequired: false },
+  { id: "postgresql", name: "PostgreSQL", vendor: "Npgsql", engines: [1], state: "bundled", version: "10.0.3", sizeBytes: null, license: null, dependencyLicenses: [], platformNote: null, progress: null, error: null, restartRequired: false },
+  { id: "ibm-data-server", name: "IBM Data Server", vendor: "IBM", engines: [2, 3], state: "available", version: "12.1.3", sizeBytes: 1, license, dependencyLicenses: [], platformNote: null, progress: null, error: null, restartRequired: false },
+  { id: "sqlite", name: "SQLite", vendor: "SQLite", engines: [], state: "comingSoon", version: null, sizeBytes: null, license: null, dependencyLicenses: [], platformNote: null, progress: null, error: null, restartRequired: false },
 ];
 
 function render(request: ConnectionDialogRequest, folders: Folder[] = [fabrica]) {

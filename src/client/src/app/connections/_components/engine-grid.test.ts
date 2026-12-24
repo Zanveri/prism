@@ -28,7 +28,7 @@ import { engineChoices } from "../_lib/engine-choices";
 import { EngineGrid, EngineSummary } from "./engine-grid";
 
 const license = { name: "Licença", url: "https://exemplo.local/licenca" };
-const base: Driver = { id: "x", name: "x", vendor: "v", engines: [], state: "available", version: "1.0.0", sizeBytes: 1, license, platformNote: null, progress: null, error: null, restartRequired: false };
+const base: Driver = { id: "x", name: "x", vendor: "v", engines: [], state: "available", version: "1.0.0", sizeBytes: 1, license, dependencyLicenses: [], platformNote: null, progress: null, error: null, restartRequired: false };
 const catalog: Driver[] = [
   { ...base, id: "postgresql", name: "PostgreSQL", engines: [1], state: "bundled", license: null },
   { ...base, id: "ibm-data-server", name: "IBM Data Server", engines: [2, 3] },

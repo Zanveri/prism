@@ -147,6 +147,46 @@ public sealed class DriverInstallerTests
         Assert.That(record.RootElement.GetProperty("acceptedAt").GetDateTimeOffset(), Is.EqualTo(DateTimeOffset.UtcNow).Within(TimeSpan.FromMinutes(5)));
     }
 
+    /// <summary>O driver que não é um arquivo só (SQL Server, DuckDB, ClickHouse): todos os pacotes numa instalação, na mesma pasta.</summary>
+    [Test]
+    public async Task Install_WithADependency_DownloadsBothPackagesIntoTheSameFolder_AndTheNextStartApprovesIt()
+    {
+        //Arrange
+        var dependency = DriverPackageFakers.CreateDependencyPackage();
+        var catalog = DriverPackageFakers.CatalogJsonWithDependency(_package, dependency);
+        var server = await StartServerAsync(context => PackageServer.Serve(context.Request.Path == DriverPackageFakers.DependencyRequestPath ? dependency : _package)(context));
+
+        //Act
+        var driver = await InstallAsync(Start(server, catalog));
+        var afterRestart = TestDriver(Start(server, catalog));
+
+        //Assert
+        Assert.That(driver.State, Is.EqualTo(EDriverState.Installed), driver.Error?.Detail);
+        Assert.That(driver.SizeBytes, Is.EqualTo(_package.LongLength + dependency.LongLength), "o tamanho é o do download inteiro");
+        Assert.That(server.Requests, Is.EqualTo(new[] { $"GET {DriverPackageFakers.RequestPath}", $"GET {DriverPackageFakers.DependencyRequestPath}" }));
+        Assert.That(Directory.EnumerateFileSystemEntries(InstallDirectory).Select(Path.GetFileName), Is.EquivalentTo(new[] { DriverPackageFakers.ManagedAssembly, DriverPackageFakers.LicenseFile, "nativo", DriverPackageFakers.DependencyAssembly, DriverPackageFakers.DependencyNativeLibrary, "install.json" }));
+        Assert.That(afterRestart.State, Is.EqualTo(EDriverState.Installed));
+        Assert.That(afterRestart.RestartRequired, Is.False);
+    }
+
+    /// <summary>RN-DRIVER-003: a instalação é uma só. A dependência que não confere desfaz também o pacote do driver, que já tinha passado.</summary>
+    [Test]
+    public async Task Install_WhenTheDependencyDoesNotMatch_IsIntegrityFailed_AndNothingIsLeft()
+    {
+        //Arrange
+        var dependency = DriverPackageFakers.CreateDependencyPackage();
+        var server = await StartServerAsync(context => PackageServer.Serve(context.Request.Path == DriverPackageFakers.DependencyRequestPath ? WithOneByteChanged(dependency) : _package)(context));
+
+        //Act
+        var driver = await InstallAsync(Start(server, DriverPackageFakers.CatalogJsonWithDependency(_package, dependency)));
+
+        //Assert
+        Assert.That(driver.State, Is.EqualTo(EDriverState.Failed));
+        Assert.That(driver.Error!.Kind, Is.EqualTo(EDriverInstallFailure.IntegrityFailed));
+        Assert.That(FilesUnderDataDirectory(), Is.Empty);
+        Assert.That(Directory.Exists(InstallDirectory), Is.False);
+    }
+
     /// <summary>RN-DRIVER-005: o que foi instalado numa execução é o driver em uso na seguinte, sem reinício pendente.</summary>
     [Test]
     public async Task Install_ThenRestart_IsInstalledWithoutRestartRequired()

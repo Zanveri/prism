@@ -81,6 +81,9 @@
   <data name="CountReturnedNoRow" xml:space="preserve">
     <value>El conteo no devolvió ninguna fila.</value>
   </data>
+  <data name="EngineNotConnectedYet" xml:space="preserve">
+    <value>Prism todavía no se conecta a {0}.</value>
+  </data>
   <data name="SemicolonInHost" xml:space="preserve">
     <value>El driver de IBM no acepta `;` en el host: es el carácter con que separa los datos de la conexión.</value>
   </data>

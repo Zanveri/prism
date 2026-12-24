@@ -220,12 +220,15 @@ internal sealed class DriverService : IDriverService, IAsyncDisposable
         };
 
         // `progress` é nulo até o primeiro byte chegar, e o total é sempre o tamanho do catálogo.
-        var progress = state == EDriverState.Installing && received > 0 ? new DriverProgress(received, package.SizeBytes) : null;
+        var progress = state == EDriverState.Installing && received > 0 ? new DriverProgress(received, package.TotalBytes()) : null;
 
         // RN-DRIVER-005 e 007: instalado nesta execução (ainda não está em uso) ou removido nela (ainda está).
         var restartRequired = installation.RemovalPending || (installation.Installed && !installation.Active);
 
-        return new DriverInfo(driver.ID, driver.Name, driver.Vendor, engines, state, driver.Version, package.SizeBytes, package.License, package.Note, progress, state == EDriverState.Failed ? installation.Error : null, restartRequired);
+        return new DriverInfo(driver.ID, driver.Name, driver.Vendor, engines, state, driver.Version, package.TotalBytes(), package.License, package.Note, progress, state == EDriverState.Failed ? installation.Error : null, restartRequired)
+        {
+            DependencyLicenses = [.. (package.Dependencies ?? []).Where(dependency => dependency.License.Url != package.License.Url).GroupBy(dependency => dependency.License).Select(group => new DriverDependencyLicense(group.Key.Name, group.Key.Url, [.. group.Select(dependency => dependency.ID)]))]
+        };
     }
 
     /// <summary>O que um driver baixável está fazendo nesta execução da API.</summary>

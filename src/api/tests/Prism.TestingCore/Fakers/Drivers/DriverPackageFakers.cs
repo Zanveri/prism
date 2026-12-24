@@ -32,6 +32,59 @@ public static class DriverPackageFakers
     public const string LicenseName = "Licença de Teste";
     public const string LicenseUrl = "https://licenca.exemplo.test/texto";
 
+    /// <summary>O pacote de que o driver de teste depende: outro nome e outra versão, com um assembly e uma biblioteca nativa próprios.</summary>
+    public const string DependencyPackageID = "Prism.Dependencia.De.Teste";
+    public const string DependencyVersion = "4.5.6";
+    public const string DependencyAssembly = "Dependencia.Teste.dll";
+    public const string DependencyNativeLibrary = "libdependencia.bin";
+    public const string DependencyLicenseName = "Licença da Dependência";
+    public const string DependencyLicenseUrl = "https://licenca.exemplo.test/dependencia";
+
+    public static string DependencyRequestPath
+        => $"/{DependencyPackageID.ToLowerInvariant()}/{DependencyVersion}/{DependencyPackageID.ToLowerInvariant()}.{DependencyVersion}.nupkg";
+
+    public static byte[] CreateDependencyPackage()
+        => CreatePackage(("lib/net8.0/Dependencia.Teste.dll", RandomNumberGenerator.GetBytes(3000)), ("runtimes/teste/native/libdependencia.bin", RandomNumberGenerator.GetBytes(5000)), ("tools/Executavel.exe", RandomNumberGenerator.GetBytes(64)));
+
+    /// <summary>O catálogo de teste com o driver baixável dependendo de um segundo pacote, como os que não são um arquivo só.</summary>
+    public static string CatalogJsonWithDependency(byte[] package, byte[] dependency, string? dependencySha512 = null)
+    {
+        var catalog = System.Text.Json.Nodes.JsonNode.Parse(CatalogJson(package))!;
+        catalog["drivers"]![1]!["packages"]![Platform]!["dependencies"] = JsonSerializer.SerializeToNode(new object[]
+        {
+            new
+            {
+                id = DependencyPackageID,
+                version = DependencyVersion,
+                sha512 = dependencySha512 ?? Sha512(dependency),
+                sizeBytes = dependency.LongLength,
+                license = new { name = DependencyLicenseName, url = DependencyLicenseUrl },
+                files = new[] { new { from = "lib/net8.0/Dependencia.Teste.dll", to = DependencyAssembly }, new { from = "runtimes/teste/native/libdependencia.bin", to = DependencyNativeLibrary } },
+                managedAssembly = DependencyAssembly,
+                nativeLibrary = DependencyNativeLibrary
+            }
+        });
+
+        return catalog.ToJsonString();
+    }
+
+    /// <summary>O outro assembly do pacote do driver, no catálogo de <see cref="CatalogJsonWithOtherAssembly"/>.</summary>
+    public const string OtherAssembly = "Driver.Teste.Comum.dll";
+
+    /// <summary>Um pacote com dois assemblies que o driver carrega, como o do ClickHouse.</summary>
+    public static byte[] CreatePackageWithOtherAssembly()
+        => CreatePackage([.. ValidEntries(), ("lib/net10.0/Driver.Teste.Comum.dll", RandomNumberGenerator.GetBytes(2048))]);
+
+    public static string CatalogJsonWithOtherAssembly(byte[] package)
+    {
+        var catalog = System.Text.Json.Nodes.JsonNode.Parse(CatalogJson(package))!;
+        var layout = catalog["drivers"]![1]!["packages"]![Platform]!;
+        layout["files"]!.AsArray().Add(JsonSerializer.SerializeToNode(new { from = "lib/net10.0/Driver.Teste.Comum.dll", to = OtherAssembly }));
+        layout["otherAssemblies"] = JsonSerializer.SerializeToNode(new[] { OtherAssembly });
+
+        return catalog.ToJsonString();
+    }
+
     /// <summary>O caminho que o nuget.org usa no contêiner plano: nome e versão em minúsculas.</summary>
     public static string RequestPath
         => $"/{PackageID.ToLowerInvariant()}/{Version}/{PackageID.ToLowerInvariant()}.{Version}.nupkg";
