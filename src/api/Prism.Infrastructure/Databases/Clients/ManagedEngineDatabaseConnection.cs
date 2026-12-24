@@ -853,6 +853,34 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
     protected override bool IsTransactionControl(string sql)
         => SqlText.IsTransactionControl(sql, QueryDialect);
 
+    /// <summary>
+    /// RN-SESSAO-005: o lote do SQL Server abre e fecha transação por dentro (`BEGIN TRAN UPDATE ... COMMIT`), e o que não a fecha a deixaria aberta sem ninguém
+    /// saber: o `COMMIT` seguinte da pessoa não acharia transação nenhuma, e a gravação se perderia com a sessão. Custa uma ida ao banco por comando que grava. O
+    /// lote que falha no meio, numa tabela que não existe, por exemplo, também a deixa.
+    /// </summary>
+    protected override bool MayHaveOpenedATransaction(bool returnedRows, int recordsAffected)
+        => engine == EDatabaseEngine.SqlServer || base.MayHaveOpenedATransaction(returnedRows, recordsAffected);
+
+    protected override bool MayLeaveATransactionOpenWhenItFails => engine == EDatabaseEngine.SqlServer;
+
+    protected override string StrayTransactionMessage => engine == EDatabaseEngine.SqlServer ? Texts.Get("OpenBatchMessage") : base.StrayTransactionMessage;
+
+    protected override async Task<ETransactionProbe> ProbeTransactionAsync(DbConnection connection)
+    {
+        if (engine != EDatabaseEngine.SqlServer)
+            return ETransactionProbe.Idle;
+
+        var open = false;
+        var passed = await TryAsync(nameof(ProbeTransactionAsync), async () =>
+        {
+            await using var probe = connection.CreateCommand();
+            probe.CommandText = "SELECT @@TRANCOUNT";
+            open = await probe.ExecuteScalarAsync() is > 0;
+        });
+
+        return !passed ? ETransactionProbe.Failed : open ? ETransactionProbe.InTransaction : ETransactionProbe.Idle;
+    }
+
     protected override bool HasSeveralStatements(string sql)
         => SqlText.HasSeveralStatements(sql, QueryDialect);
 

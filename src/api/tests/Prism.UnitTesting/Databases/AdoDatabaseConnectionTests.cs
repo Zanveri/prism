@@ -1366,6 +1366,30 @@ public sealed partial class AdoDatabaseConnectionTests
     }
 
     /// <summary>
+    /// RN-TX-004, no mesmo banco: o Prism abre a transação sem enviar o texto do `BEGIN`, e o banco nem veria o que vem depois do `;`. A resposta de sucesso
+    /// esconderia uma gravação que não aconteceu.
+    /// </summary>
+    [Trait("AdoDatabaseConnection", "ExecuteAsync")]
+    [Theory(DisplayName = "Erro o BEGIN com outro comando depois é recusado sem ir ao banco, e nenhuma transação fica aberta")]
+    [InlineData("BEGIN; INSERT INTO t VALUES (1)", EDatabaseFailure.MultipleStatementsNotSupported)]
+    [InlineData("BEGIN; INSERT INTO t VALUES (1); COMMIT", EDatabaseFailure.MultipleStatementsNotSupported)]
+    [InlineData("BEGIN INSERT INTO t VALUES (1)", EDatabaseFailure.TransactionControlNotSupported)]
+    public async Task Execute_ShouldRefuseWhatComesAfterBegin(string sql, EDatabaseFailure expected)
+    {
+        //Arrange
+        var connection = await OpenAsync();
+
+        //Act
+        var outcome = await connection.ExecuteAsync(sql, CancellationToken.None);
+
+        //Assert
+        Assert.True(outcome.IsFailure);
+        Assert.Equal(expected, outcome.Error.Kind);
+        Assert.Empty(_sent);
+        Assert.False(connection.Transaction == ETransactionState.Open);
+    }
+
+    /// <summary>
     /// RN-SQL-006, no banco sem transação só de leitura: o "contar total" executa o comando de novo, como subconsulta, e ali o que
     /// impede a contagem de gravar é o texto. O que não é uma leitura só não vai ao banco.
     /// </summary>

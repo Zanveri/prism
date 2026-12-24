@@ -2440,6 +2440,14 @@ até lá, o que depende delas está a provar.
     estado de erro, como o banco faz, e a barra volta ao normal;
   - `COMMIT AND CHAIN`, `ROLLBACK AND CHAIN`, `PREPARE TRANSACTION`, `COMMIT PREPARED` e `ROLLBACK PREPARED` continuam recusados
     nos dois modos (422 `TRANSACTION_CONTROL_NOT_SUPPORTED`);
+  - o `BEGIN` ou o `START TRANSACTION` com outro comando depois, sem `;` entre os dois (`BEGIN INSERT ...`), também é
+    recusado, sem enviar nada (422 `TRANSACTION_CONTROL_NOT_SUPPORTED`): o Prism abre a transação sem mandar o texto, e o que
+    viesse depois se perderia com a resposta de sucesso. Depois do `BEGIN` só valem as opções dele (`ISOLATION LEVEL`, `READ
+    ONLY`, `IMMEDIATE`...). No SQL Server, que não pede `;` entre os comandos, o `BEGIN TRAN` só abre a transação da aba
+    quando está sozinho (com nome ou `WITH MARK`, se houver); com mais alguma coisa, também depois de um `;`, ele é um lote, e
+    vai inteiro ao banco (RN-SQL-003). Em Auto-commit, o lote do SQL Server que deixa a transação aberta, também o que falha no meio, cai na rede de
+    segurança da RN-SESSAO-005: ela é desfeita, e a mensagem diz para pôr o `COMMIT` no mesmo lote ou executar antes o `BEGIN
+    TRAN` sozinho; *Alterada a pedido do dono em 2026-12-24.*
   - o comando que o banco não aceita dentro de transação (no Commit manual ou com transação explícita aberta): no PostgreSQL (`VACUUM`, `CREATE DATABASE`, `DROP DATABASE`, `CREATE`
     e `DROP TABLESPACE`, `ALTER SYSTEM`, `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`, `REINDEX ... CONCURRENTLY`), o
     Prism recusa sem enviar (422 `COMMAND_NOT_ALLOWED_IN_TRANSACTION`), com a dica de executá-lo numa aba em Auto-commit sem transação aberta, porque
@@ -4113,7 +4121,7 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
     | Banco | Texto, nome e comentário, além de `'...'`, `"..."`, `--` e `/* */` | Leituras a mais | Recusas a mais |
     | --- | --- | --- | --- |
     | SQLite | nomes entre `[ ]` e crases; o parêntese colado a um parâmetro, `$a(...)`, é parte dele | `EXPLAIN` do que ele só planeja; `PRAGMA` de uma lista fechada, sem valor | a função de tabela de um `PRAGMA` de fora da lista (`pragma_optimize(...)`) |
-    | MySQL, MariaDB | crases, `#`, barra invertida; `--` só com espaço depois | `SHOW`, `DESCRIBE`, `TABLE`, `CHECKSUM`, `HELP`, `EXPLAIN` sem `ANALYZE` de uma consulta | o `EXPLAIN` de uma gravação, que o servidor também recusa na transação só de leitura; `/*! */` e `/*M! */`, `LOCK IN SHARE MODE`, `SETVAL` |
+    | MySQL, MariaDB | crases, `#`, barra invertida; `--` só com espaço depois, e lido também como conta depois do `e` de um número (`1.e-- 1`) | `SHOW`, `DESCRIBE`, `TABLE`, `CHECKSUM`, `HELP`, `EXPLAIN` sem `ANALYZE` de uma consulta | o `EXPLAIN` de uma gravação, que o servidor também recusa na transação só de leitura; `/*! */` e `/*M! */`, `LOCK IN SHARE MODE`, `SETVAL` |
     | SQL Server | nomes entre `[ ]`; comentário aninhado; o `--` depois do `e` de um número não é comentário (`1e--2`), nem o que vem depois de um sinal de moeda (`$--1`); o sinal de moeda é um número, também sozinho (`SELECT €DROP TABLE t` são dois comandos) | as rotinas de catálogo (`sp_help`, `sp_columns`…), com argumentos escritos; a `sp_spaceused`, só com o nome do objeto (o segundo argumento atualiza o catálogo) | outro comando emendado sem `;`, `UPDLOCK`, `XLOCK`, `TABLOCKX`, `OPENQUERY`, `OPENROWSET`, `OPENDATASOURCE` |
     | Oracle | `q'[...]'`, `nq'[...]'` | | `WITH FUNCTION`, `WITH PROCEDURE`, `EXPLAIN PLAN`; a rotina de um pacote que vem com o banco (`DBMS_...`, `UTL_...`) e não está na lista das que só leem |
     | Firebird | `q'[...]'` | | nome seguido de `(` no `FROM` e no `JOIN`, `GEN_ID` que avança, `WITH LOCK`, as rotinas do `RDB$PROFILER` |

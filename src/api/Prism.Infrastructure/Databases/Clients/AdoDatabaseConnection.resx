@@ -37,7 +37,10 @@
     <value>Comandos de controle de transação (BEGIN, COMMIT, ROLLBACK, SAVEPOINT) não são aceitos em Auto-commit, em que cada comando é confirmado quando termina. Para controlar a transação, escolha "Commit manual" na barra do editor: o primeiro comando abre a transação, e "Commit" e "Rollback" (ou COMMIT e ROLLBACK digitados) a encerram.</value>
   </data>
   <data name="NeverTransactionControlMessage" xml:space="preserve">
-    <value>A confirmação em duas fases (PREPARE TRANSACTION, COMMIT PREPARED), o AND CHAIN e o COMMIT ou ROLLBACK com mais alguma coisa depois não são aceitos; nada foi enviado. Use COMMIT ou ROLLBACK sozinhos, ou os botões "Commit" e "Rollback".</value>
+    <value>A confirmação em duas fases (PREPARE TRANSACTION, COMMIT PREPARED), o AND CHAIN e o BEGIN, COMMIT ou ROLLBACK com outro comando depois não são aceitos; nada foi enviado. Separe os comandos com ponto e vírgula, ou use os botões "Commit" e "Rollback".</value>
+  </data>
+  <data name="OpenBatchMessage" xml:space="preserve">
+    <value>O lote deixou uma transação aberta, e o Prism a desfez: nada do que ele gravou dentro dela ficou. Ponha o COMMIT no mesmo lote, ou execute antes o BEGIN TRAN sozinho: a transação fica aberta na aba, e "Commit" e "Rollback" a encerram.</value>
   </data>
   <data name="NotAllowedInTransactionMessage" xml:space="preserve">
     <value>Este comando não roda dentro de transação, e a recusa do banco estragaria a transação manual da aba; nada foi enviado. Execute-o numa aba em Auto-commit.</value>

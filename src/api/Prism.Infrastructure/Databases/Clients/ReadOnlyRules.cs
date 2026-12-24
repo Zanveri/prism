@@ -67,12 +67,13 @@ internal static class ReadOnlyRules
 
     /// <summary>
     /// As palavras reservadas que começam um comando do SQL Server. O banco não pede `;` entre os comandos de um envio: `SELECT 1 DROP TABLE t` são dois. Nenhuma
-    /// aparece num `SELECT` sem estar entre colchetes, menos o `USE` do `OPTION (USE HINT(...))`. `INSERT`, `UPDATE`, `DELETE`, `MERGE` e `INTO` já são de todos.
+    /// aparece num `SELECT` sem estar entre colchetes, menos o `USE` do `OPTION (USE HINT(...))`; `CONVERSATION` e `RENAME` não são reservadas, e só contam no comando
+    /// delas (<see cref="IsSqlServerCommand"/>). `INSERT`, `UPDATE`, `DELETE`, `MERGE` e `INTO` já são de todos.
     /// </summary>
     private static readonly HashSet<string> SqlServerCommands =
     [
-        "ADD", "ALTER", "BACKUP", "BEGIN", "BULK", "CHECKPOINT", "CLOSE", "COMMIT", "CONVERSATION", "CREATE", "DBCC", "DEALLOCATE", "DECLARE", "DENY", "DROP", "DUMP", "EXEC",
-        "EXECUTE", "GRANT", "IF", "KILL", "LOAD", "OPEN", "PRINT", "RAISERROR", "RECEIVE", "RECONFIGURE", "RENAME", "RESTORE", "REVERT", "REVOKE", "ROLLBACK", "SAVE", "SET",
+        "ADD", "ALTER", "BACKUP", "BEGIN", "BULK", "CHECKPOINT", "CLOSE", "COMMIT", "CONVERSATION", "CREATE", "DBCC", "DEALLOCATE", "DECLARE", "DENY", "DROP", "EXEC",
+        "EXECUTE", "GRANT", "IF", "KILL", "OPEN", "PRINT", "RAISERROR", "RECONFIGURE", "RENAME", "RESTORE", "REVERT", "REVOKE", "ROLLBACK", "SAVE", "SET",
         "SETUSER", "SHUTDOWN", "TRIGGER", "TRUNCATE", "UPDATETEXT", "USE", "WAITFOR", "WHILE", "WRITETEXT"
     ];
 
@@ -137,6 +138,9 @@ internal static class ReadOnlyRules
         ["DBMS_XDB_CONFIG"] = ["GETFTPPORT", "GETHTTPPORT", "GETHTTPSPORT"],
         ["DBMS_XMLGEN"] = ["CONVERT"],
         ["DBMS_XPLAN"] = ["DISPLAY", "DISPLAY_AWR", "DISPLAY_CURSOR", "DISPLAY_SQLSET", "DISPLAY_SQL_PLAN_BASELINE", "DISPLAY_WORKLOAD_REPOSITORY"],
+        // As duas só passam por aqui com o `SYS.` na frente, e fazem o mesmo que sem ele.
+        ["STANDARD"] = [],
+        ["XMLTYPE"] = [],
         ["UTL_ENCODE"] = [],
         ["UTL_I18N"] = [],
         ["UTL_INADDR"] = ["GET_HOST_ADDRESS", "GET_HOST_NAME"],
@@ -379,8 +383,13 @@ internal static class ReadOnlyRules
     }
 
     private static bool IsSqlServerCommand(List<Token> tokens, int index)
-        => tokens[index].Kind == ETokenKind.Word && SqlServerCommands.Contains(tokens[index].Upper)
-            && !(tokens[index].Upper == "USE" && (tokens[index - 1].Is("(") || tokens[index - 1].Is(",")));
+        => tokens[index].Kind == ETokenKind.Word && SqlServerCommands.Contains(tokens[index].Upper) && tokens[index].Upper switch
+        {
+            "USE" => !tokens[index - 1].Is("(") && !tokens[index - 1].Is(","),
+            "CONVERSATION" => tokens[index - 1].IsWord("END"),
+            "RENAME" => WordAt(tokens, index + 1) is "OBJECT" or "DATABASE",
+            _ => true
+        };
 
     /// <summary>
     /// O `EXPLAIN` de um comando que grava, nos bancos que o recusam na transação só de leitura mesmo sem o executar: numa conexão somente leitura ele nunca chega a

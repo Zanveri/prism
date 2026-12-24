@@ -37,7 +37,10 @@
     <value>Transaction control statements (BEGIN, COMMIT, ROLLBACK, SAVEPOINT) are not accepted in Auto-commit, where each statement is committed when it finishes. To control the transaction, choose "Manual commit" in the editor bar: the first statement opens the transaction, and "Commit" and "Rollback" (or COMMIT and ROLLBACK typed) end it.</value>
   </data>
   <data name="NeverTransactionControlMessage" xml:space="preserve">
-    <value>Two-phase commit (PREPARE TRANSACTION, COMMIT PREPARED), AND CHAIN, and COMMIT or ROLLBACK followed by anything else are not accepted; nothing was sent. Use COMMIT or ROLLBACK alone, or the "Commit" and "Rollback" buttons.</value>
+    <value>Two-phase commit (PREPARE TRANSACTION, COMMIT PREPARED), AND CHAIN, and BEGIN, COMMIT or ROLLBACK followed by another statement are not accepted; nothing was sent. Separate the statements with a semicolon, or use the "Commit" and "Rollback" buttons.</value>
+  </data>
+  <data name="OpenBatchMessage" xml:space="preserve">
+    <value>The batch left a transaction open, and Prism rolled it back: nothing it wrote inside it stayed. Put the COMMIT in the same batch, or run BEGIN TRAN alone first: the transaction stays open in the tab, and "Commit" and "Rollback" end it.</value>
   </data>
   <data name="NotAllowedInTransactionMessage" xml:space="preserve">
     <value>This statement does not run inside a transaction, and the database's refusal would spoil the tab's manual transaction; nothing was sent. Run it in a tab in Auto-commit.</value>

@@ -37,7 +37,10 @@
     <value>Las sentencias de control de transacción (BEGIN, COMMIT, ROLLBACK, SAVEPOINT) no se aceptan en Auto-commit, donde cada sentencia se confirma al terminar. Para controlar la transacción, elige "Commit manual" en la barra del editor: la primera sentencia abre la transacción, y "Commit" y "Rollback" (o COMMIT y ROLLBACK escritos) la terminan.</value>
   </data>
   <data name="NeverTransactionControlMessage" xml:space="preserve">
-    <value>La confirmación en dos fases (PREPARE TRANSACTION, COMMIT PREPARED), el AND CHAIN y el COMMIT o ROLLBACK con algo más después no se aceptan; no se envió nada. Usa COMMIT o ROLLBACK solos, o los botones "Commit" y "Rollback".</value>
+    <value>La confirmación en dos fases (PREPARE TRANSACTION, COMMIT PREPARED), el AND CHAIN y el BEGIN, COMMIT o ROLLBACK con otra sentencia después no se aceptan; no se envió nada. Separa las sentencias con punto y coma, o usa los botones "Commit" y "Rollback".</value>
+  </data>
+  <data name="OpenBatchMessage" xml:space="preserve">
+    <value>El lote dejó una transacción abierta, y Prism la revirtió: nada de lo que escribió dentro de ella quedó. Pon el COMMIT en el mismo lote, o ejecuta antes el BEGIN TRAN solo: la transacción queda abierta en la pestaña, y "Commit" y "Rollback" la terminan.</value>
   </data>
   <data name="NotAllowedInTransactionMessage" xml:space="preserve">
     <value>Esta sentencia no se ejecuta dentro de una transacción, y el rechazo de la base de datos estropearía la transacción manual de la pestaña; no se envió nada. Ejecútala en una pestaña en Auto-commit.</value>

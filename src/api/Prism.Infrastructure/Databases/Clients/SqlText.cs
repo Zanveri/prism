@@ -244,7 +244,7 @@ internal static class SqlText
     {
         var (first, second, next) = Scan(sql, dialect);
 
-        if (first == "BEGIN" && StartsABlock(second, dialect))
+        if (first == "BEGIN" && (StartsABlock(second, dialect) || dialect == ESqlDialect.SqlServer && !IsOnlyTheSqlServerBegin(sql)))
             return false;
 
         if (first == "RELEASE" && dialect.UsesDb2Rules() && dialect != ESqlDialect.Sqlite && second is not ("SAVEPOINT" or "TO"))
@@ -263,10 +263,44 @@ internal static class SqlText
         => dialect.HasBlocks() && second is not ("" or "WORK" or "TRANSACTION") && !(dialect == ESqlDialect.SqlServer && second is "TRAN" or "DISTRIBUTED");
 
     /// <summary>
+    /// O texto do SQL Server que começa por `BEGIN` é só a abertura da transação (`BEGIN [DISTRIBUTED] TRAN [nome] [WITH MARK 'x']`)? Quando continua, é um
+    /// lote (`BEGIN TRAN UPDATE ... COMMIT`, com ou sem `;` entre os comandos): ele vai inteiro ao banco.
+    /// </summary>
+    private static bool IsOnlyTheSqlServerBegin(string sql)
+    {
+        // `@nome` são dois pedaços, e o `;` do fim não conta.
+        var tokens = Tokens(sql, ESqlDialect.SqlServer).Select(token => token.Token).SkipWhile(token => token == ";").ToList();
+        while (tokens.Count > 0 && tokens[^1] == ";")
+            tokens.RemoveAt(tokens.Count - 1);
+
+        var rest = tokens.Skip(1).SkipWhile(token => token == "DISTRIBUTED").Skip(1).Where(token => token != "@").Take(5).ToList();
+
+        return rest switch
+        {
+            [] => true,
+            [var name] => name is not ("BREAK" or "CHECKPOINT" or "COMMIT" or "CONTINUE" or "RECONFIGURE" or "RETURN" or "REVERT" or "ROLLBACK" or "SHUTDOWN"),
+            [_, "WITH", "MARK"] or [_, "WITH", "MARK", "'"] => true,
+            _ => false
+        };
+    }
+
+    /// <summary>Os pedaços do primeiro comando do texto, até o `;` que o separa do seguinte.</summary>
+    private static IEnumerable<string> FirstStatement(string sql, ESqlDialect dialect)
+        => Tokens(sql, dialect).Select(token => token.Token).SkipWhile(token => token == ";").TakeWhile(token => token != ";");
+
+    /// <summary>O que cada banco aceita entre o `BEGIN` (ou o `START`) e o fim do comando que só abre a transação.</summary>
+    private static readonly HashSet<string> BeginOptions =
+    [
+        "WORK", "TRANSACTION", "ISOLATION", "LEVEL", "SERIALIZABLE", "REPEATABLE", "READ", "COMMITTED", "UNCOMMITTED", "ONLY", "WRITE", "NOT", "DEFERRABLE", ",", "WITH", "CONSISTENT",
+        "SNAPSHOT", "DEFERRED", "IMMEDIATE", "EXCLUSIVE", "WITHOUT", "REPLICATION"
+    ];
+
+    /// <summary>
     /// RN-TX-004: o que o controle de transação digitado faz no Commit manual, na forma de cada banco. `COMMIT` e `ROLLBACK` (com `WORK` ou
     /// `TRANSACTION`, e no PostgreSQL também `END` e `ABORT`) são os botões; os pontos de salvamento vão ao banco, dentro da transação; o `BEGIN`
     /// não, porque o Prism já abre a transação no primeiro comando; e a confirmação em duas fases e o `AND CHAIN` nunca valem. O que vem depois
-    /// da forma conhecida (`COMMIT COMMENT 'x'`, do Informix) também não vale: o Prism não sabe o que o banco faria com a transação.
+    /// da forma conhecida (`COMMIT COMMENT 'x'`, do Informix) também não vale: o Prism não sabe o que o banco faria com a transação. Nem o que vem depois do
+    /// `BEGIN` sem ser uma opção dele: como o Prism abre a transação sem enviar o texto, o `INSERT` de `BEGIN INSERT ...` se perderia sem aviso.
     /// </summary>
     public static ETransactionControl TransactionControlOf(string sql, ESqlDialect dialect)
     {
@@ -276,7 +310,7 @@ internal static class SqlText
         var words = Tokens(sql, dialect).Select(token => token.Token).Where(token => token != ";").Take(4).ToList();
         var verb = words[0];
         if (verb is "BEGIN" or "START")
-            return ETransactionControl.Begin;
+            return dialect == ESqlDialect.SqlServer && verb == "BEGIN" || FirstStatement(sql, dialect).Skip(1).All(BeginOptions.Contains) ? ETransactionControl.Begin : ETransactionControl.Never;
 
         if (verb is "SAVEPOINT" or "RELEASE")
             return ETransactionControl.Savepoint;

@@ -79,6 +79,8 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>RN-EDIT-005: o ponto de salvamento do "Salvar" dentro da transação manual, desfeito quando ele falha.</summary>
     private const string EditSavepoint = "prism_edit";
     private static string UndoneTransactionMessage => Texts.Get(nameof(UndoneTransactionMessage), TransactionControlMessage);
+    /// <summary>RN-SESSAO-005: o que se responde ao comando que o banco executou e que deixou uma transação aberta, já desfeita.</summary>
+    protected virtual string StrayTransactionMessage => TransactionControlMessage;
     private static string WritesAfterTheFirstPageMessage => Texts.Get(nameof(WritesAfterTheFirstPageMessage));
     private static string SeveralStatementsMessage => Texts.Get(nameof(SeveralStatementsMessage));
     private static string NotCountableMessage => Texts.Get(nameof(NotCountableMessage));
@@ -824,8 +826,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             return refusal;
 
         // RN-SQL-001: também sem ir ao banco. O driver que executa os comandos de um envio um por um deixaria gravado o que veio antes
-        // de um erro, e um `BEGIN` depois do primeiro comando abriria a transação que a recusa acima existe para evitar.
-        if (HasSeveralStatements(sql))
+        // de um erro, e um `BEGIN` depois do primeiro comando abriria a transação que a recusa acima existe para evitar. No PostgreSQL quem recusa é o banco,
+        // menos quando o primeiro é o `BEGIN`: o Prism não o envia, e o que vem depois do `;` se perderia com a resposta de sucesso.
+        if (HasSeveralStatements(sql) || IsTransactionControl(sql) && SqlText.HasSeveralStatements(sql, QueryDialect))
             return new DatabaseFailure(EDatabaseFailure.MultipleStatementsNotSupported, SeveralStatementsMessage);
 
         if (ManualCommit || _manualTransaction is not null || IsTransactionControl(sql))
@@ -1080,7 +1083,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         // comando utilitário pode ter aberto uma; o que veio com contagem de linhas ou com um conjunto de resultados não paga a
         // conferência.
         if (executed.IsSuccess && _utilityCommand && await EndStrayTransactionAsync(afterAFailure: false))
-            return new DatabaseFailure(EDatabaseFailure.TransactionControlNotSupported, TransactionControlMessage, Executed: true);
+            return new DatabaseFailure(EDatabaseFailure.TransactionControlNotSupported, StrayTransactionMessage, Executed: true);
 
         // O comando que falhou, ou que foi cancelado enquanto devolvia as linhas, também rodou no banco. Onde ele pode ter deixado
         // uma transação aberta, ela é desfeita aqui, com a conexão viva, e o comando seguinte encontra a sessão limpa. A resposta

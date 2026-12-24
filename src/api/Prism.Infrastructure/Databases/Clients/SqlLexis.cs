@@ -238,7 +238,10 @@ internal sealed record SqlLexis
             ("/*!", [reading => reading with { ExecutableComments = false }, reading => reading with { ExecutableComments = false, NestedComments = true }]),
             ("/*M!", [reading => reading with { ExecutableComments = false }, reading => reading with { ExecutableComments = false, NestedComments = true }]),
             // Se a marca de antes está num texto, ou já fechou, o `*/` não fecha nada.
-            ("*/*", [reading => reading with { StarBeforeComment = true }])
+            ("*/*", [reading => reading with { StarBeforeComment = true }]),
+            // O MySQL lê o traço de `1.e--` como o do expoente, e executa o que o comentário esconderia; o MariaDB e o MySQL no `1e--`, sem ponto, leem um comentário.
+            ("e--", [reading => reading with { ExponentTakesADash = true }]),
+            ("E--", [reading => reading with { ExponentTakesADash = true }])
         ],
         [ESqlDialect.Firebird] = [("\r", [reading => reading with { LineEnds = LineFeed }])],
         // As versões novas do DuckDB aceitam a crase como delimitador de nome; nas de hoje ela é um erro.
