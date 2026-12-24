@@ -15,8 +15,10 @@ public sealed class ManagedEngineDatabaseClientTests
         int port = 3306,
         string database = "estoque",
         string userName = "analista",
-        string password = "segredo")
-        => new ManagedEngineDatabaseConnection(engine, new ConnectionSettings(engine, host, port, database, userName, password), Logger.None).BuildConnectionString();
+        string password = "segredo",
+        ConnectionSslSettings? ssl = null,
+        string? walletLocation = null)
+        => new ManagedEngineDatabaseConnection(engine, new ConnectionSettings(engine, host, port, database, userName, password, Ssl: ssl), Logger.None).BuildConnectionString(walletLocation);
 
     [Trait("ManagedEngineDatabaseConnection", "BuildConnectionString")]
     [Fact(DisplayName = "OK gera a string de conexão de cada um dos dez bancos sob demanda")]
@@ -61,6 +63,83 @@ public sealed class ManagedEngineDatabaseClientTests
 
         //Assert
         Assert.Contains("Password='a;b\"c'", connectionString);
+    }
+
+    /// <summary>RN-REDE-009: TCPS é outro protocolo, e a conferência do nome vai sempre escrita.</summary>
+    [Trait("ManagedEngineDatabaseConnection", "BuildConnectionString")]
+    [Theory(DisplayName = "OK o SSL do Oracle está no endereço, com a conferência do nome por modo")]
+    [InlineData("disable", "//db.exemplo.local:2484/estoque")]
+    [InlineData("require", "tcps://db.exemplo.local:2484/estoque?ssl_server_dn_match=false")]
+    [InlineData("verify-ca", "tcps://db.exemplo.local:2484/estoque?ssl_server_dn_match=false")]
+    [InlineData("verify-full", "tcps://db.exemplo.local:2484/estoque?ssl_server_dn_match=true")]
+    [InlineData(null, "tcps://db.exemplo.local:2484/estoque?ssl_server_dn_match=true")]
+    public void BuildConnectionString_ShouldBeOK_OracleSsl(string? mode, string dataSource)
+    {
+        //Arrange
+        var ssl = new ConnectionSslSettings(SslMode: mode);
+
+        //Act
+        var withoutWallet = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = Build(EDatabaseEngine.Oracle, port: 2484, ssl: ssl) };
+        var withWallet = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = Build(EDatabaseEngine.Oracle, port: 2484, ssl: ssl, walletLocation: "/tmp/carteira") };
+
+        //Assert
+        Assert.Equal(dataSource, withoutWallet["Data Source"]);
+        Assert.False(withoutWallet.ContainsKey("Wallet_Location"));
+        Assert.Equal("/tmp/carteira", withWallet["Wallet_Location"]);
+    }
+
+    [Trait("ManagedEngineDatabaseConnection", "BuildConnectionString")]
+    [Theory(DisplayName = "OK o SSL do Firebird é o WireCrypt")]
+    [InlineData("disable", "Disabled")]
+    [InlineData("allow", "Enabled")]
+    [InlineData("prefer", "Enabled")]
+    [InlineData("require", "Required")]
+    [InlineData(null, "Required")]
+    public void BuildConnectionString_ShouldBeOK_FirebirdSsl(string? mode, string wireCrypt)
+        => Assert.EndsWith($";WireCrypt={wireCrypt}", Build(EDatabaseEngine.Firebird, port: 3050, ssl: new ConnectionSslSettings(SslMode: mode)));
+
+    [Trait("ManagedEngineDatabaseConnection", "BuildConnectionString")]
+    [Fact(DisplayName = "Erro o SSL pedido a um banco que não o tem não some calado")]
+    public void BuildConnectionString_ShouldBeError_SslNotApplied()
+    {
+        //Act
+        var exception = Assert.Throws<SslFailureException>(() => Build(EDatabaseEngine.DuckDb, ssl: new ConnectionSslSettings(SslMode: "require")));
+
+        //Assert
+        Assert.Equal("O SSL desta conexão não foi aplicado: o Prism não sabe usá-lo no DuckDb.", exception.Message);
+    }
+
+    /// <summary>A conexão gravada antes da RN-REDE-009 não passou pelo formulário, e abria em claro.</summary>
+    [Trait("ManagedEngineDatabaseConnection", "OpenAsync")]
+    [Fact(DisplayName = "Erro a conexão gravada com um SSL que o banco não cumpre é recusada ao conectar")]
+    public async Task OpenAsync_ShouldBeConnectionFailed_WhenTheSslIsRefused()
+    {
+        //Arrange
+        var client = new ManagedEngineDatabaseClient(EDatabaseEngine.Oracle, Logger.None);
+
+        //Act
+        var opened = await client.OpenAsync(new ConnectionSettings(EDatabaseEngine.Oracle, "db.exemplo.local", 1521, "estoque", "analista", "segredo", Ssl: new ConnectionSslSettings(SslMode: "prefer")), CancellationToken.None);
+
+        //Assert
+        Assert.True(opened.IsFailure);
+        Assert.Equal(EDatabaseFailure.ConnectionFailed, opened.Error.Kind);
+        Assert.Equal("O Oracle não negocia SSL: a porta é só TCP ou só TCPS. Escolha disable, require, verify-ca ou verify-full.", opened.Error.Message);
+    }
+
+    [Trait("ManagedEngineDatabaseConnection", "OracleCauseText")]
+    [Fact(DisplayName = "OK a falha do Oracle leva as causas de dentro, sem repetir")]
+    public void OracleCauseText_ShouldBeOK()
+    {
+        //Arrange
+        var inner = new InvalidOperationException("ORA-29003: SSL transport detected mismatched server certificate.", new InvalidOperationException("The remote certificate was rejected."));
+
+        //Act
+        var text = ManagedEngineDatabaseConnection.OracleCauseText(new InvalidOperationException("ORA-50201: Failed to connect", inner));
+        var repeated = ManagedEngineDatabaseConnection.OracleCauseText(new InvalidOperationException("ORA-01017: invalid credential", new InvalidOperationException("ORA-01017: invalid credential")));
+
+        //Assert
+        Assert.Equal("ORA-50201: Failed to connect: ORA-29003: SSL transport detected mismatched server certificate.: The remote certificate was rejected.", text);
+        Assert.Equal("ORA-01017: invalid credential", repeated);
     }
 
     [Trait("ManagedEngineDatabaseConnection", "OpenAsync")]

@@ -910,8 +910,40 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         {
             EDatabaseEngine.BigQuery => Texts.Get("EngineNotConnectedYet", "Google BigQuery"),
             EDatabaseEngine.Databricks => Texts.Get("EngineNotConnectedYet", "Databricks"),
-            _ => null
+
+            // RN-REDE-009: a conexão gravada antes da regra não passou pelo formulário, e hoje abriria em claro.
+            _ => SslRules.Refusal(engine, settings.Ssl, settings.Host, settings.Database, settings.Ssh is not null || settings.Proxy is not null)
         };
+
+    /// <summary>
+    /// RN-REDE-009: no Oracle, os certificados existem como carteira só enquanto a conexão abre. No Firebird que exige cifra, o servidor é
+    /// perguntado antes de a senha sair e conferido depois de abrir.
+    /// </summary>
+    protected override async Task OpenDriverAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        using var wallet = engine == EDatabaseEngine.Oracle && settings.Ssl is { } ssl && SslRules.ModeOf(ssl) != "disable" ? OracleWallet.Create(ssl) : null;
+        if (wallet is not null)
+            connection.ConnectionString = BuildConnectionString(wallet.Location);
+
+        if (RequiresFirebirdEncryption && !await SpeaksAnEncryptingProtocolAsync(cancellationToken))
+            throw new SslFailureException(Texts.Get("FirebirdNotEncrypted"));
+
+        await base.OpenDriverAsync(connection, cancellationToken);
+
+        if (RequiresFirebirdEncryption && !FirebirdWireCrypt.IsEncrypted(connection.ServerVersion))
+            throw new SslFailureException(Texts.Get("FirebirdNotEncrypted"));
+    }
+
+    private bool RequiresFirebirdEncryption
+        => engine == EDatabaseEngine.Firebird && settings.Ssl is { } ssl && SslRules.ModeOf(ssl) is "" or "require";
+
+    private async Task<bool> SpeaksAnEncryptingProtocolAsync(CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(ConnectTimeoutSeconds));
+
+        return await FirebirdWireCrypt.SpeaksAnEncryptingProtocolAsync(EffectiveHost, EffectivePort, settings.Database, timeout.Token);
+    }
 
     protected override DbConnection CreateConnection()
     {
@@ -926,10 +958,26 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
     {
         var sqlState = (exception as DbException ?? exception.InnerException as DbException)?.SqlState is { Length: > 0 } state ? state : null;
 
-        return new DatabaseFailure(kind, CauseText(exception), sqlState);
+        return new DatabaseFailure(kind, engine == EDatabaseEngine.Oracle ? OracleCauseText(exception) : CauseText(exception), sqlState);
     }
 
-    internal string BuildConnectionString()
+    /// <summary>
+    /// O driver do Oracle embrulha a falha da ligação mais de uma vez, e as de fora só dizem que ela não abriu (ORA-50201). O que a pessoa
+    /// precisa saber (o nome do servidor que não confere, a autoridade desconhecida, a porta fechada) está nas de dentro: vão todas, de
+    /// fora para dentro, sem repetir.
+    /// </summary>
+    internal static string OracleCauseText(Exception exception)
+    {
+        List<string> messages = [];
+        for (var cause = exception; cause is not null; cause = cause.InnerException)
+            if (cause.Message is { Length: > 0 } message && !messages.Exists(said => said.Contains(message, StringComparison.Ordinal)))
+                messages.Add(message);
+
+        return string.Join(": ", messages);
+    }
+
+    /// <param name="walletLocation">A pasta da carteira do Oracle com os certificados da aba SSL, que só existe durante a abertura.</param>
+    internal string BuildConnectionString(string? walletLocation = null)
     {
         var builder = new DbConnectionStringBuilder();
         var host = EffectiveHost;
@@ -971,11 +1019,13 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                 break;
 
             case EDatabaseEngine.Oracle:
-                builder["Data Source"] = $"//{host}:{port}/{settings.Database}";
+                builder["Data Source"] = OracleDataSource(host, port);
                 builder["User Id"] = settings.UserName;
                 builder["Password"] = settings.Password;
                 builder["Pooling"] = false;
                 builder["Connection Timeout"] = ConnectTimeoutSeconds;
+                if (walletLocation is not null)
+                    builder["Wallet_Location"] = walletLocation;
                 break;
 
             case EDatabaseEngine.Firebird:
@@ -1032,6 +1082,20 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         return builder.ConnectionString;
     }
 
+    /// <summary>
+    /// RN-REDE-009: TCPS é outro protocolo, noutra porta. A conferência do nome do servidor vai sempre escrita: sem ela, um `sqlnet.ora` da
+    /// máquina a desligaria. A autoridade do certificado o driver confere em todos os modos.
+    /// </summary>
+    private string OracleDataSource(string host, int port)
+    {
+        if (settings.Ssl is not { } ssl || SslRules.ModeOf(ssl) == "disable")
+            return $"//{host}:{port}/{settings.Database}";
+
+        var checksTheName = SslRules.ModeOf(ssl) is "" or "verify-full";
+
+        return $"tcps://{host}:{port}/{settings.Database}?ssl_server_dn_match={(checksTheName ? "true" : "false")}";
+    }
+
     private static void ApplySsl(DbConnectionStringBuilder builder, EDatabaseEngine engine, ConnectionSslSettings? ssl)
     {
         if (ssl is null)
@@ -1067,6 +1131,23 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
             case EDatabaseEngine.ClickHouse:
                 builder["Protocol"] = string.Equals(ssl.SslMode, "disable", StringComparison.OrdinalIgnoreCase) ? "http" : "https";
                 break;
+
+            case EDatabaseEngine.Firebird:
+                builder["WireCrypt"] = SslRules.ModeOf(ssl) switch
+                {
+                    "disable" => "Disabled",
+                    "allow" or "prefer" => "Enabled",
+                    _ => "Required"
+                };
+                break;
+
+            // O protocolo já diz, na `OracleDataSource`.
+            case EDatabaseEngine.Oracle:
+                break;
+
+            // As regras recusam antes o banco sem SSL. Quem chegar aqui não pode abrir em claro achando que está protegido.
+            default:
+                throw new SslFailureException(Texts.Get("SslNotApplied", engine));
         }
     }
 

@@ -1,11 +1,12 @@
 import { useState } from "react";
 
-import { ChevronIcon, CloseIcon, Field, FieldError, FieldLabel, InfoIcon, PlusIcon, Select, TextField } from "@/components/ui";
+import { ChevronIcon, CloseIcon, Field, FieldError, FieldLabel, InfoIcon, PlusIcon, Select, TextField, type Engine } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 import type { FieldErrors } from "@/lib/utils/form";
 
 import { connectionsCopy } from "../_lib/connections.copy";
 import type { Connection, SslMode } from "../_lib/connections.schema";
+import { sslModeOptionsOf, sslSupportOf } from "../_lib/ssl-support";
 
 const copy = connectionsCopy.form;
 const monoClassName = "font-mono text-sm";
@@ -24,16 +25,6 @@ const authMethodOptions = [
   { value: "privateKey", label: copy.ssh.authPrivateKey },
 ];
 
-const sslModeOptions = [
-  { value: "", label: copy.ssl.sslModeDefault },
-  { value: "disable", label: "disable" },
-  { value: "allow", label: "allow" },
-  { value: "prefer", label: "prefer" },
-  { value: "require", label: "require" },
-  { value: "verify-ca", label: "verify-ca" },
-  { value: "verify-full", label: "verify-full" },
-];
-
 /** Descobre em qual aba está o primeiro erro de validação para levá-la à frente automaticamente. */
 export function tabForErrors(errors: FieldErrors): ConnectionTabId | null {
   for (const key of Object.keys(errors)) {
@@ -47,6 +38,7 @@ export function tabForErrors(errors: FieldErrors): ConnectionTabId | null {
 }
 
 type ConnectionTabBarProps = {
+  engine: Engine | null;
   activeTab: ConnectionTabId;
   onSelectTab: (tab: ConnectionTabId) => void;
   enabledTabs: Record<NetworkTabId, boolean>;
@@ -56,13 +48,13 @@ type ConnectionTabBarProps = {
 };
 
 /**
- * A barra de abas no estilo do DBeaver no topo das configurações da conexão: "Principal" fixa à esquerda, as abas opcionais "SSH", "SSL" e "Proxy"
- * adicionadas com o botão de fechar (`×`), e à direita o menu "+ SSH, SSL, ..." com as abas que ainda não foram adicionadas.
+ * A barra de abas no topo das configurações da conexão: "Principal" fixa à esquerda, as abas opcionais "SSH", "SSL" e "Proxy" adicionadas com o
+ * botão de fechar (`×`), e à direita o menu "+ SSH, SSL, ..." com as abas que ainda não foram adicionadas. O banco sem SSL não a oferece (RN-REDE-009).
  */
-export function ConnectionTabBar({ activeTab, onSelectTab, enabledTabs, onEnableTab, onDisableTab, errors }: ConnectionTabBarProps) {
+export function ConnectionTabBar({ engine, activeTab, onSelectTab, enabledTabs, onEnableTab, onDisableTab, errors }: ConnectionTabBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const availableToAdd = networkTabsOrder.filter((tab) => !enabledTabs[tab.id]);
+  const availableToAdd = networkTabsOrder.filter((tab) => !enabledTabs[tab.id] && (tab.id !== "ssl" || sslSupportOf(engine) !== null));
   const addButtonLabel =
     availableToAdd.length === 3
       ? `${copy.tabs.ssh}, ${copy.tabs.ssl}, ...`
@@ -166,6 +158,7 @@ export function ConnectionTabBar({ activeTab, onSelectTab, enabledTabs, onEnable
 }
 
 type ConnectionNetworkPanelsProps = {
+  engine: Engine | null;
   connection: Connection | null;
   activeTab: ConnectionTabId;
   enabledTabs: Record<NetworkTabId, boolean>;
@@ -176,7 +169,7 @@ type ConnectionNetworkPanelsProps = {
  * Os painéis das abas SSH, SSL e Proxy do diálogo de conexão. Ficam montados dentro do `<form>` (escondidos com `hidden` quando outra aba está ativa) para
  * que o `FormData` entregue todos os campos no salvamento, no teste de conexão e na conferência de alterações não salvas (`hasChanges`).
  */
-export function ConnectionNetworkPanels({ connection, activeTab, enabledTabs, errors }: ConnectionNetworkPanelsProps) {
+export function ConnectionNetworkPanels({ engine, connection, activeTab, enabledTabs, errors }: ConnectionNetworkPanelsProps) {
   const savedSsh = connection?.ssh ?? null;
   const savedSsl = connection?.ssl ?? null;
   const savedProxy = connection?.proxy ?? null;
@@ -186,6 +179,7 @@ export function ConnectionNetworkPanels({ connection, activeTab, enabledTabs, er
   const [sshIgnoreHostVerification, setSshIgnoreHostVerification] = useState(savedSsh?.ignoreHostVerification ?? false);
   const [sslMode, setSslMode] = useState<SslMode>(savedSsl?.sslMode ?? "");
   const [proxySavePassword, setProxySavePassword] = useState(savedProxy?.saveCredentials ?? true);
+  const sslSupport = sslSupportOf(engine) ?? sslSupportOf(null)!;
 
   return (
     <>
@@ -412,51 +406,59 @@ export function ConnectionNetworkPanels({ connection, activeTab, enabledTabs, er
 
         <div className="flex items-start gap-2.5 rounded-lg border border-border bg-panel p-3.5 text-xs leading-[18px] text-muted">
           <InfoIcon className="mt-0.5 flex-none text-accent" />
-          <span>{copy.ssl.notice}</span>
+          <span>{sslSupport.notice}</span>
         </div>
 
-        <section aria-labelledby="cx-ssl-parameters-title" className="flex flex-col gap-4 rounded-lg border border-border bg-panel p-4">
-          <h3 id="cx-ssl-parameters-title" className="text-base leading-5 font-semibold">
-            {copy.ssl.parametersTitle}
-          </h3>
+        {sslSupport.certificates ? (
+          <section aria-labelledby="cx-ssl-parameters-title" className="flex flex-col gap-4 rounded-lg border border-border bg-panel p-4">
+            <h3 id="cx-ssl-parameters-title" className="text-base leading-5 font-semibold">
+              {copy.ssl.parametersTitle}
+            </h3>
 
-          <TextField
-            id="cx-ssl-ca-cert"
-            name="sslCaCertificatePath"
-            label={copy.ssl.caCertificatePath}
-            defaultValue={savedSsl?.caCertificatePath ?? ""}
-            placeholder={copy.ssl.certificatePlaceholder}
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            error={errors.sslCaCertificatePath}
-            className={monoClassName}
-          />
+            <TextField
+              id="cx-ssl-ca-cert"
+              name="sslCaCertificatePath"
+              label={copy.ssl.caCertificatePath}
+              defaultValue={savedSsl?.caCertificatePath ?? ""}
+              placeholder={copy.ssl.certificatePlaceholder}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              error={errors.sslCaCertificatePath}
+              className={monoClassName}
+            />
 
-          <TextField
-            id="cx-ssl-client-cert"
-            name="sslClientCertificatePath"
-            label={copy.ssl.clientCertificatePath}
-            defaultValue={savedSsl?.clientCertificatePath ?? ""}
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            error={errors.sslClientCertificatePath}
-            className={monoClassName}
-          />
+            <TextField
+              id="cx-ssl-client-cert"
+              name="sslClientCertificatePath"
+              label={copy.ssl.clientCertificatePath}
+              defaultValue={savedSsl?.clientCertificatePath ?? ""}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              error={errors.sslClientCertificatePath}
+              className={monoClassName}
+            />
 
-          <TextField
-            id="cx-ssl-client-key"
-            name="sslClientPrivateKeyPath"
-            label={copy.ssl.clientPrivateKeyPath}
-            defaultValue={savedSsl?.clientKeyPath ?? ""}
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            error={errors.sslClientPrivateKeyPath}
-            className={monoClassName}
-          />
-        </section>
+            <TextField
+              id="cx-ssl-client-key"
+              name="sslClientPrivateKeyPath"
+              label={copy.ssl.clientPrivateKeyPath}
+              defaultValue={savedSsl?.clientKeyPath ?? ""}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              error={errors.sslClientPrivateKeyPath}
+              className={monoClassName}
+            />
+          </section>
+        ) : (
+          <>
+            <input type="hidden" name="sslCaCertificatePath" value="" />
+            <input type="hidden" name="sslClientCertificatePath" value="" />
+            <input type="hidden" name="sslClientPrivateKeyPath" value="" />
+          </>
+        )}
 
         <section aria-labelledby="cx-ssl-advanced-title" className="flex flex-col gap-4 rounded-lg border border-border bg-panel p-4">
           <h3 id="cx-ssl-advanced-title" className="text-base leading-5 font-semibold">
@@ -471,7 +473,7 @@ export function ConnectionNetworkPanels({ connection, activeTab, enabledTabs, er
                 name="sslMode"
                 value={sslMode}
                 onChange={(value) => setSslMode(value as SslMode)}
-                options={sslModeOptions}
+                options={sslModeOptionsOf(sslSupport, sslMode)}
                 invalid={Boolean(errors.sslMode)}
               />
               <FieldError id="cx-ssl-mode-error">{errors.sslMode}</FieldError>

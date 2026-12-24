@@ -210,6 +210,21 @@ describe("o diálogo de conexão sobre a área de trabalho (RN-NAV-004 e 005)", 
     expect(comRede).toContain('value="socks.exemplo.local"');
   });
 
+  it("a aba SSL mostra só o que o banco cumpre (RN-REDE-009): o Oracle com o aviso da porta, o Firebird sem certificados e o DuckDB sem a aba", () => {
+    const comSsl = (engine: Connection["engine"]) =>
+      render({ mode: "edit", connection: { ...mes, engine, ssl: { caCertificatePath: "/certs/ca.pem", clientCertificatePath: null, clientKeyPath: null, sslMode: "require" } } });
+
+    expect(comSsl(8)).toContain(connectionsCopy.form.ssl.noticeOracle);
+    expect(comSsl(8)).toContain('value="/certs/ca.pem"');
+
+    expect(comSsl(9)).toContain(connectionsCopy.form.ssl.noticeFirebird);
+    expect(comSsl(9)).not.toContain('id="cx-ssl-ca-cert"');
+    expect(comSsl(9)).toContain('<input type="hidden" name="sslCaCertificatePath" value=""/>');
+
+    expect(comSsl(10)).toContain('<input type="hidden" name="sslEnabled" value="false"/>');
+    expect(comSsl(1)).toContain('<input type="hidden" name="sslEnabled" value="true"/>');
+  });
+
   it("SQLite mostra formulário simplificado: caminho do arquivo, botão Procurar e senha opcional, sem host, porta, usuário, sessão nem abas de rede", () => {
     const sqlite: Connection = {
       ...mes,

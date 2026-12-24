@@ -67,7 +67,12 @@ public sealed class CreateConnectionValidator : AbstractValidator<CreateConnecti
         });
 
         RuleFor(request => request.Ssh).MustPass(ConnectionRules.SshRefusal).WithErrorCode("CONNECTION_INVALID");
-        RuleFor(request => request.Ssl).MustPass(ConnectionRules.SslRefusal).WithErrorCode("CONNECTION_INVALID");
+        RuleFor(request => request.Ssl).Custom((ssl, context) =>
+        {
+            var request = context.InstanceToValidate;
+            if (ConnectionRules.SslRefusal(ssl, request.Engine, request.Host, request.Database, request.Ssh is not null || request.Proxy is not null) is { } refusal)
+                context.AddFailure(new ValidationFailure(nameof(CreateConnectionCommand.Ssl), refusal) { ErrorCode = "CONNECTION_INVALID" });
+        });
         RuleFor(request => request.Proxy).MustPass(ConnectionRules.ProxyRefusal).WithErrorCode("CONNECTION_INVALID");
         RuleFor(request => request.ConnectTimeoutSeconds).Must(ConnectionRules.ConnectTimeoutIsValid).WithMessage(_ => ConnectionRules.ConnectTimeoutMessage).WithErrorCode("CONNECTION_INVALID");
         RuleFor(request => request.CommandTimeoutSeconds).Must(ConnectionRules.CommandTimeoutIsValid).WithMessage(_ => ConnectionRules.CommandTimeoutMessage).WithErrorCode("CONNECTION_INVALID");

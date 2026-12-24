@@ -279,6 +279,10 @@ internal sealed class ImportAnalysis
         if (Network(connection, out var ssh, out var ssl, out var proxy) is { } networkRefusal)
             return networkRefusal;
 
+        // RN-REDE-009: o que o banco da conexão não aceita na aba SSL é recusado aqui como no formulário.
+        if (ConnectionRules.SslRefusal(ssl, engine, host, database, ssh is not null || proxy is not null) is { } sslRefusal)
+            return sslRefusal;
+
         candidate = new ConnectionCandidate(
             name.NormalizeName(), engine, (host ?? string.Empty).Trim(), port, database!.Trim(), userName?.Trim() ?? string.Empty, password ?? string.Empty, environmentName, environmentColor,
             ProtectionRules.NormalizeConfirmation(confirm), readOnly, verificationEnabled, interval, ConnectionRules.NormalizeVerificationQuery(query),

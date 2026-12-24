@@ -36,6 +36,10 @@ internal static class ConnectionErrors
     public static ApiErrorDto SshSecretRequiredForOtherServer()
         => ApiErrorDto.CreateUnprocessableEntityOnField(Texts.Get("RequestInvalidTitle"), "CONNECTION_INVALID", "Ssh", Texts.Get("SshSecretRequiredForOtherServer"));
 
+    /// <summary>RN-REDE-009: o banco da conexão não tem como cumprir o que a aba SSL pede.</summary>
+    public static ApiErrorDto SslRefused(string refusal)
+        => ApiErrorDto.CreateUnprocessableEntityOnField(Texts.Get("RequestInvalidTitle"), "CONNECTION_INVALID", "Ssl", refusal);
+
     /// <summary>RN-REDE-001 (a RN-CONN-004 no proxy): o pedido omitiu a senha gravada do proxy e apontou para outro host ou outra porta.</summary>
     public static ApiErrorDto ProxyPasswordRequiredForOtherServer()
         => ApiErrorDto.CreateUnprocessableEntityOnField(Texts.Get("RequestInvalidTitle"), "CONNECTION_INVALID", "Proxy", Texts.Get("ProxyPasswordRequiredForOtherServer"));

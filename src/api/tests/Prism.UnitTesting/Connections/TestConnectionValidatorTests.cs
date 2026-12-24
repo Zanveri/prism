@@ -1,4 +1,5 @@
 using FluentValidation.TestHelper;
+using Prism.Application.Connections.Features.CreateConnection;
 using Prism.Application.Connections.Features.TestConnection;
 using Prism.Infrastructure.Databases.Models;
 
@@ -35,6 +36,24 @@ public sealed class TestConnectionValidatorTests
         typed.ShouldNotHaveAnyValidationErrors();
         stored.ShouldNotHaveAnyValidationErrors();
         overridden.ShouldNotHaveAnyValidationErrors();
+    }
+
+    /// <summary>RN-REDE-009: o mesmo modo vale num banco e é recusado noutro, também na criação.</summary>
+    [Trait("TestConnectionValidator", "TestConnectionCommand")]
+    [Fact(DisplayName = "Erro o SSL que o banco da conexão não cumpre")]
+    public void TestConnection_ShouldBeError_SslOfTheEngine()
+    {
+        //Arrange
+        var prefer = new ConnectionSslSettings(SslMode: "prefer");
+        var create = new CreateConnectionCommand { Name = "ERP", Engine = EDatabaseEngine.Oracle, Host = "ora.local", Port = 1521, Database = "erp", UserName = "operador", Password = "senha", Ssl = prefer };
+
+        //Act
+        var created = new CreateConnectionValidator().TestValidate(create);
+
+        //Assert
+        Validator.TestValidate(Valid() with { Ssl = prefer }).ShouldNotHaveAnyValidationErrors();
+        AssertInvalid(Valid(engine: EDatabaseEngine.Oracle) with { Ssl = prefer }, nameof(TestConnectionCommand.Ssl));
+        created.ShouldHaveValidationErrorFor(nameof(CreateConnectionCommand.Ssl)).WithErrorCode("CONNECTION_INVALID").WithErrorMessage("O Oracle não negocia SSL: a porta é só TCP ou só TCPS. Escolha disable, require, verify-ca ou verify-full.");
     }
 
     [Trait("TestConnectionValidator", "TestConnectionCommand")]

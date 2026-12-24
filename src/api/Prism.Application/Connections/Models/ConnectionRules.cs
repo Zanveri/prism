@@ -176,6 +176,13 @@ internal static class ConnectionRules
         return null;
     }
 
+    /// <summary>
+    /// RN-REDE-009: a forma dos campos do SSL e o que o banco da conexão aceita. O `PATCH` confere o segundo na `UpdateConnectionHandler`,
+    /// contra o que está gravado.
+    /// </summary>
+    public static string? SslRefusal(ConnectionSslSettings? ssl, EDatabaseEngine engine, string? host, string? database, bool throughTunnel)
+        => SslRefusal(ssl) ?? SslRules.Refusal(engine, ssl, host, database, throughTunnel);
+
     public static string? ProxyRefusal(ConnectionProxyInputDto? proxy)
     {
         if (proxy is null)

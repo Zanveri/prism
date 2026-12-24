@@ -416,6 +416,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>Cria a conexão do driver, ainda fechada. Roda dentro do <see cref="Send{T}"/>: montar a string de conexão também pode lançar.</summary>
     protected abstract DbConnection CreateConnection();
 
+    /// <summary>Abre a conexão do driver. O banco que precisa de algo só durante a abertura (um arquivo, uma conferência) cuida disso aqui.</summary>
+    protected virtual Task OpenDriverAsync(DbConnection connection, CancellationToken cancellationToken)
+        => connection.OpenAsync(cancellationToken);
+
     /// <summary>A versão do servidor, lida logo depois de abrir. Por padrão, a que o driver diz; o driver que não a diz pergunta ao banco.</summary>
     protected virtual Task<string> ReadServerVersionAsync(DbConnection connection, CancellationToken cancellationToken)
         => Task.FromResult(connection.ServerVersion);
@@ -755,7 +759,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
                 _tunnel = await ConnectionTunnel.OpenAsync(tunnelSettings, cancellationToken);
 
             _connection = CreateConnection();
-            await _connection.OpenAsync(cancellationToken);
+            await OpenDriverAsync(_connection, cancellationToken);
             ServerVersion = await ReadServerVersionAsync(_connection, cancellationToken);
 
             return this;
@@ -870,7 +874,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         var replacement = CreateConnection();
         var opened = await Send(nameof(SetIsolationLevelAsync), EDatabaseFailure.ExecutionFailed, async () =>
         {
-            await replacement.OpenAsync(cancellationToken);
+            await OpenDriverAsync(replacement, cancellationToken);
             return true;
         });
         _pendingIsolationLevel = null;

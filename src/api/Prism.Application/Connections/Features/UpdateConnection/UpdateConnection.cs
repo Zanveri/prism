@@ -13,6 +13,7 @@ using Prism.Infrastructure.Databases.Models;
 using Prism.Infrastructure.Databases.Services;
 using Prism.Infrastructure.Journal.Models;
 using Prism.Infrastructure.Journal.Services;
+using Prism.Infrastructure.Vault.Models;
 using Prism.Infrastructure.Vault.Services;
 
 namespace Prism.Application.Connections.Features.UpdateConnection;
@@ -88,6 +89,9 @@ internal sealed class UpdateConnectionHandler(IConnectionQueries connectionQueri
         if (!ConnectionRules.ProxyPasswordStaysOnItsServer(request.Proxy, record.Proxy))
             return Result.Failure<ConnectionDto, ApiErrorDto>(ConnectionErrors.ProxyPasswordRequiredForOtherServer());
 
+        if (ChangesWhatSslDependsOn(request, record) && ConnectionRules.SslRefusal(request.Ssl, request.Engine, request.Host, request.Database, request.Ssh is not null || request.Proxy is not null) is { } sslRefusal)
+            return Result.Failure<ConnectionDto, ApiErrorDto>(ConnectionErrors.SslRefused(sslRefusal));
+
         var connection = ConnectionRecords.ToDomain(record);
         var safeguards = ConnectionSafeguards.From(
             request.ConfirmCommands,
@@ -131,6 +135,17 @@ internal sealed class UpdateConnectionHandler(IConnectionQueries connectionQueri
 
         return Result.Success<ConnectionDto, ApiErrorDto>(connection.ToDto(updated.Value));
     }
+
+    /// <summary>
+    /// RN-REDE-009: o "Renomear" e o "Mover" mandam a conexão inteira, e a que foi gravada antes da regra não fica presa: a recusa dela vem ao
+    /// conectar. O SSL só é conferido de novo quando muda ele ou algo de que ele depende.
+    /// </summary>
+    private static bool ChangesWhatSslDependsOn(UpdateConnectionCommand request, VaultConnectionRecord record)
+        => request.Engine != record.Engine
+            || ConnectionRules.NormalizeSsl(request.Ssl) != record.Ssl
+            || request.Host.Trim() != record.Host
+            || request.Database.Trim() != record.Database
+            || (request.Ssh is not null || request.Proxy is not null) != (record.Ssh is not null || record.Proxy is not null);
 
     private static (string Action, EJournalLevel Level, string Reason) ClassifyChange(bool previousReadOnly, bool currentReadOnly, string? previousConfirm, string? currentConfirm, Guid? previousFolderID, Guid? currentFolderID)
     {

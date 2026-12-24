@@ -84,6 +84,12 @@
   <data name="EngineNotConnectedYet" xml:space="preserve">
     <value>O Prism ainda não conecta no {0}.</value>
   </data>
+  <data name="FirebirdNotEncrypted" xml:space="preserve">
+    <value>O servidor Firebird não cifra a ligação (é anterior ao 3.0 ou está com o WireCrypt desligado), e esta conexão exige.</value>
+  </data>
+  <data name="SslNotApplied" xml:space="preserve">
+    <value>O SSL desta conexão não foi aplicado: o Prism não sabe usá-lo no {0}.</value>
+  </data>
   <data name="SemicolonInHost" xml:space="preserve">
     <value>O driver da IBM não aceita `;` no host: é o caractere com que ele separa os dados da conexão.</value>
   </data>
