@@ -42,6 +42,7 @@ function harness() {
   const opened: unknown[] = [];
   const marked: unknown[] = [];
   const forgotten: string[] = [];
+  const ends: unknown[] = [];
   let seq = 0;
   const deps: LoadTrackerDeps = {
     getTransfer: async () => answers.shift() ?? { ok: true, data: transfer() },
@@ -64,10 +65,12 @@ function harness() {
     openRecords: (target) => void opened.push(target),
     markImported: (target) => void marked.push(target),
     sequence: () => ++seq,
+    finished: (connectionId, end) => void ends.push({ connectionId, ...end }),
   };
   const tracker = createLoadTracker(deps);
   return {
     tracker,
+    ends,
     answers,
     forgets,
     toasts,
@@ -283,5 +286,41 @@ describe("o acompanhamento (RN-IMPORT-019 a 021)", () => {
     h.tracker.vaultClosed();
     expect(h.tracker.snapshot()).toEqual([]);
     expect(h.timers).toEqual([]);
+  });
+});
+
+describe("o fim da importação e da cópia, para o aviso do sistema (RN-NOTIF-001)", () => {
+  it("terminou bem: a conexão da tabela que recebeu as linhas, e quantas", async () => {
+    const h = harness();
+    h.tracker.start({ ...imported, kind: "copy", table: { ...table, connectionId: "c2" } });
+    h.answers.push({ ok: true, data: transfer({ state: "done", rows: 40, summary: { rows: 40, committed: 40 } as never }) });
+    await h.tick();
+
+    expect(h.ends).toEqual([{ connectionId: "c2", outcome: "done", elapsedMs: expect.any(Number), rows: { count: 40, more: false } }]);
+  });
+
+  it("falhou, ou se perdeu: terminou com erro, sem a mensagem", async () => {
+    const failed = harness();
+    failed.tracker.start(imported);
+    failed.answers.push({ ok: true, data: transfer({ state: "failed", rows: 3, error: error({ line: 4 }) }) });
+    await failed.tick();
+
+    const lost = harness();
+    lost.tracker.start(imported);
+    lost.answers.push({ ok: false, error: { status: 404, code: "TRANSFER_NOT_FOUND", title: "", detail: null, errors: null, extensions: {} } });
+    await lost.tick();
+
+    for (const h of [failed, lost]) expect(h.ends).toEqual([{ connectionId: "c1", outcome: "error", elapsedMs: expect.any(Number), rows: null }]);
+  });
+
+  it("cancelada pela pessoa: nada, também quando o cancelamento chega tarde", async () => {
+    for (const state of ["canceled", "done"] as const) {
+      const h = harness();
+      h.tracker.start(imported);
+      h.answers.push({ ok: true, data: transfer({ state, rows: 10 }) });
+      await h.tracker.confirmCancel(id);
+
+      expect(h.ends).toEqual([]);
+    }
   });
 });

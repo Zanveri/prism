@@ -4,6 +4,7 @@ import type { ApiResult } from "@/lib/api/prism-api";
 
 import type { ExportExtension } from "../../../../../electron/file-name";
 import type { CopyReply, DeliverReply, DeliverRequest, DestinationReply, DestinationRequest } from "../../../../../electron/transfer-messages";
+import type { FinishedCommand } from "../use-query-runner";
 import { dataExportCopy } from "./data-export.copy";
 import type { DataFormat } from "./export-options";
 import { isExportPhase, type ExportPhase, type Transfer, type TransferSummary } from "./transfers.schema";
@@ -71,6 +72,8 @@ export type TrackerDeps = {
   schedule(run: () => void, ms: number): () => void;
   /** A ordem entre as transferências da janela (as importações e as cópias também); sem ela, a ordem é só entre as exportações. */
   sequence?: () => number;
+  /** RN-NOTIF-001: a exportação terminou, entregue ou com erro (uma vez por exportação). A que a pessoa cancelou não chega aqui. */
+  finished?: (connectionId: string, end: FinishedCommand) => void;
 };
 
 /** A consulta a cada segundo, como a instalação de um driver (RN-EXPORT-021). */
@@ -177,6 +180,8 @@ export function createTransferTracker(deps: TrackerDeps) {
   const cancelWanted = new Set<string>();
   /** O trabalho pronto (`done`) de cada entrada, com o resumo: o "Salvar como…" entrega de novo com ele. */
   const done = new Map<string, Transfer>();
+  /** Quando cada exportação começou, até o fim dela ser contado (`finished`). */
+  const startedAt = new Map<string, number>();
   let unschedule: (() => void) | null = null;
 
   function publish(next: readonly TrackedExport[]) {
@@ -197,6 +202,7 @@ export function createTransferTracker(deps: TrackerDeps) {
     failures.delete(id);
     cancelWanted.delete(id);
     done.delete(id);
+    startedAt.delete(id);
     if (find(id) !== null) publish(entries.filter((entry) => entry.id !== id));
   }
 
@@ -225,6 +231,14 @@ export function createTransferTracker(deps: TrackerDeps) {
 
   async function releaseOf(entry: TrackedExport) {
     if (entry.destinationId !== null) await deps.release(entry.destinationId).catch(() => undefined);
+  }
+
+  /** RN-NOTIF-001: o fim, uma vez só (a entrega que falhou já foi contada quando o "Salvar como…" entrega de novo). */
+  function tellFinished({ id, connectionId }: TrackedExport, outcome: FinishedCommand["outcome"], rows: number | null = null) {
+    const since = startedAt.get(id);
+    startedAt.delete(id);
+    if (since === undefined || cancelWanted.has(id)) return;
+    deps.finished?.(connectionId, { outcome, elapsedMs: performance.now() - since, rows: rows === null ? null : { count: rows, more: false } });
   }
 
   /** O fim que não entregou nada: solta o destino, esquece o trabalho e tira a entrada. */
@@ -257,6 +271,7 @@ export function createTransferTracker(deps: TrackerDeps) {
         // A entrega em andamento decide pela resposta dela; o resto se perdeu (abandonado, a API que reiniciou).
         if (entry.stage === "delivering") return;
         deps.notify.error(t.lost(entry.name));
+        tellFinished(entry, "error");
         void finish(entry);
         return;
       }
@@ -280,6 +295,7 @@ export function createTransferTracker(deps: TrackerDeps) {
         return;
       case "failed":
         deps.notify.error(t.failed(entry.name), errorDescription(transfer.error));
+        tellFinished(entry, "error");
         void finish(entry);
         return;
       case "canceled":
@@ -309,6 +325,7 @@ export function createTransferTracker(deps: TrackerDeps) {
       else if (reply.status === "tooLarge") deps.notify.error(t.failed(now.name), t.clipboardTooLarge);
       else if (reply.status === "missing") deps.notify.error(t.lost(now.name));
       else deps.notify.error(t.failed(now.name), reply.message);
+      tellFinished(now, reply.status === "copied" ? "done" : "error", reply.status === "copied" ? rows : null);
       remove(id);
       await forget(id);
       return;
@@ -328,6 +345,7 @@ export function createTransferTracker(deps: TrackerDeps) {
         // Na mesma unidade a entrega é instantânea: o cancelamento que chegou depois chegou tarde, e o arquivo fica (RN-EXPORT-020).
         const deliveryId = reply.deliveryId;
         succeed(now, transfer, t.exported(now.subject.subject, now.subject.feminine, rows, reply.fileName), { label: t.reveal, run: () => deps.reveal(deliveryId) });
+        tellFinished(now, "done", rows);
         remove(id);
         await forget(id);
         return;
@@ -339,6 +357,7 @@ export function createTransferTracker(deps: TrackerDeps) {
         return;
       case "missing":
         if (!wanted) deps.notify.error(t.lost(now.name));
+        tellFinished(now, "error");
         await finish(now);
         return;
       case "failed": {
@@ -349,6 +368,7 @@ export function createTransferTracker(deps: TrackerDeps) {
         }
         const reason = reply.reason === "other" ? reply.message : st.reasons[reply.reason];
         patch(id, { stage: "deliveryFailed", failure: reason });
+        tellFinished(now, "error");
         return;
       }
     }
@@ -440,6 +460,7 @@ export function createTransferTracker(deps: TrackerDeps) {
     snapshot: () => entries,
     /** Uma exportação aceita pela API (o 202): entra na barra, e a consulta começa. */
     start(added: NewExport) {
+      startedAt.set(added.id, performance.now());
       publish([...entries, { ...added, seq: deps.sequence?.() ?? ++seq, stage: "running", phase: null, rows: 0, total: null, bytes: 0, failure: null, busy: false }]);
     },
     cancel,
@@ -467,6 +488,7 @@ export function createTransferTracker(deps: TrackerDeps) {
       failures.clear();
       cancelWanted.clear();
       done.clear();
+      startedAt.clear();
       entries = [];
       for (const listener of listeners) listener();
       void Promise.all(all.map(releaseOf));
