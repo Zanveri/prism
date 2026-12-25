@@ -17,23 +17,29 @@ export const saveEveryMs = 500;
 
 const coordinate = z.number().int().min(-100_000).max(100_000);
 
+/** O menor tamanho que uma janela lembrada pode ter: o da janela do resultado, ou o da janela principal (`main-window.ts`), que lembra o lugar na mesma forma. */
+export type WindowMinimum = { width: number; height: number };
+
 /** O lugar lembrado: o tamanho de uma janela sem maximizar (`getNormalBounds()`), e se estava maximizada. */
-export const savedResultWindowSchema = z
-  .object({
-    x: coordinate,
-    y: coordinate,
-    width: z.number().int().min(resultWindowMinimum.width).max(100_000),
-    height: z.number().int().min(resultWindowMinimum.height).max(100_000),
-    maximized: z.boolean(),
-  })
-  .strict();
+const savedWindowSchema = (minimum: WindowMinimum) =>
+  z
+    .object({
+      x: coordinate,
+      y: coordinate,
+      width: z.number().int().min(minimum.width).max(100_000),
+      height: z.number().int().min(minimum.height).max(100_000),
+      maximized: z.boolean(),
+    })
+    .strict();
+
+export const savedResultWindowSchema = savedWindowSchema(resultWindowMinimum);
 
 export type SavedResultWindow = z.infer<typeof savedResultWindowSchema>;
 
 /** O arquivo lido: o lugar lembrado, ou `null` quando ele não diz um (texto cortado, outra forma, tamanho que não cabe). */
-export function parseResultWindow(text: string): SavedResultWindow | null {
+export function parseResultWindow(text: string, minimum: WindowMinimum = resultWindowMinimum): SavedResultWindow | null {
   try {
-    const parsed = savedResultWindowSchema.safeParse(JSON.parse(text));
+    const parsed = savedWindowSchema(minimum).safeParse(JSON.parse(text));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -41,9 +47,9 @@ export function parseResultWindow(text: string): SavedResultWindow | null {
 }
 
 /** Arquivo que não existe, que é uma pasta ou que não se deixa ler é como se não existisse: vale o lugar da primeira, sem erro. */
-export function readResultWindow(file: string): SavedResultWindow | null {
+export function readResultWindow(file: string, minimum: WindowMinimum = resultWindowMinimum): SavedResultWindow | null {
   try {
-    return parseResultWindow(readFileSync(file, "utf8"));
+    return parseResultWindow(readFileSync(file, "utf8"), minimum);
   } catch {
     return null;
   }
@@ -57,6 +63,8 @@ export function writeResultWindow(file: string, saved: SavedResultWindow): void 
 }
 
 export type ResultWindowSaverDeps = {
+  /** De que janela é o lugar, para o log; sem isto, a do resultado. */
+  what?: string;
   write(saved: SavedResultWindow): void;
   now(): number;
   schedule(run: () => void, ms: number): () => void;
@@ -84,7 +92,7 @@ export function createResultWindowSaver(deps: ResultWindowSaverDeps) {
     try {
       deps.write(saved);
     } catch (error) {
-      deps.log(`janela do resultado: o lugar não foi gravado: ${error instanceof Error ? error.message : String(error)}`);
+      deps.log(`${deps.what ?? "janela do resultado"}: o lugar não foi gravado: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

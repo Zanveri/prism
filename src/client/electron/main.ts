@@ -10,6 +10,7 @@ import { apiExitMessage, closeVaultAndStop, startApi, type ApiProcess } from "./
 import { versionArgument, windowArgument } from "./app-version";
 import { userDataDir } from "./data-dir";
 import { permissionAllowed } from "./permissions";
+import { mainWindowFileName, placeMainWindow, placeToRemember, readMainWindow } from "./main-window";
 import { applicationMenuTemplate, hasWindowBar, isSymbolColor, isWaylandSession, menuShortcutIgnored, windowBarOptions, windowBarOverlayHeight, windowIconFile } from "./platform";
 import type { ApiConfigReply } from "./preload";
 import { createResultWindowSaver, readResultWindow, resultWindowFileName, writeResultWindow, type SavedResultWindow } from "./result-window-file";
@@ -146,16 +147,33 @@ type ResultBrowser = {
   isDestroyed(): boolean;
 };
 
+/** Um temporizador que se cancela, para a gravação do lugar das janelas. */
+function scheduleSave(run: () => void, ms: number): () => void {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+}
+
+/**
+ * O lugar da janela principal (`main-window.json`, RN-JANELA-002 a 004). `mainPlace` é o último que uma janela do app mudou nesta abertura: com várias
+ * abertas, vale a que se moveu ou fechou por último.
+ */
+const mainWindowFilePath = join(app.getPath("userData"), mainWindowFileName);
+let mainPlace: SavedResultWindow | null = null;
+const mainPlaceSaver = createResultWindowSaver({
+  what: "janela principal",
+  write: (saved) => writeResultWindow(mainWindowFilePath, saved),
+  now: () => Date.now(),
+  schedule: scheduleSave,
+  log: (message) => console.log(`[prism] ${message}`),
+});
+
 /** O lugar lembrado (`result-window.json`, RN-ABAS-013): lido na primeira janela do resultado desta abertura; depois, o último que uma janela mudou. */
 const resultWindowFilePath = join(app.getPath("userData"), resultWindowFileName);
 let rememberedPlace: SavedResultWindow | null | undefined;
 const resultSaver = createResultWindowSaver({
   write: (saved) => writeResultWindow(resultWindowFilePath, saved),
   now: () => Date.now(),
-  schedule(run, ms) {
-    const timer = setTimeout(run, ms);
-    return () => clearTimeout(timer);
-  },
+  schedule: scheduleSave,
   log: (message) => console.log(`[prism] ${message}`),
 });
 
@@ -793,9 +811,10 @@ function settleBounds(window: BrowserWindow, bounds: Rect, moment: string) {
 
 /**
  * Cria uma janela do app escondida: quem decide quando ela aparece é quem a pediu (a primeira, `startUp`, depois de a tela estar pronta para ser
- * vista, RN-MARCA-003; as outras, assim que estão prontas). Sem `bounds`, o tamanho de sempre, no centro da tela.
+ * vista, RN-MARCA-003; as outras, assim que estão prontas). Sem `bounds`, o tamanho de sempre, no centro da tela. `maximized`: ela aparece maximizada
+ * (RN-JANELA-002), e `bounds` é o tamanho a que volta.
  */
-function createAppWindow(bounds?: Rect) {
+function createAppWindow(bounds?: Rect, maximized = false) {
   const id = ++lastWindowId;
   const window = new BrowserWindow({
     ...(bounds ?? { width: 1440, height: 900 }),
@@ -860,10 +879,43 @@ function createAppWindow(bounds?: Rect) {
     void dbeaverSource.releaseWindow(id);
   });
 
+  // RN-JANELA-002 a 004: o lugar desta janela, gravado enquanto ela se move ou muda de tamanho e quando fecha. Escondida, à espera da abertura, ela ainda não
+  // está em lugar nenhum. `ownPlace` é o último lugar dela, o que vale se ela fechar minimizada ou em tela cheia.
+  let shown = false;
+  let ownPlace: SavedResultWindow | null = null;
+  const placeNow = () => {
+    const at = window.getBounds();
+    return placeToRemember({
+      normal: window.getNormalBounds(),
+      bounds: at,
+      maximized: window.isMaximized(),
+      minimized: window.isMinimized(),
+      fullScreen: window.isFullScreen(),
+      display: screen.getDisplayMatching(at),
+    });
+  };
+  const placeChanged = () => {
+    const place = shown && !window.isDestroyed() ? placeNow() : null;
+    if (place === null) return;
+    ownPlace = place;
+    mainPlace = place;
+    mainPlaceSaver.change(place);
+  };
+  const placeClosed = () => {
+    if (!shown) return;
+    // Com o app saindo, todas fecham juntas, em ordem de abertura, e isso não é a pessoa escolher a última: vale a que se moveu ou fechou antes.
+    if (quitting === "no") mainPlace = placeNow() ?? ownPlace ?? mainPlace;
+    if (mainPlace !== null) mainPlaceSaver.close(mainPlace);
+  };
+  window.on("move", placeChanged);
+  window.on("resize", placeChanged);
+  window.on("maximize", placeChanged);
+  window.on("unmaximize", placeChanged);
+
   // RN-ABAS-004: fechar a janela fecha as abas dela, com as perguntas de fechar cada uma. Quem pergunta é a tela; quando as abas fecharam, ela pede
   // `prism:windows-close` e o fechamento passa. Sem área de trabalho montada (o login, a tela recarregando) e com o app saindo, fecha direto.
   window.on("close", (event) => {
-    if (quitting !== "no" || closeApproved.has(id) || !hub.isReady(id)) return;
+    if (quitting !== "no" || closeApproved.has(id) || !hub.isReady(id)) return placeClosed();
 
     event.preventDefault();
     // RN-ABAS-007: a última janela fecha o app, e as abas dela voltam na próxima entrada: a tela só pergunta pelo que não volta.
@@ -916,14 +968,24 @@ function createAppWindow(bounds?: Rect) {
     hubWindow,
     whenReadyToShow: () => ready,
     show() {
-      if (!window.isDestroyed()) window.show();
+      if (window.isDestroyed()) return;
+      // Só agora: maximizar também mostra a janela, e antes disto quem está na tela é o splash (RN-MARCA-003).
+      if (maximized) window.maximize();
+      window.show();
+      shown = true;
+      ownPlace = placeNow();
     },
   };
 }
 
-/** A janela da abertura: a primeira do centro das janelas. */
+/** A janela da abertura: a primeira do centro das janelas. Reabre onde a última fechou (RN-JANELA-002); sem lugar lembrado, no de sempre. */
 function createMainWindow() {
-  const created = createAppWindow();
+  const remembered = readMainWindow(mainWindowFilePath);
+  const workAreas = screen.getAllDisplays().map((display) => display.workArea);
+  const created =
+    remembered === null
+      ? createAppWindow()
+      : createAppWindow(placeMainWindow({ remembered, workAreas, primaryWorkArea: screen.getPrimaryDisplay().workArea }), remembered.maximized);
   hub.add(created.hubWindow);
   return created;
 }

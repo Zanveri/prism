@@ -1,5 +1,5 @@
 import type { Point, Rect } from "./window-hub";
-import { resultWindowFirst, resultWindowMinimum, type SavedResultWindow } from "./result-window-file";
+import { resultWindowFirst, resultWindowMinimum, type SavedResultWindow, type WindowMinimum } from "./result-window-file";
 
 /** O deslocamento da cascata: a janela do resultado que abriria em cima de outra abre tanto abaixo e à direita (RN-ABAS-013). */
 export const cascadeStep = 32;
@@ -15,8 +15,11 @@ export function fitInto(rect: Rect, workArea: Rect): Rect {
 
 const contains = (rect: Rect, point: Point) => point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.width && point.y < rect.y + rect.height;
 
-const centered = (size: { width: number; height: number }, workArea: Rect): Rect =>
+export const centered = (size: { width: number; height: number }, workArea: Rect): Rect =>
   fitInto({ x: workArea.x + Math.round((workArea.width - size.width) / 2), y: workArea.y + Math.round((workArea.height - size.height) / 2), ...size }, workArea);
+
+/** O monitor onde a barra de título do lugar lembrado (o canto de cima, um pouco para dentro) ainda está; sem ele, o lugar não vale mais. */
+export const areaOfTitleBar = (remembered: SavedResultWindow, workAreas: readonly Rect[]) => workAreas.find((area) => contains(area, { x: remembered.x + 40, y: remembered.y + 20 }));
 
 export type PlaceInput = {
   /** O lugar lembrado (`result-window.json`), se há. */
@@ -44,8 +47,8 @@ export function placeResultWindow({ remembered, drop, openerWorkArea, workAreas,
   const size = remembered === null ? resultWindowFirst : { width: Math.max(remembered.width, resultWindowMinimum.width), height: Math.max(remembered.height, resultWindowMinimum.height) };
   if (drop !== null) return fitInto({ x: drop.at.x, y: drop.at.y, ...size }, drop.workArea);
 
-  // O lugar lembrado vale se a barra de título dele (o canto de cima, um pouco para dentro) ainda está em algum monitor.
-  const where = remembered === null ? undefined : workAreas.find((area) => contains(area, { x: remembered.x + 40, y: remembered.y + 20 }));
+  // O lugar lembrado vale se a barra de título dele ainda está em algum monitor.
+  const where = remembered === null ? undefined : areaOfTitleBar(remembered, workAreas);
   const [first, area] = remembered !== null && where !== undefined ? [fitInto({ x: remembered.x, y: remembered.y, ...size }, where), where] : [centered(size, openerWorkArea), openerWorkArea];
 
   let rect = first;
@@ -59,8 +62,8 @@ export function placeResultWindow({ remembered, drop, openerWorkArea, workAreas,
 }
 
 /** O lugar a gravar: o tamanho de uma janela sem maximizar (`getNormalBounds()`), arredondado, e se estava maximizada. */
-export function savedPlace(normal: Rect, maximized: boolean): SavedResultWindow {
-  return { x: Math.round(normal.x), y: Math.round(normal.y), width: Math.max(Math.round(normal.width), resultWindowMinimum.width), height: Math.max(Math.round(normal.height), resultWindowMinimum.height), maximized };
+export function savedPlace(normal: Rect, maximized: boolean, minimum: WindowMinimum = resultWindowMinimum): SavedResultWindow {
+  return { x: Math.round(normal.x), y: Math.round(normal.y), width: Math.max(Math.round(normal.width), minimum.width), height: Math.max(Math.round(normal.height), minimum.height), maximized };
 }
 
 /** Dois retângulos iguais (a conferência dos limites depois de criada a janela, RN-ABAS-010). */
