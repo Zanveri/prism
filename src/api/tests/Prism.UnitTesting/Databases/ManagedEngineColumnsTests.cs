@@ -88,4 +88,32 @@ public sealed class ManagedEngineColumnsTests : IDisposable
         Assert.Matches(@"WHEN rf\.RDB\$IDENTITY_TYPE = 0 THEN 'always'\s+WHEN rf\.RDB\$IDENTITY_TYPE IS NOT NULL THEN 'byDefault'", sql);
         Assert.Matches(@"CASE WHEN rf\.RDB\$IDENTITY_TYPE IS NULL THEN 0 ELSE 1 END AS is_identity\s+FROM RDB\$RELATION_FIELDS", sql);
     }
+
+    /// <summary>
+    /// O MySQL guarda o literal sem aspas, e só ele sabe dizer que `novo` é texto e `uuid()` é expressão. O MariaDB já devolve com aspas, também quando a conexão
+    /// foi criada como MySQL.
+    /// </summary>
+    [Trait("MySqlDatabaseConnection", "GetColumnsAsync")]
+    [Fact(DisplayName = "OK o padrão de texto e de data do MySQL sai entre aspas, e a expressão, o CURRENT_TIMESTAMP e o MariaDB ficam como estão")]
+    public void ColumnsSql_ShouldQuoteTheLiteralDefaultsOfMySql()
+    {
+        //Arrange
+        var settings = new ConnectionSettings(EDatabaseEngine.MySql, "db.exemplo.local", 1, "estoque", "analista", "segredo");
+
+        //Act
+        var sql = ColumnsSql(new MySqlDatabaseConnection(settings, Logger.None));
+
+        //Assert
+        Assert.Contains("THEN QUOTE(COLUMN_DEFAULT) ELSE COLUMN_DEFAULT END AS default_value", sql, StringComparison.Ordinal);
+        foreach (var condition in new[]
+        {
+            "DATA_TYPE IN ('char', 'varchar', 'enum', 'set', 'date', 'time', 'datetime', 'timestamp')",
+            "COLUMN_DEFAULT IS NOT NULL",
+            "EXTRA NOT LIKE '%DEFAULT_GENERATED%'",
+            "NOT (DATA_TYPE IN ('datetime', 'timestamp') AND COLUMN_DEFAULT LIKE 'CURRENT_TIMESTAMP%')",
+            "VERSION() NOT LIKE '%MariaDB%'"
+        })
+            Assert.Contains(condition, sql, StringComparison.Ordinal);
+        Assert.Contains("COLUMN_DEFAULT AS default_value", ColumnsSql(Connection(EDatabaseEngine.MariaDb)), StringComparison.Ordinal);
+    }
 }
