@@ -22,19 +22,18 @@ export function createFakePage() {
   const answers = new Map<string, FakeElement>();
   const state = { active: null as FakeElement | null, popup: false, lists: [] as boolean[] };
 
-  /**
-   * O que o `querySelector` do `document` responde a um seletor: o elemento posto em `answer`, ou o que o diálogo, o menu ou a lista abertos (`popup`) são. As listas
-   * postas em `setLists` só respondem ao seletor que as inclui (o do `popupOpen`), e não ao dos diálogos e menus.
-   */
+  /** O que o `querySelector` do `document` responde a um seletor: o elemento posto em `answer`. */
   function query(selector: string) {
-    if (selector.includes("aria-modal") && (state.popup || (selector.includes("listbox") && state.lists.length > 0))) return {} as Element;
     return (answers.get(selector) ?? null) as unknown as Element | null;
   }
 
-  /** O que o `querySelectorAll` responde: as listas (`role=listbox`) de `setLists`, cada uma com o `closest` que diz se é a lista de sugestões de um editor (`.cm-tooltip`). */
+  /**
+   * O que o `querySelectorAll` responde ao seletor do que está aberto (`popupOpen` e `popupTakesFocus`): o diálogo, o menu ou a lista (`popup`), o `combobox` que diz
+   * ter a lista aberta e, só para quem pergunta também por ela, a lista de sugestões de um editor (`.cm-tooltip`).
+   */
   function queryAll(selector: string) {
-    if (selector !== '[role="listbox"]') return [];
-    return state.lists.map((inEditor) => ({ closest: (ancestor: string) => (inEditor && ancestor === ".cm-tooltip" ? {} : null) }) as unknown as Element);
+    if (!selector.includes("aria-modal")) return [];
+    return [...(state.popup ? [{}] : []), ...state.lists.filter((inEditor) => selector.includes(inEditor ? ".cm-tooltip" : 'role="combobox"')).map(() => ({}))] as Element[];
   }
 
   const body = element({ id: "body", tag: "BODY" });
@@ -125,7 +124,7 @@ export function createFakePage() {
     answer: (selector: string, el: FakeElement | null) => void (el === null ? answers.delete(selector) : answers.set(selector, el)),
     /** Há (ou não) um diálogo modal, um menu ou uma lista aberta. */
     setPopup: (open: boolean) => void (state.popup = open),
-    /** As listas (`role=listbox`) abertas: `true` é a lista de sugestões de um editor (dentro de um `.cm-tooltip`), `false`, a de outro lugar (um seletor, a lista de conexões). */
+    /** As listas abertas: `true` é a lista de sugestões de um editor (dentro de um `.cm-tooltip`), `false`, a de outro lugar (um seletor, a lista de conexões). */
     setLists: (lists: boolean[]) => void (state.lists = lists),
     /** O foco vai a este elemento (ou ao corpo, com `null`), como se a pessoa o tivesse levado. */
     focus: (el: FakeElement | null) => {

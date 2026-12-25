@@ -1,5 +1,6 @@
-import { autocompletion, type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
+import { autocompletion, CompletionContext, type Completion, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
 import { keywordCompletionSource, schemaCompletionSource, type SQLDialect, type SQLNamespace } from "@codemirror/lang-sql";
+import { syntaxTree } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -14,7 +15,7 @@ import { levelPathOf, type CachedLevel } from "./navigator-search";
 import { getSharedSchemaCompletion } from "./sql-catalog-cache";
 import { completionCopy as copy } from "./sql-completion.copy";
 import { uppercaseWords } from "./sql-keyword-case";
-import { statementUsesSchema } from "./sql-references";
+import { analyzeAt, statementUsesSchema } from "./sql-references";
 import { nameClosings } from "./sql-statements";
 import { quoteIdentifier, quoteOpened } from "./table-sql";
 
@@ -187,6 +188,44 @@ function named(completion: Completion, apply: string, prefix = ""): NameCompleti
 
 export const sameLevels = (a: readonly CachedLevel[], b: readonly CachedLevel[]) => a.length === b.length && a.every((level, index) => level.key === b[index].key && level.nodes === b[index].nodes);
 
+/** O nome em que o cursor está, com o que vem antes dele, ponto a ponto: letras (com acento ou não), números, `_` e `$`. */
+const nameBeforeCursor = /(?:[\p{L}\p{N}_$]+\.)*[\p{L}\p{N}_$]*/u;
+/** A palavra que o `lang-sql` lê inteira: ele não começa um nome por `_` nem por número, e não aceita letra com acento nem `$`. */
+const readWhole = (word: string) => /^(?:[a-z]\w*)?$/i.test(word);
+const wordChars = /^[\p{L}\p{N}_$]*$/u;
+/** Os nós do `lang-sql` em que um nome não começa: texto, comentário, a variável com `@` e o nome entre aspas, que ele já lê inteiro. */
+const notAWord = new Set(["String", "LineComment", "BlockComment", "SpecialVar", "QuotedIdentifier"]);
+
+/**
+ * A resposta de `source` (a do `lang-sql`) para a palavra inteira do cursor. Ele divide a que não lê (`_prisma` é um sinal e `prisma`; `ação`, duas palavras), e a
+ * sugestão entraria só no lugar do último pedaço: `__prisma_migrations`. Aí ele é perguntado no começo dela, onde diz o que vale depois do ponto ou sem ele.
+ */
+function forWholeWord(source: CompletionSource, context: CompletionContext, dialect: SQLDialect, engine: Engine | undefined, blankLines: boolean): CompletionResult | null {
+  // A fonte do `lang-sql` é síncrona.
+  const result = source(context) as CompletionResult | null;
+  const path = (context.matchBefore(nameBeforeCursor)?.text ?? "").split(".");
+  const from = context.pos - path[path.length - 1].length;
+  if (path.every(readWhole) && (result === null || result.from <= from)) return result;
+
+  const node = syntaxTree(context.state).resolveInner(context.pos, -1);
+  if ((notAWord.has(node.name) && node.from <= from) || (node.name === "Number" && !context.explicit)) return result;
+
+  // O nome de antes do ponto que ele não lê (`_interno.`) vai entre aspas, num texto à parte.
+  const parents = path.slice(0, -1);
+  if (!parents.every(readWhole)) {
+    const doc = parents.map((parent) => `${quoteIdentifier(parent, engine)}.`).join("");
+    const nested = source(new CompletionContext(EditorState.create({ doc, extensions: dialect.extension }), doc.length, true)) as CompletionResult | null;
+    return nested === null ? null : { ...nested, from, validFor: wordChars };
+  }
+
+  const whole = source(new CompletionContext(context.state, from, true)) as CompletionResult | null;
+  if (whole === null) return null;
+  // Os apelidos (`constant`) ele também divide: valem os que o leitor do projeto acha.
+  const analysis = parents.length > 0 ? null : analyzeAt(context.state.doc.toString(), context.pos, engine, blankLines);
+  const aliases = new Set([analysis?.references ?? [], ...(analysis?.outerReferences ?? [])].flat().flatMap(({ aliasText }) => aliasText ?? []));
+  return { ...whole, options: [...whole.options.filter((option) => option.type !== "constant"), ...[...aliases].map((label): Completion => ({ label, type: "constant" }))], validFor: wordChars };
+}
+
 export type SharedCompletionCache = {
   queryClient: QueryClient;
   connectionId: () => string | null;
@@ -252,8 +291,7 @@ export function namesSource(
         : (built.plain ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, false) }));
     }
 
-    // A fonte do `lang-sql` é síncrona.
-    const result = source(context) as CompletionResult | null;
+    const result = forWholeWord(source, context, dialect, engine, readBlankLines?.() ?? false);
     const opening = result === null ? "" : context.state.sliceDoc(result.from, result.from + 1);
     if (result === null || nameClosings[opening] === undefined) return result;
 
@@ -314,7 +352,11 @@ function keywordsSource(dialect: SQLDialect): CompletionSource {
 
   return (context) => {
     const start = context.matchBefore(wordBeforeCursor)?.from ?? context.pos;
-    return start > 0 && context.state.sliceDoc(start - 1, start) === "." ? null : keywords(context);
+    if (start > 0 && context.state.sliceDoc(start - 1, start) === ".") return null;
+
+    // Ela só lê letra sem acento: em `ação` sobraria o `o`, que traria `object` para depois do `açã`.
+    const result = keywords(context) as CompletionResult | null;
+    return result !== null && result.from > start ? null : result;
   };
 }
 

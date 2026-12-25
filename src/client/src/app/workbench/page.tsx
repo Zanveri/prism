@@ -28,6 +28,7 @@ import { dbeaverEntry, inviteStep, startHerePhaseOf, type StartHerePhase } from 
 import { hideFocusTarget, navigatorShortcut, navigatorShortcutLabels } from "./_lib/navigator-layout";
 import { newGenericScriptShortcut, quickOpenShortcut } from "./_lib/quick-open";
 import { openFileShortcut } from "./_lib/sql-files";
+import { modalOpen } from "./_lib/tab-focus";
 import { importedReveal, keepsTransfer, transferRequests, type TransferDialogOpen, type TransferRequest } from "./_lib/transfer-requests";
 import { useNavigatorHidden } from "./_lib/use-navigator-layout";
 import { useOpenSqlFiles } from "./_lib/use-open-sql-files";
@@ -264,7 +265,7 @@ export function WorkbenchPage() {
     if (!onScreen) return;
 
     function onKeyDown(event: globalThis.KeyboardEvent) {
-      const ctx = { onScreen: true, modalOpen: document.querySelector('[aria-modal="true"], dialog[open]') !== null, locked: vaultLock.isLocked() };
+      const ctx = { onScreen: true, modalOpen: modalOpen(), locked: vaultLock.isLocked() };
       if (quickOpenShortcut(event, ctx)) {
         event.preventDefault();
         if (!event.repeat) setQuickOpen(true);

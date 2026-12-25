@@ -11,6 +11,7 @@ import { containingNames, matchName } from "./name-completion";
 import type { NavKind, NavNode } from "./navigator-model";
 import { fold, type CachedLevel } from "./navigator-search";
 import { sqlCompletion } from "./sql-completion";
+import { sqlDialectOf } from "./sql-dialect";
 
 // Os relógios da biblioteca (ela espera um pouco depois da tecla) andam com o teste, e a data parada deixa a árvore sintática sair inteira (`freezeParseBudget`).
 beforeAll(() => {
@@ -169,6 +170,140 @@ describe("o completar do editor acha o nome pelo meio (RN-SQL-026)", () => {
     expect(result.options[1]).toBe(options[1]);
     expect(result.options[0].displayLabel).toBe("tb_apontamento");
     expect(result.getMatch?.(result.options[0])).toEqual([3, 8]);
+  });
+});
+
+// O leitor do `lang-sql` não começa um nome por `_` nem por número, e não aceita letra com acento nem `$`: para ele, `_prisma` é um sinal e a palavra `prisma`.
+describe("a sugestão troca a palavra inteira, também a que o `lang-sql` não lê inteira (RN-SQL-026)", () => {
+  const informix: Engine = 3;
+  const mysql: Engine = 5;
+  const sqlServer: Engine = 7;
+  const sqlite: Engine = 4;
+  const levels: CachedLevel[] = [
+    { key: ["tree", "c1", "schemas"], nodes: ["public", "_interno", "ação"].map((name) => node("schema", name)) },
+    { key: ["tree", "c1", "schema", "public", "objects", "tables"], nodes: ["_prisma_migrations", "tb_apontamento", "tb_mes_ordem", "ação_mensal", "v$session", "2024_vendas", "pedido"].map((name) => node("table", name)) },
+    { key: ["tree", "c1", "schema", "_interno", "objects", "tables"], nodes: ["_fila", "lote"].map((name) => node("table", name)) },
+    { key: ["tree", "c1", "schema", "ação", "objects", "tables"], nodes: [node("table", "etapa")] },
+  ];
+  const listFor = (text: string, engine: Engine = postgres, mode: "auto" | "always" = "auto") => {
+    const dialect = sqlDialectOf(engine);
+    return completionList(text, [sql({ dialect }), sqlCompletion({ dialect, engine, levels: () => levels, schemaCompletion: () => mode })]);
+  };
+  /** O texto depois de digitar `typed` e aceitar a sugestão `name`. */
+  async function chosen(text: string, typed: string, name: string, engine?: Engine, mode?: "always"): Promise<string> {
+    const list = listFor(text, engine, mode);
+    await list.type(typed);
+    list.choose(name);
+    expect(list.accept()).toBe(true);
+    return list.text();
+  }
+
+  it.each([
+    ["_p", "_prisma_migrations", "_prisma_migrations"],
+    ["_prisma", "_prisma_migrations", "_prisma_migrations"],
+    ["_prisma_migrations", "_prisma_migrations", "_prisma_migrations"],
+    ["_apont", "tb_apontamento", "tb_apontamento"],
+    ["ação", "ação_mensal", '"ação_mensal"'],
+    ["açã", "ação", '"ação"'],
+    ["v$ses", "v$session", "v$session"],
+    ["2024_v", "2024_vendas", '"2024_vendas"'],
+    ["_int", "_interno", "_interno"],
+  ])("`%s` e a sugestão `%s` escrevem %s", async (typed, name, written) => {
+    expect(await chosen("select * from |", typed, name)).toBe(`select * from ${written}`);
+    expect(await chosen("select |", typed, name)).toBe(`select ${written}`);
+    expect(await chosen("|", typed, name)).toBe(written);
+  });
+
+  it.each([
+    [postgres, "_prisma_migrations", '"ação_mensal"'],
+    [db2, '"_prisma_migrations"', '"ação_mensal"'],
+    [informix, "_prisma_migrations", '"ação_mensal"'],
+    [mysql, "_prisma_migrations", "`ação_mensal`"],
+    [sqlServer, "_prisma_migrations", '"ação_mensal"'],
+  ])("no banco %s, com as aspas de cada um", async (engine, underscored, accented) => {
+    expect(await chosen("select * from |", "_pri", "_prisma_migrations", engine)).toBe(`select * from ${underscored}`);
+    expect(await chosen("select * from |", "aç", "ação_mensal", engine)).toBe(`select * from ${accented}`);
+  });
+
+  it.each([
+    [postgres, '"', '"'],
+    [db2, '"', '"'],
+    [mysql, "`", "`"],
+    [sqlServer, "[", "]"],
+  ])("no banco %s, com %s já aberta, o nome inteiro entra entre elas", async (engine, opening, closing) => {
+    for (const [typed, name] of [["_pri", "_prisma_migrations"], ["_apont", "tb_apontamento"], ["açã", "ação_mensal"], ["v$s", "v$session"]]) {
+      expect(await chosen("select * from |", opening + typed, opening + name + closing, engine)).toBe(`select * from ${opening}${name}${closing}`);
+    }
+  });
+
+  it("depois do ponto, só os nomes do esquema, também quando é o nome dele que o `lang-sql` não lê inteiro", async () => {
+    expect(await chosen("select * from |", "public._pri", "_prisma_migrations")).toBe("select * from public._prisma_migrations");
+    expect(await chosen("select * from public.|", "_apont", "tb_apontamento")).toBe("select * from public.tb_apontamento");
+    expect(await chosen("select * from |", "_interno.lo", "lote")).toBe("select * from _interno.lote");
+    expect(await chosen("select * from |", "_interno._f", "_fila")).toBe("select * from _interno._fila");
+    expect(await chosen('select * from "_interno".|', "_f", "_fila")).toBe('select * from "_interno"._fila');
+    expect(await chosen("select * from |", "ação.et", "etapa")).toBe("select * from ação.etapa");
+    expect(await chosen("select * from |", "_interno.lo", "lote", mysql)).toBe("select * from _interno.lote");
+
+    const list = listFor("select * from |");
+    await list.type("_interno.");
+    expect(list.names()).toEqual(["_fila", "lote"]);
+  });
+
+  it("com o esquema sempre na frente, ele entra uma vez, no lugar da palavra", async () => {
+    expect(await chosen("select * from |", "_pri", "_prisma_migrations", postgres, "always")).toBe("select * from public._prisma_migrations");
+  });
+
+  it("o cifrão no meio do nome não começa uma variável do SQLite, e a variável com `@` não é nome", async () => {
+    expect(await chosen("select * from |", "v$ses", "v$session", sqlite)).toBe("select * from v$session");
+
+    const list = listFor("select |", sqlServer);
+    await list.type("@_pri");
+    expect(list.names()).toEqual([]);
+  });
+
+  it("no meio da palavra, troca o que está antes do cursor, como em qualquer outra", async () => {
+    expect(await chosen("select * from |ido", "ped", "pedido")).toBe("select * from pedidoido");
+    expect(await chosen("select * from |sma", "_pri", "_prisma_migrations")).toBe("select * from _prisma_migrationssma");
+    expect(await chosen("select * from |ão", "aç", "ação_mensal")).toBe('select * from "ação_mensal"ão');
+  });
+
+  it("a palavra que é um tipo do banco também é trocada inteira, com Ctrl+Espaço", async () => {
+    const list = completionList("select * from date|", editorWith(tree(["date_dim"])));
+    await list.open();
+    list.choose("date_dim");
+    list.accept();
+    expect(list.text()).toBe("select * from date_dim");
+  });
+
+  it("o apelido que começa por `_` ou tem acento é sugerido inteiro", async () => {
+    expect(await chosen("select * from pedido _ped where |", "_p", "_ped")).toBe("select * from pedido _ped where _ped");
+    expect(await chosen("select * from pedido peça where |", "peç", "peça")).toBe("select * from pedido peça where peça");
+  });
+
+  it("nenhuma palavra-chave entra no meio da palavra: `ação` não oferece `object`, nem `v$ses`, `session`", async () => {
+    for (const [typed, names] of [["ação", ["ação", "ação_mensal"]], ["v$ses", ["v$session"]], ["ações", []]] as const) {
+      const list = listFor("select * from |");
+      await list.type(typed);
+      expect(list.names(), typed).toEqual(names);
+    }
+  });
+
+  it("dentro de um texto, de um comentário e num número, nada, como antes", async () => {
+    for (const text of ["select '|", "select $$ |", "-- |", "/* |", "select 1 limit |"]) {
+      const list = listFor(text);
+      await list.type(text.endsWith("limit |") ? "2024" : "_pri");
+      expect(list.names(), text).toEqual([]);
+    }
+  });
+
+  it("a palavra inteira segue filtrando a lista aberta, sem perguntar de novo", async () => {
+    const read = vi.fn(() => levels);
+    const list = completionList("select * from |", [sql({ dialect: PostgreSQL }), sqlCompletion({ dialect: PostgreSQL, engine: postgres, levels: read })]);
+
+    await list.type("_prisma");
+    expect(list.names()).toEqual(["_prisma_migrations"]);
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });
 
