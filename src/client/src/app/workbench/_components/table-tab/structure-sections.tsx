@@ -9,8 +9,9 @@ import { breakableParts, entryMark, visibleStructureSections, type EntryMark, ty
 import type { TablePermissionChange, TablePermissions } from "../../_lib/database-sessions.schema";
 import { countRolesWithPermissions } from "../../_lib/table-permissions";
 import type { DdlState } from "../../_lib/table-ddl";
-import type { LevelView, StructureColumn, StructureForeignKey, StructureIndex } from "../../_lib/table-structure";
+import type { ColumnFill, LevelView, StructureColumn, StructureForeignKey, StructureIndex } from "../../_lib/table-structure";
 import { workbenchCopy } from "../../_lib/workbench.copy";
+import { SqlViewer } from "../generate-sql/sql-viewer";
 import { PermissionsSection } from "./permissions-section";
 import { StructureNav, structurePanelId, structureTabId, type NavEntry } from "./structure-nav";
 import { useNavOrientation } from "./use-nav-orientation";
@@ -27,7 +28,8 @@ const text = copy.structure;
  * célula, e então a tabela cabe no painel em vez de empurrá-lo. Escolhi quebrar, e não cortar com reticências e `title`, porque o que mais importa num
  * nome de restrição ou de índice é o fim dele (`..._system_id`, `..._systems_id`), e ele seria o que as reticências esconderiam. Os nomes ainda ganham um ponto
  * de quebra depois de cada `_` e `.` (`Breakable`), para a linha cair entre as palavras; o `anywhere` fica como último recurso. As células de uma palavra só e
- * de largura conhecida (o número, "sim" e "não", a marca de chave) não quebram.
+ * de largura conhecida (o número, "sim" e "não", a marca de chave) não quebram. O padrão é a exceção (`Fill`): uma expressão não tem tamanho, e o que passa de
+ * duas linhas fica na dica.
  */
 const headerCell = "sticky top-0 z-10 h-9 border-b border-border bg-raised px-4 text-left text-xs font-medium whitespace-nowrap text-muted";
 const cell = "h-9 border-b border-selected px-4 py-2";
@@ -85,6 +87,34 @@ function Keys({ keys }: { keys: StructureColumn["keys"] }) {
   );
 }
 
+/**
+ * O que preenche a coluna quando o valor não vem (RN-CAT-012): o padrão e a expressão da coluna gerada como o banco os descreve, na fonte de código, ou a
+ * identidade. Cortado em duas linhas, com o texto inteiro na dica; a da identidade explica o que o banco faz.
+ */
+function Fill({ fill }: { fill: ColumnFill }) {
+  if (fill === null) return null;
+
+  const copy = text.columns.fill;
+  switch (fill.kind) {
+    case "default":
+      return (
+        <div title={fill.expression} className={cn("line-clamp-2", mono)}>
+          {fill.expression}
+        </div>
+      );
+    case "identity":
+      return <div title={fill.always ? copy.identityAlwaysHint : copy.identityByDefaultHint}>{fill.always ? copy.identityAlways : copy.identityByDefault}</div>;
+    case "generated":
+      return fill.expression === null ? (
+        <div>{copy.generatedByDatabase}</div>
+      ) : (
+        <div title={fill.expression} className="line-clamp-2">
+          {copy.generated} <span className={mono}>{fill.expression}</span>
+        </div>
+      );
+  }
+}
+
 /** O que a seção mostra no lugar da tabela: o carregando, o erro (a mensagem do banco, com "Tentar de novo") ou o vazio. Pronta, a tabela dela. */
 function LevelBody({ view, empty, onRetry, children }: { view: LevelView; empty: string; onRetry: () => void; children: ReactNode }) {
   switch (view.kind) {
@@ -114,12 +144,31 @@ function LevelBody({ view, empty, onRetry, children }: { view: LevelView; empty:
 
 /**
  * O corpo da seção DDL (RN-TABELA-008): o `CREATE TABLE` que o Prism monta do catálogo, com o aviso de que não é o DDL do banco. É texto para ler e copiar: o
- * Prism não o executa. O aviso fica sempre à vista, e a primeira linha do texto copiado o repete. Uma visão não tem `CREATE TABLE`: a seção diz que o Prism não
- * monta o DDL de visões. Sem saber se o objeto é tabela ou visão (a árvore da conexão ainda não o mostrou), o texto sai com o aviso de que pode ser uma visão.
+ * Prism não o executa. O aviso fica sempre à vista, e a primeira linha do texto copiado o repete. Sem saber se o objeto é tabela ou visão (a árvore da conexão
+ * ainda não o mostrou, e o banco não devolveu o código de uma visão), o texto sai com o aviso de que pode ser uma visão.
  * As linhas compridas (a de uma chave estrangeira composta passa de 150 caracteres) quebram, em vez de rolar na horizontal: o botão copia o texto, e não a quebra.
+ *
+ * Uma visão não tem `CREATE TABLE`: a seção mostra o código que o banco guarda (RN-CAT-011), com o realce do SQL do banco. O foco não vai para ele: a seção abre
+ * pela lista lateral, que anda pelas setas.
  */
-function DdlBody({ ddl }: { ddl: DdlState }) {
+function DdlBody({ ddl, onRetry }: { ddl: DdlState; onRetry: () => void }) {
   const warningId = useId();
+
+  if (ddl.kind === "view") {
+    return (
+      <LevelBody view={ddl.level} empty={text.ddl.view.missing} onRetry={onRetry}>
+        {null}
+      </LevelBody>
+    );
+  }
+  if (ddl.kind === "viewCode") {
+    return (
+      <div className="flex flex-col gap-3 px-4 py-3">
+        <p className="text-xs text-muted">{text.ddl.view.hint}</p>
+        <SqlViewer text={ddl.text} engine={ddl.engine} label={text.ddl.view.title} autoFocus={false} maxHeight="none" />
+      </div>
+    );
+  }
 
   return (
     <>
@@ -130,8 +179,6 @@ function DdlBody({ ddl }: { ddl: DdlState }) {
         <p className="px-4 py-3 text-muted">{text.ddl.unavailable}</p>
       ) : ddl.kind === "empty" ? (
         <p className="px-4 py-3 text-muted">{text.ddl.empty}</p>
-      ) : ddl.kind === "view" ? (
-        <p className="px-4 py-3 text-body">{text.ddl.view}</p>
       ) : (
         <>
           {ddl.maybeView ? <p className="px-4 pt-2 text-xs text-accent">{text.ddl.maybeView}</p> : null}
@@ -168,6 +215,8 @@ type StructureSectionsProps = {
   /** O DDL aproximado (RN-TABELA-008), montado de tudo o que a Estrutura já carregou, e o botão de copiá-lo. */
   ddl: DdlState;
   onCopyDdl: (ddl: string) => void;
+  /** RN-CAT-011: "Abrir no editor", do código da visão. */
+  onOpenInEditor?: (sql: string) => void;
   fetching: boolean;
   onRefresh: () => void;
   /** "Ver no diagrama", do canvas (`TabelaDetalhe`). */
@@ -203,6 +252,7 @@ export function StructureSections({
   permissions,
   ddl,
   onCopyDdl,
+  onOpenInEditor,
   fetching,
   onRefresh,
   onOpenDiagram,
@@ -231,7 +281,9 @@ export function StructureSections({
   const sections = visibleStructureSections(permissions !== undefined);
   const activeSection: StructureSection = sections.includes(section) ? section : "columns";
   const entries: NavEntry[] = sections.map((id) => ({ id, label: id === "columns" ? columnsLabel : entryLabels[id], mark: marks[id] }));
-  const copyText = ddl.kind === "ready" ? ddl.text : null;
+  const copyText = ddl.kind === "ready" || ddl.kind === "viewCode" ? ddl.text : null;
+  const isView = ddl.kind === "view" || ddl.kind === "viewCode";
+  const sectionTitle = activeSection === "columns" ? columnsLabel : activeSection === "ddl" && isView ? text.ddl.view.title : sectionTitles[activeSection];
 
   const extraColumns = enrichment?.extraColumns ?? [];
   const columnValues = enrichment?.columnValues ?? {};
@@ -338,6 +390,9 @@ export function StructureSections({
                   {text.columns.nullable}
                 </th>
                 <th scope="col" className={headerCell}>
+                  {text.columns.defaultValue}
+                </th>
+                <th scope="col" className={headerCell}>
                   {text.columns.key}
                 </th>
                 {showCatalogDescription ? (
@@ -386,8 +441,14 @@ export function StructureSections({
                         </td>
                       );
                     })}
-                    <td className={cn(textCell, mono, "text-body")}>{row.type}</td>
+                    <td className={cn(textCell, mono, "text-body")}>
+                      {row.type}
+                      {row.collation === null ? null : <span className="block font-sans text-xs text-muted">{text.columns.collation(row.collation)}</span>}
+                    </td>
                     <td className={cn(cell, "whitespace-nowrap text-body")}>{row.nullable ? text.columns.yes : text.columns.no}</td>
+                    <td className={cn(textCell, "max-w-80 text-body")}>
+                      <Fill fill={row.fill} />
+                    </td>
                     <td className={cn(cell, "whitespace-nowrap")}>
                       <Keys keys={row.keys} />
                     </td>
@@ -490,7 +551,7 @@ export function StructureSections({
           </LevelBody>
         );
       case "ddl":
-        return <DdlBody ddl={ddl} />;
+        return <DdlBody ddl={ddl} onRetry={onRetry} />;
     }
   }
 
@@ -503,7 +564,7 @@ export function StructureSections({
 
         <div role="tabpanel" id={structurePanelId(idBase)} aria-labelledby={structureTabId(idBase, activeSection)} className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border bg-panel px-4 py-2">
-            <h3 className="text-base leading-7 font-semibold">{activeSection === "columns" ? columnsLabel : sectionTitles[activeSection]}</h3>
+            <h3 className="text-base leading-7 font-semibold">{sectionTitle}</h3>
             {hasEnrichment && tableName ? (
               <span className="rounded border border-border bg-raised px-2 py-0.5 font-mono text-xs font-semibold text-ink">
                 {tableName.toUpperCase()}
@@ -517,8 +578,13 @@ export function StructureSections({
             ) : null}
             <div className="ml-auto flex items-center gap-2">
               {activeSection === "ddl" ? (
-                <Button type="button" variant="secondary" size="compact" className="h-7 px-2.5 text-xs" aria-label={text.ddl.copyLabel} disabled={copyText === null} onClick={() => copyText !== null && onCopyDdl(copyText)}>
+                <Button type="button" variant="secondary" size="compact" className="h-7 px-2.5 text-xs" aria-label={isView ? text.ddl.view.copyLabel : text.ddl.copyLabel} disabled={copyText === null} onClick={() => copyText !== null && onCopyDdl(copyText)}>
                   {text.ddl.copy}
+                </Button>
+              ) : null}
+              {activeSection === "ddl" && isView ? (
+                <Button type="button" variant="secondary" size="compact" className="h-7 px-2.5 text-xs" disabled={copyText === null} onClick={() => copyText !== null && onOpenInEditor?.(copyText)}>
+                  {text.ddl.view.openInEditor}
                 </Button>
               ) : null}
               <Button type="button" variant="secondary" size="compact" className="h-7 px-2.5 text-xs" onClick={onOpenDiagram}>

@@ -68,7 +68,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
     /// O tipo sai com o tamanho, como se escreve num `CREATE TABLE`: `VARCHAR(80)`, `DECIMAL(12,2)`, `TIMESTAMP(12)`. RN-CAT-001: o
     /// padrão é o texto de `DEFAULT`, como o Db2 o guarda (`'abc'`, `42`, `CURRENT TIMESTAMP`). `GENERATED` diz quem gera o valor: `A` é
     /// "sempre" (a identidade, a coluna calculada e a de data da última alteração da linha) e `D`, "por padrão". A expressão da coluna
-    /// calculada está em `TEXT`, que começa por `AS (`: sai só a expressão, sem o `AS` e sem o parêntese que a envolve.
+    /// calculada está em `TEXT`, que começa por `AS (`: sai só a expressão, sem o `AS` e sem o parêntese que a envolve. RN-CAT-012: quem diz
+    /// que a coluna é identidade é `IDENTITY`, porque a de data da última alteração da linha também pode ser "por padrão".
     /// </summary>
     protected override string ColumnsSql => $@"SELECT COLNAME AS column_name,
                                                       {ColumnType} AS column_type,
@@ -79,7 +80,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                                                            ELSE ""DEFAULT""
                                                        END AS default_value,
                                                       CASE GENERATED WHEN 'A' THEN '{ColumnGeneration.Always}' WHEN 'D' THEN '{ColumnGeneration.ByDefault}' END AS generated,
-                                                      REMARKS AS comment
+                                                      REMARKS AS comment,
+                                                      CASE IDENTITY WHEN 'Y' THEN 1 ELSE 0 END AS is_identity
                                                  FROM SYSCAT.COLUMNS
                                                 WHERE TABSCHEMA = ?
                                                   AND TABNAME = ?

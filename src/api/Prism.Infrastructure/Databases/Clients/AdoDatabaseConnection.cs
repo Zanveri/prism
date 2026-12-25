@@ -331,7 +331,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
     /// <summary>
     /// Parâmetros: esquema e tabela. Colunas: nome, tipo, se aceita nulo, se é da chave primária, a posição, a expressão padrão (ou nulo) e
-    /// quem gera o valor (<see cref="ColumnGeneration"/>, ou nulo), na ordem da tabela (RN-CAT-001).
+    /// quem gera o valor (<see cref="ColumnGeneration"/>, ou nulo), na ordem da tabela (RN-CAT-001). Podem vir mais três, nesta ordem: o
+    /// comentário, se a coluna é identidade (RN-CAT-012) e a collation dela, só quando não é a padrão (RN-CAT-013). Sem a da identidade, ela é
+    /// a coluna "por padrão": é a consulta de um banco em que nenhuma identidade é "sempre" e nada mais é "por padrão".
     /// </summary>
     protected abstract string ColumnsSql { get; }
 
@@ -1662,10 +1664,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (rows.IsFailure)
             return rows.Error;
 
-        // RN-CAT-006: o que o banco não devolve é nulo, e não um texto vazio.
-        string[] chunks = [.. rows.Value.OfType<string>()];
+        // RN-CAT-006: o que o banco não devolve é nulo, e não um texto vazio (que é como o MySQL responde à conta que não pode ler o código).
+        var text = JoinChunks([.. rows.Value.OfType<string>()]);
 
-        return new ViewDefinitionInfo(chunks.Length == 0 ? null : JoinChunks(chunks));
+        return new ViewDefinitionInfo(string.IsNullOrWhiteSpace(text) ? null : text);
     }
 
     /// <summary>RN-CAT-008: duas consultas de catálogo para o esquema inteiro, e não uma por tabela: a tela desenha o esquema com esta chamada só.</summary>
@@ -2257,7 +2259,11 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (string.IsNullOrWhiteSpace(comment))
             comment = null;
 
-        return new(Text(reader, 0), Text(reader, 1), Flag(reader, 2), Flag(reader, 3), Number(reader, 4), NullableText(reader, 5), NullableText(reader, 6), comment);
+        var generated = NullableText(reader, 6);
+        var identity = reader.FieldCount > 8 ? Flag(reader, 8) : generated == ColumnGeneration.ByDefault;
+        var collation = reader.FieldCount > 9 ? NullableText(reader, 9) : null;
+
+        return new(Text(reader, 0), Text(reader, 1), Flag(reader, 2), Flag(reader, 3), Number(reader, 4), NullableText(reader, 5), generated, comment, identity, collation);
     }
 
     private static string Text(DbDataReader reader, int ordinal)

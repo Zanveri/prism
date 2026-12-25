@@ -167,9 +167,9 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                       CASE COLUMN_KEY WHEN 'PRI' THEN 1 ELSE 0 END AS is_primary_key,
                                                                       ORDINAL_POSITION AS column_position,
                                                                       COLUMN_DEFAULT AS default_value,
-                                                                      CASE WHEN EXTRA LIKE '%GENERATED%' THEN '{ColumnGeneration.Always}'
+                                                                      CASE WHEN EXTRA LIKE '% GENERATED%' THEN '{ColumnGeneration.Always}'
                                                                            WHEN EXTRA LIKE '%auto_increment%' THEN '{ColumnGeneration.ByDefault}'
-                                                                       END AS generated, NULLIF(COLUMN_COMMENT, '') AS comment
+                                                                       END AS generated_by, NULLIF(COLUMN_COMMENT, '') AS column_comment
                                                                  FROM information_schema.COLUMNS
                                                                 WHERE TABLE_SCHEMA = ?
                                                                   AND TABLE_NAME = ?
@@ -182,7 +182,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                    JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
                                                                   WHERE i.object_id = c.object_id AND i.is_primary_key = 1 AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS is_primary_key,
                                                c.column_id AS column_position,
-                                               dc.definition AS default_value,
+                                               COALESCE(dc.definition, (SELECT cc.definition FROM sys.computed_columns AS cc WHERE cc.object_id = c.object_id AND cc.column_id = c.column_id)) AS default_value,
                                                CASE WHEN c.is_computed = 1 THEN '{ColumnGeneration.Always}'
                                                     WHEN c.is_identity = 1 THEN '{ColumnGeneration.ByDefault}'
                                                 END AS generated, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment
@@ -202,11 +202,18 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                 JOIN ALL_CONS_COLUMNS cols ON cols.OWNER = cons.OWNER AND cols.CONSTRAINT_NAME = cons.CONSTRAINT_NAME
                                                                WHERE cons.OWNER = c.OWNER AND cons.TABLE_NAME = c.TABLE_NAME AND cons.CONSTRAINT_TYPE = 'P' AND cols.COLUMN_NAME = c.COLUMN_NAME) THEN 1 ELSE 0 END AS is_primary_key,
                                             c.COLUMN_ID AS column_position,
-                                            CAST(NULL AS VARCHAR2(1)) AS default_value,
-                                            CASE WHEN c.VIRTUAL_COLUMN = 'YES' THEN '{ColumnGeneration.Always}' END AS generated, (SELECT cc.COMMENTS FROM ALL_COL_COMMENTS cc WHERE cc.OWNER = c.OWNER AND cc.TABLE_NAME = c.TABLE_NAME AND cc.COLUMN_NAME = c.COLUMN_NAME) AS comment
-                                       FROM ALL_TAB_COLUMNS c
+                                            c.DATA_DEFAULT AS default_value,
+                                            CASE WHEN c.VIRTUAL_COLUMN = 'YES' THEN '{ColumnGeneration.Always}'
+                                                 WHEN c.IDENTITY_COLUMN = 'YES' THEN (SELECT CASE i.GENERATION_TYPE WHEN 'ALWAYS' THEN '{ColumnGeneration.Always}' ELSE '{ColumnGeneration.ByDefault}' END
+                                                                                        FROM ALL_TAB_IDENTITY_COLS i
+                                                                                       WHERE i.OWNER = c.OWNER AND i.TABLE_NAME = c.TABLE_NAME AND i.COLUMN_NAME = c.COLUMN_NAME)
+                                             END AS generated_by,
+                                            (SELECT cc.COMMENTS FROM ALL_COL_COMMENTS cc WHERE cc.OWNER = c.OWNER AND cc.TABLE_NAME = c.TABLE_NAME AND cc.COLUMN_NAME = c.COLUMN_NAME) AS column_comment,
+                                            CASE c.IDENTITY_COLUMN WHEN 'YES' THEN 1 ELSE 0 END AS is_identity
+                                       FROM ALL_TAB_COLS c
                                       WHERE c.OWNER = ?
                                         AND c.TABLE_NAME = ?
+                                        AND c.HIDDEN_COLUMN = 'NO'
                                       ORDER BY c.COLUMN_ID",
         EDatabaseEngine.Firebird => $@"SELECT TRIM(rf.RDB$FIELD_NAME) AS column_name,
                                               CASE f.RDB$FIELD_TYPE
@@ -232,22 +239,22 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                    AND rc.RDB$CONSTRAINT_TYPE = 'PRIMARY KEY'
                                                                    AND s.RDB$FIELD_NAME = rf.RDB$FIELD_NAME) THEN 1 ELSE 0 END AS is_primary_key,
                                               rf.RDB$FIELD_POSITION + 1 AS column_position,
-                                              CAST(NULL AS VARCHAR(1)) AS default_value,
-                                              CASE WHEN f.RDB$COMPUTED_BLR IS NOT NULL THEN '{ColumnGeneration.Always}'
-                                                   WHEN rf.RDB$IDENTITY_TYPE IS NOT NULL THEN '{ColumnGeneration.ByDefault}'
-                                               END AS generated, rf.RDB$DESCRIPTION AS comment
+                                              COALESCE(TRIM(SUBSTRING(COALESCE(rf.RDB$DEFAULT_SOURCE, f.RDB$DEFAULT_SOURCE) FROM 8)), f.RDB$COMPUTED_SOURCE) AS default_value,
+                                              TRIM(CASE WHEN f.RDB$COMPUTED_BLR IS NOT NULL THEN '{ColumnGeneration.Always}'
+                                                        WHEN rf.RDB$IDENTITY_TYPE IS NOT NULL THEN '{ColumnGeneration.ByDefault}'
+                                                    END) AS generated, rf.RDB$DESCRIPTION AS comment
                                          FROM RDB$RELATION_FIELDS rf
                                          JOIN RDB$FIELDS f ON f.RDB$FIELD_NAME = rf.RDB$FIELD_SOURCE
                                         WHERE 'PUBLIC' = ?
                                           AND TRIM(rf.RDB$RELATION_NAME) = ?
                                         ORDER BY rf.RDB$FIELD_POSITION",
-        EDatabaseEngine.ClickHouse => @"SELECT name AS column_name,
+        EDatabaseEngine.ClickHouse => $@"SELECT name AS column_name,
                                                type AS column_type,
                                                CASE WHEN type LIKE 'Nullable(%' THEN 1 ELSE 0 END AS is_nullable,
                                                is_in_primary_key AS is_primary_key,
                                                position AS column_position,
                                                NULLIF(default_expression, '') AS default_value,
-                                               CAST(NULL AS Nullable(String)) AS generated, NULLIF(comment, '') AS comment
+                                               CASE WHEN default_kind IN ('MATERIALIZED', 'ALIAS') THEN '{ColumnGeneration.Always}' END AS generated, NULLIF(comment, '') AS comment
                                           FROM system.columns
                                          WHERE database = ?
                                            AND table = ?
@@ -398,7 +405,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                           AND o.name = ?",
         EDatabaseEngine.Oracle => "SELECT TEXT AS definition FROM ALL_VIEWS WHERE OWNER = ? AND VIEW_NAME = ?",
         EDatabaseEngine.Firebird => "SELECT RDB$VIEW_SOURCE AS definition FROM RDB$RELATIONS WHERE 'PUBLIC' = ? AND TRIM(RDB$RELATION_NAME) = ? AND RDB$VIEW_BLR IS NOT NULL",
-        EDatabaseEngine.ClickHouse => "SELECT create_table_query AS definition FROM system.tables WHERE database = ? AND name = ?",
+        EDatabaseEngine.ClickHouse => "SELECT create_table_query AS definition FROM system.tables WHERE database = ? AND name = ? AND engine IN ('View', 'MaterializedView')",
         _ => "SELECT view_definition AS definition FROM information_schema.views WHERE table_schema = ? AND table_name = ?"
     };
 
@@ -933,6 +940,10 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
 
         if (tokenOf is null)
             return;
+
+        // O Oracle guarda o código da visão e o padrão da coluna em colunas LONG, e o driver as devolve vazias quando não se diz quanto ler (-1 é tudo).
+        if (engine == EDatabaseEngine.Oracle)
+            command.GetType().GetProperty("InitialLONGFetchSize")?.SetValue(command, -1);
 
         var markers = ParameterMarkers.Find(command.CommandText, QueryDialect);
         if (markers.Count > 0)

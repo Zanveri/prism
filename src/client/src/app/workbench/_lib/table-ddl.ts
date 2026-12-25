@@ -1,8 +1,9 @@
 import type { Engine } from "@/components/ui/engine-tag";
 
-import type { Column, ForeignKey, TableCheck, TableIndex } from "./database-sessions.schema";
+import type { Column, ForeignKey, TableCheck, TableIndex, ViewDefinition } from "./database-sessions.schema";
 import type { ObjectKind } from "./object-kind";
 import { quoteIdentifier } from "./table-sql";
+import { levelView, type LevelView } from "./table-structure";
 import { workbenchCopy } from "./workbench.copy";
 
 const copy = workbenchCopy.tableTab.structure.ddl;
@@ -76,16 +77,38 @@ export function approximateDdl({ engine, schema, name, kind, columns, foreignKey
   return [`-- ${copy.warning}`, ...(kind === "unknown" ? [`-- ${copy.unknownLine}`] : []), `CREATE TABLE ${table} (`, `${clauses.map((clause) => `  ${clause}`).join(",\n")}`, ");", ...(indexStatements.length === 0 ? [] : ["", ...indexStatements])].join("\n");
 }
 
-/** O que a seção DDL mostra: carregando, sem colunas, uma visão (nada a montar), ou o texto (e se pode ser uma visão). */
-export type DdlState = { kind: "loading" } | { kind: "empty" } | { kind: "view" } | { kind: "ready"; text: string; maybeView: boolean };
+/**
+ * O que a seção DDL mostra. De uma tabela: carregando, sem colunas, ou o texto (e se pode ser uma visão). De uma visão (RN-CAT-011): o código que o banco
+ * guarda, ou o estado dele (`level`: carregando, o erro do banco, ou vazio, quando o banco não o devolveu).
+ */
+export type DdlState = { kind: "loading" } | { kind: "empty" } | { kind: "ready"; text: string; maybeView: boolean } | { kind: "view"; level: LevelView } | { kind: "viewCode"; text: string; engine: Engine };
+
+/** A parte da consulta do código da visão (`viewDefinitionQuery`) de que a seção depende. */
+export type DefinitionQuery = { data: ViewDefinition | undefined; error: unknown; isError: boolean; isFetching: boolean };
+
+type DdlStateInput = Omit<DdlInput, "engine" | "columns" | "foreignKeys" | "indexes" | "checks"> & {
+  engine: Engine | undefined;
+  columns: readonly Column[] | undefined;
+  foreignKeys: readonly ForeignKey[] | undefined;
+  indexes: readonly TableIndex[] | undefined;
+  checks?: readonly TableCheck[] | undefined;
+  definition: DefinitionQuery;
+};
 
 /**
- * O estado da seção a partir do que a Estrutura já carregou: as listas são `undefined` enquanto não chegaram. Uma visão não espera lista nenhuma (o
- * aviso de que o Prism não monta o DDL de visões vale desde já); a tabela, ou o objeto de tipo desconhecido, espera as três listas principais e o banco da conexão.
+ * O estado da seção a partir do que a Estrutura já carregou: as listas são `undefined` enquanto não chegaram. Uma visão não espera lista nenhuma, só o código
+ * dela; a tabela, ou o objeto de tipo desconhecido, espera as três listas principais e o banco da conexão. O objeto que a árvore ainda não mostrou é uma visão
+ * se o banco devolve o código dele; se não devolve (é uma tabela, ou a conta não pode ler), sai o `CREATE TABLE` com o aviso de que pode ser uma visão.
  */
-export function ddlState(input: Omit<DdlInput, "engine" | "columns" | "foreignKeys" | "indexes" | "checks"> & { engine: Engine | undefined; columns: readonly Column[] | undefined; foreignKeys: readonly ForeignKey[] | undefined; indexes: readonly TableIndex[] | undefined; checks?: readonly TableCheck[] | undefined }): DdlState {
-  const { engine, columns, foreignKeys, indexes, checks, ...object } = input;
-  if (object.kind === "view") return { kind: "view" };
+export function ddlState(input: DdlStateInput): DdlState {
+  const { engine, columns, foreignKeys, indexes, checks, definition, ...object } = input;
+  const code = definition.data?.definition ?? null;
+  if (object.kind === "view" || (object.kind === "unknown" && code !== null)) {
+    const level = levelView({ ...definition, data: definition.data === undefined ? undefined : code === null ? [] : [code] });
+    if (level.kind !== "ready" || code === null) return { kind: "view", level };
+    return engine === undefined ? { kind: "view", level: { kind: "loading" } } : { kind: "viewCode", text: code, engine };
+  }
+  if (object.kind === "unknown" && definition.data === undefined && !definition.isError) return { kind: "loading" };
   if (engine === undefined || columns === undefined || foreignKeys === undefined || indexes === undefined) return { kind: "loading" };
 
   const text = approximateDdl({ ...object, engine, columns, foreignKeys, indexes, checks: checks ?? [] });

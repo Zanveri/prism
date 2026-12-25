@@ -1690,6 +1690,34 @@ public sealed partial class AdoDatabaseConnectionTests
         Assert.Equal([new ColumnInfo("id", "integer", false, true, 1, null, "always"), new ColumnInfo("nome", "text", true, false, 2, "'sem nome'::text", null), new ColumnInfo("obs", "text", true, false, 3, null, null)], columns.Value);
     }
 
+    /// <summary>
+    /// RN-CAT-012 e 013: a consulta que diz qual coluna é identidade (e a collation) vale como veio: a coluna calculada é "sempre" e não é
+    /// identidade. Na que não diz, a identidade é a coluna "por padrão", que nesses bancos não tem outra origem.
+    /// </summary>
+    [Trait("AdoDatabaseConnection", "GetColumnsAsync")]
+    [Fact(DisplayName = "OK a identidade e a collation vêm da consulta, e sem elas a identidade é a coluna por padrão")]
+    public async Task GetColumns_ShouldReadTheIdentityAndTheCollation()
+    {
+        //Arrange
+        var connection = await OpenAsync();
+        _catalog["COLUMNS"] =
+        [
+            ["id", "integer", false, true, 1, null, "always", null, true, null],
+            ["total", "numeric", true, false, 2, "qtd * preco", "always", null, false, null],
+            ["alterada", "timestamp", false, false, 3, null, "byDefault", null, false, null],
+            ["nome", "text", true, false, 4, null, null, "Nome", false, "C"]
+        ];
+
+        //Act
+        var told = await connection.GetColumnsAsync("loja", "pedido", CancellationToken.None);
+        _catalog["COLUMNS"] = [["serie", "SERIAL", false, true, 1, null, "byDefault"], ["total", "int", true, false, 2, "(qtd * preco)", "always"], ["nome", "char(5)", true, false, 3, null, null]];
+        var inferred = await connection.GetColumnsAsync("loja", "pedido", CancellationToken.None);
+
+        //Assert
+        Assert.Equal([("id", true, null), ("total", false, null), ("alterada", false, null), ("nome", false, "C")], told.Value.Select(column => (column.Name, column.Identity, column.Collation)));
+        Assert.Equal([("serie", true, null), ("total", false, null), ("nome", false, null)], inferred.Value.Select(column => (column.Name, column.Identity, column.Collation)));
+    }
+
     /// <summary>RN-CAT-002 e 003: as colunas de cada chave e de cada índice se juntam na ordem em que chegaram, com as regras e o método da primeira linha.</summary>
     [Trait("AdoDatabaseConnection", "GetForeignKeysAsync")]
     [Fact(DisplayName = "OK as linhas de uma chave composta viram uma chave, com as duas regras")]
@@ -1982,6 +2010,22 @@ public sealed partial class AdoDatabaseConnectionTests
         Assert.Equal([new CheckConstraintInfo("ck_a", "(valor > 0 )"), new CheckConstraintInfo("ck_b", "(quantidade < 10 )")], checks.Value);
         Assert.Equal(new ViewDefinitionInfo("create view v as select 1 from t ;"), view.Value);
         Assert.Equal(new ViewDefinitionInfo(null), missing.Value);
+    }
+
+    /// <summary>RN-CAT-006: o MySQL devolve um texto vazio, e não nulo, à conta que não pode ler o código da visão.</summary>
+    [Trait("AdoDatabaseConnection", "GetViewDefinitionAsync")]
+    [Fact(DisplayName = "OK o texto em branco da visão é nulo: o banco não a devolveu")]
+    public async Task GetViewDefinition_ShouldBeNull_WhenTheTextIsBlank()
+    {
+        //Arrange
+        _catalog["VIEW DEFINITION"] = [[" "]];
+        var connection = await OpenAsync();
+
+        //Act
+        var view = await connection.GetViewDefinitionAsync("loja", "v", CancellationToken.None);
+
+        //Assert
+        Assert.Equal(new ViewDefinitionInfo(null), view.Value);
     }
 
     /// <summary>

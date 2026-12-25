@@ -19,6 +19,7 @@ import {
   getSchemas,
   getTableChecks,
   getTablePermissions,
+  getViewDefinition,
   isSessionLost,
   keepUntilRefreshedOrUnused,
   reopenDatabaseSession,
@@ -38,7 +39,7 @@ import type { NavPath, ObjectsKind } from "./navigator-model";
  * A tabela de outro banco do servidor (RN-ARVORE-006) vem pela sessão da árvore daquele banco, e a chave leva a marca dele
  * (`databaseMark`) logo depois da conexão; as do banco da conexão são as de sempre.
  */
-export type StructureLevel = "columns" | "indexes" | "foreignKeys" | "referencedBy" | "checks" | "permissions";
+export type StructureLevel = "columns" | "indexes" | "foreignKeys" | "referencedBy" | "checks" | "permissions" | "definition";
 
 export const structureKey = (connectionId: string, schema: string, table: string, level: StructureLevel, database?: string) => ["table-structure", connectionId, ...databaseMark(database), schema, table, level] as const;
 
@@ -122,6 +123,9 @@ export const foreignKeysQuery = (connectionId: string, schema: string, table: st
 export const checksQuery = (connectionId: string, schema: string, table: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("checks", connectionId, schema, table, queryClient, enabled, getTableChecks, database);
 
 export const permissionsQuery = (connectionId: string, schema: string, table: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("permissions", connectionId, schema, table, queryClient, enabled, getTablePermissions, database);
+
+/** RN-CAT-011: o código da visão, na família da Estrutura. Só se pede com a seção DDL à vista (`enabled`). */
+export const viewDefinitionQuery = (connectionId: string, schema: string, view: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("definition", connectionId, schema, view, queryClient, enabled, getViewDefinition, database);
 
 /**
  * RN-CAT-004 e RN-SQL-025: as chaves estrangeiras de outras tabelas que apontam para esta. Mesma família de chaves da Estrutura (`structureKey`, nível
@@ -218,6 +222,9 @@ export async function refreshStructure(queryClient: QueryClient, connectionId: s
       ...tables.map((table) => queryClient.refetchQueries({ queryKey: ["plugin-table-enrichment", connectionId, ...databaseMark(database), table.schema, table.name] })),
       ...tables.map((table) => queryClient.refetchQueries({ queryKey: ["internal-table-description", connectionId, ...databaseMark(database), table.name.trim().toLowerCase()] })),
     ]);
+
+  // RN-CAT-011: o código da visão com a seção escondida não se refaz (a consulta está desligada). Fica velho, e a seção o pede de novo quando aparecer.
+  for (const table of tables) void queryClient.invalidateQueries({ queryKey: structureKey(connectionId, table.schema, table.name, "definition", database), refetchType: "none" });
 
   const before = sessionId();
   let reopened = lost();

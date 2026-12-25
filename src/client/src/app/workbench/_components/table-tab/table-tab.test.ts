@@ -15,14 +15,14 @@ const noop = () => {};
 // O aviso é um portal no `document.body`, que o vitest (sem DOM) não tem: as vistas só o usam no "Atualizar".
 vi.mock("@/components/ui/toast", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/components/ui/toast")>()), useToast: () => ({ success: () => {}, warning: () => {}, error: () => {}, info: () => {} }) }));
 
-function render(view: TableView, over: { disconnected: boolean; visible?: boolean }) {
+function render(view: TableView, over: { disconnected: boolean; visible?: boolean; client?: QueryClient }) {
   const table = { schema: "producao", name: "apontamento", view };
   const tab: TableTab = { id: "t1", title: "producao.apontamento", connectionId: "c-1", sessionId: null, sql: "", table };
   // Só as vistas Estrutura e Diagrama: os Registros leem o executor, que o React só lê no navegador.
   const runner = {} as QueryRunner;
   const panel = createElement(TableTabPanel, { tab, table, runner, connection: undefined, environment: null, visible: over.visible ?? true, disconnected: over.disconnected, onView: noop, onOpenTable: noop });
 
-  return renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, panel));
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client: over.client ?? new QueryClient() }, panel));
 }
 
 // A memória das abas é de módulo: cada teste começa sem nada lembrado.
@@ -69,6 +69,18 @@ describe("a aba da tabela com a conexão desconectada pela pessoa: nada reconect
     expect(markup).not.toMatch(/<h3[^>]*>DDL aproximado<\/h3>/);
     // A lembrada de outra aba não vale para esta.
     expect(render("structure", { disconnected: false }).match(/aria-selected="true"/g)).toHaveLength(2);
+  });
+
+  it("a seção DDL de um objeto que a árvore ainda não mostrou pede o código da visão, e só ela (RN-CAT-011)", () => {
+    const asked = (section: "columns" | "ddl") => {
+      remember("t1", "structure", section);
+      const client = new QueryClient();
+      render("structure", { disconnected: false, client });
+      return client.getQueryCache().findAll({ queryKey: ["table-structure", "c-1", "producao", "apontamento", "definition"] })[0].options;
+    };
+
+    expect(asked("ddl")).toMatchObject({ enabled: true });
+    expect(asked("columns")).toMatchObject({ enabled: false });
   });
 
   it("conectada, o Diagrama carrega o desenho, e a aba escondida também só espera: o aviso de desconexão não aparece", () => {

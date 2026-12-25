@@ -15,9 +15,10 @@ import { sqlDialectOf } from "../../_lib/sql-dialect";
 /**
  * O texto do "Gerar SQL" num editor só de leitura (RN-GRADE-018): o realce do SQL do banco, a fonte do editor (RN-CONFIG-008) e as linhas longas quebradas na
  * largura dele, sem mudar o texto. Dá para escolher, copiar um pedaço (Ctrl+C) e rolar, e o foco começa nele (`autoFocus`; não onde a pessoa escreve a tabela
- * de destino, que o editor tiraria do campo ao aparecer). O texto é refeito a cada opção: o editor fica, e só o documento troca.
+ * de destino, que o editor tiraria do campo ao aparecer). O texto é refeito a cada opção: o editor fica, e só o documento troca. O código da visão (RN-CAT-011)
+ * usa o mesmo, com `maxHeight` em `none`: quem rola é a seção.
  */
-export function SqlViewer({ text, engine, label, autoFocus = true }: { text: string; engine: Engine; label: string; autoFocus?: boolean }) {
+export function SqlViewer({ text, engine, label, autoFocus = true, maxHeight = "320px" }: { text: string; engine: Engine; label: string; autoFocus?: boolean; maxHeight?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const { preferences } = usePreferences();
@@ -41,7 +42,7 @@ export function SqlViewer({ text, engine, label, autoFocus = true }: { text: str
           EditorView.contentAttributes.of({ "aria-label": label, "aria-readonly": "true" }),
           EditorView.theme(
             {
-              "&": { maxHeight: "320px", backgroundColor: "var(--color-background)", color: "var(--color-ink)", fontSize: font.fontSize, border: "1px solid var(--color-border)", borderRadius: "6px" },
+              "&": { maxHeight, backgroundColor: "var(--color-background)", color: "var(--color-ink)", fontSize: font.fontSize, border: "1px solid var(--color-border)", borderRadius: "6px" },
               "&.cm-focused": { outline: "2px solid var(--color-accent)", outlineOffset: "1px" },
               ".cm-scroller": { fontFamily: font.fontFamily, lineHeight: font.lineHeight, overflow: "auto" },
               ".cm-content": { padding: "10px 12px", caretColor: "var(--color-accent)" },
@@ -59,7 +60,7 @@ export function SqlViewer({ text, engine, label, autoFocus = true }: { text: str
       view.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- o editor nasce uma vez por banco, fonte e tema; o texto troca no efeito de baixo, sem recriá-lo.
-  }, [engine, label, dark, font.fontFamily, font.fontSize, font.lineHeight, autoFocus]);
+  }, [engine, label, dark, font.fontFamily, font.fontSize, font.lineHeight, autoFocus, maxHeight]);
 
   useEffect(() => {
     const editor = view.current;

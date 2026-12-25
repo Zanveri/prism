@@ -42,6 +42,38 @@ describe("structureColumns: a tabela de colunas da Estrutura (RN-TABELA-003)", (
     expect(structureColumns(columns, undefined).map((row) => row.keys)).toEqual([["PK"], [], [], []]);
   });
 
+  // RN-CAT-012: o que a coluna "Padrão" diz.
+  const fillOf = (over: Partial<Column>) => structureColumns([column("a", 1, over)], undefined)[0].fill;
+
+  it("o padrão sai como o banco o descreve; sem padrão e sem geração, nada", () => {
+    expect(fillOf({ defaultValue: "'abc'::text", generated: null, identity: false })).toEqual({ kind: "default", expression: "'abc'::text" });
+    expect(fillOf({ defaultValue: "nextval('loja.pedido_id_seq'::regclass)", generated: null, identity: false })).toEqual({ kind: "default", expression: "nextval('loja.pedido_id_seq'::regclass)" });
+    expect(fillOf({ defaultValue: null, generated: null, identity: false })).toBeNull();
+    expect(fillOf({})).toBeNull();
+  });
+
+  it("o padrão NULL é o mesmo que não ter padrão; o texto vazio, que o MySQL devolve sem aspas, é um padrão", () => {
+    expect(fillOf({ defaultValue: "NULL", generated: null })).toBeNull();
+    expect(fillOf({ defaultValue: "null", generated: null })).toBeNull();
+    expect(fillOf({ defaultValue: "", generated: null })).toEqual({ kind: "default", expression: "''" });
+    expect(fillOf({ defaultValue: "  ", generated: null })).toEqual({ kind: "default", expression: "'  '" });
+  });
+
+  it("a identidade diz se o banco aceita outro valor", () => {
+    expect(fillOf({ defaultValue: null, generated: "always", identity: true })).toEqual({ kind: "identity", always: true });
+    expect(fillOf({ defaultValue: null, generated: "byDefault", identity: true })).toEqual({ kind: "identity", always: false });
+  });
+
+  it("a coluna calculada leva a expressão; a gerada sem expressão (a data da última alteração do Db2) não leva nenhuma", () => {
+    expect(fillOf({ defaultValue: "qtd * preco", generated: "always", identity: false })).toEqual({ kind: "generated", expression: "qtd * preco" });
+    expect(fillOf({ defaultValue: null, generated: "always", identity: false })).toEqual({ kind: "generated", expression: null });
+    expect(fillOf({ defaultValue: null, generated: "byDefault", identity: false })).toEqual({ kind: "generated", expression: null });
+  });
+
+  it("a collation passa como veio, e falta quando a coluna usa a padrão (RN-CAT-013)", () => {
+    expect(structureColumns([column("a", 1, { collation: "C" }), column("b", 2, { collation: null }), column("c", 3)], undefined).map((row) => row.collation)).toEqual(["C", null, null]);
+  });
+
   it("não muda a lista que recebeu", () => {
     const copy = [...columns];
     structureColumns(columns, foreignKeys);
