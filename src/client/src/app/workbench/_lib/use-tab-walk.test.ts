@@ -20,6 +20,7 @@ vi.mock("./workbench-state", () => ({ useWorkbench: () => world }));
 vi.mock("../_components/tab-strip", () => ({ tabElementId: (id: string) => `tab-${id}` }));
 
 import { vaultLock } from "@/lib/api/vault-lock";
+import { staticPage } from "@/lib/testing/static-page";
 
 import { tabFocus } from "./tab-focus";
 import { useTabWalk } from "./use-tab-walk";
@@ -56,8 +57,7 @@ beforeEach(() => {
   focused.length = 0;
   vi.stubGlobal("window", fake);
   vi.stubGlobal("document", {
-    querySelector: () => (page.popup ? {} : null),
-    querySelectorAll: () => (page.editorList ? [{ closest: () => ({}) }] : []),
+    querySelectorAll: (selector: string) => (page.popup || (page.editorList && selector.includes(".cm-tooltip")) ? [{}] : []),
     getElementById: (id: string) => ({ focus: () => void focused.push(id) }),
     activeElement: elementIn("strip"),
   });
@@ -213,6 +213,16 @@ describe("quando a tecla não troca de aba (RN-ABAS-020 e 021)", () => {
   it.each(keys)("%s com a lista de sugestões do editor aberta troca de aba, como o Ctrl+W a fecha: a lista é do editor, e some com ele", (_name, key) => {
     show(["a", "b"], "a");
     page.editorList = true;
+
+    press(key);
+
+    expect(world.showEntry).toHaveBeenCalledExactlyOnceWith("b", "query");
+  });
+
+  it.each(keys)("%s com uma lista que faz parte da tela (os papéis das Permissões, também atrás de outra aba) e um menu fechado que ficou na página troca de aba", (_name, key) => {
+    show(["a", "b"], "a");
+    const html = '<div data-tab-content="" hidden=""><div role="listbox"></div></div><div data-tab-content=""><div role="listbox"></div><div role="menu" hidden=""></div></div>';
+    Object.assign(document, staticPage(html));
 
     press(key);
 

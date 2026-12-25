@@ -33,7 +33,7 @@ beforeEach(() => {
     addEventListener: (type: string, listener: (event: unknown) => void) => type === "keydown" && listeners.push(listener),
     removeEventListener: () => {},
   });
-  vi.stubGlobal("document", { querySelector: () => null });
+  vi.stubGlobal("document", { querySelectorAll: () => [] });
 });
 
 afterEach(() => {
@@ -53,7 +53,7 @@ it("Ctrl+O abre o diálogo uma vez, também com a tecla segurada, e cada arquivo
 });
 
 it("com um diálogo aberto na página, a tecla não faz nada", async () => {
-  vi.stubGlobal("document", { querySelector: () => ({}) });
+  vi.stubGlobal("document", { querySelectorAll: () => [{}] });
   rt.render(() => WorkbenchPage());
   for (const listener of listeners) listener(key());
   await settle();
