@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -314,6 +314,35 @@ describe("salvar num arquivo .sql (RN-ARQUIVO-005 e 006)", () => {
     await sqlFiles().save(1, { name: "x", sql: "novo" });
 
     expect(statSync(target).mode & 0o777).toBe(statSync(file("outro.sql", "")).mode & 0o777);
+  });
+
+  it("o atalho para um arquivo que não existe mais o cria no lugar dele, e continua um atalho", async () => {
+    mkdirSync(join(root, "disco"));
+    symlinkSync(join("..", "disco", "destino.sql"), join(folder, "meio.sql"));
+    target = join(folder, "atalho.sql");
+    symlinkSync(join(folder, "meio.sql"), target);
+
+    expect(await sqlFiles().save(1, { name: "x", sql: "novo" })).toEqual({ status: "saved", fileName: "atalho.sql" });
+
+    expect(readFileSync(join(root, "disco", "destino.sql"), "utf8")).toBe("novo");
+    for (const link of ["atalho.sql", "meio.sql"]) expect(lstatSync(join(folder, link)).isSymbolicLink()).toBe(true);
+    expect(readdirSync(folder).sort()).toEqual(["atalho.sql", "meio.sql"]);
+  });
+
+  it("o atalho sem para onde gravar (a pasta sumiu, os dados do Prism, um círculo) fica como estava, e a tela sabe por quê", async () => {
+    for (const [name, destination, message] of [
+      ["sumiu.sql", join(root, "desmontado", "x.sql"), "a pasta escolhida não existe mais"],
+      ["cofre.sql", join(dataDir, "ana.vault"), "sem permissão para gravar na pasta escolhida"],
+      ["circulo.sql", join(folder, "circulo.sql"), "o sistema recusou a gravação (ELOOP)"],
+    ]) {
+      target = join(folder, name);
+      symlinkSync(destination, target);
+
+      expect(await sqlFiles().save(1, { name: "x", sql: "novo" })).toEqual({ status: "failed", message });
+      expect(lstatSync(target).isSymbolicLink()).toBe(true);
+    }
+    expect(readdirSync(dataDir)).toEqual([]);
+    expect(readdirSync(folder).sort()).toEqual(["circulo.sql", "cofre.sql", "sumiu.sql"]);
   });
 
   it("o nome escolhido sem extensão ganha `.sql`; se já existe um com esse nome, que ninguém confirmou, grava ao lado, sem substituir", async () => {

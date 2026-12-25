@@ -1,5 +1,5 @@
-import { chmod, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { chmod, readFile, readlink, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { exportFileName } from "./file-name";
 import { fileTransferCopy } from "./file-transfer.copy";
@@ -85,6 +85,22 @@ async function exists(path: string): Promise<boolean> {
   );
 }
 
+/**
+ * RN-ARQUIVO-006: o arquivo em que se grava. De um atalho, é o destino, e não o atalho, também quando o destino não existe (apagado, ou num disco que não está
+ * montado): ele nasce no lugar para onde o atalho aponta, ou a gravação falha porque a pasta não está lá.
+ */
+async function fileToWrite(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    // Um círculo de atalhos não tem destino.
+    if (codeOf(error) === "ELOOP") throw error;
+    const folder = await realpath(dirname(path));
+    const link = await readlink(path).catch(() => null);
+    return link === null ? join(folder, basename(path)) : fileToWrite(resolve(folder, link));
+  }
+}
+
 export function createSqlFiles(deps: SqlFilesDeps) {
   const text = fileTransferCopy(deps.locale);
   const write = deps.write ?? defaultWrite;
@@ -143,8 +159,7 @@ export function createSqlFiles(deps: SqlFilesDeps) {
     let targetExists = false;
     try {
       const path = await withExtension(chosen);
-      // O destino de um atalho, e não o atalho, é o que se substitui.
-      const target = await realpath(path).catch(async () => join(await realpath(dirname(path)), basename(path)));
+      const target = await fileToWrite(path);
       if (await insideDataDir(dirname(target), deps)) return { status: "failed", message: text.desk.delivery.notWritable };
       lastFolder = dirname(path);
 
