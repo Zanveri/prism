@@ -933,9 +933,10 @@ function createAppWindow(bounds?: Rect, maximized = false) {
   });
 
   // RN-JANELA-002 a 004: o lugar desta janela, gravado enquanto ela se move ou muda de tamanho e quando fecha. Escondida, à espera da abertura, ela ainda não
-  // está em lugar nenhum. `ownPlace` é o último lugar dela, o que vale se ela fechar minimizada ou em tela cheia.
+  // está em lugar nenhum. `ownPlace` é o último lugar dela, o que vale se ela fechar minimizada ou em tela cheia. O primeiro é o com que ela nasceu: na que abre
+  // maximizada, o sistema pode já não dizer o tamanho de antes.
   let shown = false;
-  let ownPlace: SavedResultWindow | null = null;
+  let ownPlace: SavedResultWindow | null = bounds === undefined ? null : { ...bounds, maximized };
   const placeNow = () => {
     const at = window.getBounds();
     return placeToRemember({

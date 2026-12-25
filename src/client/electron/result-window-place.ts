@@ -13,13 +13,30 @@ export function fitInto(rect: Rect, workArea: Rect): Rect {
   return { x: clamp(rect.x, workArea.x, workArea.x + workArea.width - width), y: clamp(rect.y, workArea.y, workArea.y + workArea.height - height), width, height };
 }
 
-const contains = (rect: Rect, point: Point) => point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.width && point.y < rect.y + rect.height;
-
 export const centered = (size: { width: number; height: number }, workArea: Rect): Rect =>
   fitInto({ x: workArea.x + Math.round((workArea.width - size.width) / 2), y: workArea.y + Math.round((workArea.height - size.height) / 2), ...size }, workArea);
 
-/** O monitor onde a barra de título do lugar lembrado (o canto de cima, um pouco para dentro) ainda está; sem ele, o lugar não vale mais. */
-export const areaOfTitleBar = (remembered: SavedResultWindow, workAreas: readonly Rect[]) => workAreas.find((area) => contains(area, { x: remembered.x + 40, y: remembered.y + 20 }));
+/** A altura da faixa do alto da janela que conta como a barra de título. */
+const titleBarHeight = 40;
+
+/** A área do pedaço que os dois retângulos têm em comum; 0 sem nenhum. */
+function overlap(a: Rect, b: Rect): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return width > 0 && height > 0 ? width * height : 0;
+}
+
+/** O monitor com o maior pedaço da barra de título do lugar lembrado; sem um pedaço dela em monitor nenhum, o lugar não vale mais. */
+export function areaOfTitleBar(remembered: SavedResultWindow, workAreas: readonly Rect[]): Rect | undefined {
+  const bar = { x: remembered.x, y: remembered.y, width: remembered.width, height: titleBarHeight };
+  let area: Rect | undefined;
+  let largest = 0;
+  for (const workArea of workAreas) {
+    const piece = overlap(bar, workArea);
+    if (piece > largest) [area, largest] = [workArea, piece];
+  }
+  return area;
+}
 
 export type PlaceInput = {
   /** O lugar lembrado (`result-window.json`), se há. */

@@ -13,8 +13,8 @@ export const mainWindowFileName = "main-window.json";
 export const readMainWindow = (file: string): SavedResultWindow | null => readResultWindow(file, appWindowMinimum);
 
 /**
- * Onde a janela da abertura reabre: no lugar lembrado, trazido para dentro do monitor onde a barra de título dele está; sem monitor para ela (ele saiu), o
- * tamanho lembrado no centro do monitor principal. Encolhe para caber, mas não abaixo do mínimo da janela, como a janela nova (`newWindowBounds`).
+ * Onde a janela da abertura reabre: no lugar lembrado, trazido para dentro do monitor com a maior parte da barra de título dele; sem monitor para ela (ele
+ * saiu), o tamanho lembrado no centro do monitor principal. Encolhe para caber, mas não abaixo do mínimo da janela, como a janela nova (`newWindowBounds`).
  */
 export function placeMainWindow({ remembered, workAreas, primaryWorkArea }: { remembered: SavedResultWindow; workAreas: readonly Rect[]; primaryWorkArea: Rect }): Rect {
   const { x, y, width, height } = remembered;
@@ -35,7 +35,8 @@ const covers = (outer: Rect, inner: Rect) => outer.x <= inner.x && outer.y <= in
  * Maximizada num monitor, o lugar de antes pode ter ficado em outro (o atalho do sistema que leva a janela de um para o outro). O sistema maximiza a janela no
  * monitor onde ela nasce: o lugar lembrado entra, então, no monitor onde ela está agora.
  *
- * No Linux, a janela que o sistema maximizou (o atalho dele, e não o botão) tem no `getNormalBounds()` o tamanho maximizado: o lugar de antes é o já lembrado.
+ * No Linux, o `getNormalBounds()` da janela maximizada pode ser o tamanho maximizado (a que o atalho do sistema maximizou, a que abriu assim, a que voltou de
+ * minimizada): o lugar de antes é o já lembrado.
  */
 export function placeToRemember({ normal, bounds, maximized, minimized, fullScreen, display, before }: WindowNow): SavedResultWindow | null {
   if (minimized || fullScreen || (!maximized && covers(bounds, display.bounds))) return null;

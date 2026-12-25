@@ -29,6 +29,13 @@ describe("onde a janela do resultado nasce (RN-ABAS-013)", () => {
     expect(placeResultWindow({ ...base, remembered: { x: 0, y: 0, width: 4000, height: 3000, maximized: false } })).toEqual({ x: 0, y: 0, width: 1920, height: 1040 });
   });
 
+  it("o lugar lembrado um pouco para fora de um monitor que ainda existe volta para dentro dele, e não ao centro nem ao monitor vizinho", () => {
+    const remembered = { x: -60, y: 100, width: 700, height: 500, maximized: false };
+
+    expect(placeResultWindow({ ...base, remembered })).toEqual({ x: 0, y: 100, width: 700, height: 500 });
+    expect(placeResultWindow({ ...base, remembered: { ...remembered, x: 1870 } })).toEqual({ x: 1920, y: 100, width: 700, height: 500 });
+  });
+
   it("levada pelo arraste: o tamanho lembrado, com o canto de cima à esquerda onde a aba foi solta, dentro da área útil daquele monitor", () => {
     const remembered = { x: 10, y: 10, width: 700, height: 500, maximized: false };
 

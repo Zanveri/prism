@@ -1,5 +1,5 @@
-import { chmod, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { chmod, readFile, readlink, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { exportFileName } from "./file-name";
 import { fileTransferCopy } from "./file-transfer.copy";
@@ -29,8 +29,8 @@ export type SqlFilesDeps = {
   /** O log do processo principal: só quantidades e tamanhos, nunca o nome, o caminho nem o texto (RN-LOG-001). */
   log(message: string): void;
   randomId(): string;
-  /** Cria o arquivo e o leva ao disco antes de voltar. Os testes o trocam para simular o disco cheio. */
-  write?: (path: string, bytes: Uint8Array) => Promise<void>;
+  /** Cria o arquivo, com a permissão dada, e o leva ao disco antes de voltar. Os testes o trocam para simular o disco cheio. */
+  write?: (path: string, bytes: Uint8Array, mode: number) => Promise<void>;
 };
 
 const codeOf = (error: unknown): string | undefined => (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : undefined);
@@ -72,13 +72,33 @@ export function decodeSqlText(content: Uint8Array): string | null {
   return text === null || text.includes("\0") ? null : text;
 }
 
-const defaultWrite = (path: string, bytes: Uint8Array) => writeFile(path, bytes, { flag: "wx", flush: true });
+const defaultWrite = (path: string, bytes: Uint8Array, mode: number) => writeFile(path, bytes, { flag: "wx", flush: true, mode });
+
+/** A permissão de um arquivo novo qualquer, de que o sistema ainda tira o que a pessoa não dá (`umask`), e a de um que só ela lê. */
+const newFileMode = 0o666;
+const privateFileMode = 0o600;
 
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(
     () => true,
     () => false,
   );
+}
+
+/**
+ * RN-ARQUIVO-006: o arquivo em que se grava. De um atalho, é o destino, e não o atalho, também quando o destino não existe (apagado, ou num disco que não está
+ * montado): ele nasce no lugar para onde o atalho aponta, ou a gravação falha porque a pasta não está lá.
+ */
+async function fileToWrite(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    // Um círculo de atalhos não tem destino.
+    if (codeOf(error) === "ELOOP") throw error;
+    const folder = await realpath(dirname(path));
+    const link = await readlink(path).catch(() => null);
+    return link === null ? join(folder, basename(path)) : fileToWrite(resolve(folder, link));
+  }
 }
 
 export function createSqlFiles(deps: SqlFilesDeps) {
@@ -139,8 +159,7 @@ export function createSqlFiles(deps: SqlFilesDeps) {
     let targetExists = false;
     try {
       const path = await withExtension(chosen);
-      // O destino de um atalho, e não o atalho, é o que se substitui.
-      const target = await realpath(path).catch(async () => join(await realpath(dirname(path)), basename(path)));
+      const target = await fileToWrite(path);
       if (await insideDataDir(dirname(target), deps)) return { status: "failed", message: text.desk.delivery.notWritable };
       lastFolder = dirname(path);
 
@@ -149,8 +168,12 @@ export function createSqlFiles(deps: SqlFilesDeps) {
       const beside = join(dirname(target), `.prism-${deps.randomId()}.part`);
       const bytes = Buffer.from(sql, "utf8");
       try {
-        await write(beside, bytes);
-        if (previous !== null && deps.platform !== "win32") await chmod(beside, previous.mode & 0o777).catch(() => undefined);
+        // No lugar de outro, nasce fechado e só ganha a permissão dele já inteiro: ninguém que não lia o antigo lê o novo enquanto ele é gravado.
+        await write(beside, bytes, previous === null ? newFileMode : privateFileMode);
+        if (previous !== null && deps.platform !== "win32") {
+          // Um pendrive ou uma pasta de rede pode não ter permissões a mudar: o texto é salvo mesmo assim, e o que pode sobrar é um arquivo mais fechado.
+          await chmod(beside, previous.mode & 0o777).catch((error: unknown) => deps.log(`arquivo .sql: a permissão do arquivo substituído não foi copiada: ${codeOf(error) ?? "sem código"}`));
+        }
         await rename(beside, target);
       } catch (error) {
         await unlink(beside).catch(() => undefined);

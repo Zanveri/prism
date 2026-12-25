@@ -1,11 +1,25 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sqlFileOpenReplySchema, sqlFileSaveReplySchema } from "./sql-file-messages";
 import { createSqlFiles, decodeSqlText, type SqlFilesDeps } from "./sql-files";
 import { maxSavedSqlBytes } from "./workspace-messages";
+
+/** O que acontece antes de cada `chmod`: um teste olha o arquivo de antes dele, ou o recusa, como faz um pendrive ou uma pasta de rede. */
+const disk = vi.hoisted(() => ({ beforeChmod: null as ((path: string) => void) | null }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    async chmod(path: string, mode: number) {
+      disk.beforeChmod?.(path);
+      return actual.chmod(path, mode);
+    },
+  };
+});
 
 type Dialog = { windowId: number; title: string; defaultPath: string; filters: { name: string; extensions: string[] }[] };
 
@@ -55,6 +69,7 @@ beforeEach(() => {
   picked = [];
   target = null;
   logs = [];
+  disk.beforeChmod = null;
 });
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -265,6 +280,69 @@ describe("salvar num arquivo .sql (RN-ARQUIVO-005 e 006)", () => {
     expect(readFileSync(real, "utf8")).toBe("novo");
     expect(statSync(real).mode & 0o777).toBe(0o640);
     expect(readdirSync(folder).sort()).toEqual(["atalho.sql", "real.sql"]);
+  });
+
+  it.skipIf(process.platform === "win32")("o arquivo ao lado de um que só a pessoa lê nunca fica aberto aos outros, nem enquanto é gravado", async () => {
+    target = file("fechado.sql", "antigo");
+    chmodSync(target, 0o600);
+    const beside: { mode: number; text: string }[] = [];
+    disk.beforeChmod = (path) => beside.push({ mode: statSync(path).mode & 0o777, text: readFileSync(path, "utf8") });
+
+    expect(await sqlFiles().save(1, { name: "x", sql: "novo" })).toEqual({ status: "saved", fileName: "fechado.sql" });
+
+    expect(beside).toEqual([{ mode: 0o600, text: "novo" }]);
+    expect(statSync(target).mode & 0o777).toBe(0o600);
+  });
+
+  it.skipIf(process.platform === "win32")("onde a permissão não se muda (um pendrive, uma pasta de rede), salva do mesmo jeito, sem ficar mais aberto do que era", async () => {
+    target = file("fechado.sql", "antigo");
+    chmodSync(target, 0o600);
+    disk.beforeChmod = () => {
+      throw Object.assign(new Error("recusado"), { code: "EPERM" });
+    };
+
+    expect(await sqlFiles().save(1, { name: "x", sql: "novo" })).toEqual({ status: "saved", fileName: "fechado.sql" });
+
+    expect(readFileSync(target, "utf8")).toBe("novo");
+    expect(statSync(target).mode & 0o777).toBe(0o600);
+    expect(logs).toEqual(["arquivo .sql: a permissão do arquivo substituído não foi copiada: EPERM", "arquivo .sql: gravado, 4 bytes"]);
+  });
+
+  it.skipIf(process.platform === "win32")("o arquivo novo nasce com a permissão de qualquer arquivo novo da pasta", async () => {
+    target = join(folder, "novo.sql");
+
+    await sqlFiles().save(1, { name: "x", sql: "novo" });
+
+    expect(statSync(target).mode & 0o777).toBe(statSync(file("outro.sql", "")).mode & 0o777);
+  });
+
+  it("o atalho para um arquivo que não existe mais o cria no lugar dele, e continua um atalho", async () => {
+    mkdirSync(join(root, "disco"));
+    symlinkSync(join("..", "disco", "destino.sql"), join(folder, "meio.sql"));
+    target = join(folder, "atalho.sql");
+    symlinkSync(join(folder, "meio.sql"), target);
+
+    expect(await sqlFiles().save(1, { name: "x", sql: "novo" })).toEqual({ status: "saved", fileName: "atalho.sql" });
+
+    expect(readFileSync(join(root, "disco", "destino.sql"), "utf8")).toBe("novo");
+    for (const link of ["atalho.sql", "meio.sql"]) expect(lstatSync(join(folder, link)).isSymbolicLink()).toBe(true);
+    expect(readdirSync(folder).sort()).toEqual(["atalho.sql", "meio.sql"]);
+  });
+
+  it("o atalho sem para onde gravar (a pasta sumiu, os dados do Prism, um círculo) fica como estava, e a tela sabe por quê", async () => {
+    for (const [name, destination, message] of [
+      ["sumiu.sql", join(root, "desmontado", "x.sql"), "a pasta escolhida não existe mais"],
+      ["cofre.sql", join(dataDir, "ana.vault"), "sem permissão para gravar na pasta escolhida"],
+      ["circulo.sql", join(folder, "circulo.sql"), "o sistema recusou a gravação (ELOOP)"],
+    ]) {
+      target = join(folder, name);
+      symlinkSync(destination, target);
+
+      expect(await sqlFiles().save(1, { name: "x", sql: "novo" })).toEqual({ status: "failed", message });
+      expect(lstatSync(target).isSymbolicLink()).toBe(true);
+    }
+    expect(readdirSync(dataDir)).toEqual([]);
+    expect(readdirSync(folder).sort()).toEqual(["circulo.sql", "cofre.sql", "sumiu.sql"]);
   });
 
   it("o nome escolhido sem extensão ganha `.sql`; se já existe um com esse nome, que ninguém confirmou, grava ao lado, sem substituir", async () => {
