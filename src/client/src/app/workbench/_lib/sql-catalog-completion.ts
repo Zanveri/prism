@@ -403,7 +403,7 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
         suggestions = onSuggestions(tables[0], others, engine, uppercaseKeywords);
       }
 
-      const options: Completion[] = suggestions.map((suggestion, index) => ({ label: suggestion.label, detail: suggestion.detail, type: "class", boost: Math.max(1, 99 - index) }));
+      const options: Completion[] = suggestions.map((suggestion, index) => ({ label: suggestion.label, detail: suggestion.detail, type: "class", boost: Math.max(1, 99 - index), ...(suggestion.table === undefined ? {} : { raw: suggestion.table }) }));
       return replacing(context, asked.from, asked.quoted, options);
     };
 

@@ -2,10 +2,11 @@ import { CompletionContext, type autocompletion, type CompletionResult, type Com
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { EditorState } from "@codemirror/state";
 import { QueryClient } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SchemaCompletionMode } from "@/app/settings/_lib/preferences";
 import type { Engine } from "@/components/ui";
+import { completionList } from "@/lib/testing/completion-list";
 import { freezeParseBudget } from "@/lib/testing/parse-budget";
 import { withoutCursor } from "@/lib/testing/text";
 
@@ -726,5 +727,41 @@ describe("o OUTER do Informix e o USING do DELETE (RN-CONFIG-004)", () => {
     const result = await settled(ask(build().sources[0], "delete from pedidos using clientes c where c.|").result);
 
     expect(labelsOf(result)).toEqual(["id", "nome"]);
+  });
+});
+
+describe("achar o nome pelo meio (RN-SQL-026): as colunas buscadas e a junção", () => {
+  // Os relógios da biblioteca andam com o teste; depois volta só a data parada de `freezeParseBudget`.
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  });
+  afterAll(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+
+  const editor = () => [sql({ dialect: PostgreSQL }), sqlCompletion({ dialect: PostgreSQL, engine: postgres, levels: () => [], catalog: build() })];
+
+  it("a coluna de `apelido.` pelo meio do nome, com uma busca só, qualquer que seja o número de teclas", async () => {
+    const list = completionList("select p.| from pedidos p", editor());
+    await list.type("lient");
+
+    expect(list.names()).toEqual(["cliente_id"]);
+    expect(api.calls).toHaveLength(1);
+  });
+
+  it("a tabela da junção pelo meio do nome, com a condição pronta e sem buscar de novo a cada tecla; a condição não conta", async () => {
+    serve({ referencedBy: { pedidos: [refd("fk_itens_pedido", "itens_pedido", ["pedido_id"], ["id"])] } });
+    const list = completionList("select * from pedidos p join |", editor());
+    await list.type("pedi");
+
+    expect(list.names()).toEqual(["itens_pedido ip ON ip.pedido_id = p.id"]);
+    expect(api.calls).toHaveLength(2);
+    list.choose("itens_pedido ip ON ip.pedido_id = p.id");
+    list.accept();
+    expect(list.text()).toBe("select * from pedidos p join itens_pedido ip ON ip.pedido_id = p.id");
+
+    const condition = completionList("select * from pedidos p join |", editor());
+    await condition.type("edido_id");
+    expect(condition.names()).toEqual([]);
   });
 });
