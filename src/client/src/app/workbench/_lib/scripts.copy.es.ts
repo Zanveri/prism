@@ -89,7 +89,7 @@ export const scriptsCopyEs: ScriptsCopy = {
   noConnection: {
     title: "Esta pestaña no tiene conexión",
     description: "La conexión en la que se guardó el script ya no existe. Elige otra para ejecutarlo.",
-    descriptionTab: "La conexión de esta pestaña ya no existe. Elige otra para ejecutar.",
+    descriptionTab: "Esta pestaña no tiene conexión. Elige una para ejecutar.",
     descriptionGeneric: "Script genérico: elige la conexión en la que se va a ejecutar.",
     connectedMark: "conectada",
     label: "Conexión",

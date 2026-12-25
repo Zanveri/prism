@@ -1,5 +1,5 @@
 import { readResultWindow, type SavedResultWindow } from "./result-window-file";
-import { areaOfTitleBar, centered, fitInto, savedPlace } from "./result-window-place";
+import { areaOfTitleBar, centered, fitInto, sameRect, savedPlace } from "./result-window-place";
 import { appWindowMinimum, type Rect } from "./window-hub";
 
 /**
@@ -23,8 +23,8 @@ export function placeMainWindow({ remembered, workAreas, primaryWorkArea }: { re
   return { ...rect, width: Math.max(rect.width, appWindowMinimum.width), height: Math.max(rect.height, appWindowMinimum.height) };
 }
 
-/** Como a janela está agora: os limites dela (`getNormalBounds()` e `getBounds()`), o estado e o monitor onde ela está. */
-export type WindowNow = { normal: Rect; bounds: Rect; maximized: boolean; minimized: boolean; fullScreen: boolean; display: { bounds: Rect; workArea: Rect } };
+/** Como a janela está agora: os limites dela (`getNormalBounds()` e `getBounds()`), o estado, o monitor onde ela está e o que já se lembrava dela (`before`). */
+export type WindowNow = { normal: Rect; bounds: Rect; maximized: boolean; minimized: boolean; fullScreen: boolean; display: { bounds: Rect; workArea: Rect }; before: SavedResultWindow | null };
 
 const covers = (outer: Rect, inner: Rect) => outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
 
@@ -34,8 +34,13 @@ const covers = (outer: Rect, inner: Rect) => outer.x <= inner.x && outer.y <= in
  *
  * Maximizada num monitor, o lugar de antes pode ter ficado em outro (o atalho do sistema que leva a janela de um para o outro). O sistema maximiza a janela no
  * monitor onde ela nasce: o lugar lembrado entra, então, no monitor onde ela está agora.
+ *
+ * No Linux, a janela que o sistema maximizou (o atalho dele, e não o botão) tem no `getNormalBounds()` o tamanho maximizado: o lugar de antes é o já lembrado.
  */
-export function placeToRemember({ normal, bounds, maximized, minimized, fullScreen, display }: WindowNow): SavedResultWindow | null {
+export function placeToRemember({ normal, bounds, maximized, minimized, fullScreen, display, before }: WindowNow): SavedResultWindow | null {
   if (minimized || fullScreen || (!maximized && covers(bounds, display.bounds))) return null;
-  return savedPlace(maximized ? fitInto(normal, display.workArea) : normal, maximized, appWindowMinimum);
+  if (!maximized) return savedPlace(normal, false, appWindowMinimum);
+
+  const restored = before !== null && sameRect(normal, bounds) ? before : normal;
+  return savedPlace(fitInto({ x: restored.x, y: restored.y, width: restored.width, height: restored.height }, display.workArea), true, appWindowMinimum);
 }

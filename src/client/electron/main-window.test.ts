@@ -78,7 +78,7 @@ describe("onde a janela principal reabre (RN-JANELA-002 e 003)", () => {
 describe("o que se lembra de como a janela está (RN-JANELA-003)", () => {
   const display = { bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: screen1 };
   const rect = { x: 120, y: 80, width: 1300, height: 800 };
-  const now = { normal: rect, bounds: rect, maximized: false, minimized: false, fullScreen: false, display };
+  const now = { normal: rect, bounds: rect, maximized: false, minimized: false, fullScreen: false, display, before: null };
 
   it("no estado normal, o tamanho e o lugar; maximizada, os de antes de maximizar, com a marca", () => {
     expect(placeToRemember(now)).toEqual({ ...rect, maximized: false });
@@ -98,6 +98,16 @@ describe("o que se lembra de como a janela está (RN-JANELA-003)", () => {
     const other = { bounds: { x: 1920, y: 0, width: 2560, height: 1440 }, workArea: screen2 };
 
     expect(placeToRemember({ ...now, bounds: screen2, maximized: true, display: other })).toEqual({ x: 1920, y: 80, width: 1300, height: 800, maximized: true });
+  });
+
+  it("maximizada pelo sistema no Linux, que diz como normal o tamanho maximizado: vale o último lugar de antes", () => {
+    const byTheSystem = { ...now, normal: screen1, bounds: screen1, maximized: true };
+
+    expect(placeToRemember({ ...byTheSystem, before: { ...rect, maximized: false } })).toEqual({ ...rect, maximized: true });
+    // Os avisos seguintes, com a janela já lembrada como maximizada, não trocam o lugar.
+    expect(placeToRemember({ ...byTheSystem, before: { ...rect, maximized: true } })).toEqual({ ...rect, maximized: true });
+    // Sem nada de antes, fica o que o sistema diz.
+    expect(placeToRemember(byTheSystem)).toEqual({ ...screen1, maximized: true });
   });
 
   it("os números são os do `getNormalBounds()`, arredondados e nunca abaixo do mínimo da janela principal", () => {

@@ -945,6 +945,7 @@ function createAppWindow(bounds?: Rect, maximized = false) {
       minimized: window.isMinimized(),
       fullScreen: window.isFullScreen(),
       display: screen.getDisplayMatching(at),
+      before: ownPlace,
     });
   };
   const placeChanged = () => {
