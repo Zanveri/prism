@@ -26,6 +26,12 @@ export const fileTransferCopyEn: FileTransferCopy = {
     },
   },
 
+  sqlFile: {
+    openTitle: "Open .sql file",
+    saveTitle: "Save to file",
+    notAFile: "it is not a regular file",
+  },
+
   desk: {
     formats: { csv: "CSV", tsv: "TSV", php: "PHP", xml: "XML", html: "HTML", json: "JSON", md: "Markdown", sql: "SQL", txt: "Text", xlsx: "Excel", zip: "ZIP" },
     delivery: {

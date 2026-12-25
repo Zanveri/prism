@@ -5,6 +5,7 @@ import { localeFromArgv, type Locale } from "./locale";
 import type { DbeaverReleaseRequest, DbeaverSourceRequest } from "./dbeaver-messages";
 import type { ResultWindowFocus, ResultWindowNamed, ResultWindowRequest, ResultWindowTitle } from "./result-window-messages";
 import type { ChooseSourceRequest, CopyRequest, DeliverRequest, DestinationRequest, ReleaseRequest, RevealRequest, SourceRequest } from "./transfer-messages";
+import type { SqlFileSaveRequest } from "./sql-file-messages";
 import type { UpdatePreferences } from "./update/preferences";
 import type { CheckOutcome, UpdateNotice, UpdateProgress, UpdateState } from "./update/update-state";
 import type { PeerEvent, TabDragEnd, TabMoveRequest, TabRequest, VerificationClaim, VerificationDone, WindowSummary } from "./window-messages";
@@ -15,7 +16,8 @@ import type { WorkspaceReport } from "./workspace-messages";
  * da API, o aviso de que ela saiu, o pedido para reiniciá-la, a versão do app (RN-VERSAO-004) e a
  * pasta de dados em uso (só leitura). É tudo o que a tela recebe do processo principal, mais as
  * atualizações (`updates`), as janelas (`windows`), o que as outras janelas contam do cofre (`session`), as abas que voltam na próxima entrada
- * (`workspace`), o zoom do programa (`zoom`), a cor dos botões da janela (`windowBar`), o destino e a entrega das exportações de dados e o arquivo das importações (`transfers`).
+ * (`workspace`), o zoom do programa (`zoom`), a cor dos botões da janela (`windowBar`), o destino e a entrega das exportações de dados e o arquivo das importações (`transfers`),
+ * e os arquivos .sql (`sqlFiles`).
  */
 export type PrismBridge = {
   getApiConfig(): Promise<{ baseUrl: string; token: string }>;
@@ -41,6 +43,7 @@ export type PrismBridge = {
   zoom: PrismZoom;
   windowBar: PrismWindowBar;
   transfers: PrismTransfers;
+  sqlFiles: PrismSqlFiles;
   dbeaver: PrismDbeaver;
   /** Abre o valor de uma célula num editor de texto externo do sistema (`prism:open-external-editor`), sem devolver caminho (RN-SHELL-002). */
   openExternalEditor(request: { content: string; extension: string; name?: string }): Promise<unknown>;
@@ -80,6 +83,19 @@ export type PrismTransfers = {
   sourceStatus(request: SourceRequest): Promise<unknown>;
   /** Solta o arquivo: a cópia em andamento para, e a cópia que a API ainda não tomou é apagada. */
   releaseSource(request: SourceRequest): Promise<void>;
+};
+
+/**
+ * Abrir e salvar arquivos .sql (RN-ARQUIVO-001 a 006). Os diálogos do sistema e o disco são do processo principal: a tela recebe o nome do arquivo e o texto.
+ * **Nenhum pedido leva um caminho, e nenhuma resposta devolve um**; a resposta (aqui sem tipo) a tela confere de novo.
+ */
+export type PrismSqlFiles = {
+  /** Há processo principal para abrir os diálogos? Fora do Electron não há, e a tela diz que só funciona no app. */
+  available: boolean;
+  /** O diálogo de abrir, com vários arquivos de uma vez, e o texto de cada um (`sqlFileOpenReplySchema`). */
+  open(): Promise<unknown>;
+  /** O diálogo de salvar, com o nome sugerido pelo título da aba, e a gravação (`sqlFileSaveReplySchema`). */
+  save(request: SqlFileSaveRequest): Promise<unknown>;
 };
 
 /**
@@ -364,6 +380,11 @@ const bridge: PrismBridge = {
     chooseSource: (request) => ipcRenderer.invoke("prism:transfer-source", request),
     sourceStatus: (request) => ipcRenderer.invoke("prism:transfer-source-status", request),
     releaseSource: (request) => ipcRenderer.invoke("prism:transfer-source-release", request),
+  },
+  sqlFiles: {
+    available: true,
+    open: () => ipcRenderer.invoke("prism:sql-file-open"),
+    save: (request) => ipcRenderer.invoke("prism:sql-file-save", request),
   },
   dbeaver: {
     available: true,

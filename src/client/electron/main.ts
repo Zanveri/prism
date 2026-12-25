@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, screen, session, shell, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, screen, session, shell, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent, type OpenDialogOptions, type SaveDialogOptions, type WebContents } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -27,6 +27,7 @@ import { createSplash, splashGeometry } from "./splash";
 import { startUp } from "./startup";
 import { createDbeaverSource } from "./dbeaver-source";
 import { cleanExternalEditorTempDir, openCellInExternalEditor } from "./external-editor";
+import { createSqlFiles } from "./sql-files";
 import { createTransferDesk } from "./transfer-desk";
 import { createTransferSource } from "./transfer-source";
 import { installedForAllUsers } from "./update/install-scope";
@@ -481,6 +482,15 @@ function dialogParent(windowId: number, resultWindow: string | undefined): Brows
   return window === undefined || window.isDestroyed() ? undefined : window;
 }
 
+/** O diálogo de salvar do sistema, da exportação de dados e do "Salvar em arquivo…" (RN-ARQUIVO-005), preso à janela que pediu; `null` quando a pessoa desiste. */
+async function showSaveDialog(windowId: number, options: SaveDialogOptions, resultWindow?: string): Promise<string | null> {
+  const window = dialogParent(windowId, resultWindow);
+  // `showOverwriteConfirmation`: no Linux o diálogo não pergunta antes de substituir sem ela (no Windows e no macOS pergunta sempre).
+  const settings: SaveDialogOptions = { ...options, properties: ["showOverwriteConfirmation", "createDirectory"] };
+  const result = window === undefined ? await dialog.showSaveDialog(settings) : await dialog.showSaveDialog(window, settings);
+  return result.canceled || result.filePath === undefined ? null : result.filePath;
+}
+
 /**
  * O destino e a entrega das exportações de dados (RN-EXPORT-019 e 020, `transfer-desk.ts`): este processo abre o diálogo de salvar, guarda o caminho escolhido
  * (a tela recebe um identificador e o nome do arquivo, nunca a pasta) e, quando a API termina o arquivo na pasta `transfers` da pasta de dados, o leva ao
@@ -491,13 +501,7 @@ const transferDesk = createTransferDesk({
   dataDir: app.getPath("userData"),
   downloadsDir: () => app.getPath("downloads"),
   platform: process.platform,
-  async showSaveDialog(windowId, options, resultWindow) {
-    const window = dialogParent(windowId, resultWindow);
-    // `showOverwriteConfirmation`: no Linux o diálogo não pergunta antes de substituir sem ela (no Windows e no macOS pergunta sempre).
-    const settings = { ...options, properties: ["showOverwriteConfirmation", "createDirectory"] as ("showOverwriteConfirmation" | "createDirectory")[] };
-    const result = window === undefined ? await dialog.showSaveDialog(settings) : await dialog.showSaveDialog(window, settings);
-    return result.canceled || result.filePath === undefined ? null : result.filePath;
-  },
+  showSaveDialog,
   writeClipboard: (text) => clipboard.writeText(text),
   reveal: (path) => shell.showItemInFolder(path),
   log: (message) => console.log(`[prism] ${message}`),
@@ -524,6 +528,26 @@ const transferSource = createTransferSource({
   // O identificador vira nome de arquivo na pasta `transfers` e vai à API como `fileID`: a forma de um da API, em minúsculas.
   randomId: () => randomUUID().toLowerCase(),
   now: () => Date.now(),
+});
+
+/**
+ * Abrir e salvar arquivos .sql (RN-ARQUIVO-001 a 006, `sql-files.ts`): este processo abre os diálogos do sistema, lê e grava; a tela recebe o nome do arquivo
+ * e o texto. Nenhum canal recebe um caminho da tela nem devolve um a ela.
+ */
+const sqlFiles = createSqlFiles({
+  locale: appLocale,
+  dataDir: app.getPath("userData"),
+  downloadsDir: () => app.getPath("downloads"),
+  platform: process.platform,
+  async showOpenDialog(windowId, options) {
+    const window = dialogParent(windowId, undefined);
+    const settings: OpenDialogOptions = { ...options, properties: ["openFile", "multiSelections"] };
+    const result = window === undefined ? await dialog.showOpenDialog(settings) : await dialog.showOpenDialog(window, settings);
+    return result.canceled ? [] : result.filePaths;
+  },
+  showSaveDialog,
+  log: (message) => console.log(`[prism] ${message}`),
+  randomId: () => randomUUID(),
 });
 
 /**
@@ -1072,6 +1096,17 @@ ipcMain.handle("prism:transfer-source-status", (event, request: unknown) => {
 ipcMain.handle("prism:transfer-source-release", (event, request: unknown) => {
   assertFromApp(event);
   return transferSource.release(windowIdOf(event.sender), request);
+});
+
+// RN-ARQUIVO-001 e 005: abrir e salvar arquivos .sql. Abrir não recebe nada da tela; salvar leva o título da aba e o texto, que o `sqlFiles` confere com o
+// schema de `sql-file-messages.ts`.
+ipcMain.handle("prism:sql-file-open", (event) => {
+  assertFromApp(event);
+  return sqlFiles.open(windowIdOf(event.sender));
+});
+ipcMain.handle("prism:sql-file-save", (event, request: unknown) => {
+  assertFromApp(event);
+  return sqlFiles.save(windowIdOf(event.sender), request);
 });
 
 // RN-DBEAVER-006: a procura e a cópia do DBeaver. O pedido leva só o modo (`find` ou `choose`) e o soltar, só o `sourceId`; o `dbeaverSource` os confere com o

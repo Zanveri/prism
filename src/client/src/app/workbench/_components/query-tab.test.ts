@@ -84,6 +84,8 @@ import { elementsOf } from "@/lib/testing/react-tree";
 import { editCell, editWholeColumn, noEdits } from "../_lib/record-edits";
 import { gridSelectionCopy } from "../_lib/grid-selection.copy";
 import { recordsCopy } from "../_lib/records.copy";
+import { liveEditors } from "../_lib/live-editors";
+import { sqlFilesCopy } from "../_lib/sql-files.copy";
 import { filterHandoff } from "../_lib/filter-handoff";
 import { initialLayout } from "../_lib/result-layout";
 import { resultSlots } from "../_lib/result-slots";
@@ -2524,7 +2526,7 @@ describe("QueryTabPanel: a aba de execução (RN-VAR-029)", () => {
     expect(area.collapsed).toBe(false);
   });
 
-  it("Alt+X é \"Executar de novo\" e Shift+Alt+X \"Mudar os valores…\"; o F6, o Ctrl+S e o Ctrl+9 não fazem nada; o F5 segue sendo o do resultado", () => {
+  it("Alt+X é \"Executar de novo\" e Shift+Alt+X \"Mudar os valores…\"; o F6, o Ctrl+S, o Ctrl+Alt+S e o Ctrl+9 não fazem nada; o F5 segue sendo o do resultado", () => {
     const runner = fakeRunner(rowsState());
     const tabView = view(runner);
     const { header, keys } = tabView.show();
@@ -2536,7 +2538,7 @@ describe("QueryTabPanel: a aba de execução (RN-VAR-029)", () => {
     expect(actions.rerun).toHaveBeenCalledOnce();
     expect(actions.change).toHaveBeenCalledOnce();
 
-    for (const inert of [key({ key: "F6", code: "F6" }), key({ key: "s", code: "KeyS", ctrlKey: true }), key({ key: "9", code: "Digit9", ctrlKey: true })]) {
+    for (const inert of [key({ key: "F6", code: "F6" }), key({ key: "s", code: "KeyS", ctrlKey: true }), key({ key: "s", code: "KeyS", ctrlKey: true, altKey: true }), key({ key: "9", code: "Digit9", ctrlKey: true })]) {
       keys(inert);
       expect(inert.preventDefault).toHaveBeenCalledOnce();
     }
@@ -2570,5 +2572,58 @@ describe("QueryTabPanel: a aba de execução (RN-VAR-029)", () => {
     dialog!.onRun(new Map([[fields[0].index, { kind: "number", value: 8 }]]), true);
     expect(await answer).toBeNull();
     expect(options.onNewTab).toHaveBeenCalledWith({ x: { type: "number", value: "8" } });
+  });
+});
+
+describe("salvar o texto do editor num arquivo .sql (RN-ARQUIVO-005 e 006)", () => {
+  const ctrlAltS = (over: Record<string, unknown> = {}) => ({ key: "s", code: "KeyS", ctrlKey: true, metaKey: false, altKey: true, shiftKey: false, defaultPrevented: false, repeat: false, preventDefault: vi.fn(), ...over });
+  const save = vi.fn<(request: unknown) => Promise<unknown>>(async () => ({ status: "saved", fileName: "fechamento.sql" }));
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+
+  beforeEach(() => {
+    save.mockClear();
+    vi.stubGlobal("window", { ...globalThis.window, prism: { sqlFiles: { available: true, save } } });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("o Ctrl+Alt+S, com o foco em qualquer ponto da aba, manda o texto do editor deste instante e o título; o script da aba não muda", async () => {
+    const view = mount(fakeRunner(rowsState()), { title: "Fechamento", script: { id: "s1", name: "Fechamento", savedSql: "select 1", dirty: true } });
+    const unregister = liveEditors.register("q1", () => ({ sql: "select 2;\n", anchor: 0, head: 0 }));
+
+    const event = ctrlAltS();
+    view.show().keys(event);
+    await settle();
+    unregister();
+
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(save).toHaveBeenCalledExactlyOnceWith({ name: "Fechamento", sql: "select 2;\n" });
+    expect(rt.toast.success).toHaveBeenCalledWith(sqlFilesCopy.save.saved("fechamento.sql"));
+    expect(view.props.onSave).not.toHaveBeenCalled();
+    expect(view.props.onEdited).not.toHaveBeenCalled();
+    expect(view.props.onSqlChange).not.toHaveBeenCalled();
+  });
+
+  it("o botão da barra faz o mesmo, também com um comando em andamento, e traz o atalho na dica", async () => {
+    const view = mount(fakeRunner({ status: "running", cancelling: false, previous: null }));
+    const button = elementsOf(EditorToolbar(view.show().toolbar)).find((element) => element.props["aria-label"] === sqlFilesCopy.save.action)!;
+
+    expect(button.props).toMatchObject({ title: `${sqlFilesCopy.save.action} (Ctrl+Alt+S)`, "aria-keyshortcuts": "Control+Alt+S" });
+    expect(button.props.disabled).toBeUndefined();
+    (button.props.onClick as () => void)();
+    await settle();
+
+    expect(save).toHaveBeenCalledExactlyOnceWith({ name: "Consulta 1", sql: "select * from loja.pedido" });
+  });
+
+  it("a tecla segurada, ou já tratada por quem estava com o foco, não pede de novo; o Ctrl+S e o Ctrl+Shift+S seguem sendo do script", async () => {
+    const view = mount(fakeRunner(rowsState()));
+    for (const event of [ctrlAltS({ repeat: true }), ctrlAltS({ defaultPrevented: true }), ctrlAltS({ altKey: false }), ctrlAltS({ altKey: false, shiftKey: true })]) view.show().keys(event);
+    await settle();
+
+    expect(save).not.toHaveBeenCalled();
+    expect(view.props.onSave.mock.calls).toEqual([
+      ["q1", "save"],
+      ["q1", "saveAs"],
+    ]);
   });
 });

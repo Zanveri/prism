@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { dbeaverSourceReplySchema, type DbeaverMode, type DbeaverSourceReply } from "../../../electron/dbeaver-messages";
 import type { PrismBridge, PrismWorkspace } from "../../../electron/preload";
+import { sqlFileOpenReplySchema, sqlFileSaveReplySchema, type SqlFileOpenReply, type SqlFileSaveReply, type SqlFileSaveRequest } from "../../../electron/sql-file-messages";
 import {
   copyReplySchema,
   deliverReplySchema,
@@ -158,6 +159,7 @@ function devWorkspaceBridge(api: { baseUrl: string; token: string }): PrismWorks
 const outsideElectron = apiCopy.outsideElectron.export;
 const importOutsideElectron = apiCopy.outsideElectron.import;
 const dbeaverOutsideElectron = apiCopy.outsideElectron.dbeaver;
+const sqlFileOutsideElectron = apiCopy.outsideElectron.sqlFile;
 
 /**
  * A ponte com o processo principal. Só em desenvolvimento, com a tela aberta num navegador comum
@@ -245,6 +247,8 @@ export function getBridge(): PrismBridge {
         sourceStatus: async () => ({ status: "missing" }),
         releaseSource: async () => {},
       },
+      // RN-ARQUIVO-001 e 005: fora do Electron não há os diálogos do sistema nem quem leia e grave: abrir e salvar dizem que só funcionam no app.
+      sqlFiles: { available: false, open: () => Promise.reject(new Error(sqlFileOutsideElectron)), save: () => Promise.reject(new Error(sqlFileOutsideElectron)) },
       // RN-DBEAVER-003: fora do Electron não há quem procure o DBeaver nem copie os arquivos: as entradas ficam desabilitadas, com a dica.
       dbeaver: { available: false, source: () => Promise.reject(new Error(dbeaverOutsideElectron)), release: async () => {} },
       openExternalEditor: async () => false,
@@ -641,6 +645,40 @@ export async function releaseImportSource(fileId: string): Promise<void> {
     await getBridge().transfers.releaseSource({ fileId });
   } catch {
     // Sem a ponte, ou o arquivo já foi solto: não há o que soltar.
+  }
+}
+
+/**
+ * Abrir e salvar arquivos .sql (RN-ARQUIVO-001 a 006), do lado da tela. Cada resposta do processo principal é conferida com o schema que ele também usa
+ * (`electron/sql-file-messages.ts`); nada aqui lança, e nenhum caminho chega à tela nem sai dela.
+ */
+
+/** Há processo principal para os diálogos do sistema? Fora do Electron (ou com uma ponte sem `sqlFiles`), não: a tela diz que só funciona no app. */
+export function sqlFilesAvailable(): boolean {
+  try {
+    return getBridge().sqlFiles?.available === true;
+  } catch {
+    return false;
+  }
+}
+
+/** O diálogo de abrir e o texto de cada arquivo escolhido. `error`: a ponte recusou o pedido ou respondeu fora do formato. */
+export async function openSqlFiles(): Promise<SqlFileOpenReply | { status: "error" }> {
+  try {
+    const parsed = sqlFileOpenReplySchema.safeParse(await getBridge().sqlFiles.open());
+    return parsed.success ? parsed.data : { status: "error" };
+  } catch {
+    return { status: "error" };
+  }
+}
+
+/** O diálogo de salvar e a gravação do texto. A falha da ponte vira a gravação que falhou, com a frase dada. */
+export async function saveSqlFile(request: SqlFileSaveRequest, fallback: string): Promise<SqlFileSaveReply> {
+  try {
+    const parsed = sqlFileSaveReplySchema.safeParse(await getBridge().sqlFiles.save(request));
+    return parsed.success ? parsed.data : { status: "failed", message: fallback };
+  } catch {
+    return { status: "failed", message: fallback };
   }
 }
 

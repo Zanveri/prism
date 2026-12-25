@@ -98,6 +98,9 @@ describe("workbench-home", () => {
     expect(win.some((s) => s.keys === "Ctrl+N")).toBe(true);
     expect(win.some((s) => s.keys === "Ctrl+R")).toBe(true);
     expect(mac.some((s) => s.keys === "⌘+N")).toBe(true);
+    // RN-ARQUIVO-001.
+    expect(win).toContainEqual({ label: "Abrir arquivo .sql", keys: "Ctrl+O" });
+    expect(mac).toContainEqual({ label: "Abrir arquivo .sql", keys: "⌘+O" });
   });
 
   it("pagina o histórico recente seguindo o cursor next e para assim que sai da janela de dias", async () => {

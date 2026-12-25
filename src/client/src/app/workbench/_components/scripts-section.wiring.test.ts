@@ -17,7 +17,7 @@ const rt = await vi.hoisted(async () => {
     connections: [] as { id: string; name: string }[],
     /** As conexões com a sessão da árvore em cache (a árvore abriu). */
     treeSessions: new Set<string>(),
-    workbench: { openScriptTab: vi.fn(), renameScript: vi.fn(), forgetScript: vi.fn(), setScriptPlace: vi.fn() },
+    workbench: { openQueryTab: vi.fn(), openScriptTab: vi.fn(), renameScript: vi.fn(), forgetScript: vi.fn(), setScriptPlace: vi.fn() },
     toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
     service: { getScript: vi.fn(), changeScriptPlace: vi.fn(), editScriptOrRefuse: vi.fn() },
   };
@@ -41,6 +41,7 @@ import { elementsOf } from "@/lib/testing/react-tree";
 
 import { scriptsCopy } from "../_lib/scripts.copy";
 import type { Script, ScriptSummary } from "../_lib/scripts.schema";
+import { sqlFilesCopy } from "../_lib/sql-files.copy";
 import { ContextMenu } from "@/components/ui";
 
 import { scriptKey, type ScriptTreeRow } from "../_lib/script-tree";
@@ -206,5 +207,22 @@ describe("ScriptsSection: ir à linha pelas primeiras letras (RN-ARVORE-009)", (
 
     expect(typeof typeAhead?.press).toBe("function");
     expect(typeAhead?.shown).toBeNull();
+  });
+});
+
+describe("ScriptsSection: abrir um arquivo .sql do disco (RN-ARQUIVO-001)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("o botão do título, também com a seção recolhida, abre o diálogo, e cada arquivo vira uma aba sem conexão com o nome dele", async () => {
+    vi.stubGlobal("window", { prism: { sqlFiles: { available: true, open: async () => ({ status: "opened", files: [{ status: "read", name: "clientes", sql: "select 1" }] }) } } });
+    const button = elementsOf(rt.render(() => ScriptsSection())).find((element) => element.props["aria-label"] === sqlFilesCopy.open.action)!;
+
+    expect(button.props.title).toBe(`${sqlFilesCopy.open.action} (Ctrl+O)`);
+    expect(button.props["aria-keyshortcuts"]).toBe("Control+O");
+    (button.props.onClick as () => void)();
+    await settle();
+
+    expect(rt.workbench.openQueryTab).toHaveBeenCalledExactlyOnceWith(null, "select 1", undefined, "clientes");
+    expect(rt.service.getScript).not.toHaveBeenCalled();
   });
 });
