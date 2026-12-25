@@ -1,8 +1,8 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isSessionLost } from "./database-sessions.service";
-import { columnsQuery, refreshStructure, structureKey } from "./table-structure.service";
+import { columnsQuery, refreshStructure, structureKey, viewDefinitionQuery } from "./table-structure.service";
 
 /**
  * A API trocada, sem rede: o `apiRequest` é o único ponto onde a tela fala com ela, então o serviço de verdade (as
@@ -117,5 +117,42 @@ describe("refreshStructure: 'Atualizar' e 'Tentar de novo' da Estrutura e do Dia
 
     expect(api.opened.length).toBeLessThanOrEqual(2);
     expect(isSessionLost(errorOf(queryClient))).toBe(true);
+  });
+
+  /** Quantas vezes o código da visão foi pedido à API. */
+  const definitionCalls = () => api.request.mock.calls.filter(([path]) => String(path).endsWith("/views/apontamento/definition")).length;
+  const definitionOf = (queryClient: QueryClient, enabled: boolean) => viewDefinitionQuery(connection, table.schema, table.name, queryClient, enabled);
+
+  it("o código da visão à vista é pedido de novo na hora (RN-CAT-011)", async () => {
+    const queryClient = new QueryClient();
+    const observer = new QueryObserver(queryClient, definitionOf(queryClient, true));
+    const unsubscribe = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    expect(definitionCalls()).toBe(1);
+
+    await refreshStructure(queryClient, connection, [table]);
+
+    expect(definitionCalls()).toBe(2);
+    unsubscribe();
+  });
+
+  it("o código da visão com a seção escondida não é pedido: fica velho, e é pedido de novo quando a seção aparecer", async () => {
+    const queryClient = new QueryClient();
+    const observer = new QueryObserver(queryClient, definitionOf(queryClient, true));
+    const unsubscribe = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+
+    // A pessoa foi a Colunas e voltou sem atualizar: o que já veio serve.
+    observer.setOptions(definitionOf(queryClient, false));
+    observer.setOptions(definitionOf(queryClient, true));
+    expect(definitionCalls()).toBe(1);
+
+    observer.setOptions(definitionOf(queryClient, false));
+    await refreshStructure(queryClient, connection, [table]);
+    expect(definitionCalls()).toBe(1);
+
+    observer.setOptions(definitionOf(queryClient, true));
+    await vi.waitFor(() => expect(definitionCalls()).toBe(2));
+    unsubscribe();
   });
 });

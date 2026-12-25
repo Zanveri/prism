@@ -79,8 +79,9 @@ export type ObjectNames = z.infer<typeof objectNamesSchema>;
 /**
  * `generated` (RN-CAT-001): a coluna que o banco calcula, `always` (a identidade "sempre", a calculada) ou `byDefault` (a identidade "por padrão", o
  * `serial`); nula nas outras. O SQL da exportação de dados deixa de fora a `always` (RN-EXPORT-011). Fora do formato vale nula: a lista não cai por ela.
+ * `identity` (RN-CAT-012) separa a coluna que o banco numera da que ele calcula, e `collation` (RN-CAT-013) só vem quando não é a padrão.
  */
-export const columnSchema = z.object({ name: z.string(), type: z.string(), isNullable: z.boolean(), isPrimaryKey: z.boolean(), position: z.number().int(), defaultValue: z.string().nullish().catch(null), generated: z.enum(["always", "byDefault"]).nullish().catch(null), comment: z.string().nullish().catch(null) });
+export const columnSchema = z.object({ name: z.string(), type: z.string(), isNullable: z.boolean(), isPrimaryKey: z.boolean(), position: z.number().int(), defaultValue: z.string().nullish().catch(null), generated: z.enum(["always", "byDefault"]).nullish().catch(null), comment: z.string().nullish().catch(null), identity: z.boolean().nullish().catch(null), collation: z.string().nullish().catch(null) });
 
 export type Column = z.infer<typeof columnSchema>;
 
@@ -91,6 +92,11 @@ export const checkSchema = z.object({ name: z.string(), expression: z.string() }
 export type TableCheck = z.infer<typeof checkSchema>;
 
 export const checksSchema = z.array(checkSchema);
+
+/** O código da visão (RN-CAT-006), como o banco o guarda; nulo quando ele não o devolve (a visão não existe, ou a conta não pode lê-lo). */
+export const viewDefinitionSchema = z.object({ definition: z.string().nullable() });
+
+export type ViewDefinition = z.infer<typeof viewDefinitionSchema>;
 
 export const tablePrivilegeGrantSchema = z.object({
   privilege: z.string(),

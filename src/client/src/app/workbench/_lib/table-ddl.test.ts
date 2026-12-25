@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import type { Engine } from "@/components/ui/engine-tag";
+import { ApiRequestError } from "@/lib/api/prism-api";
+
 import type { Column, ForeignKey, TableIndex } from "./database-sessions.schema";
-import { approximateDdl, ddlState } from "./table-ddl";
+import { approximateDdl, ddlState, type DefinitionQuery } from "./table-ddl";
 import { workbenchCopy } from "./workbench.copy";
 
 const warning = `-- ${workbenchCopy.tableTab.structure.ddl.warning}`;
@@ -186,25 +189,51 @@ describe("approximateDdl: o tipo do objeto que a árvore sabe (tabela, visão ou
 });
 
 describe("ddlState: o que a seção DDL mostra", () => {
-  const loaded = { engine: apontamento.engine, schema: apontamento.schema, name: apontamento.name, columns: apontamento.columns, foreignKeys: apontamento.foreignKeys, indexes: apontamento.indexes };
+  /** A resposta da rota da definição: o texto, `null` (o banco não o devolveu) ou `undefined` (ainda não chegou). */
+  const answer = (definition: string | null | undefined, over: Partial<DefinitionQuery> = {}): DefinitionQuery => ({ data: definition === undefined ? undefined : { definition }, error: null, isError: false, isFetching: false, ...over });
+  const loaded = { engine: apontamento.engine as Engine | undefined, schema: apontamento.schema, name: apontamento.name, columns: apontamento.columns, foreignKeys: apontamento.foreignKeys, indexes: apontamento.indexes, definition: answer(null) };
+  const code = "SELECT id\n  FROM producao.apontamento;";
+  const refused = new ApiRequestError({ status: 422, code: "SQL_EXECUTION_FAILED", title: "A consulta falhou.", detail: "permission denied for table pg_class", errors: null, extensions: {} });
 
-  it("uma visão diz que o Prism não monta o DDL de visões, mesmo antes de as listas chegarem", () => {
-    expect(ddlState({ ...loaded, kind: "view" })).toEqual({ kind: "view" });
-    expect(ddlState({ ...loaded, kind: "view", columns: undefined, foreignKeys: undefined, indexes: undefined })).toEqual({ kind: "view" });
+  it("uma visão mostra o código que o banco devolveu, sem esperar as listas (RN-CAT-011)", () => {
+    expect(ddlState({ ...loaded, kind: "view", definition: answer(code) })).toEqual({ kind: "viewCode", text: code, engine: 1 });
+    expect(ddlState({ ...loaded, kind: "view", columns: undefined, foreignKeys: undefined, indexes: undefined, definition: answer(code) })).toEqual({ kind: "viewCode", text: code, engine: 1 });
   });
 
-  it("uma tabela, com as três listas na mão: o texto", () => {
-    const state = ddlState({ ...loaded, kind: "table" });
+  it("uma visão cujo código não chegou carrega; a que o banco não devolveu fica vazia; e a recusa leva a mensagem do banco", () => {
+    expect(ddlState({ ...loaded, kind: "view", definition: answer(undefined) })).toEqual({ kind: "view", level: { kind: "loading" } });
+    expect(ddlState({ ...loaded, kind: "view", definition: answer(null) })).toEqual({ kind: "view", level: { kind: "empty" } });
+    expect(ddlState({ ...loaded, kind: "view", definition: answer(undefined, { isError: true, error: refused }) })).toEqual({ kind: "view", level: { kind: "error", message: "permission denied for table pg_class", sessionLost: false } });
+  });
+
+  it("um 'Atualizar' que falha mostra o erro, e não o código de antes", () => {
+    expect(ddlState({ ...loaded, kind: "view", definition: answer(code, { isError: true, error: refused }) })).toMatchObject({ kind: "view", level: { kind: "error" } });
+    expect(ddlState({ ...loaded, kind: "unknown", definition: answer(code, { isError: true, error: refused }) })).toMatchObject({ kind: "view", level: { kind: "error" } });
+  });
+
+  it("com o código na mão e a conexão ainda por chegar (o realce depende do banco), carrega", () => {
+    expect(ddlState({ ...loaded, kind: "view", engine: undefined, definition: answer(code) })).toEqual({ kind: "view", level: { kind: "loading" } });
+  });
+
+  it("uma tabela, com as três listas na mão: o texto, sem esperar pela definição, que não se pede", () => {
+    const state = ddlState({ ...loaded, kind: "table", definition: answer(undefined) });
 
     expect(state).toMatchObject({ kind: "ready", maybeView: false });
     expect(state.kind === "ready" && state.text).toBe(approximateDdl({ ...apontamento, kind: "table" }));
   });
 
-  it("sem saber o tipo: o texto sai, marcado como possível visão", () => {
-    const state = ddlState({ ...loaded, kind: "unknown" });
+  it("sem saber o tipo, o banco responde: se devolve o código, é uma visão; enquanto não responde, carrega", () => {
+    expect(ddlState({ ...loaded, kind: "unknown", definition: answer(code) })).toEqual({ kind: "viewCode", text: code, engine: 1 });
+    expect(ddlState({ ...loaded, kind: "unknown", definition: answer(undefined) })).toEqual({ kind: "loading" });
+  });
 
-    expect(state).toMatchObject({ kind: "ready", maybeView: true });
-    expect(state.kind === "ready" && state.text).toContain(workbenchCopy.tableTab.structure.ddl.unknownLine);
+  it("sem saber o tipo e sem código (nulo, ou a consulta falhou): o CREATE TABLE sai, marcado como possível visão", () => {
+    for (const definition of [answer(null), answer(undefined, { isError: true, error: refused })]) {
+      const state = ddlState({ ...loaded, kind: "unknown", definition });
+
+      expect(state).toMatchObject({ kind: "ready", maybeView: true });
+      expect(state.kind === "ready" && state.text).toContain(workbenchCopy.tableTab.structure.ddl.unknownLine);
+    }
   });
 
   it("enquanto alguma das três listas não chegou, ou o banco da conexão não é conhecido, ainda carrega", () => {
