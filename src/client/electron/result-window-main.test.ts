@@ -107,6 +107,13 @@ describe("as janelas do resultado não são janelas do app (RN-ABAS-004, 007 e 0
     expect(bodyFrom(main, 'app.on("before-quit"')).toContain("resultWindows.closeByHost(");
   });
 
+  it("o lugar lembrado de uma maximizada é o de antes de maximizar, que começa como o lugar com que ela nasceu (RN-ABAS-013)", () => {
+    const adopt = bodyFrom(main, "function adoptResultWindow(");
+
+    expect(adopt).toContain("let ownPlace: SavedResultWindow = { ...plan.bounds, maximized: plan.maximized }");
+    expect(adopt).toContain("beforeMaximized({ normal, bounds: child.getBounds(), before: ownPlace })");
+  });
+
   it("o fechamento é contado à janela da aba com o motivo que a lista guardou, e só depois de sair da lista", () => {
     const closed = bodyFrom(main, 'child.on("closed", () => {');
 

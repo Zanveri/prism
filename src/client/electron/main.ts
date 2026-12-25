@@ -24,7 +24,7 @@ import {
   type ResultWindowClosed,
   type ResultWindowState,
 } from "./result-window-messages";
-import { placeResultWindow, sameRect, savedPlace } from "./result-window-place";
+import { beforeMaximized, placeResultWindow, sameRect, savedPlace } from "./result-window-place";
 import { createResultWindows, type ResultWindowEntry } from "./result-windows";
 import { createSplash, splashGeometry } from "./splash";
 import { startUp } from "./startup";
@@ -355,9 +355,13 @@ function adoptResultWindow(openerId: number, opener: BrowserWindow, child: Brows
   // tempo da atualização automática), e volta quando a última fecha.
   if (resultWindows.openedBy(openerId).length === 1) opener.webContents.setBackgroundThrottling(false);
 
+  let ownPlace: SavedResultWindow = { ...plan.bounds, maximized: plan.maximized };
   const remember = (final: boolean) => {
     if (!handle.shown || child.isDestroyed()) return;
-    const saved = savedPlace(child.getNormalBounds(), child.isMaximized());
+    const normal = child.getNormalBounds();
+    const maximized = child.isMaximized();
+    const saved = savedPlace(maximized ? beforeMaximized({ normal, bounds: child.getBounds(), before: ownPlace }) : normal, maximized);
+    ownPlace = saved;
     rememberedPlace = saved;
     if (final) resultSaver.close(saved);
     else resultSaver.change(saved);

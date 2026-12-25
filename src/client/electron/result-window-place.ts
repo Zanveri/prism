@@ -83,5 +83,14 @@ export function savedPlace(normal: Rect, maximized: boolean, minimum: WindowMini
   return { x: Math.round(normal.x), y: Math.round(normal.y), width: Math.max(Math.round(normal.width), minimum.width), height: Math.max(Math.round(normal.height), minimum.height), maximized };
 }
 
+/**
+ * O tamanho e o lugar de uma janela maximizada sem maximizar. No Linux, o `getNormalBounds()` dela pode ser o tamanho maximizado (a que o atalho do sistema
+ * maximizou, a que abriu assim, a que voltou de minimizada): o de antes é o último já lembrado (`before`).
+ */
+export function beforeMaximized({ normal, bounds, before }: { normal: Rect; bounds: Rect; before: Rect | null }): Rect {
+  const { x, y, width, height } = before !== null && sameRect(normal, bounds) ? before : normal;
+  return { x, y, width, height };
+}
+
 /** Dois retângulos iguais (a conferência dos limites depois de criada a janela, RN-ABAS-010). */
 export const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;

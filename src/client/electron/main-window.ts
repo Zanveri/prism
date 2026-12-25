@@ -1,5 +1,5 @@
 import { readResultWindow, type SavedResultWindow } from "./result-window-file";
-import { areaOfTitleBar, centered, fitInto, sameRect, savedPlace } from "./result-window-place";
+import { areaOfTitleBar, beforeMaximized, centered, fitInto, savedPlace } from "./result-window-place";
 import { appWindowMinimum, type Rect } from "./window-hub";
 
 /**
@@ -33,15 +33,9 @@ const covers = (outer: Rect, inner: Rect) => outer.x <= inner.x && outer.y <= in
  * dizer que ela está em tela cheia: sem maximizar, a que cobre o monitor inteiro (também a barra de tarefas) já é isso.
  *
  * Maximizada num monitor, o lugar de antes pode ter ficado em outro (o atalho do sistema que leva a janela de um para o outro). O sistema maximiza a janela no
- * monitor onde ela nasce: o lugar lembrado entra, então, no monitor onde ela está agora.
- *
- * No Linux, o `getNormalBounds()` da janela maximizada pode ser o tamanho maximizado (a que o atalho do sistema maximizou, a que abriu assim, a que voltou de
- * minimizada): o lugar de antes é o já lembrado.
+ * monitor onde ela nasce: o lugar lembrado (`beforeMaximized`) entra, então, no monitor onde ela está agora.
  */
 export function placeToRemember({ normal, bounds, maximized, minimized, fullScreen, display, before }: WindowNow): SavedResultWindow | null {
   if (minimized || fullScreen || (!maximized && covers(bounds, display.bounds))) return null;
-  if (!maximized) return savedPlace(normal, false, appWindowMinimum);
-
-  const restored = before !== null && sameRect(normal, bounds) ? before : normal;
-  return savedPlace(fitInto({ x: restored.x, y: restored.y, width: restored.width, height: restored.height }, display.workArea), true, appWindowMinimum);
+  return savedPlace(maximized ? fitInto(beforeMaximized({ normal, bounds, before }), display.workArea) : normal, maximized, appWindowMinimum);
 }
