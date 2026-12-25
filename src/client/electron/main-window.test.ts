@@ -61,6 +61,24 @@ describe("onde a janela principal reabre (RN-JANELA-002 e 003)", () => {
     expect(placeMainWindow({ ...base, remembered: { ...saved, y: -500 } })).toEqual({ x: 310, y: 120, width: 1300, height: 800 });
   });
 
+  it("empurrada um pouco para fora do monitor, que ainda existe: volta para dentro dele, na mesma altura", () => {
+    const only = { workAreas: [screen1], primaryWorkArea: screen1 };
+    const left = { x: -1920, y: 0, width: 1920, height: 1040 };
+
+    expect(placeMainWindow({ ...only, remembered: { ...saved, x: -100, y: 30 } })).toEqual({ x: 0, y: 30, width: 1300, height: 800 });
+    expect(placeMainWindow({ ...only, remembered: { ...saved, x: 1890, y: 30 } })).toEqual({ x: 620, y: 30, width: 1300, height: 800 });
+    // No monitor da esquerda, que não é o principal, para fora da borda que não tem vizinho.
+    expect(placeMainWindow({ workAreas: [screen1, left], primaryWorkArea: screen1, remembered: { ...saved, x: -1980, y: 30 } })).toEqual({ x: -1920, y: 30, width: 1300, height: 800 });
+  });
+
+  it("entre dois monitores, reabre no que tem o maior pedaço da barra de título", () => {
+    expect(placeMainWindow({ ...base, remembered: { ...saved, x: 1870, y: 30 } })).toEqual({ x: 1920, y: 30, width: 1300, height: 800 });
+    expect(placeMainWindow({ ...base, remembered: { ...saved, x: 700, y: 30 } })).toEqual({ x: 620, y: 30, width: 1300, height: 800 });
+    // É a barra que conta, e não a janela: um monitor embaixo do outro, com a barra no de cima.
+    const below = { x: 0, y: 1040, width: 1920, height: 1040 };
+    expect(placeMainWindow({ workAreas: [below, screen1], primaryWorkArea: below, remembered: { ...saved, y: 990 } })).toEqual({ x: 120, y: 240, width: 1300, height: 800 });
+  });
+
   it("o tamanho lembrado que não cabe mais encolhe até caber", () => {
     const small = { x: 0, y: 0, width: 1366, height: 728 };
 

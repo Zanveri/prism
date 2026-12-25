@@ -13,8 +13,8 @@ export const mainWindowFileName = "main-window.json";
 export const readMainWindow = (file: string): SavedResultWindow | null => readResultWindow(file, appWindowMinimum);
 
 /**
- * Onde a janela da abertura reabre: no lugar lembrado, trazido para dentro do monitor onde a barra de título dele está; sem monitor para ela (ele saiu), o
- * tamanho lembrado no centro do monitor principal. Encolhe para caber, mas não abaixo do mínimo da janela, como a janela nova (`newWindowBounds`).
+ * Onde a janela da abertura reabre: no lugar lembrado, trazido para dentro do monitor com a maior parte da barra de título dele; sem monitor para ela (ele
+ * saiu), o tamanho lembrado no centro do monitor principal. Encolhe para caber, mas não abaixo do mínimo da janela, como a janela nova (`newWindowBounds`).
  */
 export function placeMainWindow({ remembered, workAreas, primaryWorkArea }: { remembered: SavedResultWindow; workAreas: readonly Rect[]; primaryWorkArea: Rect }): Rect {
   const { x, y, width, height } = remembered;
