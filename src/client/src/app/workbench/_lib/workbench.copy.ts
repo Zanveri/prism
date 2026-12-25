@@ -420,6 +420,9 @@ const pt = {
         // A aba não carrega o tipo do objeto: quando a árvore da conexão ainda não o mostrou, o texto diz que pode ser uma visão.
         maybeView: "O Prism não sabe se este objeto é uma tabela ou uma visão (a árvore desta conexão ainda não mostrou o grupo dele). Se for uma visão, este CREATE TABLE não vale.",
         unknownLine: "O Prism não sabe se este objeto é tabela ou visão: se for uma visão, este CREATE TABLE não vale.",
+        // RN-CAT-007: as colunas que o banco gera e que o texto não soube escrever, e o que ele supõe no PostgreSQL.
+        generatedLine: (names: string) => `O banco gera o valor destas colunas, mas este texto não diz como: ${names}.`,
+        storedLine: "As colunas calculadas saem como STORED; do PostgreSQL 18 em diante, elas também podem ser VIRTUAL.",
       },
     },
     // RN-TABELA-004: o diagrama da tabela e das que ela referencia.
