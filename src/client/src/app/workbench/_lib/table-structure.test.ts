@@ -52,11 +52,29 @@ describe("structureColumns: a tabela de colunas da Estrutura (RN-TABELA-003)", (
     expect(fillOf({})).toBeNull();
   });
 
-  it("o padrão NULL é o mesmo que não ter padrão; o texto vazio, que o MySQL devolve sem aspas, é um padrão", () => {
+  it("o padrão NULL é o mesmo que não ter padrão; o texto vazio, que o MariaDB de antes do 10.2.7 devolve sem aspas, é um padrão", () => {
     expect(fillOf({ defaultValue: "NULL", generated: null })).toBeNull();
     expect(fillOf({ defaultValue: "null", generated: null })).toBeNull();
     expect(fillOf({ defaultValue: "", generated: null })).toEqual({ kind: "default", expression: "''" });
     expect(fillOf({ defaultValue: "  ", generated: null })).toEqual({ kind: "default", expression: "'  '" });
+  });
+
+  it("o NULL que o PostgreSQL converte para o tipo e o que o SQL Server põe entre parênteses também são não ter padrão", () => {
+    // As formas que o `pg_get_expr` do PostgreSQL 18 devolveu para um `DEFAULT NULL` em colunas de cada tipo.
+    const converted = ["character varying", "numeric", "bpchar", "timestamp without time zone", "time with time zone", '"bit"', "bit varying", "character varying[]", "bigint", "double precision", "cor"];
+    const sized = ["numeric(10,2)", "character varying(20)", "timestamp(3) without time zone", 'character varying::cadastro."Meu ""Tipo"""'];
+
+    for (const expression of [...converted, ...sized].map((type) => `NULL::${type}`).concat("(NULL)", "((NULL))", " NULL "))
+      expect(fillOf({ defaultValue: expression, generated: null }), expression).toBeNull();
+  });
+
+  it("a expressão que só começa por NULL, e o texto 'NULL', continuam sendo padrões", () => {
+    for (const expression of ["NULL::text IS NULL", "NULL::text || 'a'::text", "'NULL'::text", "'NULL'", "NULLIF(1, 1)", "coalesce(NULL::text, 'a'::text)"])
+      expect(fillOf({ defaultValue: expression, generated: null }), expression).toEqual({ kind: "default", expression });
+  });
+
+  it("a coluna calculada do MariaDB, que devolve NULL no lugar do padrão, não tem expressão", () => {
+    expect(fillOf({ defaultValue: "NULL", generated: "always", identity: false })).toEqual({ kind: "generated", expression: null });
   });
 
   it("a identidade diz se o banco aceita outro valor", () => {
