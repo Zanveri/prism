@@ -86,10 +86,10 @@ internal sealed class MySqlDatabaseConnection(ConnectionSettings settings, ILogg
                                                       CASE COLUMN_KEY WHEN 'PRI' THEN 1 ELSE 0 END AS is_primary_key,
                                                       ORDINAL_POSITION AS column_position,
                                                       COLUMN_DEFAULT AS default_value,
-                                                      CASE WHEN EXTRA LIKE '%GENERATED%' THEN '{ColumnGeneration.Always}'
+                                                      CASE WHEN EXTRA LIKE '% GENERATED%' THEN '{ColumnGeneration.Always}'
                                                            WHEN EXTRA LIKE '%auto_increment%' THEN '{ColumnGeneration.ByDefault}'
-                                                       END AS generated,
-                                                      NULLIF(COLUMN_COMMENT, '') AS comment
+                                                       END AS generated_by,
+                                                      NULLIF(COLUMN_COMMENT, '') AS column_comment
                                                  FROM information_schema.COLUMNS
                                                 WHERE TABLE_SCHEMA = ?
                                                   AND TABLE_NAME = ?

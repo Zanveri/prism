@@ -1,6 +1,7 @@
 using Prism.Infrastructure.Databases.Clients;
 using Prism.Infrastructure.Databases.Models;
 using Serilog.Core;
+using System.Reflection;
 
 namespace Prism.UnitTesting.Databases;
 
@@ -158,5 +159,24 @@ public sealed class ManagedEngineDatabaseClientTests
         Assert.True(opened.IsFailure);
         Assert.Equal(EDatabaseFailure.ConnectionFailed, opened.Error.Kind);
         Assert.Equal(message, opened.Error.Message);
+    }
+
+    /// <summary>RN-CAT-001: `generated` é palavra reservada do MySQL e `comment`, do Oracle: como apelido de coluna, o banco recusava a lista inteira.</summary>
+    [Trait("ManagedEngineDatabaseConnection", "GetColumnsAsync")]
+    [Theory(DisplayName = "OK a consulta das colunas não usa palavra reservada do banco como apelido")]
+    [InlineData(EDatabaseEngine.MySql)]
+    [InlineData(EDatabaseEngine.MariaDb)]
+    [InlineData(EDatabaseEngine.Oracle)]
+    public void ColumnsSql_ShouldNotUseReservedAliases(EDatabaseEngine engine)
+    {
+        //Arrange
+        var settings = new ConnectionSettings(engine, "db.exemplo.local", 1, "estoque", "analista", "segredo");
+        AdoDatabaseConnection[] connections = [new ManagedEngineDatabaseConnection(engine, settings, Logger.None), new MySqlDatabaseConnection(settings, Logger.None)];
+
+        //Act
+        var queries = connections.Select(connection => (string)connection.GetType().GetProperty("ColumnsSql", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!);
+
+        //Assert
+        Assert.All(queries, sql => Assert.DoesNotMatch(@"(?i)\bAS (generated|comment)\b", sql));
     }
 }
