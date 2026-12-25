@@ -193,6 +193,17 @@ uninstall": `ELECTRON_EXEC_PATH=<outra cópia>/node_modules/electron/dist/electr
   desconhecido, respondem `missing`. A janela que recarrega, cai ou fecha solta os dela; a saída e o reinício, todos. O log leva só o `fileId`, o
   tamanho e a duração. A tela confere cada resposta com o mesmo schema (`chooseImportSource`, `importSourceStatus`, `releaseImportSource`, em
   `lib/api/bridge.ts`), e a ponte de desenvolvimento responde que importar só funciona no app.
+- **Abrir e salvar arquivos .sql** (RN-ARQUIVO-001 a 007; `electron/sql-files.ts`, sem Electron, com teste em pastas
+  temporárias de verdade). `prism:sql-file-open` não recebe nada: abre o diálogo (vários arquivos) e responde, por
+  arquivo, `read { name, sql }`, `tooLarge`, `notText` ou `unreadable`. `prism:sql-file-save` (`{ name, sql }`, conferido
+  por `sql-file-messages.ts`) abre o diálogo de salvar e grava num `.prism-<id>.part` ao lado, renomeado no fim. O `.part`
+  que vai substituir um arquivo nasce 0600 e ganha a permissão do antigo só depois de inteiro. O `chmod` que falha (pendrive,
+  pasta de rede) não impede salvar: fica o 0600, e o log diz o código. O destino é o de `fileToWrite`: segue o atalho também
+  quando o arquivo dele não existe, e nunca troca o atalho por um arquivo. Nenhum
+  caminho na ida nem na volta, nem no log. A codificação é de `decodeSqlText`: a marca manda; sem ela, UTF-8 válido ou
+  Windows-1252, pela tabela escrita no arquivo. O limite é o `fitsSavedSqlLimit`. A recusa da pasta de dados
+  (`insideDataDir`) e a frase da falha (`writeFailure`) são as de `transfer-desk.ts`; os textos, a parte `sqlFile` de
+  `file-transfer.copy.ts`.
 - **A procura e a cópia do DBeaver** (RN-DBEAVER-004 a 006; `electron/dbeaver-source.ts`, sem Electron, com teste em pastas temporárias de verdade e uma
   pasta pessoal falsa; as mensagens em `electron/dbeaver-messages.ts`, `zod` dos dois lados). **O processo principal é o dono de todo caminho, e não lê o
   conteúdo dos arquivos: só os copia**; quem os lê e decifra as senhas é a API, pelo `sourceId`. `prism:dbeaver-source` recebe só `{ mode: "find" | "choose" }`
@@ -237,6 +248,25 @@ uninstall": `ELECTRON_EXEC_PATH=<outra cópia>/node_modules/electron/dist/electr
   e `[prism] fechamento do cofre: …`.
 - A primeira partida depois de mudar a API compila o projeto em `.api-dev/`, e o `dotnet build` da solução
   não adianta essa compilação. Se passar de 30 s, a tela mostra o erro com "Reiniciar".
+- **O lugar da janela principal** (RN-JANELA-002 a 004; `main-window.ts`, sem Electron, com teste): `main-window.json` ao
+  lado do `result-window.json`, na mesma forma, com a leitura, a troca de arquivo e o ritmo de `result-window-file.ts` e as
+  contas de `result-window-place.ts` (só o mínimo é outro, `appWindowMinimum`). `placeMainWindow` diz onde reabrir, e
+  `placeToRemember` o que lembrar: nulo minimizada, em tela cheia ou cobrindo o monitor sem estar maximizada. No Linux, o
+  `getNormalBounds()` da janela maximizada pode ser o tamanho maximizado (maximizada pelo atalho do sistema, aberta assim, ou
+  de volta de minimizada): por isso `beforeMaximized` recebe o último lugar lembrado,
+  que no `main.ts` começa como o lugar com que a janela nasceu. A janela do resultado passa pela mesma conta (`placeOf`), com o mínimo dela. O `main.ts` só
+  ouve a janela depois de ela aparecer, e na saída do app a ordem de fechamento das janelas não conta.
+- **O aviso de comando demorado** (RN-NOTIF-001 a 004). A tela conta o fim por `prism:command-notice`, e o clique volta por
+  `prism:command-notice-open` com o id da aba. `command-notice.ts` (sem Electron, com teste) vê o foco e escreve a frase;
+  o `main.ts` só cria a `Notification` e segura as últimas 20 (solta, o clique não chega).
+  - O schema (`command-notice-messages.ts`) é `.strict()` e não tem campo para SQL, mensagem do banco nem dado: o aviso
+    aparece na tela de bloqueio do sistema. Não acrescente um.
+  - No Windows, o aviso só aparece porque `app.setAppUserModelId` é igual ao `appId` do electron-builder (há teste).
+  - Na tela, quem termina chama `tellCommandFinished` (`workbench/_lib/command-notice.ts`), que compara com a preferência
+    `notices.longCommandSeconds` e procura o nome da conexão (nulo com o cofre bloqueado). Chamam: o executor da aba
+    (`onFinished`), `transfer-tracker.ts` e `load-tracker.ts` (`finished`). O clique é do `CommandNotices` (`routes.tsx`).
+  - No executor, `awaitedSince` é o relógio da espera. Um fim novo de comando da pessoa tem de chamar `finished(...)`, senão
+    ele não avisa; a execução automática e o que a pessoa cancelou nunca avisam.
 
 ## Política de conteúdo (RN-SHELL-001)
 
@@ -1143,9 +1173,14 @@ desenvolvimento, como no pacote, o Ctrl+W sem quem o trate não faz nada.
   só age se o foco se PERDEU, e então vai ao mesmo lugar em que estava (`regionOf`: a faixa, o conteúdo de uma aba, fora das abas): faixa -> a aba ativa na faixa; conteúdo ->
   a entrada da aba ativa; sem aba nenhuma -> o navegador; fora das abas -> nada. Bloqueado (diálogo, menu ou lista que TOMOU o foco, cofre bloqueado, outra tela à mostra) ou prometido
   por outra regra (`resultFocus.pending`: o F6 e a troca do lugar do resultado, RN-ABAS-014) -> nada. **A lista de sugestões do CodeMirror não bloqueia** (`popupTakesFocus`, que é o
-  `popupOpen` sem o `listbox` dentro de um `.cm-tooltip`): ela é do editor que perde o foco e só fecha quando ele o perde de verdade, mas ainda está no `body` quando o Ctrl+clique no nome de
+  `popupOpen` sem a lista do `.cm-tooltip`): ela é do editor que perde o foco e só fecha quando ele o perde de verdade, mas ainda está no `body` quando o Ctrl+clique no nome de
   uma tabela, logo depois de digitar, esconde o painel do editor; contada como popup, ela bloqueava o foco da aba nova (visto sob Xvfb: a aba abria e o foco caía no `body`). O `popupOpen`
-  dos atalhos da janela (o Ctrl+W, o Alt+←/→) continua contando todas as listas.
+  dos atalhos da janela (o Ctrl+W, o Alt+←/→) conta também a de sugestões do editor.
+- **O que é "aberto"** (`popup`, em `tab-focus.ts`, um seletor só para o foco e para os atalhos): o diálogo modal, o `role=menu` e quem diz ter algo aberto (o `combobox`, ou o
+  botão com `aria-haspopup`, com `aria-expanded="true"`), e só se está à mostra (`checkVisibility`). O papel `listbox` sozinho NÃO conta: a lista de papéis das Permissões faz parte
+  da tela, e contada ela parava os atalhos da janela inteira. O menu Exportar do diagrama, que fica na página fechado, fazia o mesmo. Lista nova que abre por cima da tela: ponha
+  `aria-expanded` em quem a abre. Atalho novo da janela: pergunte a `popupOpen` ou a `modalOpen`, sem seletor próprio. Teste com `lib/testing/static-page.ts`, que responde pela
+  marcação de verdade do componente.
 - **A entrada de cada aba** (`tabEntries`, registro de módulo; cada painel registra a sua e diz COMO se foca, a área das abas decide QUANDO): a de consulta é o editor SQL
   (`QueryTabPanel`; o cursor fica onde estava), ou o resultado (`focusResultIn(slot)`) com o editor escondido (o resultado maximizado, inerte) ou a aba do resultado ativa; a de
   tabela é o campo "Filtro e ordem dos registros" na vista Registros (`FilterField` expõe `ref` com `focus()`, que leva o cursor ao fim: `focusAtEnd`; ali o Ctrl+Espaço
@@ -1173,7 +1208,7 @@ desenvolvimento, como no pacote, o Ctrl+W sem quem o trate não faz nada.
   texto, título e sessão, e o foco que a pessoa soltou clicando no vazio da janela não é puxado de volta ao editor quando uma consulta termina. A volta da tela (as Configurações por
   baixo) não conta: o foco perdido por ela é do `WorkbenchSlot`.
 - **A última região** (`lastRegion`): um `focusin` no `document`, na CAPTURA, guarda a região do que recebeu o foco (`regionOf`; `data-tab-strip` na faixa, `data-tab-content` no
-  painel de cada aba e no da aba do resultado). Diálogos, menus e listas (`aria-modal`, `role=menu`, `role=listbox`) NÃO contam: o diálogo que fecha devolve o foco a quem o tinha, e a
+  painel de cada aba e no da aba do resultado). Diálogos, menus e listas abertos (o seletor `popup`) NÃO contam: o diálogo que fecha devolve o foco a quem o tinha, e a
   região de antes tem de continuar valendo. `isLost` é nulo, `body`, desligado da página, ou `checkVisibility() === false` (o painel que acabou de ficar `hidden`: o Chromium só
   limpa o foco numa tarefa seguinte, e a decisão é tomada antes; nos testes o elemento de mentira precisa dessa função).
 - **O Ctrl+W** (`closeActive()` extraído; o `section` e um ouvinte `keydown` da `window`, na bolha): vale em TODA a janela da área de trabalho, como no DBeaver: com o foco na faixa,
@@ -1193,7 +1228,7 @@ desenvolvimento, como no pacote, o Ctrl+W sem quem o trate não faz nada.
   `getElementById`, o `querySelector`, os ouvintes de `document` e `window`, `keyEvent`/`press` para a bolha da tecla): os testes da área das abas (`workbench-tabs.*.test.ts`, que
   precisam dela por causa do `focusin` e do `keydown`) a instalam com `vi.stubGlobal`. `workbench-tabs.focus.test.ts` prova a causa do pedido 6 (dois Ctrl+W com o foco caindo
   no `body` fecham as duas abas) e a fila de fechar; `tab-focus.test.ts` é a tabela da decisão.
-- **O que ficou fora** (spec, "Fica para depois"): trocar de aba por Ctrl+Tab e Ctrl+PageUp/PageDown (não existem; o Ctrl+Shift+PageUp/PageDown MOVEM a aba) e levar o foco ao
+- **O que ficou fora** (spec, "Fica para depois"): levar o foco ao
   conteúdo no clique na faixa e no Voltar/Avançar (mudaria a RN-ABAS-018). Segurar o Enter na linha da tabela fazia a repetição do teclado cair no filtro, que aplicava e
   executava de novo (34 consultas em 2 s, vistas sob Xvfb): o campo ignora o Enter que o teclado repete (`isHeldEnter`, `ignoreHeldEnter`). Segurar o Enter na linha de um script
   ainda deixa a repetição cair no editor, que insere linhas em branco. Logo depois de abrir, o Ctrl+Espaço do filtro só sugere as palavras: as colunas vêm do resultado carregado (`columns` de `RecordsView`),
@@ -1205,6 +1240,9 @@ desenvolvimento, como no pacote, o Ctrl+W sem quem o trate não faz nada.
   foco ao editor. No `pnpm dev` a conferência registra que a tecla foi tratada (`defaultPrevented`): sem isso o menu padrão fecha a janela (também com um diálogo aberto ou o campo de edição de
   uma célula, onde a tecla não é tratada de propósito), e a prova final é no `dist:dir`. Ao conferir o app construído com `electron-vite preview`, matar o `electron` e não só o
   `electron-vite` (o filho sobrevive ao pai, segura a porta de depuração e serve o pacote velho), e conferir qual `assets/index-*.js` a página carregou.
+- **Andar entre as abas pelo teclado** (RN-ABAS-020 e 021): `_lib/tab-walk.ts` lê a tecla e faz a conta, e `use-tab-walk.ts` a liga à janela. As duas ordens são das entradas de `stripEntries`, com a aba do resultado. A ordem de uso fica parada até o `keyup` do Ctrl ou o `blur` da janela.
+- São dois ouvintes de `keydown`: a captura anota se havia algo aberto (`popupTakesFocus`) e a bolha age. Só na bolha não bastaria: o `Select` fecha a lista dele com o próprio Tab.
+- O foco: quem anda pela faixa fica na faixa; de qualquer outro lugar, `tabFocus.request` o leva à entrada da aba, como no abrir por gesto.
 
 ## Abas que voltam na próxima entrada (RN-ABAS-006)
 
@@ -1347,8 +1385,8 @@ rolagem, a seleção e as larguras sairiam junto.
   Prism pediu, `user` nos outros casos (o X da barra, Alt+F4, Cmd+W). Só `user` volta o resultado ao painel.
 - **O lugar** (`result-window-file.ts`, `result-window-place.ts`, sem Electron, com teste): `result-window.json` ao lado do `zoom.json` (contrato,
   RN-VERSAO-002; `{x, y, width, height, maximized}`, arquivo ilegível vale "como se não existisse"), gravado de uma vez, no máximo a cada 500 ms (e na hora
-  ao fechar). A primeira abre 960×600 no centro do monitor da janela da aba; depois o lembrado (o tamanho sem maximizar, `getNormalBounds()`); o lugar que não
-  está em monitor nenhum vira o centro; outra janela do resultado no mesmo lugar desloca 32 px (a cascata volta ao primeiro lugar quando sairia da área útil);
+  ao fechar). A primeira abre 960×600 no centro do monitor da janela da aba; depois o lembrado (`placeToRemember`, a conta da janela principal); o lugar entra
+  no monitor com o maior pedaço da barra de título (`areaOfTitleBar`, a mesma da janela principal), e sem um pedaço dela em monitor nenhum vira o centro; outra janela do resultado no mesmo lugar desloca 32 px (a cascata volta ao primeiro lugar quando sairia da área útil);
   levada pelo arraste, abre onde a aba foi solta (`at`, que só vale onde o processo principal não lê o ponteiro: o Wayland).
 - **Os diálogos do sistema** do resultado (o destino do "Exportar dados", o arquivo do "Importar…") levam o nome da janela (`resultWindow` nos schemas de
   `transfer-messages.ts`); `dialogParent` prende o diálogo a ela, e com nome desconhecido ou de outra janela da aba, à janela da aba.
@@ -1389,7 +1427,7 @@ rolagem, a seleção e as larguras sairiam junto.
 - **Os avisos e a atividade**: os toasts vão para a janela com o foco (a pilha na janela do resultado fica 12 px acima da borda); o aviso do bloqueio por
   inatividade aparece também nela (`IdleWarning inResultWindow`, 12 px abaixo da borda de cima) e o que a pessoa faz nela conta como atividade
   (`resultHostRegistry.each` em `use-idle-lock.ts`).
-- **As teclas**: a raiz (`ResultHost`), só na janela do resultado, trata o Ctrl+W ("Voltar para o painel", `windowKeyAction`) e não deixa o Ctrl+Shift+PageUp e
+- **As teclas**: a raiz (`ResultHost`), só na janela do resultado, trata o Ctrl+W ("Voltar para o painel", `windowKeyAction`) e não deixa o Ctrl+PageUp e PageDown, o Ctrl+Tab, o Ctrl+Shift+PageUp e
   PageDown, o Ctrl+9, o Ctrl+B, o Ctrl+Shift+E e o Ctrl+, subirem pela árvore do React até a aba e a faixa. O F5, o F6, o Alt+X e o Ctrl+S sobem até a aba de
   consulta. O F6 do editor traz a janela do resultado; o dela traz a da aba (`focusOpener`), com a consulta ativa e o foco no editor. "Voltar para o painel" é
   um botão com texto na ponta direita da barra (`BackToPanelButton`); um link usado na janela traz a da aba à frente.
@@ -1501,6 +1539,13 @@ caracteres, sem caractere de controle, único sem diferenciar maiúsculas; o SQL
   API (`run` avisa e, sem resultado na tela, diz por quê), a poda da conexão excluída não tira a aba, a barra de status diz "Sem conexão", e gravar por cima
   mantém o lugar antigo (o `PATCH` sem `connectionID`). **O editor segue o banco da aba com ele montado** (a gramática, o separador de comandos, as maiúsculas e o
   completar, por compartimentos): a aba que recebe uma conexão de outro banco não recria o editor, e o texto e o desfazer ficam.
+- **Arquivos .sql** (`_lib/sql-files.ts`, sem React; textos em `sql-files.copy.ts`). O Ctrl+O é ouvido em `page.tsx`, com
+  o Ctrl+N, e o botão mora no título da seção Scripts; os dois usam `useOpenSqlFiles`, que abre cada arquivo por
+  `openQueryTab(null, sql, undefined, nome)`: o quarto argumento é o nome da aba e não gasta um número das consultas. O
+  texto entra com `\n`, como o editor o guarda. "Salvar em arquivo…" é o Ctrl+Alt+S do painel da aba e um botão da barra
+  do editor (`onSaveToFile`). O Ctrl+Shift+S é o "Salvar como" do script: não o troque. No Windows e no Linux a tecla
+  vale pelo caractere (`key`), para o AltGr+S que escreve uma letra continuar escrevendo; no macOS, pela posição
+  (`code`). Salvar em arquivo nunca chama `setTabScript`: a mudança não salva do script continua marcada.
 
 ## Pastas de scripts (RN-SCRIPT-007 a 010)
 
@@ -2050,7 +2095,10 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
     dois nomes de restrição ou de índice é o fim deles. Para a quebra cair entre as palavras, e não no meio de uma (`academic_pe` / `riod_systems`), o texto ganha um
     `<wbr>` depois de cada `_` e `.` (`breakableParts`, pura; o `<wbr>` não é caractere, e copiar ou ler dá o nome inteiro); o `anywhere` fica como último recurso. O DDL
     quebra as linhas (`whitespace-pre-wrap`): o botão copia o texto, e não a quebra. As células de uma palavra só e de largura conhecida (o número, "sim" e "não", a marca
-    de chave) não quebram.
+    de chave) não quebram. A coluna "Padrão" é a exceção: corta em duas linhas (`line-clamp-2`) e leva o texto inteiro no `title`. O que ela
+    diz sai de `columnFill` (`_lib/table-structure.ts`, RN-CAT-012). O padrão nulo é o `defaultExpression`, o mesmo do DDL: `NULL`, `(NULL)` e
+    `NULL::tipo` são não ter padrão. Um padrão comprido não tira a largura do nome nem do tipo: as células dos dois guardam a da maior palavra delas
+    (`wordWidth`), a partir de `@2xl` de painel e sem colunas de plugin, que disputariam o mesmo espaço.
   - **Painel estreito: a lista vira uma faixa no topo** da Estrutura. É consulta de CONTÊINER do Tailwind (`@container` na raiz e `@4xl:` = 56 rem = 896 px de largura DELA,
     e não da janela). Medido numa tabela de 16 colunas, 4 chaves estrangeiras (nomes de até 55 caracteres) e 7 índices: com a lista ao lado em 1024x700 e o navegador em
     320 px o painel ficava com 504 px, e as linhas das chaves chegavam a 77 px (três linhas) e, na composta, a 116 px (cinco linhas: a quebra nos `_` aproveita mal uma
@@ -2074,7 +2122,17 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   único das colunas da chave primária é o dela e não se repete). Só com as três listas na mão: uma que falhou, ou que ainda carrega, deixa o
   DDL de fora, e a seção diz por quê. **Não é o DDL do banco** (padrões, restrições de conferência e opções de armazenamento não aparecem), e
   a primeira linha do texto diz isso, para a cópia não ser tomada pelo original; o botão copia. Os nomes seguem a regra única das aspas; no
-  Informix o nome da restrição vem depois da definição. Para uma visão o texto diz `CREATE TABLE` (a aba não carrega o tipo do objeto).
+  Informix o nome da restrição vem depois da definição.
+  A coluna que o banco numera ou calcula sai na forma dele (`generatedPart`, RN-CAT-007), nunca como `DEFAULT`; a que não se sabe escrever
+  sai só com o tipo e entra na linha de comentário `generatedLine`. O nome no comentário perde a quebra de linha, que acabaria o comentário.
+  Uma visão não tem DDL aproximado: a seção mostra o código do banco (RN-CAT-011, `viewDefinitionQuery`, nível `definition` da família da
+  Estrutura), no `SqlViewer`. A consulta só liga com a seção DDL à vista e o tipo diferente de `table`. Por estar desligada fora da seção, o
+  `refetchQueries` não a alcança: o `refreshStructure` a marca como velha antes (`refetchType: "none"`), e a seção a pede ao aparecer. O
+  `lost()` dos três Atualizar conta só o erro do que ele refaz: no `refreshStructure`, o das consultas que não estão desligadas; no
+  `refreshSchema` e no `refreshDatabase`, o das ativas. O erro de uma lista que ninguém mostra ficaria no cache, e cada Atualizar abriria outra
+  sessão. Com o
+  tipo `unknown`, quem decide é a resposta (`ddlState`): com código é visão; nulo ou erro cai no `CREATE TABLE` com o aviso. Por isso a
+  consulta é `silent`.
 - **Diagrama** (RN-TABELA-004): SVG à mão, sem dependência. A geometria é função pura (`layoutDiagram`, em `_lib/table-diagram.ts`):
   a tabela no centro, até 12 vizinhas (`maxNeighbors`, com o aviso do que ficou de fora) em duas colunas e uma linha ortogonal por
   chave, do meio da coluna de origem ao meio da coluna referenciada. **A ordem dos corredores** (as linhas que sobem e as que
@@ -3716,7 +3774,7 @@ fechar não apaga as abas.
   (`sql-catalog-completion.ts`, logo abaixo), são de outro módulo. Depois de `esquema.` saem as tabelas; depois de
   `tabela.` ou de um apelido, as colunas com o tipo; as tabelas de qualquer esquema carregado aparecem também sem o esquema (o `public` do
   PostgreSQL sem ele, os outros com `esquema.`). A lista abre sem nada escolhido (`selectOnOpen: false`: Enter e Tab seguem como eram),
-  filtra por prefixo, Esc a fecha e Ctrl+Espaço a abre. **Depois de um ponto não entra palavra-chave nenhuma** (`keywordsSource`): a fonte de
+  filtra pelo começo e, nos nomes do catálogo, também pelo meio (abaixo), Esc a fecha e Ctrl+Espaço a abre. **Depois de um ponto não entra palavra-chave nenhuma** (`keywordsSource`): a fonte de
   palavras-chave do `lang-sql` só se cala com o cursor encostado no ponto, e com uma letra depois dele (`pedidos.i`) a lista misturava as
   colunas com `if`, `ignore`… e repetia `id`, que o dialeto do PostgreSQL conta como palavra-chave. O ponto que conta é o que encosta na palavra
   em que o cursor está. O teste roda as fontes que a extensão de verdade entrega à biblioteca (o `override`, anotado com `autocompletion`
@@ -3727,6 +3785,11 @@ fechar não apaga as abas.
   PostgreSQL, as "reservadas" e as "reservadas, podem ser função ou tipo" (`verbose`, `freeze`, `isnull`…): o teste as confere contra o que um
   PostgreSQL 18 devolve em `pg_get_keywords()`, categorias R e T; ao subir de versão do PostgreSQL, rode a consulta de novo. Db2 e Informix usam
   as palavras-chave do SQL padrão.
+- **Achar o nome pelo meio** (RN-SQL-026; `_lib/name-completion.ts`): o filtro da biblioteca (`filterStrict`) só deixa passar o que COMEÇA pelo digitado. `containingNames` embrulha a fonte: a sugestão com `raw` (o nome sem aspas) que só contém o digitado vai com o `label` cortado no trecho que casou, o nome inteiro em `displayLabel` e `sortText`, e o grupo no `boost`. O `update` filtra a lista aberta a cada tecla, sem perguntar à fonte de novo.
+- **A palavra inteira** (`forWholeWord`, em `_lib/sql-completion.ts`): o leitor do `lang-sql` não começa um nome por `_` nem por número, e não aceita letra com acento nem `$`; para ele `_prisma` é um sinal e `prisma`, e a sugestão entrava só no lugar do último pedaço. Quando ele não lê a palavra inteira, a fonte é perguntada no COMEÇO dela. O nome antes do ponto que ele não lê vai entre aspas num texto à parte, e os apelidos saem de `analyzeAt`. Fonte nova apoiada na árvore do `lang-sql`: confira o `from` com `_x`, `ação` e `v$x`.
+- Fonte nova de nomes do catálogo: passe `raw` e embrulhe com `containingNames`. Sem `raw`, vale só o começo (palavras-chave, apelidos).
+- A sugestão escolhida com a seta só continua escolhida se for o MESMO objeto: por isso as variantes ficam num `WeakMap`.
+- Teste com `lib/testing/completion-list.ts`: ele roda o filtro e a ordem de verdade da biblioteca, sem DOM.
 - **As colunas de `nome.` e a junção** (RN-CONFIG-004 e RN-SQL-025; pedido do dono em 2026-10-24): as duas únicas coisas que o autocompletar busca no banco,
   em três módulos puros e uma fonte fina. `_lib/sql-references.ts` lê o comando do cursor (`statementAt` + `sqlTokens`, o leitor do projeto, então texto,
   comentário e `$tag$` nunca são nome): `analyzeAt` devolve as tabelas e os apelidos do `FROM`/`JOIN`/`UPDATE`/`INTO` **do nível do cursor** (a subconsulta

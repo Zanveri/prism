@@ -59,6 +59,8 @@ const pt = {
     license: "Licença",
     licenseUrl: "Texto oficial da licença",
     licenseUrlHint: "O Prism não abre links. Copie o endereço e leia o texto no seu navegador.",
+    dependencyLicense: "Também inclui",
+    dependencyLicenseOf: (name: string, packages: readonly string[]) => `${packages.join(", ")}: ${name}`,
     noLicense: "O catálogo não trouxe um texto de licença que o Prism possa mostrar (o endereço dela tem de começar por https://), por isso este driver não pode ser instalado.",
     copyLink: "Copiar link",
     size: "Tamanho do download",

@@ -7,6 +7,7 @@ import type { FieldErrors } from "@/lib/utils/form";
 import { buildConnectionTree, folderOptions } from "../_lib/connection-tree";
 import { connectionsCopy } from "../_lib/connections.copy";
 import { isFileBasedEngine, newVerification, verificationOf, type Connection, type Folder } from "../_lib/connections.schema";
+import { sslSupportOf } from "../_lib/ssl-support";
 import { environmentLookup } from "../_lib/environment";
 import { inheritedInternalDescriptionsFolder } from "../_lib/internal-descriptions";
 import { inheritedProtections, type ConfirmationChoice } from "../_lib/protections";
@@ -78,8 +79,10 @@ export function ConnectionFields({ connection, folders, errors, folderID, onFold
     if (errorTab !== null) setActiveTab(errorTab);
   }
 
-  const effectiveTab: ConnectionTabId = fileBased ? "main" : activeTab;
-  const effectiveEnabledTabs: Record<NetworkTabId, boolean> = fileBased ? { ssh: false, ssl: false, proxy: false } : enabledTabs;
+  // RN-REDE-009: trocado o banco por um sem SSL, a aba some e o SSL dela não vai para a API.
+  const withoutSsl = sslSupportOf(engine) === null;
+  const effectiveTab: ConnectionTabId = fileBased || (withoutSsl && activeTab === "ssl") ? "main" : activeTab;
+  const effectiveEnabledTabs: Record<NetworkTabId, boolean> = fileBased ? { ssh: false, ssl: false, proxy: false } : { ...enabledTabs, ssl: enabledTabs.ssl && !withoutSsl };
 
   function handleEnableTab(tab: NetworkTabId) {
     setEnabledTabs((current) => ({ ...current, [tab]: true }));
@@ -108,6 +111,7 @@ export function ConnectionFields({ connection, folders, errors, folderID, onFold
     <div className="flex flex-col gap-5">
       {fileBased ? null : (
         <ConnectionTabBar
+          engine={engine}
           activeTab={effectiveTab}
           onSelectTab={setActiveTab}
           enabledTabs={effectiveEnabledTabs}
@@ -271,7 +275,7 @@ export function ConnectionFields({ connection, folders, errors, folderID, onFold
         />
       </div>
 
-      <ConnectionNetworkPanels connection={connection} activeTab={effectiveTab} enabledTabs={effectiveEnabledTabs} errors={errors} />
+      <ConnectionNetworkPanels engine={engine} connection={connection} activeTab={effectiveTab} enabledTabs={effectiveEnabledTabs} errors={errors} />
     </div>
   );
 }

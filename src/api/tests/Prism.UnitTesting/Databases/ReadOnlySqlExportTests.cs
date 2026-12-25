@@ -10,7 +10,7 @@ namespace Prism.UnitTesting.Databases;
 public sealed class ReadOnlySqlExportTests
 {
     [Trait("ReadOnlySql", "ExportRefusal")]
-    [Theory(DisplayName = "OK uma leitura só se exporta nos três bancos")]
+    [Theory(DisplayName = "OK uma leitura só se exporta em todos os bancos")]
     [InlineData("SELECT * FROM loja.pedido")]
     [InlineData("SELECT 1;")]
     [InlineData("WITH abertos AS (SELECT * FROM loja.pedido) SELECT * FROM abertos")]
@@ -37,6 +37,14 @@ public sealed class ReadOnlySqlExportTests
     [InlineData("SELECT 1; DELETE FROM loja.pedido", true)]
     public void HasSeveralStatements_ShouldCountTheStatements(string sql, bool several)
         => Assert.All(Enum.GetValues<EDatabaseEngine>(), engine => Assert.Equal(several, ReadOnlySql.HasSeveralStatements(sql, engine)));
+
+    /// <summary>O `sql_mode` da sessão decide se a barra invertida segura a aspa: basta um dos jeitos de ler ver o segundo comando.</summary>
+    [Trait("ReadOnlySql", "HasSeveralStatements")]
+    [Theory(DisplayName = "OK no MySQL e no MariaDB o segundo comando conta com e sem a barra invertida")]
+    [InlineData(@"SELECT '\'; DELETE FROM t; -- '", true)]
+    [InlineData(@"SELECT 'it\'s; ok' FROM t", false)]
+    public void HasSeveralStatements_InMySql_ShouldReadTheBackslashBothWays(string sql, bool several)
+        => Assert.All([EDatabaseEngine.MySql, EDatabaseEngine.MariaDb], engine => Assert.Equal(several, ReadOnlySql.HasSeveralStatements(sql, engine)));
 
     /// <summary>No Db2 o driver encerra o comentário de bloco no primeiro `*/`: o `;` que só ele vê dentro de um comentário aninhado também conta.</summary>
     [Trait("ReadOnlySql", "HasSeveralStatements")]

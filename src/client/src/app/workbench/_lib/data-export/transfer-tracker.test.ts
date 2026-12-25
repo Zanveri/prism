@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ApiResult } from "@/lib/api/prism-api";
 
@@ -36,6 +36,7 @@ const settle = async () => {
 function harness() {
   const calls: string[] = [];
   const toasts: { tone: string; title: string; description?: string; action?: string }[] = [];
+  const ends: unknown[] = [];
   let timer: (() => void) | null = null;
   const state = {
     polls: new Map<string, ApiResult<Transfer>>([[id, ok(job())]]),
@@ -62,10 +63,12 @@ function harness() {
       timer = run;
       return () => (timer = null);
     },
+    finished: (connectionId, end) => void ends.push({ connectionId, ...end }),
   };
   const tracker = createTransferTracker(deps);
   return {
     tracker,
+    ends,
     calls,
     toasts,
     state,
@@ -350,5 +353,61 @@ describe("o que a barra mostra", () => {
     expect(formatFileSize(3_565_158)).toBe("3,4 MB");
     expect(formatFileSize(150 * 1024 * 1024)).toBe("150 MB");
     expect(formatFileSize(1.25 * 1024 * 1024 * 1024)).toBe("1,3 GB");
+  });
+});
+
+describe("o fim da exportação, para o aviso do sistema (RN-NOTIF-001)", () => {
+  const finished = (change: Partial<Transfer> = {}) => ok(job({ state: "done", phase: null, rows: 12345, bytes: 100, summary: { rows: 12345, bytes: 100, sheets: null, cutValues: 0, removedCharacters: 0, skippedRows: 0 }, ...change }));
+
+  it("entregue: terminou bem, com a conexão, as linhas e o tempo desde o pedido", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const h = harness();
+    h.tracker.start(added());
+    clock.mockReturnValue(61_000);
+    h.state.polls.set(id, finished());
+    await h.second();
+    clock.mockRestore();
+
+    expect(h.ends).toEqual([{ connectionId: "c1", outcome: "done", elapsedMs: 60_000, rows: { count: 12345, more: false } }]);
+  });
+
+  it("copiada para a área de transferência também", async () => {
+    const h = harness();
+    h.tracker.start(added({ clipboard: true, destinationId: null }));
+    h.state.polls.set(id, finished());
+    await h.second();
+
+    expect(h.ends).toMatchObject([{ outcome: "done", rows: { count: 12345 } }]);
+  });
+
+  it("o trabalho que falhou, o que se perdeu e a entrega que falhou: terminou com erro, uma vez só", async () => {
+    const failed = harness();
+    failed.tracker.start(added());
+    failed.state.polls.set(id, ok(job({ state: "failed", error: { code: "SQL_EXECUTION_FAILED", message: "relation does not exist", sqlState: "42P01" } as never })));
+    await failed.second();
+
+    const lost = harness();
+    lost.tracker.start(added());
+    lost.state.polls.set(id, refused("TRANSFER_NOT_FOUND"));
+    await lost.second();
+
+    const undelivered = harness();
+    undelivered.tracker.start(added());
+    undelivered.state.polls.set(id, finished());
+    undelivered.state.deliver = { status: "failed", reason: "diskFull", message: "sem espaço" };
+    await undelivered.second();
+    undelivered.state.deliver = { status: "delivered", deliveryId: "e1", fileName: "outro.csv" };
+    await undelivered.tracker.saveAs(id);
+    await settle();
+
+    for (const h of [failed, lost, undelivered]) expect(h.ends).toMatchObject([{ connectionId: "c1", outcome: "error", rows: null }]);
+  });
+
+  it("cancelada pela pessoa: nada", async () => {
+    const h = harness();
+    h.tracker.start(added());
+    await h.tracker.cancel(id);
+
+    expect(h.ends).toEqual([]);
   });
 });

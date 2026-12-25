@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 
-import { Button, ChartIcon, HistoryIcon, PlayIcon, PlayScriptIcon, PlayValuesIcon, StopIcon } from "@/components/ui";
+import { Button, ChartIcon, DownloadIcon, HistoryIcon, PlayIcon, PlayScriptIcon, PlayValuesIcon, StopIcon } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
 import { executionPlanCopy } from "../_lib/execution-plan.copy";
 
 import { historyCopy } from "../_lib/history.copy";
 import { scriptRunCopy } from "../_lib/script-run.copy";
+import { sqlFilesCopy } from "../_lib/sql-files.copy";
 import { workbenchCopy } from "../_lib/workbench.copy";
 
 const copy = workbenchCopy.editor;
@@ -32,6 +33,9 @@ type EditorToolbarProps = {
   /** RN-HIST-001: abre e fecha o painel do Histórico (`Ctrl+Shift+H`), depois de "Executar script". */
   historyOpen?: boolean;
   onToggleHistory?: () => void;
+  /** RN-ARQUIVO-005: "Salvar em arquivo…", depois do Histórico, também com um comando em andamento. */
+  onSaveToFile?: () => void;
+  saveToFileShortcut?: { label: string; aria: string };
   /** RN-ARVORE-008: a conexão da aba, e a troca dela (`ConnectionPicker`), antes do banco. */
   connection?: ReactNode;
   /** RN-ARVORE-007: o banco em que a aba roda, e a troca dele (`DatabasePicker`); nulo na aba sem conexão, que pede uma antes. */
@@ -41,7 +45,7 @@ type EditorToolbarProps = {
 };
 
 /**
- * A barra do editor: Executar, Executar script, Histórico e Cancelar (seção 9 da especificação, RN-SQL-019, RN-HIST-001), a conexão da aba (RN-ARVORE-008), o banco dela
+ * A barra do editor: Executar, Executar script, Histórico, Salvar em arquivo e Cancelar (seção 9 da especificação, RN-SQL-019, RN-HIST-001, RN-ARQUIVO-005), a conexão da aba (RN-ARVORE-008), o banco dela
  * (RN-ARVORE-007) e a transação (RN-TX-001). Enquanto um comando (ou um script) roda, os dois botões de executar dão lugar a "Cancelar", e por isso a tela nunca pede um segundo
  * comando à mesma sessão (`SESSION_BUSY`, RN-SESSAO-002).
  */
@@ -59,6 +63,8 @@ export function EditorToolbar({
   explainShortcut = "Ctrl+Shift+E",
   historyOpen = false,
   onToggleHistory,
+  onSaveToFile,
+  saveToFileShortcut,
   connection,
   database,
   transaction
@@ -153,6 +159,20 @@ export function EditorToolbar({
           >
             <HistoryIcon className="size-3.5" />
             <span className="hidden @6xl:inline">{historyCopy.toolbarButton}</span>
+          </Button>
+        )}
+        {onSaveToFile === undefined || saveToFileShortcut === undefined ? null : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onSaveToFile}
+            aria-label={sqlFilesCopy.save.action}
+            title={`${sqlFilesCopy.save.action} (${saveToFileShortcut.label})`}
+            aria-keyshortcuts={saveToFileShortcut.aria}
+            className="size-7 border border-transparent hover:border-border"
+          >
+            <DownloadIcon className="size-3.5" />
           </Button>
         )}
         {hasTarget ? (

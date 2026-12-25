@@ -66,7 +66,7 @@ function literalReason(value: string): string {
  * encurtados; a que não se aplica mostra o operador com "(valor da célula)" no lugar do valor.
  */
 export function valueFilterOptions(engine: Engine, column: QueryColumn, value: string | null, truncated: boolean): ValueFilterOption[] {
-  const name = quoteIdentifier(column.name);
+  const name = quoteIdentifier(column.name, engine);
   const shownName = shownPart(name);
   const blocked = value === null ? reasons.nullCell : truncated ? reasons.truncated : column.kind === "binary" ? reasons.binary : null;
   const literal = blocked === null && value !== null ? sqlLiteral(engine, value, column.kind) : null;
@@ -101,14 +101,14 @@ export type CustomFilterOption = { id: CompareOperator; label: string; reason: s
 
 /** As quatro comparações do "Personalizado" (`=`, `<>`, `>` e `<`), que pedem o valor num campo; maior e menor não valem para o lógico no Informix. */
 export function customFilterOptions(engine: Engine, column: QueryColumn): CustomFilterOption[] {
-  const name = shownPart(quoteIdentifier(column.name));
+  const name = shownPart(quoteIdentifier(column.name, engine));
   const unordered = engine === 3 && column.kind === "boolean" ? reasons.informixOrder : null;
   return compareOperators.map((id) => ({ id, label: `${name} ${operatorText[id]} ${gridFilterCopy.menu.typed}`, reason: id === "gt" || id === "lt" ? unordered : null }));
 }
 
-/** O operador do "Personalizado" com o nome, para o rótulo do campo do valor (`"coluna" =`). */
-export function customPrefix(column: QueryColumn, operator: CompareOperator): string {
-  return `${shownPart(quoteIdentifier(column.name))} ${operatorText[operator]}`;
+/** O operador do "Personalizado" com o nome como o banco o escreve, para o rótulo do campo do valor (`"coluna" =`, ou com crases no MySQL e no MariaDB). */
+export function customPrefix(engine: Engine | undefined, column: QueryColumn, operator: CompareOperator): string {
+  return `${shownPart(quoteIdentifier(column.name, engine))} ${operatorText[operator]}`;
 }
 
 /**
@@ -118,7 +118,7 @@ export function customPrefix(column: QueryColumn, operator: CompareOperator): st
 export function customCondition(engine: Engine, column: QueryColumn, operator: CompareOperator, typed: string): { condition: string } | { problem: "controls" | "informix" } {
   const literal = sqlLiteral(engine, typed, column.kind);
   if (literal === null) return { problem: fitsFilter(typed) ? "informix" : "controls" };
-  return { condition: `${quoteIdentifier(column.name)} ${operatorText[operator]} ${literal}` };
+  return { condition: `${quoteIdentifier(column.name, engine)} ${operatorText[operator]} ${literal}` };
 }
 
 /** Um valor distinto de uma coluna, nas linhas carregadas: quantas vezes aparece e se entra no filtro (o cortado e o que não vira literal não entram). */
@@ -149,7 +149,7 @@ export function distinctValues(engine: Engine, column: QueryColumn, rows: readon
  * juntos por `OR`. Os valores viram literal pela RN-TABELA-007; o que não vira não entra (a lista não deixa marcá-lo). `null` sem nada marcado.
  */
 export function valuesCondition(engine: Engine, column: QueryColumn, chosen: readonly (string | null)[]): string | null {
-  const name = quoteIdentifier(column.name);
+  const name = quoteIdentifier(column.name, engine);
   const literals = [...new Set(chosen.flatMap((value) => (value === null ? [] : [sqlLiteral(engine, value, column.kind)])).filter((literal): literal is string => literal !== null))];
   const parts = [literals.length === 1 ? `${name} = ${literals[0]}` : literals.length > 1 ? `${name} IN (${literals.join(", ")})` : null, chosen.includes(null) ? `${name} IS NULL` : null].filter((part): part is string => part !== null);
 

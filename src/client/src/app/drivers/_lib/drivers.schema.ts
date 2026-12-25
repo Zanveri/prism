@@ -23,6 +23,9 @@ export function isLicenseUrl(url: string): boolean {
 /** Uma licença cujo endereço não passa em `isLicenseUrl` vale como licença ausente: o driver não pode ser instalado. */
 const license = z.object({ name: z.string(), url: z.string() }).transform((value) => (isLicenseUrl(value.url) ? value : null));
 
+/** A licença de pacotes que a instalação baixa junto, quando não é a do driver (RN-DRIVER-003), com a mesma regra do endereço. */
+const dependencyLicense = z.object({ name: z.string(), url: z.string(), packages: z.array(z.string()) }).transform((value) => (isLicenseUrl(value.url) ? value : null));
+
 /**
  * O item da lista de `GET api/user/drivers` (seção 16 da especificação). Toda chave vem sempre, com `null` quando não
  * se aplica (por isso nenhuma é opcional, e uma ausente é resposta inválida); `sizeBytes`, `license` e `platformNote` podem
@@ -42,6 +45,7 @@ export const driverSchema = z.object({
   version: z.string().nullable(),
   sizeBytes: bytes.nullable(),
   license: license.nullable(),
+  dependencyLicenses: z.array(dependencyLicense),
   platformNote: z.string().nullable(),
   // O total é o tamanho do catálogo e nunca é zero (seção 16, "O que a lista garante").
   progress: z.object({ receivedBytes: bytes, totalBytes: z.number().int().positive() }).nullable(),
@@ -50,5 +54,8 @@ export const driverSchema = z.object({
 });
 
 export type Driver = z.infer<typeof driverSchema>;
+
+/** RN-DRIVER-003: só se aceita o que se pode ler. Uma licença ausente, a do driver ou a de um pacote que vem junto, impede a instalação. */
+export const hasReadableLicenses = (driver: Driver): boolean => driver.license !== null && driver.dependencyLicenses.every((item) => item !== null);
 
 export const driversSchema = z.array(driverSchema);

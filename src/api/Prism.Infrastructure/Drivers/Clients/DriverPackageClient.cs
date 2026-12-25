@@ -24,7 +24,7 @@ internal sealed class DriverPackageClient : IDriverPackageClient, IDisposable
     private static readonly TimeSpan ResponseTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// O prazo do download inteiro: o maior pacote tem 45 MB, e meia hora o cobre até numa conexão de 256 kbit/s.
+    /// O prazo do download inteiro, com as dependências: o da IBM tem 45 MB, e meia hora o cobre até numa conexão de 256 kbit/s.
     /// ponytail: não há prazo por inatividade; uma conexão parada segura a instalação até este prazo ou até o usuário cancelar. Se isso
     /// incomodar, cancelar quando nenhum byte chega por um minuto.
     /// </summary>
@@ -42,10 +42,10 @@ internal sealed class DriverPackageClient : IDriverPackageClient, IDisposable
     private readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.None, ConnectTimeout = ConnectTimeout, UseCookies = false }) { Timeout = ResponseTimeout };
 
     /// <summary>
-    /// Os drivers que a conferência da partida aprovou: o nome do assembly gerenciado e de onde ele e a biblioteca nativa principal
-    /// são carregados. É a única fonte dos dois ganchos de carga abaixo.
+    /// Os drivers que a conferência da partida aprovou: o nome de cada assembly gerenciado (o do driver e os das dependências dele), de onde
+    /// ele é carregado e as bibliotecas nativas que a mesma instalação trouxe. É a única fonte dos dois ganchos de carga abaixo.
     /// </summary>
-    private readonly ConcurrentDictionary<string, LoadableDriver> _loadable = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, LoadableAssembly> _loadable = new(StringComparer.Ordinal);
 
     public DriverPackageClient(DriverCatalog catalog, DriverSettings settings, ILogger logger)
     {
@@ -86,8 +86,10 @@ internal sealed class DriverPackageClient : IDriverPackageClient, IDisposable
 
         // Aprovado: é desta pasta, e só dela, que esta execução carrega o driver. A carga em si acontece quando o primeiro tipo dele é usado.
         var installDirectory = Path.GetFullPath(DriverStore.InstallDirectory(_settings.Directory, driver));
-        var nativeLibrary = package.NativeLibrary is null ? null : Path.Combine(installDirectory, DriverStore.Local(package.NativeLibrary));
-        _loadable[Path.GetFileNameWithoutExtension(package.ManagedAssembly)] = new LoadableDriver(Path.Combine(installDirectory, DriverStore.Local(package.ManagedAssembly)), nativeLibrary);
+        string[] nativeLibraries = [.. package.Archives().Select(archive => archive.NativeLibrary).OfType<string>().Select(library => Path.Combine(installDirectory, DriverStore.Local(library)))];
+        foreach (var assembly in package.Archives().SelectMany(archive => archive.Assemblies()))
+            _loadable[Path.GetFileNameWithoutExtension(assembly)] = new LoadableAssembly(Path.Combine(installDirectory, DriverStore.Local(assembly)), nativeLibraries);
+
         _logger.Information("O driver {DriverID} {Version} está instalado e passou na conferência da partida.", driver.ID, driver.Version);
 
         return true;
@@ -99,16 +101,24 @@ internal sealed class DriverPackageClient : IDriverPackageClient, IDisposable
     /// conferência é "não sei" (nulo), e não uma tentativa de carregar.
     /// </summary>
     private Assembly? ResolveAssembly(AssemblyLoadContext context, AssemblyName name)
-        => name.Name is { } simpleName && _loadable.TryGetValue(simpleName, out var driver) && File.Exists(driver.ManagedAssembly) ? context.LoadFromAssemblyPath(driver.ManagedAssembly) : null;
+        => name.Name is { } simpleName && _loadable.TryGetValue(simpleName, out var assembly) && File.Exists(assembly.Path) ? context.LoadFromAssemblyPath(assembly.Path) : null;
 
     /// <summary>
     /// O gancho da biblioteca nativa: o driver da IBM a pede só pelo nome no Linux e no macOS (no Windows ele mesmo a carrega, da pasta
-    /// `clidriver` ao lado do próprio assembly). Só responde ao assembly de um driver aprovado, e só pelo nome da biblioteca do catálogo;
+    /// `clidriver` ao lado do próprio assembly). Só responde ao assembly de um driver aprovado, e só pelo nome da biblioteca do catálogo
+    /// (`libduckdb.so`, `libduckdb` ou `duckdb`, como o driver a escreve);
     /// o `SetDllImportResolver` do `IbmDatabaseConnection` roda antes, não acha nada ao lado da API, e a busca chega aqui. Sem a
     /// `libxml2` no sistema a carga falha, e quem diz isso é a mensagem do .NET no erro de conexão.
     /// </summary>
     private IntPtr ResolveNativeLibrary(Assembly assembly, string name)
-        => assembly.GetName().Name is { } owner && _loadable.TryGetValue(owner, out var driver) && driver.NativeLibrary is not null && (name == Path.GetFileName(driver.NativeLibrary) || name == Path.GetFileNameWithoutExtension(driver.NativeLibrary)) && NativeLibrary.TryLoad(driver.NativeLibrary, out var library) ? library : IntPtr.Zero;
+        => assembly.GetName().Name is { } owner && _loadable.TryGetValue(owner, out var approved) && approved.NativeLibraries.FirstOrDefault(path => IsNamed(path, name)) is { } file && NativeLibrary.TryLoad(file, out var library) ? library : IntPtr.Zero;
+
+    private static bool IsNamed(string libraryPath, string name)
+    {
+        var bareName = Path.GetFileNameWithoutExtension(libraryPath);
+
+        return name == Path.GetFileName(libraryPath) || name == bareName || (bareName.StartsWith("lib", StringComparison.Ordinal) && name == bareName[3..]);
+    }
 
     public async Task<UnitResult<DriverInstallFailure>> InstallAsync(string driverID, DateTimeOffset acceptedAt, Action<long> onProgress, CancellationToken cancellationToken)
     {
@@ -122,22 +132,30 @@ internal sealed class DriverPackageClient : IDriverPackageClient, IDisposable
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(DownloadDeadline);
 
-            // O arquivo baixado fica aberto, sem compartilhamento, do primeiro byte até o fim da extração: o que o hash conferiu é o que
-            // o zip lê, e ninguém troca o conteúdo entre as duas coisas. Some ao fechar, com a instalação pronta ou não.
-            await using var file = new FileStream(DriverStore.TemporaryPackagePath(_settings.Directory, driver), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+            // O pacote do driver e os das dependências caem na mesma pasta temporária, que só ganha o nome da versão com todos dentro.
+            var completed = 0L;
+            foreach (var archive in package.Archives())
+            {
+                // O arquivo baixado fica aberto, sem compartilhamento, do primeiro byte até o fim da extração: o que o hash conferiu é o que
+                // o zip lê, e ninguém troca o conteúdo entre as duas coisas. Some ao fechar, com a instalação pronta ou não.
+                await using var file = new FileStream(DriverStore.TemporaryPackagePath(_settings.Directory, driver), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
 
-            if (await DownloadAsync(driver, package, file, onProgress, deadline.Token) is { } notDownloaded)
-                return notDownloaded;
+                var before = completed;
+                if (await DownloadAsync(archive, (archive as DriverDependency)?.Version ?? driver.Version!, file, received => onProgress(before + received), deadline.Token) is { } notDownloaded)
+                    return notDownloaded;
 
-            file.Position = 0;
-            temporaryDirectory = DriverStore.CreateTemporaryDirectory(_settings.Directory, driver);
+                file.Position = 0;
+                temporaryDirectory ??= DriverStore.CreateTemporaryDirectory(_settings.Directory, driver);
 
-            if (DriverPackageExtractor.Extract(file, package, temporaryDirectory, deadline.Token) is { } notExtracted)
-                return notExtracted;
+                if (DriverPackageExtractor.Extract(file, archive, temporaryDirectory, deadline.Token) is { } notExtracted)
+                    return notExtracted;
+
+                completed += archive.SizeBytes;
+            }
 
             // O último ponto em que cancelar ainda desfaz tudo: daqui em diante a pasta ganha o nome da versão e o driver está instalado.
             deadline.Token.ThrowIfCancellationRequested();
-            DriverStore.Commit(_settings.Directory, driver, package, temporaryDirectory, acceptedAt);
+            DriverStore.Commit(_settings.Directory, driver, package, temporaryDirectory!, acceptedAt);
 
             return Result.Success<bool, DriverInstallFailure>(true);
         });
@@ -183,10 +201,10 @@ internal sealed class DriverPackageClient : IDriverPackageClient, IDisposable
     /// e a versão do catálogo, em minúsculas (é como o nuget.org os publica). O tamanho do catálogo é o teto: uma resposta que anuncia
     /// outro tamanho é recusada sem ler o corpo, e a leitura para no byte seguinte ao último esperado.
     /// </summary>
-    private async Task<DriverInstallFailure?> DownloadAsync(DriverDefinition driver, DriverPackage package, FileStream file, Action<long> onProgress, CancellationToken cancellationToken)
+    private async Task<DriverInstallFailure?> DownloadAsync(IDriverArchive package, string packageVersion, FileStream file, Action<long> onProgress, CancellationToken cancellationToken)
     {
         var name = package.ID.ToLowerInvariant();
-        var version = driver.Version!.ToLowerInvariant();
+        var version = packageVersion.ToLowerInvariant();
 
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_settings.PackageSource, $"{name}/{version}/{name}.{version}.nupkg"));
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -253,8 +271,8 @@ internal sealed class DriverPackageClient : IDriverPackageClient, IDisposable
     private static DriverInstallFailure Download(string detail)
         => new(EDriverInstallFailure.DownloadFailed, detail);
 
-    /// <summary>Os arquivos de um driver aprovado, pelo caminho completo.</summary>
-    private sealed record LoadableDriver(string ManagedAssembly, string? NativeLibrary);
+    /// <summary>Um assembly aprovado e as bibliotecas nativas do driver dele, pelo caminho completo.</summary>
+    private sealed record LoadableAssembly(string Path, IReadOnlyList<string> NativeLibraries);
 
     /// <summary>As operações só de disco passam pelo mesmo `Send`: a chamada síncrona já volta concluída, e não há o que esperar.</summary>
     private Result<T, DriverInstallFailure> Send<T>(string operation, DriverDefinition driver, Func<T> call)

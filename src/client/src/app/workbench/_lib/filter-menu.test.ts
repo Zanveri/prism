@@ -156,6 +156,20 @@ describe("customPlan e valuesPlan: o personalizado com o valor escrito e os valo
     expect(valuesPlan(context({ field: "x > 1" }), ["a"])).toEqual({ kind: "apply", text: `(x > 1) AND ("code" = 'a')` });
     expect(valuesPlan(context(), [])).toBeNull();
   });
+
+  it("no MySQL e no MariaDB a coluna vai entre crases em todos os caminhos: entre aspas duplas ela seria um texto, e o filtro compararia dois textos sem dar erro", () => {
+    for (const engine of [5, 6] as const) {
+      const mysql = (over: Partial<FilterMenuContext> = {}) => context({ engine, ...over });
+
+      expect(filterPlan(mysql(), "filter:cell:eq")).toEqual({ kind: "apply", text: "`code` = '11.901'" });
+      expect(customPlan(mysql(), "eq", "ana")).toEqual({ kind: "apply", text: "`code` = 'ana'" });
+      expect(valuesPlan(mysql(), ["a", null])).toEqual({ kind: "apply", text: "`code` = 'a' OR `code` IS NULL" });
+
+      const labels = filterMenuItem(mysql()).submenu!.groups.flatMap(items).map((entry) => entry.label);
+      expect(labels).toContain("`code` = '11.901'");
+      expect(labels.filter((label) => label.includes('"code"'))).toEqual([]);
+    }
+  });
 });
 
 describe("visibleValues: o que o diálogo “Filtrar por valor…” mostra para a busca", () => {

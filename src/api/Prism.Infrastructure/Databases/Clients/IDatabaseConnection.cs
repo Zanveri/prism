@@ -105,7 +105,10 @@ public interface IDatabaseConnection : IAsyncDisposable
     /// </summary>
     Task<Result<FullRows, DatabaseFailure>> ReadColumnValuesAsync(string sql, IReadOnlyList<QueryParameter> parameters, CancellationToken cancellationToken);
 
-    /// <summary>Gera o plano de execução (<c>EXPLAIN</c>) do comando informado e normaliza a saída em árvore com métricas e dicas de otimização.</summary>
+    /// <summary>
+    /// Gera o plano de execução (<c>EXPLAIN</c>) do comando informado e normaliza a saída em árvore com métricas e dicas de otimização. `readOnly`: a conexão é
+    /// somente leitura, e o plano vai na segunda barreira da sessão dela (RN-PROT-006), como um comando.
+    /// </summary>
     Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainAsync(string sql, ExplainOptions options, bool readOnly, IReadOnlyList<QueryParameter>? parameters, CancellationToken cancellationToken)
         => Task.FromResult(Result.Failure<ExecutionPlanResult, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "Plano de execução (EXPLAIN) ainda não está disponível para este banco.")));
 

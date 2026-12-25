@@ -150,3 +150,18 @@ describe("checkModel", () => {
     expect(problems.some((p) => p.code === "W2")).toBe(false);
   });
 });
+
+describe("E15: o modelo salvo num banco sem DDL próprio", () => {
+  const check = (engine: BuildModel["engine"]) => checkModel({ ...readCanvasModel(), engine }, { scope: "full", baseLabel: null, baseEnvironment: null, notes: [] }).filter((problem) => problem.code === "E15");
+
+  it("é um erro, que impede copiar, salvar e abrir o DDL (ele sairia na sintaxe do PostgreSQL)", () => {
+    for (const engine of ["mysql", "sqlserver", "sqlite", "oracle"] as const) {
+      expect(check(engine)).toMatchObject([{ severity: "error", table: null, column: null }]);
+    }
+    expect(check("mysql")[0].message).toContain("MySQL");
+  });
+
+  it("não aparece no PostgreSQL, no Db2 e no Informix", () => {
+    for (const engine of ["postgresql", "db2", "informix"] as const) expect(check(engine)).toEqual([]);
+  });
+});

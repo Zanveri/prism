@@ -3,7 +3,7 @@ import { preferencePlaces } from "@/app/workbench/_lib/result-place";
 import { resultPlaceCopy } from "@/app/workbench/_lib/result-place.copy";
 import { TextField } from "@/components/ui";
 
-import { parseNullText, preferenceLimits } from "../_lib/preferences";
+import { longCommandSteps, parseNullText, preferenceLimits } from "../_lib/preferences";
 import { settingsCopy } from "../_lib/settings.copy";
 import { useDraft } from "../_lib/use-draft";
 import { usePreferences } from "../_lib/use-preferences";
@@ -13,10 +13,12 @@ import { SettingsCard } from "./settings-card";
 
 const copy = settingsCopy.results;
 
+const longCommandText = (seconds: number) => (seconds === 0 ? copy.longCommand.off : seconds < 60 ? copy.longCommand.seconds(seconds) : copy.longCommand.minutes(seconds / 60));
+
 /**
  * Resultados (RN-CONFIG-005, 006, 010 e RN-SQL-016): quantas linhas cada busca traz (50 a 1.000; padrão 200),
  * o texto que a grade mostra no lugar do valor nulo, "buscar mais linhas ao rolar até o fim", o tipo de dado
- * no cabeçalho das colunas e onde o resultado das abas novas aparece.
+ * no cabeçalho das colunas, onde o resultado das abas novas aparece e quando o sistema avisa que um comando demorado terminou (RN-NOTIF-004).
  */
 export function ResultsSection({ anchor }: { anchor: string }) {
   const { preferences, update } = usePreferences();
@@ -73,6 +75,21 @@ export function ResultsSection({ anchor }: { anchor: string }) {
         </div>
         <p id="cfg-lugar-resultado-dica" className="text-xs text-muted">
           {resultPlaceCopy.settings.hint}
+        </p>
+      </fieldset>
+
+      <fieldset aria-describedby="cfg-aviso-comando-dica" className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+        <legend className="mb-1.5 p-0 text-sm text-muted">{copy.longCommand.label}</legend>
+        <div className="flex min-h-9 flex-wrap items-center gap-x-5 gap-y-2">
+          {longCommandSteps.map((seconds) => (
+            <label key={seconds} className="flex cursor-pointer items-center gap-2.5">
+              <input type="radio" name="cfg-aviso-comando" value={seconds} checked={preferences.notices.longCommandSeconds === seconds} onChange={() => update({ notices: { longCommandSeconds: seconds } })} className="m-0 size-[18px] flex-none cursor-pointer accent-accent" />
+              <span>{longCommandText(seconds)}</span>
+            </label>
+          ))}
+        </div>
+        <p id="cfg-aviso-comando-dica" className="text-xs text-muted">
+          {copy.longCommand.hint}
         </p>
       </fieldset>
 

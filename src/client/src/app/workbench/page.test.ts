@@ -18,6 +18,7 @@ vi.mock("./_components/navigator", () => ({ Navigator: () => createElement("div"
 vi.mock("./_components/scripts-section", () => ({ ScriptsSection: () => createElement("section", { "data-scripts": "" }) }));
 vi.mock("./_components/workbench-tabs", () => ({ WorkbenchTabs: ({ empty }: { empty?: ReactNode }) => createElement("div", { "data-tabs": "" }, empty) }));
 vi.mock("./_components/status-bar", () => ({ StatusBar: () => createElement("footer", { "data-status-bar": "" }) }));
+vi.mock("@/components/ui/toast", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/components/ui/toast")>()), useToast: () => ({ success() {}, warning() {}, error() {} }) }));
 vi.mock("./_lib/workbench-state", () => ({ useWorkbench: () => ({ tabs: [], activeTabId: null }) }));
 
 const now = "2026-10-15T12:00:00Z";

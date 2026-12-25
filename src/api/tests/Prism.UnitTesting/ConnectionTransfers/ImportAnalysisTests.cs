@@ -241,6 +241,8 @@ public sealed class ImportAnalysisTests
     [InlineData("ssh-sem-host", "Informe o host do túnel SSH.")]
     [InlineData("ssh-metodo", "Escolha o método de autenticação SSH: senha ou chave privada.")]
     [InlineData("ssl-modo", "Escolha um modo SSL válido.")]
+    [InlineData("ssl-que-o-banco-nao-cumpre", "O Oracle não negocia SSL: a porta é só TCP ou só TCPS. Escolha disable, require, verify-ca ou verify-full.")]
+    [InlineData("ssl-e-tunel", "Pelo túnel ou pelo proxy, o driver do Oracle não consegue conferir o nome do servidor no certificado. Escolha verify-ca ou conecte direto.")]
     [InlineData("proxy-porta-zero", "Informe uma porta do proxy SOCKS de 1 a 65535.")]
     [InlineData("proxy-salvar-texto", "O “Salvar credenciais” do proxy SOCKS não está no formato que este Prism lê.")]
     public void Analyze_ShouldBeOK_InvalidConnectionWithTheReason(string change, string reason)
@@ -285,6 +287,8 @@ public sealed class ImportAnalysisTests
             case "ssh-sem-host": connection["ssh"] = new JsonObject { ["port"] = 22, ["userName"] = "ops" }; break;
             case "ssh-metodo": connection["ssh"] = new JsonObject { ["host"] = "bastion", ["userName"] = "ops", ["authMethod"] = "kerberos" }; break;
             case "ssl-modo": connection["ssl"] = new JsonObject { ["sslMode"] = "sempre" }; break;
+            case "ssl-que-o-banco-nao-cumpre": connection["engine"] = "Oracle"; connection["ssl"] = new JsonObject { ["sslMode"] = "prefer" }; break;
+            case "ssl-e-tunel": connection["engine"] = "Oracle"; connection["ssl"] = new JsonObject { ["sslMode"] = "verify-full" }; connection["ssh"] = new JsonObject { ["host"] = "bastion", ["userName"] = "ops" }; break;
             case "proxy-porta-zero": connection["proxy"] = new JsonObject { ["host"] = "socks", ["port"] = 0 }; break;
             case "proxy-salvar-texto": connection["proxy"] = new JsonObject { ["host"] = "socks", ["saveCredentials"] = "sim" }; break;
         }

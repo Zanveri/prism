@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cascadeStep, fitInto, placeResultWindow, sameRect, savedPlace } from "./result-window-place";
+import { beforeMaximized, cascadeStep, fitInto, placeResultWindow, sameRect, savedPlace } from "./result-window-place";
 
 const screen1 = { x: 0, y: 0, width: 1920, height: 1040 };
 const screen2 = { x: 1920, y: 0, width: 1280, height: 984 };
@@ -27,6 +27,13 @@ describe("onde a janela do resultado nasce (RN-ABAS-013)", () => {
   it("o lugar lembrado que passa da borda do monitor entra pelas bordas, e o maior que o monitor encolhe", () => {
     expect(placeResultWindow({ ...base, remembered: { x: 1700, y: 900, width: 700, height: 500, maximized: false }, workAreas: [screen1] })).toEqual({ x: 1220, y: 540, width: 700, height: 500 });
     expect(placeResultWindow({ ...base, remembered: { x: 0, y: 0, width: 4000, height: 3000, maximized: false } })).toEqual({ x: 0, y: 0, width: 1920, height: 1040 });
+  });
+
+  it("o lugar lembrado um pouco para fora de um monitor que ainda existe volta para dentro dele, e não ao centro nem ao monitor vizinho", () => {
+    const remembered = { x: -60, y: 100, width: 700, height: 500, maximized: false };
+
+    expect(placeResultWindow({ ...base, remembered })).toEqual({ x: 0, y: 100, width: 700, height: 500 });
+    expect(placeResultWindow({ ...base, remembered: { ...remembered, x: 1870 } })).toEqual({ x: 1920, y: 100, width: 700, height: 500 });
   });
 
   it("levada pelo arraste: o tamanho lembrado, com o canto de cima à esquerda onde a aba foi solta, dentro da área útil daquele monitor", () => {
@@ -63,6 +70,15 @@ describe("os retângulos", () => {
   it("o lugar a gravar é o tamanho sem maximizar, arredondado e nunca abaixo do mínimo", () => {
     expect(savedPlace({ x: 10.4, y: 20.6, width: 700.2, height: 500.7 }, true)).toEqual({ x: 10, y: 21, width: 700, height: 501, maximized: true });
     expect(savedPlace({ x: 0, y: 0, width: 100, height: 100 }, false)).toEqual({ x: 0, y: 0, width: 480, height: 320, maximized: false });
+  });
+
+  it("maximizada, o sistema pode dizer como normal o tamanho maximizado: vale o último lugar de antes", () => {
+    const before = { x: 100, y: 60, width: 700, height: 500, maximized: false };
+
+    expect(beforeMaximized({ normal: screen1, bounds: screen1, before })).toEqual({ x: 100, y: 60, width: 700, height: 500 });
+    expect(beforeMaximized({ normal: { x: 5, y: 6, width: 700, height: 500 }, bounds: screen1, before })).toEqual({ x: 5, y: 6, width: 700, height: 500 });
+    // Sem nada de antes, fica o que o sistema diz.
+    expect(beforeMaximized({ normal: screen1, bounds: screen1, before: null })).toEqual(screen1);
   });
 
   it("`sameRect` compara os quatro números", () => {

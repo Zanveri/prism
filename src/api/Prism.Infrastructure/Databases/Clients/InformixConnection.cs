@@ -415,7 +415,7 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     /// </summary>
     protected override async Task<DbDataReader> StartUserCommandAsync(string sql, IReadOnlyList<QueryParameter>? parameters, CancellationToken cancellationToken)
     {
-        if (SqlText.InformixRoutineCall(SqlText.RewriteDoubleQuotedLiterals(SqlText.Statement(sql, Dialect), Dialect)) is { } call && await TryDescribeUserCommandAsync($"SELECT {call} FROM TABLE(SET{{1}})", parameters, cancellationToken) is (1, "LVARCHAR", DefaultLvarcharBytes))
+        if (SqlText.InformixRoutineCall(SqlText.Sent(sql, Dialect)) is { } call && await TryDescribeUserCommandAsync($"SELECT {call} FROM TABLE(SET{{1}})", parameters, cancellationToken) is (1, "LVARCHAR", DefaultLvarcharBytes))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (await TryStartUserSelectAsync($"SELECT CAST({call} AS CLOB) FROM TABLE(SET{{1}})", parameters, cancellationToken) is { } reader)

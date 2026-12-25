@@ -37,7 +37,10 @@
     <value>Transaction control statements (BEGIN, COMMIT, ROLLBACK, SAVEPOINT) are not accepted in Auto-commit, where each statement is committed when it finishes. To control the transaction, choose "Manual commit" in the editor bar: the first statement opens the transaction, and "Commit" and "Rollback" (or COMMIT and ROLLBACK typed) end it.</value>
   </data>
   <data name="NeverTransactionControlMessage" xml:space="preserve">
-    <value>Two-phase commit (PREPARE TRANSACTION, COMMIT PREPARED), AND CHAIN, and COMMIT or ROLLBACK followed by anything else are not accepted; nothing was sent. Use COMMIT or ROLLBACK alone, or the "Commit" and "Rollback" buttons.</value>
+    <value>Two-phase commit (PREPARE TRANSACTION, COMMIT PREPARED), AND CHAIN, and BEGIN, COMMIT or ROLLBACK followed by another statement are not accepted; nothing was sent. Separate the statements with a semicolon, or use the "Commit" and "Rollback" buttons.</value>
+  </data>
+  <data name="OpenBatchMessage" xml:space="preserve">
+    <value>The batch left a transaction open, and Prism rolled it back: nothing it wrote inside it stayed. Put the COMMIT in the same batch, or run BEGIN TRAN alone first: the transaction stays open in the tab, and "Commit" and "Rollback" end it.</value>
   </data>
   <data name="NotAllowedInTransactionMessage" xml:space="preserve">
     <value>This statement does not run inside a transaction, and the database's refusal would spoil the tab's manual transaction; nothing was sent. Run it in a tab in Auto-commit.</value>
@@ -80,6 +83,15 @@
   </data>
   <data name="CountReturnedNoRow" xml:space="preserve">
     <value>The count returned no row.</value>
+  </data>
+  <data name="EngineNotConnectedYet" xml:space="preserve">
+    <value>Prism does not connect to {0} yet.</value>
+  </data>
+  <data name="FirebirdNotEncrypted" xml:space="preserve">
+    <value>The Firebird server does not encrypt the connection (it is older than 3.0 or has WireCrypt turned off), and this connection requires it.</value>
+  </data>
+  <data name="SslNotApplied" xml:space="preserve">
+    <value>The SSL settings of this connection were not applied: Prism does not know how to use them with {0}.</value>
   </data>
   <data name="SemicolonInHost" xml:space="preserve">
     <value>The IBM driver does not accept `;` in the host: it is the character it uses to separate the connection data.</value>

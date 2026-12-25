@@ -1,3 +1,5 @@
+import type { Engine } from "@/components/ui/engine-tag";
+
 import { columnsKey } from "./grid-columns";
 import { selectedRows, type GridLayout, type GridSelection } from "./grid-selection";
 import type { QueryColumn } from "./query.schema";
@@ -90,24 +92,24 @@ export function dropSlotAtX(contentX: number, starts: readonly number[], widths:
 }
 
 /**
- * Identificador SQL seguro para arrastar colunas da grade para o editor SQL (semelhante ao DBeaver).
+ * Identificador SQL seguro para arrastar colunas da grade para o editor SQL.
  * Preserva nomes simples (ex.: `ID`, `PlcAddress`, `PlcID`, `ped_nroped`) sem aspas desnecessárias,
- * e coloca entre aspas duplas nomes que contenham espaços ou caracteres especiais.
+ * e põe o delimitador do banco (aspas duplas, ou crases no MySQL e no MariaDB) nos que têm espaço ou caractere especial.
  */
 const simpleSqlIdentifier = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 
-export function formatDraggedColumnName(name: string): string {
-  return simpleSqlIdentifier.test(name) ? name : quoteIdentifier(name);
+export function formatDraggedColumnName(name: string, engine: Engine | undefined): string {
+  return simpleSqlIdentifier.test(name) ? name : quoteIdentifier(name, engine);
 }
 
 /** Junta os nomes das colunas selecionadas separados por vírgula e espaço (`col1, col2, col3`), na ordem visual. */
-export function formatDraggedColumns(columns: readonly Pick<QueryColumn, "name">[], dataIndexes: readonly number[], order?: readonly number[]): string {
+export function formatDraggedColumns(columns: readonly Pick<QueryColumn, "name">[], engine: Engine | undefined, dataIndexes: readonly number[], order?: readonly number[]): string {
   const unique = [...new Set(dataIndexes.filter((index) => index >= 0 && index < columns.length))];
   if (unique.length === 0) return "";
   if (order !== undefined && order.length === columns.length) {
     unique.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   }
-  return unique.map((index) => formatDraggedColumnName(columns[index].name)).join(", ");
+  return unique.map((index) => formatDraggedColumnName(columns[index].name, engine)).join(", ");
 }
 
 /**

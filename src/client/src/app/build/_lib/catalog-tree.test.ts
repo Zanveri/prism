@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { checkTree } from "@/app/connections/_lib/check-tree";
 import { readCanvasModel } from "./fixtures";
-import { catalogTreeItems, selectionOf } from "./catalog-tree";
+import type { Driver } from "@/app/drivers/_lib/drivers.schema";
+
+import { catalogTreeItems, installedBuildEngines, selectionOf, supportedConnections } from "./catalog-tree";
 
 const sampleSchemas = [
   {
@@ -64,5 +66,25 @@ describe("catalog-tree", () => {
         tables: ["apontamento"],
       },
     ]);
+  });
+});
+
+describe("os bancos que o Construir oferece (RN-CONSTRUIR-055): só os que têm DDL próprio", () => {
+  const driver = (engines: number[], state = "installed") => ({ engines, state }) as unknown as Driver;
+
+  it("o driver instalado de outro banco não o põe na escolha: o DDL dele sairia na sintaxe do PostgreSQL", () => {
+    expect(installedBuildEngines([driver([1]), driver([2, 3]), driver([4], "bundled"), driver([5]), driver([6]), driver([7]), driver([8])])).toEqual(["postgresql", "db2", "informix"]);
+    expect(installedBuildEngines([driver([2, 3]), driver([5])])).toEqual(["db2", "informix"]);
+  });
+
+  it("sem driver de nenhum dos três, a escolha continua sendo os três", () => {
+    expect(installedBuildEngines(undefined)).toEqual(["postgresql", "db2", "informix"]);
+    expect(installedBuildEngines([driver([4], "bundled"), driver([5]), driver([1], "available")])).toEqual(["postgresql", "db2", "informix"]);
+  });
+
+  it("a conexão dos outros bancos não aparece para importar", () => {
+    const connections = [1, 4, 5, 2].map((engine) => ({ id: `c${engine}`, engine })) as unknown as Parameters<typeof supportedConnections>[0];
+
+    expect(supportedConnections(connections, undefined, installedBuildEngines([driver([1]), driver([2, 3]), driver([5])])).map((item) => item.id)).toEqual(["c1", "c2"]);
   });
 });

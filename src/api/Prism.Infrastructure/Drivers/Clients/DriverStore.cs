@@ -35,7 +35,8 @@ internal static class DriverStore
     /// <summary>
     /// O que a API faz com a pasta de um driver ao partir, antes de carregá-lo: executa a remoção pedida na execução anterior, apaga as
     /// sobras de uma instalação interrompida, e só dá o driver como instalado se a pasta é a da versão do catálogo, o registro existe e
-    /// é desse pacote, e o assembly gerenciado e a biblioteca nativa principal têm o hash gravado na instalação.
+    /// é desse pacote (e das dependências dele no catálogo), e o assembly gerenciado e a biblioteca nativa de cada um têm o hash gravado
+    /// na instalação.
     /// </summary>
     public static DriverProbe Probe(string directory, DriverDefinition driver, DriverPackage package)
     {
@@ -69,7 +70,15 @@ internal static class DriverStore
         if (record is null || record.DriverID != driver.ID || record.Version != driver.Version || record.PackageID != package.ID || record.PackageSha512 != package.Sha512)
             return new DriverProbe(false, false, "o registro da instalação não é do pacote do catálogo");
 
-        return Matches(installDirectory, package.ManagedAssembly, record.ManagedAssemblySha512) && (package.NativeLibrary is null ? record.NativeLibrarySha512 is null : record.NativeLibrarySha512 is not null && Matches(installDirectory, package.NativeLibrary, record.NativeLibrarySha512))
+        var dependencies = package.Dependencies ?? [];
+        var recorded = record.Dependencies ?? [];
+        if (!dependencies.Select(dependency => (dependency.ID, dependency.Version, dependency.Sha512)).SequenceEqual(recorded.Select(dependency => (dependency.PackageID, dependency.Version, dependency.PackageSha512))))
+            return new DriverProbe(false, false, "o registro da instalação não tem as dependências do catálogo");
+
+        var otherAssemblies = package.OtherAssemblies ?? [];
+        var otherHashes = record.OtherAssembliesSha512 ?? [];
+
+        return otherAssemblies.Count == otherHashes.Count && otherAssemblies.Zip(otherHashes).All(pair => Matches(installDirectory, pair.First, pair.Second)) && Matches(installDirectory, package, record.ManagedAssemblySha512, record.NativeLibrarySha512) && dependencies.Zip(recorded).All(pair => Matches(installDirectory, pair.First, pair.Second.ManagedAssemblySha512, pair.Second.NativeLibrarySha512))
             ? new DriverProbe(true, false, null)
             : new DriverProbe(false, false, "um arquivo do driver foi alterado ou apagado depois da instalação");
     }
@@ -88,8 +97,11 @@ internal static class DriverStore
     /// </summary>
     public static void Commit(string directory, DriverDefinition driver, DriverPackage package, string temporaryDirectory, DateTimeOffset acceptedAt)
     {
-        var nativeHash = package.NativeLibrary is null ? null : HashFile(Path.Combine(temporaryDirectory, Local(package.NativeLibrary)));
-        var record = new DriverInstallRecord(driver.ID, driver.Version!, package.ID, package.Sha512, package.License, acceptedAt, HashFile(Path.Combine(temporaryDirectory, Local(package.ManagedAssembly))), nativeHash);
+        string? Hash(string? relativePath)
+            => relativePath is null ? null : HashFile(Path.Combine(temporaryDirectory, Local(relativePath)));
+
+        DriverDependencyRecord[]? dependencies = package.Dependencies is not { Count: > 0 } ? null : [.. package.Dependencies.Select(dependency => new DriverDependencyRecord(dependency.ID, dependency.Version, dependency.Sha512, dependency.License, Hash(dependency.ManagedAssembly), Hash(dependency.NativeLibrary)))];
+        var record = new DriverInstallRecord(driver.ID, driver.Version!, package.ID, package.Sha512, package.License, acceptedAt, Hash(package.ManagedAssembly)!, Hash(package.NativeLibrary), dependencies, package.OtherAssemblies?.Select(assembly => Hash(assembly)!).ToArray());
 
         using (var stream = new FileStream(Path.Combine(temporaryDirectory, RecordFileName), FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 4096, FileOptions.WriteThrough))
         {
@@ -122,8 +134,15 @@ internal static class DriverStore
         return Convert.ToBase64String(SHA512.HashData(stream));
     }
 
-    private static bool Matches(string installDirectory, string relativePath, string expectedSha512)
+    /// <summary>Os dois arquivos que um pacote põe para ser carregados têm o hash da instalação; o que o catálogo não diz, o registro também não.</summary>
+    private static bool Matches(string installDirectory, IDriverArchive archive, string? managedSha512, string? nativeSha512)
+        => Matches(installDirectory, archive.ManagedAssembly, managedSha512) && Matches(installDirectory, archive.NativeLibrary, nativeSha512);
+
+    private static bool Matches(string installDirectory, string? relativePath, string? expectedSha512)
     {
+        if (relativePath is null || expectedSha512 is null)
+            return relativePath is null && expectedSha512 is null;
+
         var path = Path.Combine(installDirectory, Local(relativePath));
 
         return File.Exists(path) && HashFile(path) == expectedSha512;

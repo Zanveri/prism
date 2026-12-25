@@ -22,6 +22,7 @@ import {
   tablePermissionsPreviewSchema,
   tablePermissionsSchema,
   transactionEndedSchema,
+  viewDefinitionSchema,
   type Column,
   type DatabaseObject,
   type DatabaseProperty,
@@ -39,6 +40,7 @@ import {
   type TablePermissionsApplied,
   type TablePermissionsPreview,
   type TransactionEnded,
+  type ViewDefinition,
 } from "./database-sessions.schema";
 import { columnNodes, databaseNodes, foreignKeyNodes, inDatabase, indexNodes, objectNodes, schemaNodes, type DatabaseRef, type NavNode, type NavPath, type ObjectsKind } from "./navigator-model";
 import type { IsolationLevel, TransactionMode } from "./transaction";
@@ -121,6 +123,11 @@ export function getForeignKeys(sessionId: string, schema: string, table: string,
 
 export function getTableChecks(sessionId: string, schema: string, table: string, signal?: AbortSignal): Promise<ApiResult<TableCheck[]>> {
   return apiRequest(prismEndpoints.userDatabaseSessionChecks(sessionId, schema, table), { schema: checksSchema, signal });
+}
+
+/** RN-CAT-006: o código da visão. */
+export function getViewDefinition(sessionId: string, schema: string, view: string, signal?: AbortSignal): Promise<ApiResult<ViewDefinition>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionViewDefinition(sessionId, schema, view), { schema: viewDefinitionSchema, signal });
 }
 
 export function getTablePermissions(sessionId: string, schema: string, table: string, signal?: AbortSignal): Promise<ApiResult<TablePermissions>> {

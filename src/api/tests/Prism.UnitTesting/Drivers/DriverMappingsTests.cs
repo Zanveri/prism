@@ -12,7 +12,7 @@ public sealed class DriverMappingsTests
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
 
     private static DriverInfo Driver(EDriverState state, DriverInstallFailure? error = null)
-        => new("driver-de-teste", "Driver de Teste", "Fabricante", [EDatabaseEngine.Db2, EDatabaseEngine.Informix], state, "1.2.3", 4096, new DriverLicense("Licença", "https://licenca.exemplo.test/texto"), "Nota", new DriverProgress(1024, 4096), error, true);
+        => new("driver-de-teste", "Driver de Teste", "Fabricante", [EDatabaseEngine.Db2, EDatabaseEngine.Informix], state, "1.2.3", 4096, new DriverLicense("Licença", "https://licenca.exemplo.test/texto"), "Nota", new DriverProgress(1024, 4096), error, true) { DependencyLicenses = [new DriverDependencyLicense("Outra", "https://licenca.exemplo.test/outra", ["Pacote"])] };
 
     [Trait("DriverMappings", "ToDto")]
     [Fact(DisplayName = "OK cada estado sai com a grafia que a tela conhece")]
@@ -55,6 +55,7 @@ public sealed class DriverMappingsTests
         Assert.Equal(driver.Version, dto.Version);
         Assert.Equal(driver.SizeBytes, dto.SizeBytes);
         Assert.Equal(driver.License, dto.License);
+        Assert.Equal(driver.DependencyLicenses, dto.DependencyLicenses);
         Assert.Equal(driver.PlatformNote, dto.PlatformNote);
         Assert.Equal(driver.Progress, dto.Progress);
         Assert.Null(dto.Error);
@@ -87,9 +88,9 @@ public sealed class DriverMappingsTests
         Assert.IsType<NotImplementedException>(exception);
     }
 
-    /// <summary>"Toda chave do item vem sempre, com `null` quando não se aplica": as doze chaves do `driverSchema` da tela, com os nomes dele.</summary>
+    /// <summary>"Toda chave do item vem sempre, com `null` quando não se aplica": as treze chaves do `driverSchema` da tela, com os nomes dele.</summary>
     [Trait("DriverMappings", "ToDto")]
-    [Fact(DisplayName = "OK o JSON do item tem as doze chaves do schema da tela, também quando o valor é nulo")]
+    [Fact(DisplayName = "OK o JSON do item tem as treze chaves do schema da tela, também quando o valor é nulo")]
     public void ToDto_Json_HasEveryKeyOfTheScreenSchema()
     {
         //Arrange
@@ -100,10 +101,10 @@ public sealed class DriverMappingsTests
         using var full = JsonDocument.Parse(JsonSerializer.Serialize(DriverMappings.ToDto(Driver(EDriverState.Failed, new DriverInstallFailure(EDriverInstallFailure.DownloadFailed, "causa"))), WebJson));
 
         //Assert
-        string[] keys = ["id", "name", "vendor", "engines", "state", "version", "sizeBytes", "license", "platformNote", "progress", "error", "restartRequired"];
+        string[] keys = ["id", "name", "vendor", "engines", "state", "version", "sizeBytes", "license", "dependencyLicenses", "platformNote", "progress", "error", "restartRequired"];
         Assert.Equal(keys, json.RootElement.EnumerateObject().Select(property => property.Name));
         Assert.Equal(keys, full.RootElement.EnumerateObject().Select(property => property.Name));
-        Assert.Equal("""{"id":"em-breve","name":"Em Breve","vendor":"Fabricante","engines":[],"state":"comingSoon","version":null,"sizeBytes":null,"license":null,"platformNote":null,"progress":null,"error":null,"restartRequired":false}""", json.RootElement.GetRawText());
+        Assert.Equal("""{"id":"em-breve","name":"Em Breve","vendor":"Fabricante","engines":[],"state":"comingSoon","version":null,"sizeBytes":null,"license":null,"dependencyLicenses":[],"platformNote":null,"progress":null,"error":null,"restartRequired":false}""", json.RootElement.GetRawText());
         Assert.Equal("[2,3]", full.RootElement.GetProperty("engines").GetRawText());
         Assert.Equal(["name", "url"], full.RootElement.GetProperty("license").EnumerateObject().Select(property => property.Name));
         Assert.Equal("https://licenca.exemplo.test/texto", full.RootElement.GetProperty("license").GetProperty("url").GetString());

@@ -80,16 +80,25 @@ internal sealed class MySqlDatabaseConnection(ConnectionSettings settings, ILogg
                                                             GROUP BY ROUTINE_SCHEMA) AS r ON r.ROUTINE_SCHEMA = s.SCHEMA_NAME
                                                ORDER BY is_system, s.SCHEMA_NAME";
 
+    /// <summary>
+    /// RN-CAT-001: o MySQL guarda o literal sem aspas (`novo`, `2024-01-01`), e aqui ele sai como se escreve num `CREATE TABLE`. A expressão é marcada em `EXTRA`
+    /// (`DEFAULT_GENERATED`, do 8 em diante); no 5.7 a única é o `CURRENT_TIMESTAMP` da data e hora. Num servidor MariaDB, o literal já vem entre aspas.
+    /// </summary>
     protected override string ColumnsSql => $@"SELECT COLUMN_NAME AS column_name,
                                                       COLUMN_TYPE AS column_type,
                                                       CASE IS_NULLABLE WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
                                                       CASE COLUMN_KEY WHEN 'PRI' THEN 1 ELSE 0 END AS is_primary_key,
                                                       ORDINAL_POSITION AS column_position,
-                                                      COLUMN_DEFAULT AS default_value,
-                                                      CASE WHEN EXTRA LIKE '%GENERATED%' THEN '{ColumnGeneration.Always}'
+                                                      CASE WHEN DATA_TYPE IN ('char', 'varchar', 'enum', 'set', 'date', 'time', 'datetime', 'timestamp')
+                                                            AND COLUMN_DEFAULT IS NOT NULL
+                                                            AND EXTRA NOT LIKE '%DEFAULT_GENERATED%'
+                                                            AND NOT (DATA_TYPE IN ('datetime', 'timestamp') AND COLUMN_DEFAULT LIKE 'CURRENT_TIMESTAMP%')
+                                                            AND VERSION() NOT LIKE '%MariaDB%'
+                                                           THEN QUOTE(COLUMN_DEFAULT) ELSE COLUMN_DEFAULT END AS default_value,
+                                                      CASE WHEN EXTRA LIKE '% GENERATED%' THEN '{ColumnGeneration.Always}'
                                                            WHEN EXTRA LIKE '%auto_increment%' THEN '{ColumnGeneration.ByDefault}'
-                                                       END AS generated,
-                                                      NULLIF(COLUMN_COMMENT, '') AS comment
+                                                       END AS generated_by,
+                                                      NULLIF(COLUMN_COMMENT, '') AS column_comment
                                                  FROM information_schema.COLUMNS
                                                 WHERE TABLE_SCHEMA = ?
                                                   AND TABLE_NAME = ?
@@ -270,7 +279,7 @@ internal sealed class MySqlDatabaseConnection(ConnectionSettings settings, ILogg
         => $"`{name.Replace("`", "``", StringComparison.Ordinal)}`";
 
     protected override void ConfigureUserCommand(DbCommand command)
-        => command.CommandText = SqlText.Statement(command.CommandText, QueryDialect);
+        => command.CommandText = SqlText.Sent(command.CommandText, QueryDialect);
 
     protected override string ColumnKind(DbDataReader reader, int ordinal)
     {

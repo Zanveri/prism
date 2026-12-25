@@ -24,6 +24,26 @@
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
   </ItemGroup>
 
+  <!-- Os pacotes dos drivers baixáveis que nenhum projeto referencia: só vão para o cache do NuGet, de onde RealDriversTests os instala pelo
+       gerenciador de drivers. São os do drivers.catalog.json: mudou lá, muda aqui. -->
+  <ItemGroup>
+    <PackageDownload Include="Microsoft.Data.SqlClient" Version="[8.0.0]" />
+    <PackageDownload Include="Microsoft.Data.SqlClient.Extensions.Abstractions" Version="[8.0.0]" />
+    <PackageDownload Include="Microsoft.Data.SqlClient.Internal.Logging" Version="[8.0.0]" />
+    <PackageDownload Include="Microsoft.SqlServer.Server" Version="[1.0.0]" />
+    <PackageDownload Include="Microsoft.Bcl.Cryptography" Version="[10.0.16]" />
+    <PackageDownload Include="System.Configuration.ConfigurationManager" Version="[10.0.16]" />
+    <PackageDownload Include="System.Security.Cryptography.ProtectedData" Version="[10.0.16]" />
+    <PackageDownload Include="Microsoft.Data.SqlClient.SNI.runtime" Version="[8.0.0]" />
+    <PackageDownload Include="DuckDB.NET.Data.Full" Version="[1.5.6.1]" />
+    <PackageDownload Include="DuckDB.NET.Bindings.Full" Version="[1.5.6.1]" />
+    <PackageDownload Include="Apache.Arrow" Version="[23.0.0]" />
+    <PackageDownload Include="Apache.Arrow.Scalars" Version="[23.0.0]" />
+    <PackageDownload Include="ClickHouse.Driver" Version="[1.7.0]" />
+    <PackageDownload Include="Microsoft.IO.RecyclableMemoryStream" Version="[3.0.1]" />
+    <PackageDownload Include="NodaTime" Version="[3.3.7]" />
+  </ItemGroup>
+
   <!-- RN-VERSAO-005: o cofre do formato 1 gravado antes da regra (o mesmo de Prism.UnitTesting, que não se regera), aberto pela rota de entrada em ScriptsTests. -->
   <ItemGroup>
     <EmbeddedResource Include="..\Prism.UnitTesting\Vault\Samples\vault-format-1.json" LogicalName="vault-format-1.json" />

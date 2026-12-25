@@ -14,7 +14,7 @@ const id = z.string().min(1).max(200);
 const name = z.string().max(10_000);
 const count = z.number().int().min(0);
 /** O texto do editor que passa: 32 MB de texto é mais do que um editor aguenta. */
-const maxSqlLength = 32 * 1024 * 1024;
+export const maxSqlLength = 32 * 1024 * 1024;
 
 /** RN-VAR-032: o tipo de um parâmetro. */
 const parameterTypeSchema = z.enum(["text", "number", "boolean", "date", "timestamp"]);

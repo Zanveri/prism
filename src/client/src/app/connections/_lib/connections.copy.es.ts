@@ -131,6 +131,8 @@ export const connectionsCopyEs: ConnectionsCopy = {
     },
     ssl: {
       notice: "Todos los parámetros SSL son opcionales. Tienes que indicar certificados SSL si la configuración de tu servidor los requiere. La configuración de esta página sobrescribe las propiedades del driver.",
+      noticeOracle: "En Oracle, SSL es TCPS, en un puerto propio (normalmente el 2484), y no en el 1521. El driver comprueba la autoridad del certificado del servidor en todos los modos: las del archivo se suman a las del sistema, y el archivo debe traer también las intermedias. verify-full, que es el predeterminado, comprueba además el nombre del servidor.",
+      noticeFirebird: "Firebird no usa SSL ni certificados: cifra la conexión con WireCrypt, sin comprobar quién es el servidor. require, el predeterminado de esta pestaña, rechaza el servidor que no cifra; prefer cifra cuando el servidor lo acepta; disable se conecta sin cifrar.",
       parametersTitle: "Parámetros",
       caCertificatePath: "Certificado CA",
       clientCertificatePath: "Certificado de cliente",

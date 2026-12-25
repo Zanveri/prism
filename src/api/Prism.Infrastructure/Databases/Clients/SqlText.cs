@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace Prism.Infrastructure.Databases.Clients;
@@ -6,7 +7,7 @@ namespace Prism.Infrastructure.Databases.Clients;
 /// O texto de um comando SQL, lido como o banco o leria: sem os espaços, os comentários e os `;` soltos. É o que basta para recusar
 /// controle de transação (RN-SQL-003) e o envio com mais de um comando (RN-SQL-001), e para saber se vale tentar o comando como
 /// leitura (RN-SQL-013). O comando em si nunca é alterado nem dividido; só no Db2 e no Informix os `;` soltos em volta dele ficam de
-/// fora do que é enviado (<see cref="Statement"/>). No Db2 o envio com mais de um comando e a leitura são conferidos também como
+/// fora do que é enviado (<see cref="Statement"/>), e no texto entre aspas duplas as aspas são trocadas (<see cref="Sent"/>). No Db2 o envio com mais de um comando e a leitura são conferidos também como
 /// o driver da IBM lê o texto: é ele quem divide o envio, e não encerra o comentário de bloco onde o banco encerra.
 /// </summary>
 internal static class SqlText
@@ -30,14 +31,17 @@ internal static class SqlText
     /// Converte textos entre aspas duplas (<c>"..."</c>) escritos em posição de valor ou parâmetro (comparações, <c>LIKE</c>,
     /// <c>BETWEEN</c>, <c>IN (...)</c>, <c>VALUES (...)</c>) em constantes de texto entre aspas simples
     /// (<c>'...'</c>), preservando identificadores qualificados (<c>"esquema"."tabela"</c>, <c>tabela."coluna"</c>) e nomes de tabelas
-    /// ou colunas nas cláusulas da consulta.
+    /// ou colunas nas cláusulas da consulta. O texto já convertido volta como está: converter de novo não muda nada.
+    ///
+    /// No MySQL e no MariaDB não há o que converter: o <c>"..."</c> já é um texto deles, com a barra invertida como escape, e trocar as aspas mudaria onde ele acaba.
     /// </summary>
     public static string RewriteDoubleQuotedLiterals(string sql, ESqlDialect dialect)
     {
-        if (string.IsNullOrEmpty(sql) || !sql.Contains('"', StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(sql) || dialect == ESqlDialect.MySql || !sql.Contains('"', StringComparison.Ordinal))
             return sql;
 
-        var tokens = EditableSql.Lex(sql, dialect).ToList();
+        var lexis = SqlLexis.Of(dialect);
+        var tokens = EditableSql.Lex(sql, lexis).ToList();
         if (tokens.Count == 0)
             return sql;
 
@@ -47,12 +51,12 @@ internal static class SqlText
         for (var index = 0; index < tokens.Count; index++)
         {
             var token = tokens[index];
-            if (!IsDoubleQuotedLiteralToken(sql, tokens, index))
+            if (!IsDoubleQuotedLiteralToken(sql, tokens, index) || !SpanAt(sql, token.Start, lexis).Closed)
                 continue;
 
             builder ??= new StringBuilder(sql.Length + 8);
             builder.Append(sql, lastCopied, token.Start - lastCopied);
-            builder.Append('\'').Append(token.Text.Replace("'", "''", StringComparison.Ordinal)).Append('\'');
+            AppendAsText(builder, sql.AsSpan(token.Start + 1, token.End - token.Start - 2), lexis.BackslashInDouble);
             lastCopied = token.End;
         }
 
@@ -62,6 +66,36 @@ internal static class SqlText
         builder.Append(sql, lastCopied, sql.Length - lastCopied);
         return builder.ToString();
     }
+
+    /// <summary>
+    /// O que está entre as aspas duplas, como um texto entre aspas simples de mesmo valor: a aspa dupla dobrada é uma só, e a simples se dobra. Onde a barra
+    /// invertida escapa, o caractere depois dela segue com ela, porque no texto novo ela escapa também: o `\'` já é uma aspa do texto, e não o fim dele.
+    /// </summary>
+    private static void AppendAsText(StringBuilder builder, ReadOnlySpan<char> content, bool backslashEscapes)
+    {
+        builder.Append('\'');
+        for (var index = 0; index < content.Length; index++)
+        {
+            if (backslashEscapes && content[index] == '\\' && index + 1 < content.Length)
+                builder.Append(content[index++]);
+            else if (content[index] == '\'')
+                builder.Append('\'');
+            else if (content[index] == '"')
+                index++;
+
+            builder.Append(content[index]);
+        }
+
+        builder.Append('\'');
+    }
+
+    /// <summary>
+    /// O texto como a conexão o envia ao banco, numa função só: sem os `;` soltos em volta (<see cref="Statement"/>) e com o texto entre aspas duplas entre aspas
+    /// simples (<see cref="RewriteDoubleQuotedLiterals"/>). O PostgreSQL aceita os `;` soltos, e os recebe. É também este que a recusa do somente leitura confere
+    /// (<see cref="ReadOnlySql"/>): o que se envia nunca é um texto que ela não leu.
+    /// </summary>
+    public static string Sent(string sql, ESqlDialect dialect)
+        => RewriteDoubleQuotedLiterals(Statement(sql, dialect), dialect);
 
     private static bool IsDoubleQuotedLiteralToken(string sql, List<EditableSql.Token> tokens, int index)
     {
@@ -210,7 +244,10 @@ internal static class SqlText
     {
         var (first, second, next) = Scan(sql, dialect);
 
-        if (dialect == ESqlDialect.Db2 && ((first == "BEGIN" && second is not ("" or "WORK" or "TRANSACTION")) || (first == "RELEASE" && second is not ("SAVEPOINT" or "TO"))))
+        if (first == "BEGIN" && (StartsABlock(second, dialect) || dialect == ESqlDialect.SqlServer && !IsOnlyTheSqlServerBegin(sql)))
+            return false;
+
+        if (first == "RELEASE" && dialect.UsesDb2Rules() && dialect != ESqlDialect.Sqlite && second is not ("SAVEPOINT" or "TO"))
             return false;
 
         return first is "BEGIN" or "COMMIT" or "END" or "ROLLBACK" or "ABORT" or "SAVEPOINT" or "RELEASE"
@@ -219,10 +256,51 @@ internal static class SqlText
     }
 
     /// <summary>
+    /// O `BEGIN` seguido desta palavra começa um bloco composto, e não uma transação? Só no banco que tem bloco (<see cref="SqlDialectExtensions.HasBlocks"/>):
+    /// o `BEGIN IMMEDIATE` do SQLite abre uma transação. O SQL Server escreve a dele também como `BEGIN TRAN`.
+    /// </summary>
+    private static bool StartsABlock(string second, ESqlDialect dialect)
+        => dialect.HasBlocks() && second is not ("" or "WORK" or "TRANSACTION") && !(dialect == ESqlDialect.SqlServer && second is "TRAN" or "DISTRIBUTED");
+
+    /// <summary>
+    /// O texto do SQL Server que começa por `BEGIN` é só a abertura da transação (`BEGIN [DISTRIBUTED] TRAN [nome] [WITH MARK 'x']`)? Quando continua, é um
+    /// lote (`BEGIN TRAN UPDATE ... COMMIT`, com ou sem `;` entre os comandos): ele vai inteiro ao banco.
+    /// </summary>
+    private static bool IsOnlyTheSqlServerBegin(string sql)
+    {
+        // `@nome` são dois pedaços, e o `;` do fim não conta.
+        var tokens = Tokens(sql, ESqlDialect.SqlServer).Select(token => token.Token).SkipWhile(token => token == ";").ToList();
+        while (tokens.Count > 0 && tokens[^1] == ";")
+            tokens.RemoveAt(tokens.Count - 1);
+
+        var rest = tokens.Skip(1).SkipWhile(token => token == "DISTRIBUTED").Skip(1).Where(token => token != "@").Take(5).ToList();
+
+        return rest switch
+        {
+            [] => true,
+            [var name] => name is not ("BREAK" or "CHECKPOINT" or "COMMIT" or "CONTINUE" or "RECONFIGURE" or "RETURN" or "REVERT" or "ROLLBACK" or "SHUTDOWN"),
+            [_, "WITH", "MARK"] or [_, "WITH", "MARK", "'"] => true,
+            _ => false
+        };
+    }
+
+    /// <summary>Os pedaços do primeiro comando do texto, até o `;` que o separa do seguinte.</summary>
+    private static IEnumerable<string> FirstStatement(string sql, ESqlDialect dialect)
+        => Tokens(sql, dialect).Select(token => token.Token).SkipWhile(token => token == ";").TakeWhile(token => token != ";");
+
+    /// <summary>O que cada banco aceita entre o `BEGIN` (ou o `START`) e o fim do comando que só abre a transação.</summary>
+    private static readonly HashSet<string> BeginOptions =
+    [
+        "WORK", "TRANSACTION", "ISOLATION", "LEVEL", "SERIALIZABLE", "REPEATABLE", "READ", "COMMITTED", "UNCOMMITTED", "ONLY", "WRITE", "NOT", "DEFERRABLE", ",", "WITH", "CONSISTENT",
+        "SNAPSHOT", "DEFERRED", "IMMEDIATE", "EXCLUSIVE", "WITHOUT", "REPLICATION"
+    ];
+
+    /// <summary>
     /// RN-TX-004: o que o controle de transação digitado faz no Commit manual, na forma de cada banco. `COMMIT` e `ROLLBACK` (com `WORK` ou
     /// `TRANSACTION`, e no PostgreSQL também `END` e `ABORT`) são os botões; os pontos de salvamento vão ao banco, dentro da transação; o `BEGIN`
     /// não, porque o Prism já abre a transação no primeiro comando; e a confirmação em duas fases e o `AND CHAIN` nunca valem. O que vem depois
-    /// da forma conhecida (`COMMIT COMMENT 'x'`, do Informix) também não vale: o Prism não sabe o que o banco faria com a transação.
+    /// da forma conhecida (`COMMIT COMMENT 'x'`, do Informix) também não vale: o Prism não sabe o que o banco faria com a transação. Nem o que vem depois do
+    /// `BEGIN` sem ser uma opção dele: como o Prism abre a transação sem enviar o texto, o `INSERT` de `BEGIN INSERT ...` se perderia sem aviso.
     /// </summary>
     public static ETransactionControl TransactionControlOf(string sql, ESqlDialect dialect)
     {
@@ -232,7 +310,7 @@ internal static class SqlText
         var words = Tokens(sql, dialect).Select(token => token.Token).Where(token => token != ";").Take(4).ToList();
         var verb = words[0];
         if (verb is "BEGIN" or "START")
-            return ETransactionControl.Begin;
+            return dialect == ESqlDialect.SqlServer && verb == "BEGIN" || FirstStatement(sql, dialect).Skip(1).All(BeginOptions.Contains) ? ETransactionControl.Begin : ETransactionControl.Never;
 
         if (verb is "SAVEPOINT" or "RELEASE")
             return ETransactionControl.Savepoint;
@@ -240,7 +318,8 @@ internal static class SqlText
         if (verb is not ("COMMIT" or "END" or "ROLLBACK" or "ABORT"))
             return ETransactionControl.Never;
 
-        var rest = words.Skip(words.Count > 1 && words[1] is "WORK" or "TRANSACTION" ? 2 : 1).ToList();
+        var named = words.Count > 1 && (words[1] is "WORK" or "TRANSACTION" || (dialect == ESqlDialect.SqlServer && words[1] == "TRAN"));
+        var rest = words.Skip(named ? 2 : 1).ToList();
         if (rest.Count == 0 || rest is ["AND", "NO", ..])
             return verb is "COMMIT" or "END" ? ETransactionControl.Commit : ETransactionControl.Rollback;
 
@@ -282,38 +361,9 @@ internal static class SqlText
     public static bool WithModifiesData(string sql)
     {
         // A consulta pode vir entre parênteses, `(WITH ... )`: eles não mudam o que ela faz.
-        var position = SkipBlanks(sql, 0, ESqlDialect.PostgreSql);
-        while (position < sql.Length && sql[position] == '(')
-            position = SkipBlanks(sql, position + 1, ESqlDialect.PostgreSql);
+        var words = Tokens(sql, ESqlDialect.PostgreSql).Select(token => token.Token).SkipWhile(token => token is ";" or "(").ToList();
 
-        if (ReadWord(sql, ref position) != "WITH")
-            return false;
-
-        while (position < sql.Length)
-        {
-            var current = sql[position];
-
-            if (current == '\'' || current == '"')
-                position = SkipQuoted(sql, position, backslashEscapes: false);
-            else if (current == '$')
-                position = SkipDollarQuoted(sql, position);
-            else if (StartsAt(sql, position, "--") || StartsAt(sql, position, "/*"))
-                position = SkipBlanks(sql, position, ESqlDialect.PostgreSql);
-            else if (!IsWordCharacter(current))
-                position++;
-            else
-            {
-                var word = ReadWord(sql, ref position);
-                if (word is "INSERT" or "UPDATE" or "DELETE" or "MERGE")
-                    return true;
-
-                // `E'...'`: o texto em que a barra invertida escapa a aspa.
-                if (word == "E" && position < sql.Length && sql[position] == '\'')
-                    position = SkipQuoted(sql, position, backslashEscapes: true);
-            }
-        }
-
-        return false;
+        return words.FirstOrDefault() == "WITH" && words.Any(word => word is "INSERT" or "UPDATE" or "DELETE" or "MERGE");
     }
 
     /// <summary>
@@ -326,6 +376,8 @@ internal static class SqlText
     ///
     /// No Db2 isso vale nas duas leituras do comentário de bloco, a do banco e a do driver (<see cref="HasSeveralStatements"/>):
     /// com um comentário aninhado, o que uma lê como leitura a outra pode ler como gravação, e só é leitura o que as duas leem assim.
+    ///
+    /// No SQL Server também não tem outro comando emendado sem `;` (`SELECT 1 DROP TABLE t`): lido em páginas, ele só rodaria no fim das linhas.
     ///
     /// Quando erra, erra para o lado seguro: um `FOR UPDATE`, uma coluna chamada `update` sem aspas ou uma função de tabela que só
     /// lê fazem a leitura rodar até o fim, sem cursor, e nada se perde.
@@ -340,7 +392,8 @@ internal static class SqlText
 
         return tokens.FirstOrDefault(token => token != ";") is "SELECT" or "WITH" or "VALUES" or "("
             && !tokens.Any(token => token is "INSERT" or "UPDATE" or "DELETE" or "MERGE")
-            && !(dialect == ESqlDialect.Db2 && tokens.Zip(tokens.Skip(1)).Any(pair => pair is ("TABLE", "(")));
+            && !(dialect.UsesDb2Rules() && tokens.Zip(tokens.Skip(1)).Any(pair => pair is ("TABLE", "(")))
+            && !(dialect == ESqlDialect.SqlServer && ReadOnlyRules.ChainedCommand(sql) is not null);
     }
 
     /// <summary>
@@ -370,12 +423,13 @@ internal static class SqlText
     /// </summary>
     public static bool HasSeveralStatements(string sql, ESqlDialect dialect)
     {
-        if (dialect == ESqlDialect.Db2)
+        if (dialect.UsesDb2Rules())
         {
+            // A segunda leitura só difere no Db2, o único em que o driver divide o envio.
             var sent = Statement(sql, dialect);
 
-            return !(StartsADb2Block(sent, asTheDriver: false) && StartsADb2Block(sent, asTheDriver: true))
-                && (HasSemicolonBesideAStatement(sent, asTheDriver: false) || HasSemicolonBesideAStatement(sent, asTheDriver: true));
+            return !(StartsABlock(sent, dialect, asTheDriver: false) && StartsABlock(sent, dialect, asTheDriver: true))
+                && (HasSemicolonBesideAStatement(sent, dialect, asTheDriver: false) || HasSemicolonBesideAStatement(sent, dialect, asTheDriver: true));
         }
 
         if (dialect == ESqlDialect.MySql)
@@ -421,12 +475,13 @@ internal static class SqlText
     /// <summary>
     /// O texto que vai ao driver começa pelas palavras de um bloco do Db2, na leitura pedida do comentário de bloco? São as que
     /// fazem o driver mandar o envio inteiro, sem dividir: `CREATE [OR REPLACE] PROCEDURE`, `FUNCTION` ou `TRIGGER`, `BEGIN` e
-    /// `ALTER MODULE ... ADD` ou `PUBLISH PROCEDURE` ou `FUNCTION`.
+    /// `ALTER MODULE ... ADD` ou `PUBLISH PROCEDURE` ou `FUNCTION`. Os bancos do driver gerenciado seguem as mesmas palavras; no que não
+    /// tem bloco (<see cref="SqlDialectExtensions.HasBlocks"/>), o `BEGIN` só abre transação, e o `;` depois dele separa.
     /// </summary>
-    private static bool StartsADb2Block(string sent, bool asTheDriver)
+    private static bool StartsABlock(string sent, ESqlDialect dialect, bool asTheDriver)
     {
         // O cabeçalho: o que vem antes do primeiro `;`.
-        var header = Tokens(sent, ESqlDialect.Db2, asTheDriver).Select(token => token.Token).TakeWhile(token => token != ";").ToArray();
+        var header = Tokens(sent, dialect, asTheDriver).Select(token => token.Token).TakeWhile(token => token != ";").ToArray();
 
         // As duas primeiras palavras, sem o que fica entre `CREATE` e o tipo do objeto.
         var words = header.Where(token => token is not ("OR" or "REPLACE")).Take(2).ToArray();
@@ -435,17 +490,18 @@ internal static class SqlText
         // espaços, quebras de linha e comentários entre elas; com um comentário aninhado ali ele não as reconhece, e por isso a
         // pergunta é feita nas duas leituras). Se uma versão dele passar a dividir, contar a profundidade de `BEGIN` e `END` para
         // achar o fim do bloco.
-        return words is ["CREATE", "PROCEDURE" or "FUNCTION" or "TRIGGER"] or ["BEGIN", ..]
+        return words is ["CREATE", "PROCEDURE" or "FUNCTION" or "TRIGGER"]
+            || (dialect.HasBlocks() && words is ["BEGIN", ..])
             || (header is ["ALTER", "MODULE", ..] && header.Zip(header.Skip(1)).Any(pair => pair is ("ADD" or "PUBLISH", "PROCEDURE" or "FUNCTION")));
     }
 
     /// <summary>
-    /// O texto que vai ao driver do Db2 tem, na leitura pedida do comentário de bloco, um `;` e um comando? Sem os `;` das pontas
+    /// O texto que vai ao driver tem, na leitura pedida do comentário de bloco, um `;` e um comando? Sem os `;` das pontas
     /// (<see cref="Statement"/>), o que sobra separa dois comandos, ou é um `;` que só uma das duas leituras vê fora de comentário.
     /// </summary>
-    private static bool HasSemicolonBesideAStatement(string sent, bool asTheDriver)
+    private static bool HasSemicolonBesideAStatement(string sent, ESqlDialect dialect, bool asTheDriver)
     {
-        var tokens = Tokens(sent, ESqlDialect.Db2, asTheDriver).Select(token => token.Token).ToArray();
+        var tokens = Tokens(sent, dialect, asTheDriver).Select(token => token.Token).ToArray();
 
         return tokens.Contains(";") && tokens.Any(token => token != ";");
     }
@@ -594,34 +650,17 @@ internal static class SqlText
 
     /// <summary>
     /// O texto fora de comentário, pedaço por pedaço e com a posição de cada um: a palavra (em maiúsculas), o texto ou o
-    /// identificador entre aspas (que sai como `'`, seja qual for o conteúdo) e cada outro caractere que não é espaço. Para o Db2 e
-    /// o Informix: as outras formas de texto do PostgreSQL (`$marca$`, `E'...'`) não entram aqui.
+    /// identificador entre aspas (que sai como `'`, seja qual for o conteúdo) e cada outro caractere que não é espaço. É o leitor da edição
+    /// (<see cref="EditableSql.Lex(string, SqlLexis)"/>), com as regras de cada banco.
     /// </summary>
-    /// <param name="asTheDriver">O comentário de bloco como o driver da IBM o lê, e não como o banco (<see cref="SkipComment"/>).</param>
+    /// <param name="asTheDriver">O comentário de bloco como o driver da IBM o lê, e não como o banco (<see cref="SqlLexis.Of"/>).</param>
     private static IEnumerable<(string Token, int Start, int End)> Tokens(string sql, ESqlDialect dialect, bool asTheDriver = false)
-    {
-        var position = 0;
-
-        while (position < sql.Length)
+        => EditableSql.Lex(sql, dialect, asTheDriver).Select(token => (token.Kind switch
         {
-            var start = position;
-
-            if (sql[position] is '\'' or '"' || (dialect == ESqlDialect.MySql && sql[position] == '`'))
-            {
-                position = SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.MySql && sql[position] != '`');
-
-                yield return ("'", start, position);
-            }
-            else if (SkipComment(sql, position, dialect, asTheDriver) is var afterComment && afterComment > position)
-                position = afterComment;
-            else if (char.IsWhiteSpace(sql[position]))
-                position++;
-            else if (IsWordCharacter(sql[position]))
-                yield return (ReadWord(sql, ref position), start, position);
-            else
-                yield return (sql[position++].ToString(), start, position);
-        }
-    }
+            EditableSql.ETokenKind.Word => token.Upper,
+            EditableSql.ETokenKind.Symbol => token.Text,
+            _ => "'"
+        }, token.Start, token.End));
 
     /// <summary>Começa aqui uma constante de texto, em qualquer das formas do PostgreSQL: `'...'`, `$marca$...$marca$`, `E'...'` ou `U&amp;'...'`.</summary>
     private static bool IsTextConstantAt(string sql, int position)
@@ -649,53 +688,236 @@ internal static class SqlText
         return Ascii.IsValid(word) ? word.ToUpperInvariant() : word;
     }
 
-    /// <summary>Pula um texto entre aspas simples ou um identificador entre aspas duplas, a partir da aspa que abre. A aspa dobrada é a própria aspa; sem fecho, vai até o fim.</summary>
-    internal static int SkipQuoted(string sql, int position, bool backslashEscapes)
+    /// <summary>
+    /// O comentário, o texto ou o nome entre aspas que começa aqui, pelas regras do banco: onde acaba e se fechou. É o único lugar que sabe disso, e quem o
+    /// chama está no começo de um pedaço do texto (nunca no meio de uma palavra): o prefixo de um texto (`E'...'`, `N'...'`, `X'...'`, `U&amp;'...'`,
+    /// `q'[...]'`, `r'...'`) leva o texto junto.
+    /// </summary>
+    internal static SqlSpan SpanAt(string sql, int position, SqlLexis lexis)
+    {
+        if (CommentAt(sql, position, lexis) is { Kind: ESqlSpan.Comment } comment)
+            return comment;
+
+        return sql[position] switch
+        {
+            '\'' => TextAt(sql, position, lexis, lexis.BackslashInText),
+            '"' => TextAt(sql, position, lexis, lexis.BackslashInDouble) with { Kind = lexis.DoubleQuotedText ? ESqlSpan.Text : ESqlSpan.Name },
+            '`' when lexis.Backticks => Quoted(ESqlSpan.Name, sql, position, '`', lexis.BackslashInBacktick, doubles: !lexis.NoDoubledQuotes),
+            '[' when lexis.Brackets => Quoted(ESqlSpan.Name, sql, position, ']', backslashEscapes: false, doubles: lexis.DoubledBrackets),
+            '$' when lexis.DollarQuotes => DollarQuotedAt(sql, position, lexis.DollarTagsAreWords),
+            '$' or '@' or '#' or ':' when lexis.ParameterArguments => ParameterAt(sql, position),
+            '\u2018' when lexis.CurlyQuotes => Until(ESqlSpan.Text, sql, "\u2019", position + 1),
+            '\u201c' when lexis.CurlyQuotes => Until(ESqlSpan.Name, sql, "\u201d", position + 1),
+            var first when char.IsAsciiLetter(first) => PrefixedTextAt(sql, position, lexis),
+            _ => default
+        };
+    }
+
+    /// <summary>Os comentários, os textos e os nomes entre aspas de um comando, na ordem. O que não fecha só pode ser o último: ele leva o resto do texto.</summary>
+    internal static IEnumerable<SqlSpan> Spans(string sql, SqlLexis lexis)
+    {
+        var position = 0;
+        while (position < sql.Length)
+        {
+            if (SpanAt(sql, position, lexis) is { Kind: not ESqlSpan.None } span)
+            {
+                yield return span with { Start = position };
+                position = span.End;
+            }
+            else
+                position = IsWordCharacter(sql[position]) ? SkipWord(sql, position) : position + 1;
+        }
+    }
+
+    /// <summary>O fim da palavra que começa aqui, com o `$` do meio, que os bancos aceitam num nome (`RDB$DATABASE`, `k$a$`).</summary>
+    internal static int SkipWord(string sql, int position)
+    {
+        while (position < sql.Length && (IsWordCharacter(sql[position]) || sql[position] == '$'))
+            position++;
+
+        return position;
+    }
+
+    /// <summary>O texto (ou o nome entre aspas duplas) que começa na aspa desta posição, também entre três aspas, onde o banco as tem.</summary>
+    private static SqlSpan TextAt(string sql, int position, SqlLexis lexis, bool backslashEscapes)
     {
         var quote = sql[position];
+        if (!lexis.TripleQuotes || position + 2 >= sql.Length || sql[position + 1] != quote || sql[position + 2] != quote)
+            return Quoted(ESqlSpan.Text, sql, position, quote, backslashEscapes, doubles: !lexis.NoDoubledQuotes);
 
+        for (position += 3; position < sql.Length; position++)
+        {
+            if (backslashEscapes && sql[position] == '\\')
+                position++;
+            else if (sql[position] == quote && position + 2 < sql.Length && sql[position + 1] == quote && sql[position + 2] == quote)
+                return new SqlSpan(ESqlSpan.Text, position + 3, Closed: true);
+        }
+
+        return new SqlSpan(ESqlSpan.Text, sql.Length, Closed: false);
+    }
+
+    /// <summary>
+    /// O texto com prefixo que começa nesta letra. Uma letra só seguida da aspa é sempre prefixo (`N'...'`, `X'...'`, `B'...'`); os outros são os do banco:
+    /// `E'...'`, `U&amp;'...'`, `q'[...]'`, `nq'[...]'`, `r'...'` e, no que tem três aspas, `rb'...'` e `br'...'`.
+    ///
+    /// O `E'...'` continua na aspa da linha de baixo, e a parte de lá também tem a barra invertida como escape: `E'a'`, a quebra de linha e `'\''` são um texto só.
+    /// </summary>
+    private static SqlSpan PrefixedTextAt(string sql, int position, SqlLexis lexis)
+    {
+        var quoteAt = position + 1;
+        if (lexis.ChosenDelimiters && StartsAt(sql, position, "q'"))
+            return ChosenDelimiterAt(sql, quoteAt);
+
+        if (lexis.NationalChosenDelimiters && StartsAt(sql, position, "nq'"))
+            return ChosenDelimiterAt(sql, quoteAt + 1);
+
+        if (!lexis.BackslashInText && StartsAt(sql, position, "U&'"))
+            return Quoted(ESqlSpan.Text, sql, position + 2, '\'', backslashEscapes: false, doubles: true);
+
+        var raw = lexis.RawText && sql[position] is 'r' or 'R';
+        if (lexis.RawText && lexis.TripleQuotes && (StartsAt(sql, position, "rb") || StartsAt(sql, position, "br")))
+        {
+            raw = true;
+            quoteAt++;
+        }
+
+        if (quoteAt >= sql.Length || !(sql[quoteAt] == '\'' || (lexis.DoubleQuotedText && sql[quoteAt] == '"')))
+            return default;
+
+        if (lexis.EscapeText && sql[position] is 'e' or 'E')
+        {
+            var text = Quoted(ESqlSpan.Text, sql, quoteAt, '\'', backslashEscapes: true, doubles: true);
+            while (text.Closed && ContinuationAt(sql, text.End) is var next and > 0)
+                text = Quoted(ESqlSpan.Text, sql, next, '\'', backslashEscapes: true, doubles: true);
+
+            return text;
+        }
+
+        if (!raw)
+            return TextAt(sql, quoteAt, lexis, lexis.BackslashInText);
+
+        return lexis.TripleQuotes
+            ? TextAt(sql, quoteAt, lexis, lexis.BackslashInRawText)
+            : Quoted(ESqlSpan.Text, sql, quoteAt, sql[quoteAt], lexis.BackslashInRawText, doubles: false);
+    }
+
+    /// <summary>
+    /// A aspa em que continua o texto que acaba de fechar em `position`, ou zero quando ele acaba mesmo ali: entre os dois só pode haver espaços e comentários de
+    /// linha, com uma quebra de linha ao menos. Na mesma linha, ou com um comentário de bloco no meio, o banco recusa o comando.
+    /// </summary>
+    private static int ContinuationAt(string sql, int position)
+    {
+        var broken = false;
+        while (position < sql.Length)
+        {
+            if (sql[position] is '\r' or '\n')
+                broken = true;
+            else if (StartsAt(sql, position, "--"))
+            {
+                while (position + 1 < sql.Length && sql[position + 1] is not ('\r' or '\n'))
+                    position++;
+            }
+            else if (sql[position] is not (' ' or '\t' or '\v' or '\f'))
+                return broken && sql[position] == '\'' ? position : 0;
+
+            position++;
+        }
+
+        return 0;
+    }
+
+    /// <summary>O texto com o delimitador que se escolhe, a partir da aspa: o caractere depois dela abre, e o par dele (ou ele mesmo) seguido da aspa fecha.</summary>
+    private static SqlSpan ChosenDelimiterAt(string sql, int quoteAt)
+    {
+        if (quoteAt + 1 >= sql.Length)
+            return new SqlSpan(ESqlSpan.Text, sql.Length, Closed: false);
+
+        var open = sql.Substring(quoteAt + 1, char.IsHighSurrogate(sql[quoteAt + 1]) && quoteAt + 2 < sql.Length ? 2 : 1);
+        var close = open switch
+        {
+            "[" => "]",
+            "{" => "}",
+            "(" => ")",
+            "<" => ">",
+            _ => open
+        };
+
+        return Until(ESqlSpan.Text, sql, $"{close}'", quoteAt + 1 + open.Length);
+    }
+
+    /// <summary>
+    /// O parâmetro do SQLite que leva parênteses (`$a(...)`, `@a::b(...)`): até o `)`, a aspa inclusive, é o nome dele. Com um espaço dentro, ou sem o `)`, o SQLite
+    /// recusa o texto: o nome não fecha. Sem os parênteses ele não esconde nada.
+    /// </summary>
+    private static SqlSpan ParameterAt(string sql, int position)
+    {
+        var open = position + 1;
+        while (open < sql.Length && (IsWordCharacter(sql[open]) || sql[open] == '$' || StartsAt(sql, open, "::")))
+            open += sql[open] == ':' ? 2 : 1;
+
+        if (open == position + 1 || open >= sql.Length || sql[open] != '(')
+            return default;
+
+        var close = open + 1;
+        while (close < sql.Length && sql[close] != ')' && !char.IsWhiteSpace(sql[close]))
+            close++;
+
+        return close < sql.Length && sql[close] == ')' ? new SqlSpan(ESqlSpan.Text, close + 1, Closed: true) : new SqlSpan(ESqlSpan.Text, close, Closed: false);
+    }
+
+    /// <summary>O trecho que vai até o primeiro `close`, a partir de `from`; sem fecho, vai até o fim.</summary>
+    private static SqlSpan Until(ESqlSpan kind, string sql, string close, int from)
+        => sql.IndexOf(close, from, StringComparison.Ordinal) is var found and >= 0
+            ? new SqlSpan(kind, found + close.Length, Closed: true)
+            : new SqlSpan(kind, sql.Length, Closed: false);
+
+    /// <summary>Do fecho que abre ao que fecha. Com `doubles`, o fecho dobrado é ele mesmo; sem fecho, vai até o fim.</summary>
+    private static SqlSpan Quoted(ESqlSpan kind, string sql, int position, char close, bool backslashEscapes, bool doubles)
+    {
         for (position++; position < sql.Length; position++)
         {
             if (backslashEscapes && sql[position] == '\\')
                 position++;
-            else if (sql[position] == quote && (position + 1 >= sql.Length || sql[position + 1] != quote))
-                return position + 1;
-            else if (sql[position] == quote)
+            else if (sql[position] == close && (!doubles || position + 1 >= sql.Length || sql[position + 1] != close))
+                return new SqlSpan(kind, position + 1, Closed: true);
+            else if (sql[position] == close)
                 position++;
         }
 
-        return sql.Length;
+        return new SqlSpan(kind, sql.Length, Closed: false);
     }
 
     /// <summary>
-    /// Pula um texto `$marca$ ... $marca$` do PostgreSQL, a partir do `$` que abre; a marca pode ser vazia (`$$`) e tem os caracteres de
-    /// um identificador, inclusive os de fora do ASCII (`$é$`). Um `$1` é parâmetro, e não texto, e um `$` logo depois de um caractere
-    /// de palavra faz parte do identificador (`k$a$b`, `é$a$`): nos dois casos só o `$` é pulado.
+    /// O texto `$marca$ ... $marca$` que começa no `$` desta posição; a marca pode ser vazia (`$$`) e tem os caracteres de um identificador, inclusive os de fora do
+    /// ASCII (`$é$`). Um `$1` é parâmetro, e não texto, e um `$` logo depois de um caractere de palavra faz parte do identificador (`k$a$b`, `é$a$`): nos dois casos
+    /// não começa nada.
     /// </summary>
-    internal static int SkipDollarQuoted(string sql, int position)
+    /// <param name="tagsAreWords">A marca pode começar por número, e a que não fecha é um nome, e não um texto aberto.</param>
+    private static SqlSpan DollarQuotedAt(string sql, int position, bool tagsAreWords)
     {
         var tagEnd = position + 1;
         while (tagEnd < sql.Length && IsWordCharacter(sql[tagEnd]))
             tagEnd++;
 
-        if ((position > 0 && IsWordCharacter(sql[position - 1])) || tagEnd >= sql.Length || sql[tagEnd] != '$' || (tagEnd > position + 1 && char.IsAsciiDigit(sql[position + 1])))
-            return position + 1;
+        if ((position > 0 && IsWordCharacter(sql[position - 1])) || tagEnd >= sql.Length || sql[tagEnd] != '$' || (!tagsAreWords && tagEnd > position + 1 && char.IsAsciiDigit(sql[position + 1])))
+            return default;
 
-        var tag = sql[position..(tagEnd + 1)];
-        var close = sql.IndexOf(tag, tagEnd + 1, StringComparison.Ordinal);
+        var text = Until(ESqlSpan.Text, sql, sql[position..(tagEnd + 1)], tagEnd + 1);
 
-        return close < 0 ? sql.Length : close + tag.Length;
+        return tagsAreWords && !text.Closed ? default : text;
     }
 
     /// <summary>Pula o que o banco pula antes de um comando: espaços, `;` soltos (um comando vazio) e comentários.</summary>
     private static int SkipBlanks(string sql, int position, ESqlDialect dialect)
     {
+        var lexis = SqlLexis.Of(dialect);
+
         while (position < sql.Length)
         {
             if (char.IsWhiteSpace(sql[position]) || sql[position] == ';')
                 position++;
-            else if (SkipComment(sql, position, dialect) is var afterComment && afterComment > position)
-                position = afterComment;
+            else if (CommentAt(sql, position, lexis) is { Kind: ESqlSpan.Comment } comment)
+                position = comment.End;
             else
                 break;
         }
@@ -704,40 +926,153 @@ internal static class SqlText
     }
 
     /// <summary>
-    /// O fim do comentário que começa aqui, ou a mesma posição quando o que começa aqui não é comentário: de linha (`--`, que acaba na
-    /// quebra de linha e, no PostgreSQL, também no retorno de carro; o Db2, o Informix e o driver deles só o encerram na quebra de
-    /// linha), de bloco (`/* */`, que no PostgreSQL e no Db2 pode ter outro dentro, e no Informix acaba no primeiro `*/`) e, só no
-    /// Informix, entre chaves (`{ ... }`). Sem fecho, vai até o fim.
+    /// O comentário que começa aqui, nas formas do banco: de linha (`--`, `#` e `//`; o fim dele é a quebra de linha e, em alguns, também o retorno de carro),
+    /// de bloco (`/* */`, que em alguns pode ter outro dentro) e, no Informix, entre chaves. Do comentário executável do MySQL e do MariaDB só a marca
+    /// (<see cref="SqlSpan.Executable"/>) e o fecho são pulados: o que está dentro é código.
     /// </summary>
-    /// <param name="asTheDriver">
-    /// A leitura do driver da IBM, que no Db2 difere da do banco num ponto: ele encerra o comentário de bloco no primeiro `*/`,
-    /// mesmo com outro dentro. É ele quem divide o envio nos `;`.
-    /// </param>
-    internal static int SkipComment(string sql, int position, ESqlDialect dialect, bool asTheDriver = false)
+    private static SqlSpan CommentAt(string sql, int position, SqlLexis lexis)
     {
-        if (StartsAt(sql, position, "--"))
-            return (dialect is ESqlDialect.PostgreSql or ESqlDialect.MySql ? sql.IndexOfAny(['\r', '\n'], position) : sql.IndexOf('\n', position)) is var lineEnd and >= 0 ? lineEnd + 1 : sql.Length;
+        var next = position + 1 < sql.Length ? sql[position + 1] : '\0';
 
-        if (dialect == ESqlDialect.MySql && sql[position] == '#')
-            return sql.IndexOfAny(['\r', '\n'], position) is var hashEnd and >= 0 ? hashEnd + 1 : sql.Length;
-
-        if (StartsAt(sql, position, "/*"))
-            return dialect is ESqlDialect.Informix or ESqlDialect.MySql || asTheDriver ? EndOf(sql, "*/", position + 2) : SkipBlockComment(sql, position);
-
-        return dialect == ESqlDialect.Informix && sql[position] == '{' ? EndOf(sql, "}", position + 1) : position;
+        return sql[position] switch
+        {
+            '-' when next == '-' && ((lexis.ExponentTakesADash && EndsInExponent(sql, position)) || (lexis.CurrencySigns && EndsInCurrencySign(sql, position))) => default,
+            '-' when next == '-' && (!lexis.DashesNeedASpace || position + 2 >= sql.Length || sql[position + 2] is <= ' ' or '\u007f') => LineCommentAt(sql, position, lexis),
+            '#' when lexis.HashComments && (!lexis.HashNeedsASpace || next is ' ' or '!') => LineCommentAt(sql, position, lexis),
+            '/' when next == '/' && lexis.SlashComments => LineCommentAt(sql, position, lexis),
+            '/' when next == '*' && lexis.ExecutableComments && ExecutableMarkEnd(sql, position) is var mark and > 0 => new SqlSpan(ESqlSpan.Comment, mark, Closed: true, Executable: true),
+            '/' when next == '*' && lexis.HintsAreCode && StartsAt(sql, position, "/*+") => HintAt(sql, position, lexis),
+            '/' when next == '*' && !lexis.NestedComments => Until(ESqlSpan.Comment, sql, "*/", position + 2),
+            '/' when next == '*' => NestedCommentAt(sql, position, lexis),
+            '*' when next == '/' && lexis.ExecutableComments && !StartsACommentAfterTheSign(sql, position, lexis) => new SqlSpan(ESqlSpan.Comment, position + 2, Closed: true),
+            '{' when lexis.BraceComments => Until(ESqlSpan.Comment, sql, "}", position + 1),
+            _ => default
+        };
     }
 
-    /// <summary>A posição depois do primeiro fecho que aparece a partir daqui; sem fecho, o fim do texto.</summary>
-    private static int EndOf(string sql, string close, int from)
-        => sql.IndexOf(close, from, StringComparison.Ordinal) is var found and >= 0 ? found + close.Length : sql.Length;
+    /// <summary>
+    /// Se o que está colado antes é um número que acaba no `e` do expoente (`1e`, `1.5E`, `.5e`), e não o fim de um nome (`a1e`, `t.e`) ou de um `0x1e`. O número com
+    /// sinal de moeda não tem expoente (`$1e` é o `$1` e o nome `e`), e o que já teve o dele não tem outro (`1e-1e` é o `1e-1` e o nome `e`).
+    /// </summary>
+    private static bool EndsInExponent(string sql, int end)
+    {
+        // Cada passo é o número de antes do traço: se ele acaba num expoente, o de depois é o expoente dele.
+        var takes = true;
+        while (ExponentOf(sql, end) is var start and >= 0)
+        {
+            if (EndsInMoney(sql, start))
+                return !takes;
 
-    private static int SkipBlockComment(string sql, int position)
+            if (start == 0 || sql[start - 1] is not ('-' or '+'))
+                return takes;
+
+            takes = !takes;
+            end = start - 1;
+        }
+
+        return !takes;
+    }
+
+    /// <summary>Onde começa o número que acaba no `e` logo antes de `end`, ou menos um quando não há um.</summary>
+    private static int ExponentOf(string sql, int end)
+    {
+        if (end == 0 || sql[end - 1] is not ('e' or 'E'))
+            return -1;
+
+        var start = end - 1;
+        while (start > 0 && (char.IsAsciiDigit(sql[start - 1]) || sql[start - 1] == '.'))
+            start--;
+
+        var number = sql.AsSpan(start, end - 1 - start);
+
+        return number.ContainsAnyInRange('0', '9') && number.Count('.') <= 1 && (start == 0 || EndsInCurrencySign(sql, start) || !(IsWordCharacter(sql[start - 1]) || sql[start - 1] is '$' or '#' or '@')) ? start : -1;
+    }
+
+    /// <summary>Se o número que começa em `start` é o de um sinal de moeda: `$1`, `$ -1`. A vírgula não faz parte dele: em `$1,000e--1` o segundo número tem expoente.</summary>
+    private static bool EndsInMoney(string sql, int start)
+    {
+        while (start > 0 && sql[start - 1] == ' ')
+            start--;
+
+        return EndsInCurrencySign(sql, start > 0 && sql[start - 1] is '-' or '+' ? start - 1 : start);
+    }
+
+    /// <summary>
+    /// Se o que vem antes, com espaços comuns no meio ou não, é o sinal de moeda de um número (`$`, `€`, `\`): o traço é o sinal desse número, e `$--1` é a conta
+    /// `$-` menos 1. Só o espaço comum: depois de uma tabulação ou de uma quebra de linha o `--` já é o comentário. O `$` de um nome (`a$`, `@$`) não é o de moeda.
+    /// </summary>
+    private static bool EndsInCurrencySign(string sql, int end)
+    {
+        while (end > 0 && sql[end - 1] == ' ')
+            end--;
+
+        return end > 0 && IsCurrencySign(sql[end - 1]) && !(sql[end - 1] == '$' && end > 1 && (IsWordCharacter(sql[end - 2]) && !IsCurrencySign(sql[end - 2]) || sql[end - 2] is '$' or '#' or '@'));
+    }
+
+    /// <summary>O que o SQL Server lê como sinal de moeda: os do Unicode e a barra invertida.</summary>
+    internal static bool IsCurrencySign(char character)
+        => character == '\\' || char.GetUnicodeCategory(character) == UnicodeCategory.CurrencySymbol;
+
+    private static SqlSpan LineCommentAt(string sql, int position, SqlLexis lexis)
+    {
+        for (; position < sql.Length; position++)
+        {
+            if (lexis.LineCommentsContinue && StartsAt(sql, position, "\\\n"))
+                position++;
+            else if (lexis.LineEnds.Contains(sql[position], StringComparison.Ordinal))
+                return new SqlSpan(ESqlSpan.Comment, position + 1, Closed: true);
+        }
+
+        return new SqlSpan(ESqlSpan.Comment, sql.Length, Closed: true);
+    }
+
+    /// <summary>
+    /// O fim da marca do comentário executável (`/*!`, `/*!50000`, `/*M!100100`), ou zero quando o que começa aqui é um comentário comum. Com menos de cinco
+    /// dígitos o número já é do comando: `/*!2*/`.
+    /// </summary>
+    private static int ExecutableMarkEnd(string sql, int position)
+    {
+        // A marca do MariaDB é com o `M` maiúsculo: `/*m!` é um comentário comum.
+        var end = position + (sql.AsSpan(position).StartsWith("/*M!", StringComparison.Ordinal) ? 4 : 3);
+        if (end > sql.Length || sql[end - 1] != '!')
+            return 0;
+
+        var digits = 0;
+        while (digits < 6 && end + digits < sql.Length && char.IsAsciiDigit(sql[end + digits]))
+            digits++;
+
+        return digits < 5 ? end : end + digits;
+    }
+
+    /// <summary>
+    /// Se o `*/*` que começa aqui é a multiplicação seguida de um comentário (`2 */* x */ 3`), e não o fecho de um comentário executável seguido do sinal: fora de um
+    /// deles o `*/` não fecha nada. Quando há uma marca antes, que pode estar num texto ou já ter fechado, vale uma e, na outra leitura, a outra (<see cref="SqlLexis.ReadingsOf"/>).
+    /// </summary>
+    private static bool StartsACommentAfterTheSign(string sql, int position, SqlLexis lexis)
+        => position + 2 < sql.Length && sql[position + 2] == '*'
+            && (lexis.StarBeforeComment || !(sql.AsSpan(0, position).Contains("/*!", StringComparison.Ordinal) || sql.AsSpan(0, position).Contains("/*M!", StringComparison.Ordinal)));
+
+    /// <summary>A orientação que é código para o banco: vai até o `*/` que está fora dos textos, dos nomes e dos comentários de dentro dela.</summary>
+    private static SqlSpan HintAt(string sql, int position, SqlLexis lexis)
+    {
+        for (position += 3; position < sql.Length;)
+        {
+            if (StartsAt(sql, position, "*/"))
+                return new SqlSpan(ESqlSpan.Comment, position + 2, Closed: true);
+
+            position = SpanAt(sql, position, lexis) is { Kind: not ESqlSpan.None } span ? span.End : IsWordCharacter(sql[position]) ? SkipWord(sql, position) : position + 1;
+        }
+
+        return new SqlSpan(ESqlSpan.Comment, sql.Length, Closed: false);
+    }
+
+    private static SqlSpan NestedCommentAt(string sql, int position, SqlLexis lexis)
     {
         var depth = 0;
 
         while (position < sql.Length)
         {
-            if (StartsAt(sql, position, "/*"))
+            if (StartsAt(sql, position, "/*") && !(depth > 0 && lexis.HintsAreCode && StartsAt(sql, position, "/*+")))
             {
                 depth++;
                 position += 2;
@@ -746,13 +1081,13 @@ internal static class SqlText
             {
                 position += 2;
                 if (--depth == 0)
-                    break;
+                    return new SqlSpan(ESqlSpan.Comment, position, Closed: true);
             }
             else
                 position++;
         }
 
-        return position;
+        return new SqlSpan(ESqlSpan.Comment, sql.Length, Closed: false);
     }
 
     /// <summary>Sem diferenciar maiúsculas: `e'...'` é o mesmo que `E'...'`.</summary>

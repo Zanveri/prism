@@ -302,7 +302,7 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
     const answer = (nodes: NavNode[] | null): CompletionResult | null => {
       if (nodes === null) return null;
       const options: Completion[] = columnOptions(nodes, engine);
-      return replacing(context, from, quoted, quoted ? options.map((option) => requoted(option, engine)) : options, quoted ? validForQuoted : validForWord);
+      return replacing(context, from, quoted, quoted ? options.map((option) => requoted(option, engine, '"')) : options, quoted ? validForQuoted : validForWord);
     };
 
     const resolve = () => resolveQualifier(qualifier, analysis.references, catalog(), defaultSchemas(), analysis.outerReferences);
@@ -403,7 +403,7 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
         suggestions = onSuggestions(tables[0], others, engine, uppercaseKeywords);
       }
 
-      const options: Completion[] = suggestions.map((suggestion, index) => ({ label: suggestion.label, detail: suggestion.detail, type: "class", boost: Math.max(1, 99 - index) }));
+      const options: Completion[] = suggestions.map((suggestion, index) => ({ label: suggestion.label, detail: suggestion.detail, type: "class", boost: Math.max(1, 99 - index), ...(suggestion.table === undefined ? {} : { raw: suggestion.table }) }));
       return replacing(context, asked.from, asked.quoted, options);
     };
 

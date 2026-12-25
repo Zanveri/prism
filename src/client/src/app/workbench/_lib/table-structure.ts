@@ -13,8 +13,35 @@ export function supportsTablePermissions(engine: Engine | undefined): boolean {
   return engine === 1;
 }
 
+/**
+ * De onde vem o valor da coluna quando ele não é informado (RN-CAT-012), que é o que a coluna "Padrão" diz: o padrão, a identidade (o banco numera a linha;
+ * `always` quando ele não aceita outro valor) ou o que o banco gera, com a expressão quando ele a dá. Nulo quando não há nada disso.
+ */
+export type ColumnFill = { kind: "default"; expression: string } | { kind: "identity"; always: boolean } | { kind: "generated"; expression: string | null } | null;
+
 /** Uma coluna da tabela de colunas. `keys` na ordem em que aparecem: a primária, depois a estrangeira. */
-export type StructureColumn = { position: number; name: string; type: string; nullable: boolean; keys: ("PK" | "FK")[]; comment?: string | null };
+export type StructureColumn = { position: number; name: string; type: string; collation: string | null; nullable: boolean; fill: ColumnFill; keys: ("PK" | "FK")[]; comment?: string | null };
+
+const typeName = String.raw`(?:"(?:[^"]|"")+"|[\p{L}_][\p{L}\p{N}_$]*)`;
+/** A conversão para um tipo, como o PostgreSQL a escreve: `::bpchar`, `::"bit"`, `::character varying(20)`, `::timestamp(3) without time zone`, `::loja."Cor"[]`. */
+const castToType = String.raw`::${typeName}(?:\.${typeName})?(?: varying| precision)?(?:\(\d+(?:,\d+)?\))?(?: with(?:out)? time zone)?(?:\[\])*`;
+const nullDefault = new RegExp(String.raw`^\(*NULL(?:${castToType})*\)*$`, "iu");
+
+/**
+ * A expressão padrão da coluna, ou nulo quando ela não tem. `NULL` é o mesmo que não ter padrão: o MariaDB o devolve em toda coluna que aceita nulo, o PostgreSQL
+ * o converte para o tipo (`NULL::character varying`) e o SQL Server o põe entre parênteses.
+ */
+export function defaultExpression({ defaultValue }: Column): string | null {
+  return defaultValue == null || nullDefault.test(defaultValue.trim()) ? null : defaultValue;
+}
+
+function columnFill(column: Column): ColumnFill {
+  const expression = defaultExpression(column);
+  if (column.generated != null) return column.identity ? { kind: "identity", always: column.generated === "always" } : { kind: "generated", expression };
+  if (expression === null) return null;
+  // O MariaDB de antes do 10.2.7 devolve o texto sem aspas: o padrão vazio (`DEFAULT ''`) não teria o que mostrar.
+  return { kind: "default", expression: expression.trim() === "" ? `'${expression}'` : expression };
+}
 
 /**
  * As colunas na ordem da posição, com as marcas de chave (RN-TABELA-003). A chave primária é do
@@ -31,7 +58,9 @@ export function structureColumns(columns: Column[], foreignKeys: ForeignKey[] | 
       position: column.position,
       name: column.name,
       type: column.type,
+      collation: column.collation ?? null,
       nullable: column.isNullable,
+      fill: columnFill(column),
       keys: [...(column.isPrimaryKey ? (["PK"] as const) : []), ...(inForeignKey.has(column.name) ? (["FK"] as const) : [])],
       comment: column.comment ?? null,
     }));

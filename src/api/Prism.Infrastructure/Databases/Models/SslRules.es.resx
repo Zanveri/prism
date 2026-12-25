@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Unsupported" xml:space="preserve">
+    <value>Esta base de datos no usa la pestaña SSL de Prism. Quita el SSL de esta conexión.</value>
+  </data>
+  <data name="OracleDoesNotNegotiate" xml:space="preserve">
+    <value>Oracle no negocia SSL: el puerto es solo TCP o solo TCPS. Elige disable, require, verify-ca o verify-full.</value>
+  </data>
+  <data name="OracleQuestionMark" xml:space="preserve">
+    <value>Con SSL, el host y la base de datos de Oracle no pueden tener "?".</value>
+  </data>
+  <data name="OracleCertificateAndKey" xml:space="preserve">
+    <value>Indica el certificado de cliente y su clave privada, los dos.</value>
+  </data>
+  <data name="OracleNameThroughTunnel" xml:space="preserve">
+    <value>Por el túnel o el proxy, el driver de Oracle no puede comprobar el nombre del servidor en el certificado. Elige verify-ca o conéctate directamente.</value>
+  </data>
+  <data name="FirebirdWithoutCertificates" xml:space="preserve">
+    <value>Firebird no usa SSL ni certificados: cifra la conexión con WireCrypt, sin comprobar el servidor. Elige require y deja los certificados en blanco.</value>
+  </data>
+</root>

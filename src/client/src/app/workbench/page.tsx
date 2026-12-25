@@ -27,8 +27,11 @@ import { reopenAfterSecret } from "./_lib/database-sessions.service";
 import { dbeaverEntry, inviteStep, startHerePhaseOf, type StartHerePhase } from "./_lib/dbeaver-entry";
 import { hideFocusTarget, navigatorShortcut, navigatorShortcutLabels } from "./_lib/navigator-layout";
 import { newGenericScriptShortcut, quickOpenShortcut } from "./_lib/quick-open";
+import { openFileShortcut } from "./_lib/sql-files";
+import { modalOpen } from "./_lib/tab-focus";
 import { importedReveal, keepsTransfer, transferRequests, type TransferDialogOpen, type TransferRequest } from "./_lib/transfer-requests";
 import { useNavigatorHidden } from "./_lib/use-navigator-layout";
+import { useOpenSqlFiles } from "./_lib/use-open-sql-files";
 import { useWorkbenchOnScreen } from "./_lib/use-workbench-on-screen";
 import { useWorkbench } from "./_lib/workbench-state";
 import { ExportWizardHost } from "./_components/data-export/transfer-status";
@@ -105,6 +108,7 @@ function ResizeHandle({ width, onResize }: { width: number; onResize: (width: nu
 export function WorkbenchPage() {
   const [width, setWidth] = useState(defaultWidth);
   const { tabs, activeTabId, openQueryTab } = useWorkbench();
+  const openSqlFiles = useOpenSqlFiles();
   const [quickOpen, setQuickOpen] = useState(false);
   const folders = useQuery(foldersQuery);
   const connections = useQuery(connectionsQuery);
@@ -251,17 +255,17 @@ export function WorkbenchPage() {
     target?.focus();
   }, [focusRequest, asideId]);
 
-  // Ctrl+B, Ctrl+Shift+E, Ctrl+R (acesso rápido) e Ctrl+N (novo script genérico) valem com o foco em qualquer lugar da área de trabalho,
-  // e só com ela na tela, sem diálogo aberto e sem o bloqueio.
-  const latest = useRef({ hidden, hideNavigator, showNavigator, openQueryTab });
+  // Ctrl+B, Ctrl+Shift+E, Ctrl+R (acesso rápido), Ctrl+N (novo script genérico) e Ctrl+O (abrir arquivo .sql, RN-ARQUIVO-001) valem com o foco em
+  // qualquer lugar da área de trabalho, e só com ela na tela, sem diálogo aberto e sem o bloqueio.
+  const latest = useRef({ hidden, hideNavigator, showNavigator, openQueryTab, openSqlFiles });
   useEffect(() => {
-    latest.current = { hidden, hideNavigator, showNavigator, openQueryTab };
+    latest.current = { hidden, hideNavigator, showNavigator, openQueryTab, openSqlFiles };
   });
   useEffect(() => {
     if (!onScreen) return;
 
     function onKeyDown(event: globalThis.KeyboardEvent) {
-      const ctx = { onScreen: true, modalOpen: document.querySelector('[aria-modal="true"], dialog[open]') !== null, locked: vaultLock.isLocked() };
+      const ctx = { onScreen: true, modalOpen: modalOpen(), locked: vaultLock.isLocked() };
       if (quickOpenShortcut(event, ctx)) {
         event.preventDefault();
         if (!event.repeat) setQuickOpen(true);
@@ -270,6 +274,11 @@ export function WorkbenchPage() {
       if (newGenericScriptShortcut(event, ctx)) {
         event.preventDefault();
         if (!event.repeat) latest.current.openQueryTab?.(null);
+        return;
+      }
+      if (openFileShortcut(event, ctx)) {
+        event.preventDefault();
+        if (!event.repeat) latest.current.openSqlFiles();
         return;
       }
       const shortcut = navigatorShortcut(event, ctx);

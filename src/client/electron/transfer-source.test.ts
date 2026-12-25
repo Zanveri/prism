@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { maxImportBytes, sourceReplySchema, sourceStatusSchema } from "./transfer-messages";
 import { createTransferSource, copyFailureMessage, defaultCopy, SideError, sourceDialogFilters, spareBytes, unreadableReason, type TransferSourceDeps } from "./transfer-source";
@@ -87,6 +87,9 @@ async function settled(fileId: string, windowId = 1) {
   }
   throw new Error("A cópia não terminou.");
 }
+
+/** O fim da cópia do primeiro arquivo, dê certo ou não. O fim troca o nome do arquivo no disco, e um tempo fixo não basta com a máquina ocupada. */
+const ended = (h: Harness) => vi.waitFor(() => expect(h.source.status(1, { fileId: ids[0] }).status).not.toBe("copying"), { interval: 5 });
 
 describe("a janela do resultado (RN-ABAS-017): o diálogo de abrir fica sobre a janela de onde o pedido nasceu", () => {
   const resultWindow = "prism-result-0b9f2c1e-8a4d-4f6b-9c3e-1d2a3b4c5d6e";
@@ -270,7 +273,7 @@ describe("a cópia em segundo plano e a consulta (`prism:transfer-source-status`
     expect(sourceStatusSchema.parse(h.source.status(1, { fileId: ids[0] }))).toEqual({ status: "copying", copied: 4, size: 10 });
     gate.progress(10);
     gate.finish();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await ended(h);
     expect(h.source.status(1, { fileId: ids[0] })).toEqual({ status: "ready" });
     expect(existsSync(join(h.dataDir, "transfers", `${ids[0]}.in`))).toBe(true);
     expect(h.logs.join("\n")).toContain(ids[0]);
@@ -298,7 +301,7 @@ describe("a cópia em segundo plano e a consulta (`prism:transfer-source-status`
     writeFileSync(join(h.files, "a.csv"), "x");
     h.answer(join(h.files, "a.csv"));
     await h.source.choose(1);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await ended(h);
     expect(h.source.status(1, { fileId: ids[0] })).toEqual({ status: "failed", reason: "unreadable", message: "Não foi possível ler o arquivo: o disco deu erro de leitura." });
     expect(existsSync(join(h.dataDir, "transfers", `${ids[0]}.in.part`))).toBe(false);
     rmSync(h.root, { recursive: true, force: true });
@@ -315,7 +318,7 @@ describe("a cópia em segundo plano e a consulta (`prism:transfer-source-status`
       writeFileSync(join(h.files, "a.csv"), "x");
       h.answer(join(h.files, "a.csv"));
       await h.source.choose(1);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await ended(h);
       expect(h.source.status(1, { fileId: ids[0] })).toEqual({ status: "failed", reason, message });
       rmSync(h.root, { recursive: true, force: true });
     }

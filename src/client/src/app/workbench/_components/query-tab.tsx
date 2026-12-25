@@ -40,6 +40,7 @@ import { entryAt, scriptProgress, scriptShortcut, scriptShortcutLabel, shownScri
 import { declaresAtTop } from "../_lib/variable-fields";
 import { variableFieldsCopy } from "../_lib/variable-fields.copy";
 import { scriptsCopy } from "../_lib/scripts.copy";
+import { saveTextToFile, saveToFileShortcut, saveToFileShortcutLabel } from "../_lib/sql-files";
 import { connectionChoices, connectionShortcut } from "../_lib/tab-connection";
 import { tabEntries } from "../_lib/tab-focus";
 import { useTabTransaction } from "../_lib/transaction";
@@ -799,6 +800,9 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   const [pickingConnection, setPickingConnection] = useState(false);
   const handleChooseConnection = useCallback((connectionId: string) => guardSwitch(() => onSwitchConnection(tab.id, connectionId)), [guardSwitch, onSwitchConnection, tab.id]);
 
+  /** RN-ARQUIVO-005: o texto que vai é o do editor deste instante (o da aba chega com atraso). */
+  const handleSaveToFile = () => void saveTextToFile({ title: tab.title, sql: liveEditors.snapshot(tab.id)?.sql ?? tab.sql }, toast);
+
   // RN-SCRIPT-001: o atalho vale com o foco em qualquer lugar da aba. O editor não o trata, e a tecla chega aqui; os diálogos ficam fora desta árvore.
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     // RN-VAR-029: na aba de execução o Alt+X e o Shift+Alt+X são os botões do cabeçalho; o que depende do editor (o F6, o Ctrl+S, o Ctrl+9, o histórico) não faz
@@ -810,7 +814,7 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
         if (!event.repeat) (withValues ? executionActions.current?.change : executionActions.current?.rerun)?.();
         return;
       }
-      if (isF6(event) || saveShortcut(event) !== null || connectionShortcut(event) || ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "h")) {
+      if (isF6(event) || saveShortcut(event) !== null || saveToFileShortcut(event, platform) || connectionShortcut(event) || ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "h")) {
         event.preventDefault();
         return;
       }
@@ -883,6 +887,12 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
         if (layout.mode !== "collapsed" && slot?.contains(event.target as Node) === true) editor.current?.focus();
         dispatch({ type: "toggle" });
       }
+      return;
+    }
+    // RN-ARQUIVO-005: Ctrl+Alt+S (Cmd+Option+S no macOS), "Salvar em arquivo…".
+    if (!event.defaultPrevented && saveToFileShortcut(event, platform)) {
+      event.preventDefault();
+      if (!event.repeat) handleSaveToFile();
       return;
     }
     const mode = event.defaultPrevented ? null : saveShortcut(event);
@@ -1228,6 +1238,8 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
           transaction={connectionId === null ? null : <TransactionControl transaction={runner.transaction} engine={engine} busy={busy} />}
           historyOpen={historyOpen}
           onToggleHistory={() => setHistoryOpen((open) => !open)}
+          onSaveToFile={handleSaveToFile}
+          saveToFileShortcut={saveToFileShortcutLabel(platform)}
         />
         )}
   
@@ -1287,6 +1299,7 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
             collapsed={tab.execution === undefined && inPanel && layout.mode === "collapsed"}
             placeControl={onPlace === undefined || tab.execution !== undefined ? undefined : <ResultPlaceButton place={place} items={placeMenu(place, { moving })} onChoose={(next) => onPlace(tab.id, next)} />}
             actions={tab.execution !== undefined ? undefined : inPanel ? <ResultActions mode={layout.mode} onAction={(type) => dispatch({ type })} /> : place === "window" && onBackToPanel !== undefined ? <BackToPanelButton onClick={() => onBackToPanel(tab.id)} /> : undefined}
+            engine={engine}
             nullText={preferences.results.nullText}
             // RN-CONFIG-005 e RN-GRADE-014: com a atualização automática ligada, a página seguinte espera o botão. Cada execução volta à primeira página, e a
             // grade que ficou no fim (a rolagem fica) pediria a seguinte a cada intervalo, segurando o bloqueio por inatividade e lendo de novo à toa.

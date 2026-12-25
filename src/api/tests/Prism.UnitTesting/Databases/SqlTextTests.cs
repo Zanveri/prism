@@ -1,4 +1,5 @@
 using Prism.Infrastructure.Databases.Clients;
+using Prism.Infrastructure.Databases.Models;
 
 namespace Prism.UnitTesting.Databases;
 
@@ -1043,6 +1044,52 @@ public sealed class SqlTextTests
         //Assert
         Assert.Equal("select * from items where items.description = 'FRIGIDEIRA ACO INOX 30CM ALCA GRANO' and items.code IN ('A', 'B''C')", rewritten);
         Assert.Equal("select t.\"Col Name\" as \"Meu Alias\", LENGTH(\"texto\") from \"usr_schema\".\"items\" t where t.\"Col Name\" = 'Valor ''X'''", rewrittenQualified);
+    }
+
+    /// <summary>
+    /// RN-PROT-005: o texto que se confere é o que vai ao banco. Onde `"..."` já é um texto (o MySQL e o MariaDB) ele fica como foi escrito; onde a barra invertida
+    /// escapa também dentro das aspas (o ClickHouse), o par vai inteiro. Trocar de novo o que já foi trocado não muda nada.
+    /// </summary>
+    [Trait("SqlText", "RewriteDoubleQuotedLiterals")]
+    [Theory(DisplayName = "OK a troca das aspas guarda o valor com barra invertida e aspa dobrada, e não muda nada na segunda vez")]
+    [InlineData(EDatabaseEngine.MySql, "SELECT 1 FROM t WHERE a = \"it\\'s\"", "SELECT 1 FROM t WHERE a = \"it\\'s\"")]
+    [InlineData(EDatabaseEngine.MySql, "SELECT 1 FROM t WHERE a = \"\\'; DROP TABLE t; -- \"", "SELECT 1 FROM t WHERE a = \"\\'; DROP TABLE t; -- \"")]
+    [InlineData(EDatabaseEngine.ClickHouse, "SELECT 1 FROM t WHERE a = \"it\\'s\"", "SELECT 1 FROM t WHERE a = 'it\\'s'")]
+    [InlineData(EDatabaseEngine.ClickHouse, "SELECT 1 FROM t WHERE a = \"it's\"", "SELECT 1 FROM t WHERE a = 'it''s'")]
+    [InlineData(EDatabaseEngine.ClickHouse, "SELECT 1 FROM t WHERE a = \"\\' OR a = \"\"\\' x -- \"\" -- \"", "SELECT 1 FROM t WHERE a = '\\' OR a = \"\\' x -- \" -- '")]
+    [InlineData(EDatabaseEngine.PostgreSql, "SELECT 1 FROM t WHERE a = \"a\"\"b\"", "SELECT 1 FROM t WHERE a = 'a\"b'")]
+    [InlineData(EDatabaseEngine.PostgreSql, "SELECT 1 FROM t WHERE a = \"não fecha", "SELECT 1 FROM t WHERE a = \"não fecha")]
+    public void RewriteDoubleQuotedLiterals_ShouldKeepTheValue_AndRunTwice(EDatabaseEngine engine, string sql, string expected)
+    {
+        //Act
+        var once = SqlText.RewriteDoubleQuotedLiterals(sql, ReadOnlySql.DialectOf(engine));
+        var twice = SqlText.RewriteDoubleQuotedLiterals(once, ReadOnlySql.DialectOf(engine));
+
+        //Assert
+        Assert.Equal(expected, once);
+        Assert.Equal(expected, twice);
+    }
+
+    /// <summary>
+    /// O `E'...'` do PostgreSQL e do DuckDB continua no texto da linha de baixo, também com um comentário de linha no meio, e a barra invertida escapa em todos os
+    /// pedaços. Na mesma linha não continua, e o `'...'` comum que continua não ganha a barra.
+    /// </summary>
+    [Trait("SqlText", "HasSeveralStatements")]
+    [Theory(DisplayName = "OK o texto com barra invertida que continua na linha de baixo é um só")]
+    [InlineData("SELECT E'a'\n'\\''; SELECT 2", true)]
+    [InlineData("SELECT E'a'\r'\\''; SELECT 2", true)]
+    [InlineData("SELECT E'a' -- c\n '\\''; SELECT 2", true)]
+    [InlineData("SELECT E'a'\n'b'\n'\\''; SELECT 2", true)]
+    [InlineData("SELECT E'a'\n'\\'; SELECT 2'", false)]
+    [InlineData("SELECT 'a'\n'\\'; SELECT 2", true)]
+    public void HasSeveralStatements_ShouldReadTheContinuedEscapeText(string sql, bool several)
+    {
+        //Act
+        var inPostgreSql = SqlText.HasSeveralStatements(sql, ESqlDialect.PostgreSql);
+        var inDuckDb = SqlText.HasSeveralStatements(sql, ESqlDialect.DuckDb);
+
+        //Assert
+        Assert.Equal((several, several), (inPostgreSql, inDuckDb));
     }
 
     [Trait("SqlText", "InformixRoutineCall")]

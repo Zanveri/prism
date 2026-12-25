@@ -66,16 +66,23 @@ describe("reordenação visual de colunas na grade", () => {
 
 describe("arrastar colunas selecionadas para o editor SQL", () => {
   it("formata nomes simples sem aspas extras e coloca aspas quando há espaço ou símbolo", () => {
-    expect(formatDraggedColumnName("PlcID")).toBe("PlcID");
-    expect(formatDraggedColumnName("ped_nroped")).toBe("ped_nroped");
-    expect(formatDraggedColumnName("nome completo")).toBe('"nome completo"');
+    expect(formatDraggedColumnName("PlcID", 1)).toBe("PlcID");
+    expect(formatDraggedColumnName("ped_nroped", 1)).toBe("ped_nroped");
+    expect(formatDraggedColumnName("nome completo", 1)).toBe('"nome completo"');
+  });
+
+  it("no MySQL e no MariaDB o nome que pede delimitador vai entre crases", () => {
+    for (const engine of [5, 6] as const) {
+      expect(formatDraggedColumnName("nome completo", engine)).toBe("`nome completo`");
+      expect(formatDraggedColumns([{ name: "id" }, { name: "nome completo" }], engine, [0, 1])).toBe("id, `nome completo`");
+    }
   });
 
   it("junta as colunas selecionadas separadas por vírgula na ordem visual atual", () => {
-    expect(formatDraggedColumns(sampleColumns, [0, 2, 3])).toBe("ID, PlcAddress, PlcID");
+    expect(formatDraggedColumns(sampleColumns, 1, [0, 2, 3])).toBe("ID, PlcAddress, PlcID");
     // Com PlcID movida para primeiro: [3, 0, 1, 2]
-    expect(formatDraggedColumns(sampleColumns, [0, 3], [3, 0, 1, 2])).toBe("PlcID, ID");
-    expect(formatDraggedColumns(sampleColumns, [])).toBe("");
+    expect(formatDraggedColumns(sampleColumns, 1, [0, 3], [3, 0, 1, 2])).toBe("PlcID, ID");
+    expect(formatDraggedColumns(sampleColumns, 1, [])).toBe("");
   });
 
   it("arrastar qualquer cabeçalho após selecionar tudo (# / Ctrl+A) leva todas as colunas separadas por vírgula", () => {
@@ -84,7 +91,7 @@ describe("arrastar colunas selecionadas para o editor SQL", () => {
 
     const res = draggedColumnsForHeader(all, layout, 1);
     expect(res).toEqual({ dragged: [0, 1, 2, 3], multi: true });
-    expect(formatDraggedColumns(sampleColumns, res.dragged)).toBe("ID, Description, PlcAddress, PlcID");
+    expect(formatDraggedColumns(sampleColumns, 1, res.dragged)).toBe("ID, Description, PlcAddress, PlcID");
 
     // Com apenas uma linha selecionada, arrastar cabeçalho continua arrastando só aquela coluna
     const oneRow = selectRow(emptySelection, 0, layout);

@@ -84,6 +84,32 @@ beforeEach(() => {
 
 afterEach(() => rt.unmount());
 
+describe("WorkbenchProvider.openQueryTab com nome: a aba de um arquivo .sql (RN-ARQUIVO-002)", () => {
+  it("nasce com o nome e o texto do arquivo, sem conexão e sem executar nada, e não gasta um número das consultas", () => {
+    render().openQueryTab(null);
+    render().openQueryTab(null, "select 1", undefined, "clientes");
+    render().openQueryTab(null);
+    const value = render();
+
+    const [first, file, last] = value.tabs;
+    expect(file).toMatchObject({ title: "clientes", connectionId: null, sql: "select 1" });
+    expect(file).not.toHaveProperty("script");
+    const numberOf = (title: string) => Number(/^consulta-(\d+)\.sql$/.exec(title)?.[1]);
+    expect(numberOf(last.title)).toBe(numberOf(first.title) + 1);
+    expect(rt.created.every((runner) => runner.run.mock.calls.length === 0)).toBe(true);
+  });
+
+  it("vários de uma vez: cada um na aba dele, na ordem, e a última fica ativa", () => {
+    const { openQueryTab } = render();
+    openQueryTab(null, "select 1", undefined, "a");
+    openQueryTab(null, "select 2", undefined, "b");
+    const value = render();
+
+    expect(value.tabs.map((tab) => tab.title)).toEqual(["a", "b"]);
+    expect(value.activeTabId).toBe(value.tabs[1].id);
+  });
+});
+
 describe("WorkbenchProvider.switchConnection: a aba de consulta passa a outra conexão (RN-ARVORE-008)", () => {
   it("dá à aba um executor novo na conexão escolhida, no banco padrão dela, aposenta o de antes e fecha a sessão dele; nada é executado, e o texto fica", async () => {
     render().openQueryTab("c1", "select * from pedido", "vendas");

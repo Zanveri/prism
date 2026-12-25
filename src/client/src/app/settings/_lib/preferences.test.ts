@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createPreferencesStore, defaultPreferences, gridZoomSteps, navigatorDensities, parseNullText, parsePreferences, preferenceLimits, preferencesKey, schemaCompletionModes, sqlFormatStyles, themeModes, type PreferencesStorage } from "./preferences";
+import { createPreferencesStore, defaultPreferences, gridZoomSteps, longCommandSteps, navigatorDensities, parseNullText, parsePreferences, preferenceLimits, preferencesKey, schemaCompletionModes, sqlFormatStyles, themeModes, type PreferencesStorage } from "./preferences";
 
 /** O `localStorage` de mentira: um mapa em memória, que também mostra o que foi gravado. */
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -19,6 +19,7 @@ const saved = {
   results: { nullText: "∅", rowsPerPage: 500, autoLoadMore: true, showColumnTypes: false, gridZoom: 125, resultPlace: "tab" },
   transactions: { mode: "manual", isolationLevel: "serializable" },
   timeouts: { connectSeconds: 60, commandSeconds: 300 },
+  notices: { longCommandSeconds: 300 },
   security: { lockEnabled: false, lockAfterMinutes: 45 },
   dataColors: {
     enabled: true,
@@ -48,6 +49,7 @@ describe("o padrão das preferências", () => {
       results: { nullText: "NULL", rowsPerPage: 200, autoLoadMore: true, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
       transactions: { mode: "autoCommit", isolationLevel: "default" },
       timeouts: { connectSeconds: 30, commandSeconds: 0 },
+      notices: { longCommandSeconds: 30 },
       security: { lockEnabled: true, lockAfterMinutes: 10 },
       dataColors: { enabled: false, target: "text", overrides: {}, rules: [] },
       dataFormat: { boolean: "checkbox", integerGrouping: "none", integerGroupSize: 3, decimal: "none", decimalPlaces: null, date: "none", timestamp: "none", time: "none", binary: "none" },
@@ -56,7 +58,7 @@ describe("o padrão das preferências", () => {
 
   it("não se altera por engano: o padrão é compartilhado por todo mundo que ainda não escolheu nada", () => {
     expect(Object.isFrozen(defaultPreferences)).toBe(true);
-    for (const group of [defaultPreferences.ui, defaultPreferences.editor, defaultPreferences.results, defaultPreferences.transactions, defaultPreferences.timeouts, defaultPreferences.security, defaultPreferences.dataColors, defaultPreferences.dataFormat]) expect(Object.isFrozen(group)).toBe(true);
+    for (const group of [defaultPreferences.ui, defaultPreferences.editor, defaultPreferences.results, defaultPreferences.transactions, defaultPreferences.timeouts, defaultPreferences.notices, defaultPreferences.security, defaultPreferences.dataColors, defaultPreferences.dataFormat]) expect(Object.isFrozen(group)).toBe(true);
   });
 });
 
@@ -172,7 +174,7 @@ describe("a leitura tolerante", () => {
     const parsed = parsePreferences(JSON.stringify({ theme: "system", senha: "segredo", extra: { a: 1 }, results: { nullText: "—", token: "x" } }));
 
     expect(parsed).toEqual({ ...defaultPreferences, theme: "system", results: { ...defaultPreferences.results, nullText: "—" } });
-    expect(Object.keys(parsed).sort()).toEqual(["dataColors", "dataFormat", "editor", "results", "security", "theme", "timeouts", "transactions", "ui"]);
+    expect(Object.keys(parsed).sort()).toEqual(["dataColors", "dataFormat", "editor", "notices", "results", "security", "theme", "timeouts", "transactions", "ui"]);
     expect(Object.keys(parsed.results).sort()).toEqual(["autoLoadMore", "gridZoom", "nullText", "resultPlace", "rowsPerPage", "showColumnTypes"]);
   });
 
@@ -583,5 +585,34 @@ describe("o zoom da grade (RN-GRADE-010)", () => {
 
     expect(createPreferencesStore(() => storage).get("ana").results.gridZoom).toBe(150);
     expect(store.get("bia").results.gridZoom).toBe(100);
+  });
+});
+
+describe("avisar quando um comando demorado terminar (RN-NOTIF-004)", () => {
+  it("vem em 30 segundos, também para quem já usava o Prism e não tem o campo gravado", () => {
+    expect(defaultPreferences.notices.longCommandSeconds).toBe(30);
+    expect(parsePreferences(JSON.stringify({ theme: "light", revision: 1 })).notices).toEqual({ longCommandSeconds: 30 });
+  });
+
+  it.each(longCommandSteps)("lê a escolha de %i segundos (0 é desligado)", (longCommandSeconds) => {
+    expect(parsePreferences(JSON.stringify({ notices: { longCommandSeconds } })).notices.longCommandSeconds).toBe(longCommandSeconds);
+  });
+
+  it.each([15, -1, "30", null, true])("%s não é uma das escolhas: vale o padrão, e o resto fica", (longCommandSeconds) => {
+    const parsed = parsePreferences(JSON.stringify({ notices: { longCommandSeconds }, results: { nullText: "∅" } }));
+
+    expect(parsed.notices).toEqual({ longCommandSeconds: 30 });
+    expect(parsed.results.nullText).toBe("∅");
+  });
+
+  it("a escolha é gravada, e uma que não existe é recusada", () => {
+    const gravado = new Map<string, string>();
+    const storage = { getItem: (key: string) => gravado.get(key) ?? null, setItem: (key: string, value: string) => void gravado.set(key, value) };
+    const store = createPreferencesStore(() => storage);
+
+    store.set("ana", { notices: { longCommandSeconds: 0 } });
+    store.set("ana", { notices: { longCommandSeconds: 7 as never } });
+
+    expect(createPreferencesStore(() => storage).get("ana").notices.longCommandSeconds).toBe(0);
   });
 });

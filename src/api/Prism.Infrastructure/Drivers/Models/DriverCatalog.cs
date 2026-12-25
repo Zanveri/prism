@@ -20,12 +20,56 @@ internal enum EDriverKind
 /// <summary>De qual entrada (ou prefixo de entradas) do pacote sai qual arquivo (ou pasta) do driver instalado.</summary>
 internal sealed record DriverPackageMapping(string From, string To);
 
+/// <summary>O que o download e a extração leem de um pacote do nuget.org: o do driver ou o de uma dependência dele.</summary>
+internal interface IDriverArchive
+{
+    string ID { get; }
+    string Sha512 { get; }
+    long SizeBytes { get; }
+    DriverLicense License { get; }
+    IReadOnlyList<DriverPackageMapping> Files { get; }
+    IReadOnlyList<DriverPackageMapping> Trees { get; }
+    string? ManagedAssembly { get; }
+    string? NativeLibrary { get; }
+
+    /// <summary>Os outros assemblies do mesmo pacote que o driver carrega (o `ClickHouse.Driver.Common.dll`), com a mesma conferência.</summary>
+    IReadOnlyList<string> OtherAssemblies { get; }
+
+    /// <summary>Tudo o que o pacote põe para o .NET carregar.</summary>
+    IEnumerable<string> Assemblies()
+        => ManagedAssembly is null ? OtherAssemblies : [ManagedAssembly, .. OtherAssemblies];
+}
+
+/// <summary>
+/// Outro pacote sem o qual o driver não abre (o `DuckDB.NET.Bindings` do DuckDB, com a biblioteca nativa; os `Microsoft.IdentityModel.*`
+/// do SQL Server). Tem versão própria, e as mesmas garantias do pacote do driver: SHA-512 fixo, só as entradas escritas aqui, e hash
+/// conferido na partida (RN-DRIVER-003 e 010). O que o .NET da API já traz não entra na lista.
+/// </summary>
+internal sealed record DriverDependency(string ID, string Version, string Sha512, long SizeBytes, DriverLicense License, IReadOnlyList<DriverPackageMapping> Files, string? ManagedAssembly = null, string? NativeLibrary = null) : IDriverArchive
+{
+    IReadOnlyList<DriverPackageMapping> IDriverArchive.Trees => [];
+    IReadOnlyList<string> IDriverArchive.OtherAssemblies => [];
+}
+
 /// <summary>
 /// O pacote do nuget.org de um driver numa plataforma (RN-DRIVER-002): o nome, o SHA-512 do arquivo `.nupkg` em base64 (como o NuGet o
 /// guarda) e o tamanho dele. `Files` e `Trees` são as únicas entradas que saem do pacote (RN-DRIVER-003); `ManagedAssembly` e
-/// `NativeLibrary` são os dois arquivos, já na pasta do driver, cujo hash é gravado na instalação e conferido na partida.
+/// `NativeLibrary` são os dois arquivos, já na pasta do driver, cujo hash é gravado na instalação e conferido na partida; os
+/// `OtherAssemblies`, quando o pacote traz mais de um, também.
+/// `Dependencies` são os outros pacotes que a mesma instalação baixa e confere, para a mesma pasta.
 /// </summary>
-internal sealed record DriverPackage(string ID, string Sha512, long SizeBytes, DriverLicense License, IReadOnlyList<DriverPackageMapping> Files, IReadOnlyList<DriverPackageMapping> Trees, string ManagedAssembly, string? NativeLibrary = null, string? Note = null);
+internal sealed record DriverPackage(string ID, string Sha512, long SizeBytes, DriverLicense License, IReadOnlyList<DriverPackageMapping> Files, IReadOnlyList<DriverPackageMapping> Trees, string ManagedAssembly, string? NativeLibrary = null, string? Note = null, IReadOnlyList<DriverDependency>? Dependencies = null, IReadOnlyList<string>? OtherAssemblies = null) : IDriverArchive
+{
+    IReadOnlyList<string> IDriverArchive.OtherAssemblies => OtherAssemblies ?? [];
+
+    /// <summary>O pacote do driver e os das dependências, na ordem do download.</summary>
+    public IEnumerable<IDriverArchive> Archives()
+        => [this, .. Dependencies ?? []];
+
+    /// <summary>O tamanho do download inteiro: é o que a tela mostra e o total do progresso.</summary>
+    public long TotalBytes()
+        => Archives().Sum(archive => archive.SizeBytes);
+}
 
 internal sealed record DriverDefinition(string ID, string Name, string Vendor, EDriverKind Kind, IReadOnlyList<EDatabaseEngine>? Engines = null, string? Version = null, DriverLicense? License = null, string? UnavailableNote = null, IReadOnlyDictionary<string, DriverPackage>? Packages = null)
 {
@@ -123,6 +167,12 @@ internal sealed partial record DriverCatalog(IReadOnlyList<DriverDefinition> Dri
         if (Drivers.Select(driver => driver.ID).Distinct(StringComparer.Ordinal).Count() != Drivers.Count)
             throw Invalid("há identificador de driver repetido.");
 
+        // Dois drivers podem trazer o mesmo pacote (o MySQL e o MariaDB). O .NET carrega um assembly de cada nome por processo: em versões
+        // diferentes, valeria a do primeiro que carregasse, e o outro driver falharia longe daqui.
+        foreach (var platform in Drivers.SelectMany(driver => driver.Packages ?? new Dictionary<string, DriverPackage>()).GroupBy(pair => pair.Key))
+            if (platform.SelectMany(pair => pair.Value.Archives()).SelectMany(archive => archive.Assemblies().Select(assembly => (Name: Path.GetFileName(assembly), archive.Sha512))).GroupBy(assembly => assembly.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(group => group.Select(assembly => assembly.Sha512).Distinct().Count() > 1) is { } conflict)
+                throw Invalid($"o assembly {conflict.Key} vem de pacotes diferentes em {platform.Key}.");
+
         // RN-DRIVER-006: o banco diz qual driver falta. Dois drivers para o mesmo banco deixariam a resposta sem dono.
         if (Drivers.SelectMany(driver => driver.Engines ?? []).GroupBy(engine => engine).Any(group => group.Count() > 1))
             throw Invalid("há banco atendido por mais de um driver.");
@@ -130,8 +180,31 @@ internal sealed partial record DriverCatalog(IReadOnlyList<DriverDefinition> Dri
 
     private static void ValidatePackage(string driverID, string platform, DriverPackage package)
     {
+        foreach (var archive in package.Archives())
+            ValidateArchive(driverID, $"o pacote {archive.ID} de {driverID} para {platform}", archive);
+
         var where = $"o pacote de {driverID} para {platform}";
 
+        if (!DriverPaths.IsSafe(package.ManagedAssembly))
+            throw Invalid($"{where} não diz o assembly gerenciado.");
+
+        foreach (var dependency in package.Dependencies ?? [])
+        {
+            // A versão da dependência também entra no endereço do download.
+            if (!IsVersion(dependency.Version))
+                throw Invalid($"a dependência {dependency.ID} de {driverID} para {platform} está sem versão.");
+
+            if (dependency.ManagedAssembly is null && dependency.NativeLibrary is null)
+                throw Invalid($"a dependência {dependency.ID} de {driverID} para {platform} não diz o assembly gerenciado nem a biblioteca nativa.");
+        }
+
+        // Todos os pacotes caem na mesma pasta: dois arquivos com o mesmo destino não têm como conviver (o Windows não diferencia maiúsculas).
+        if (package.Archives().SelectMany(archive => archive.Files).GroupBy(file => file.To, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
+            throw Invalid($"{where} e as dependências dele têm dois arquivos com o mesmo destino.");
+    }
+
+    private static void ValidateArchive(string driverID, string where, IDriverArchive package)
+    {
         // O nome do pacote entra no endereço do download: só o que um identificador do NuGet tem.
         if (!PackageIDFormat().IsMatch(package.ID))
             throw Invalid($"{where} tem um nome fora do formato.");
@@ -151,8 +224,8 @@ internal sealed partial record DriverCatalog(IReadOnlyList<DriverDefinition> Dri
         if (package.Trees.Any(tree => !DriverPaths.IsSafeTree(tree.From) || !DriverPaths.IsSafeTree(tree.To)))
             throw Invalid($"{where} tem uma pasta com caminho que não é relativo e simples.");
 
-        if (!DriverPaths.IsSafe(package.ManagedAssembly) || (package.NativeLibrary is not null && !DriverPaths.IsSafe(package.NativeLibrary)))
-            throw Invalid($"{where} não diz o assembly gerenciado ou a biblioteca nativa.");
+        if (package.Assemblies().Any(assembly => !DriverPaths.IsSafe(assembly)) || (package.NativeLibrary is not null && !DriverPaths.IsSafe(package.NativeLibrary)))
+            throw Invalid($"{where} tem um assembly gerenciado ou uma biblioteca nativa com caminho que não é relativo e simples.");
     }
 
     /// <summary>

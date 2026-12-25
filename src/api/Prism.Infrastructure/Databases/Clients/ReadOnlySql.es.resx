@@ -36,8 +36,56 @@
   <data name="Db2ExplainMessage" xml:space="preserve">
     <value>en Db2, el EXPLAIN escribe en las tablas de explicación</value>
   </data>
+  <data name="OracleExplainMessage" xml:space="preserve">
+    <value>en Oracle, el EXPLAIN PLAN escribe en la tabla de planes</value>
+  </data>
+  <data name="OracleRoutineMessage" xml:space="preserve">
+    <value>en Oracle, el WITH {0} trae una rutina que puede escribir</value>
+  </data>
+  <data name="ProcedureMessage" xml:space="preserve">
+    <value>en Firebird, {0}(...) en el FROM es un procedimiento, que puede escribir</value>
+  </data>
+  <data name="ProcedureArgumentMessage" xml:space="preserve">
+    <value>la rutina {0} solo pasa con argumentos escritos en la propia sentencia: textos entre comillas y números</value>
+  </data>
+  <data name="SpaceUsedMessage" xml:space="preserve">
+    <value>la rutina sp_spaceused solo pasa con el nombre del objeto: sus otros argumentos pueden corregir los recuentos guardados en el catálogo</value>
+  </data>
+  <data name="OraclePackageMessage" xml:space="preserve">
+    <value>en Oracle, {0} no está entre las rutinas de los paquetes de la base de datos que se sabe que solo leen</value>
+  </data>
+  <data name="ChainedMessage" xml:space="preserve">
+    <value>en SQL Server, {0} empieza otra sentencia, incluso sin punto y coma antes</value>
+  </data>
+  <data name="RemoteMessage" xml:space="preserve">
+    <value>{0} ejecuta una sentencia en otro servidor, y esta puede escribir</value>
+  </data>
+  <data name="ScriptMessage" xml:space="preserve">
+    <value>el USING con un texto ejecuta un programa en el servidor</value>
+  </data>
+  <data name="LockWordMessage" xml:space="preserve">
+    <value>{0} bloquea las filas, y es para modificarlas</value>
+  </data>
+  <data name="SequenceWordMessage" xml:space="preserve">
+    <value>{0} cambia una secuencia, y eso no se puede deshacer</value>
+  </data>
+  <data name="ExecutableCommentMessage" xml:space="preserve">
+    <value>la base de datos ejecuta lo que está en un comentario /*! ... */</value>
+  </data>
+  <data name="UnclosedMessage" xml:space="preserve">
+    <value>hay un texto, un nombre entre comillas o un comentario sin cerrar</value>
+  </data>
+  <data name="OddCharacterMessage" xml:space="preserve">
+    <value>hay un carácter invisible o fuera de lo común (un espacio, un signo de puntuación, una comilla curva), que cada base de datos lee a su manera</value>
+  </data>
+  <data name="UnknownEngineMessage" xml:space="preserve">
+    <value>Prism no tiene la regla de qué es una lectura en esta base de datos</value>
+  </data>
   <data name="ExplainAnalyzeMessage" xml:space="preserve">
     <value>el EXPLAIN ANALYZE ejecuta la sentencia</value>
+  </data>
+  <data name="ExplainWriteMessage" xml:space="preserve">
+    <value>en esta base de datos, el EXPLAIN de una sentencia que escribe se rechaza en modo de solo lectura, incluso sin ejecutarla</value>
   </data>
   <data name="SeveralStatementsMessage" xml:space="preserve">
     <value>el texto tiene más de una sentencia</value>

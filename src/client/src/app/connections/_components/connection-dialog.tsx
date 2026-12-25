@@ -324,7 +324,7 @@ export function ConnectionDialog({ request, folders, openTabs, onClose, onSaved,
         {onSettings ? null : (
           <div className="flex flex-col gap-3">
             <EngineGrid choices={choices} value={engine} onChange={changeEngine} onPick={advance} />
-            {choices.some((choice) => choice.engine === null) ? <p className="text-xs text-muted">{copy.engines.soonNote}</p> : null}
+            {choices.some((choice) => choice.state === "comingSoon") ? <p className="text-xs text-muted">{copy.engines.soonNote}</p> : null}
           </div>
         )}
 

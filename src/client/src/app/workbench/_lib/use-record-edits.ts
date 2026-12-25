@@ -2633,7 +2633,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       customFilter === null || shown?.columns[customFilter.cell.column] === undefined
         ? null
         : ({
-            prefix: customPrefix(shown.columns[customFilter.cell.column], customFilter.operator),
+            prefix: customPrefix(filter?.engine, shown.columns[customFilter.cell.column], customFilter.operator),
             point: customFilter.point,
             problem: customFilter.problem,
             onApply: (typed) => {

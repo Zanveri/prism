@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Unsupported" xml:space="preserve">
+    <value>This database does not use the SSL tab in Prism. Remove SSL from this connection.</value>
+  </data>
+  <data name="OracleDoesNotNegotiate" xml:space="preserve">
+    <value>Oracle does not negotiate SSL: a port is either TCP or TCPS. Choose disable, require, verify-ca or verify-full.</value>
+  </data>
+  <data name="OracleQuestionMark" xml:space="preserve">
+    <value>With SSL, the Oracle host and database cannot contain "?".</value>
+  </data>
+  <data name="OracleCertificateAndKey" xml:space="preserve">
+    <value>Enter both the client certificate and its private key.</value>
+  </data>
+  <data name="OracleNameThroughTunnel" xml:space="preserve">
+    <value>Through a tunnel or a proxy, the Oracle driver cannot check the server name in the certificate. Choose verify-ca or connect directly.</value>
+  </data>
+  <data name="FirebirdWithoutCertificates" xml:space="preserve">
+    <value>Firebird does not use SSL or certificates: it encrypts the connection with WireCrypt, without checking the server. Choose require and leave the certificates blank.</value>
+  </data>
+</root>

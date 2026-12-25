@@ -17,7 +17,7 @@ function fake({ tag = "DIV", inside = [], connected = true, visible = true }: Fa
 
 const dialog = '[aria-modal="true"]';
 const menu = '[role="menu"]';
-const list = '[role="listbox"]';
+const list = '[role="combobox"][aria-expanded="true"]';
 
 describe("regionOf: onde o foco está (RN-ABAS-019)", () => {
   it.each([
@@ -37,7 +37,7 @@ describe("regionOf: onde o foco está (RN-ABAS-019)", () => {
   it.each([
     ["um diálogo modal", dialog],
     ["um menu", menu],
-    ["uma lista", list],
+    ["uma lista aberta (a busca da lista de conexões)", list],
   ])("o que está dentro de %s não conta, mesmo dentro do conteúdo de uma aba: o diálogo que fecha devolve o foco a quem o tinha", (_name, popup) => {
     expect(regionOf(fake({ inside: [popup, "[data-tab-content]"] }))).toBeNull();
     expect(regionOf(fake({ inside: [popup, "[data-tab-strip]"] }))).toBeNull();
@@ -64,31 +64,30 @@ describe("isLost: o foco perdido (RN-ABAS-019)", () => {
 
 describe("popupOpen e navigatorRow: o que a página mostra", () => {
   it("há diálogo, menu ou lista abertos quando o seletor acha algo", () => {
-    expect(popupOpen({ querySelector: () => null })).toBe(false);
-    expect(popupOpen({ querySelector: () => ({}) as Element })).toBe(true);
+    expect(popupOpen({ querySelectorAll: () => [] as never })).toBe(false);
+    expect(popupOpen({ querySelectorAll: () => [{}] as never })).toBe(true);
   });
 
   describe("popupTakesFocus: o diálogo, o menu e a lista que tomaram o foco", () => {
-    // O `closest` da lista diz se ela está dentro de um `.cm-tooltip` (a lista de sugestões do CodeMirror); o seletor dos diálogos e menus é só o que a página responde.
-    const listIn = (selector: string | null): Element => ({ closest: (ancestor: string) => (ancestor === selector ? {} : null) }) as unknown as Element;
-    const page = ({ dialogOrMenu = false, lists = [] as Element[] } = {}) => ({
-      querySelector: (selector: string) => ((dialogOrMenu && selector.includes("aria-modal") ? {} : null) as never),
-      querySelectorAll: (selector: string) => (selector === '[role="listbox"]' ? lists : []) as never,
+    // Cada lista diz onde está: dentro de um `.cm-tooltip` (a de sugestões do CodeMirror) ou aberta por um `combobox`. A página responde com o que o seletor pede.
+    const page = ({ dialogOrMenu = false, lists = [] as string[] } = {}) => ({
+      querySelectorAll: (selector: string) => [...(dialogOrMenu && selector.includes("aria-modal") ? [{}] : []), ...lists.filter((where) => selector.includes(where))] as never,
     });
 
     it.each([
       ["nada aberto", page(), false],
       ["um diálogo ou um menu", page({ dialogOrMenu: true }), true],
-      ["uma lista de outro lugar (os seletores, a lista de conexões)", page({ lists: [listIn(null)] }), true],
-      ["só a lista de sugestões do editor (um `.cm-tooltip`): ela é do editor que perde o foco, e não bloqueia", page({ lists: [listIn(".cm-tooltip")] }), false],
-      ["a lista de sugestões do editor e uma de outro lugar: a de outro lugar bloqueia", page({ lists: [listIn(".cm-tooltip"), listIn(null)] }), true],
-      ["a lista de sugestões do editor e um diálogo: o diálogo bloqueia", page({ dialogOrMenu: true, lists: [listIn(".cm-tooltip")] }), true],
+      ["uma lista de outro lugar (os seletores, a lista de conexões)", page({ lists: [list] }), true],
+      ["só a lista de sugestões do editor (um `.cm-tooltip`): ela é do editor que perde o foco, e não bloqueia", page({ lists: [".cm-tooltip"] }), false],
+      ["a lista de sugestões do editor e uma de outro lugar: a de outro lugar bloqueia", page({ lists: [".cm-tooltip", list] }), true],
+      ["a lista de sugestões do editor e um diálogo: o diálogo bloqueia", page({ dialogOrMenu: true, lists: [".cm-tooltip"] }), true],
     ] as const)("%s", (_name, current, expected) => {
       expect(popupTakesFocus(current as never)).toBe(expected);
     });
 
     it("o `popupOpen`, dos atalhos da janela, continua contando todas as listas, também a de sugestões do editor", () => {
-      expect(popupOpen({ querySelector: (selector: string) => (selector.includes('[role="listbox"]') ? ({} as Element) : null) })).toBe(true);
+      expect(popupOpen(page({ lists: [list] }))).toBe(true);
+      expect(popupOpen(page({ lists: [".cm-tooltip"] }))).toBe(true);
     });
   });
 

@@ -452,6 +452,8 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
   O texto `E'…'` do PostgreSQL, em que a barra escapa a aspa (`E'it\'s'`), é texto também para o leitor da
   tela, como já era para o da API: o `;` e o `@nome` de dentro dele não contam (RN-VAR-015). *Alterada a pedido do dono em 2026-10-20 (seção 41): a
   declaração termina o comando, e o leitor da tela passou a conhecer o `E'…'`.*
+  Cada banco é lido com as regras de texto, nome e comentário dele, as da tabela da RN-PROT-005, na tela e na API; o destaque, o
+  autocompletar e o "Formatar SQL" seguem as mesmas. *Alterada a pedido do dono em 2026-12-24.*
 - **RN-SQL-003.** Qualquer comando SQL é aceito e enviado como está ao banco, sem ser dividido
   nem reescrito. Se o banco não aceita mais de um comando por envio, a recusa é a dele. A
   exceção são os comandos de controle de transação (`BEGIN`, `START TRANSACTION`, `COMMIT`,
@@ -1073,8 +1075,8 @@ com as fontes, está em os registros internos do projeto.
   de uma versão é `vX.Y.Z`; pré-lançamento é `vX.Y.Z-beta.N` (o formato `-rc.N` é aceito, mas não
   é usado nesta entrega). Não há ramo por versão (RN-VERSAO-008).
 - **RN-VERSAO-002.** O contrato que o número protege, já que um aplicativo não tem API pública: o formato do cofre e a
-  estrutura da pasta de dados, os arquivos de configuração quando existirem (o `zoom.json`, RN-ZOOM-001, e o
-  `result-window.json`, RN-ABAS-013), o arquivo da exportação das conexões (com o número de formato próprio,
+  estrutura da pasta de dados, os arquivos de configuração quando existirem (o `zoom.json`, RN-ZOOM-001, o
+  `result-window.json`, RN-ABAS-013, e o `main-window.json`, RN-JANELA-002), o arquivo da exportação das conexões (com o número de formato próprio,
   RN-TRANSF-007), o que cada formato da exportação de dados escreve com as mesmas escolhas (seção 35: uma opção nova,
   que começa com o comportamento de antes, não quebra), o que a importação de dados lê com as mesmas escolhas (seção 36:
   o arquivo que uma versão importa, a seguinte importa com os mesmos valores), os atalhos e comandos documentados, e a
@@ -1090,7 +1092,7 @@ com as fontes, está em os registros internos do projeto.
   (seção 36): entrou o que a importação de dados lê. Alterada a pedido do dono em 2026-10-20 (seção 39): os arquivos de
   configuração passaram a ser nomeados, com o `result-window.json`. Alterada a pedido do dono em 2026-10-20 (seção 40):
   o que o Prism lê do DBeaver fica fora do contrato. Alterada a pedido do dono em 2026-10-20 (seção 41): entrou a
-  linguagem das variáveis.*
+  linguagem das variáveis. Alterada a pedido do dono em 2026-12-25 (seção 46): entrou o `main-window.json`.*
 - **RN-VERSAO-003.** A versão mora em um lugar só: o campo `version` de
   `src/client/package.json`. A API recebe o mesmo número na publicação (`-p:Version=`), e
   nenhum `.csproj` declara versão. A tag de uma versão é sempre `v` + esse número, criada pelo lançamento (RN-VERSAO-008); a
@@ -1197,7 +1199,13 @@ licença é mostrada e o aceite é exigido; o SQLite é o primeiro da fila dos p
   em todas as plataformas — nenhum driver usa o estado `bundled`, que fica no contrato —; "IBM Data Server" para Db2 e
   Informix, baixável no Windows x64, no Linux x64 e no macOS Apple Silicon, e `unavailable` no
   macOS Intel; e, como `comingSoon`, SQLite (o próximo), MySQL, MariaDB, Microsoft SQL Server,
-  Oracle, Firebird, DuckDB e ClickHouse.
+  Oracle, Firebird, DuckDB e ClickHouse. Um driver pode ser mais de um pacote do nuget.org: o
+  catálogo traz, por plataforma, também os pacotes de que ele depende, cada um com a versão exata,
+  o SHA-512, o tamanho e a licença próprios, e o tamanho mostrado é o de todos. *Alterada a pedido do
+  dono em 2026-12-24: sem os pacotes de que dependem, o SQL Server, o DuckDB e o ClickHouse
+  instalavam e não abriam. O BigQuery e o Databricks, que pedem um ODBC do sistema e dados que o
+  formulário não tem, passam a `comingSoon`, e a conexão gravada de um deles responde "O Prism ainda
+  não conecta no <banco>."*
 - **RN-DRIVER-003.** Instalar um driver exige o aceite da licença dele: sem o aceite, 422
   `DRIVER_LICENSE_NOT_ACCEPTED`. A API baixa o pacote só de `api.nuget.org`, por HTTPS, na
   versão exata do catálogo; confere o SHA-512 do arquivo antes de abrir (se não bate, nada é
@@ -1205,9 +1213,11 @@ licença é mostrada e o aceite é exigido; o SQLite é o primeiro da fila dos p
   esperadas, recusando caminho que saia da pasta de destino; grava em
   `<pasta de drivers>/<id>/<versão>/` (RN-DRIVER-009); e registra ao lado o aceite (licença,
   versão, data). Nada do pacote é executado durante a instalação. A instalação é atômica: uma
-  instalação interrompida não deixa driver pela metade dado como instalado.
+  instalação interrompida não deixa driver pela metade dado como instalado. O driver de vários
+  pacotes (RN-DRIVER-002) é uma instalação só: o diálogo do aceite mostra a licença de cada um, e um
+  que não confere desfaz todos. *Alterada a pedido do dono em 2026-12-24.*
 - **RN-DRIVER-004.** O download pode ser grande (o da IBM tem perto de 45 MB e ocupa mais de 100 MB depois de
-  extraído): a tela mostra o
+  extraído; o do DuckDB passa de 110 MB): a tela mostra o
   progresso e permite cancelar. Só uma instalação por driver de cada vez. Falha de rede deixa o
   estado em `failed` com `DRIVER_DOWNLOAD_FAILED` e a causa, e o usuário pode tentar de novo.
 - **RN-DRIVER-005.** Um driver instalado pela primeira vez passa a valer na hora, sem reiniciar nada: como o driver
@@ -1455,7 +1465,11 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   200, "carregar mais", contar o total, cancelar. Os registros são editáveis pelas RN-EDIT-001 a
   016. *Alterada a pedido do dono em 2026-10-16 (seção 33): entraram a barra de edição e o duplicar
   linha (RN-EDIT-013 a 016).*
-- **RN-TABELA-003.** Estrutura: colunas (nome, tipo, nulo, chave; o padrão entra quando a API o devolver), chaves estrangeiras
+  No MySQL, no MariaDB, no BigQuery e no Databricks, em que `"nome"` é um texto, o nome vai entre crases. No BigQuery e no
+  ClickHouse a barra invertida de dentro do nome vai dobrada, e no BigQuery a crase vai com uma barra na frente. Nos valores do
+  filtro, no ClickHouse, no BigQuery e no Databricks, a aspa e a barra invertida também vão com uma barra na frente. *Alterada a
+  pedido do dono em 2026-12-24.*
+- **RN-TABELA-003.** Estrutura: colunas (nome, tipo, nulo, padrão e chave; RN-CAT-012), chaves estrangeiras
   (nome, colunas, tabela e colunas referenciadas) e índices (nome, colunas, único), pelas três
   consultas de catálogo que a API já tem. O DDL da tabela fica para depois.
 - **RN-TABELA-004.** Diagrama: a tabela e as tabelas que as chaves estrangeiras dela apontam,
@@ -1509,7 +1523,8 @@ Só da tela:
   chave de ligar e desligar. Com as variáveis (seção 41), o autocompletar completa também os nomes declarados,
   depois de `@` e dentro das declarações, e as funções da linguagem; a conversão para maiúsculas não muda nada
   dentro das declarações; e o Editor de SQL ganha "Mostrar o valor das variáveis no fim da linha", ligada por
-  padrão (RN-VAR-025). *Alterada a pedido do dono em 2026-10-20 (seção 41).*
+  padrão (RN-VAR-025). Os nomes de esquemas, tabelas, visões e colunas são achados também pelo meio (RN-SQL-026);
+  as palavras-chave, só pelo começo. *Alterada a pedido do dono em 2026-10-20 (seção 41) e em 2026-12-25 (seção 46).*
   - As colunas de `nome.`: depois de `nome.` (também com letras depois do ponto), onde `nome` é uma tabela ou
     visão do catálogo que a árvore já carregou (com ou sem o esquema, com ou sem aspas) ou o apelido de uma
     tabela no comando em que o cursor está (`FROM pedidos p`, `JOIN clientes AS c`, `UPDATE pedidos p`, a
@@ -1536,7 +1551,8 @@ Só da tela:
     tabela que já está no `FROM`/`JOIN`/`UPDATE` do comando, escrita antes do cursor (no nível dele: a subconsulta em
     que ele está, ou o comando; o alvo do `INSERT INTO` e as tabelas escritas adiante não contam), com a condição pronta: `clientes c ON c.id = p.cliente_id`. A chave composta junta as colunas
     com `AND`, na ordem da chave. O nome da tabela é escrito como o autocompletar escreve (RN-CONFIG-004:
-    `sqlName`, com o esquema quando não é o padrão da sessão). A sugestão mostra, ao lado, o nome da chave.
+    `sqlName`, com o esquema quando não é o padrão da sessão). A sugestão mostra, ao lado, o nome da chave. A tabela
+    sugerida é achada também pelo meio do nome dela, e não pela condição (RN-SQL-026).
   - O apelido da tabela nova: se alguma tabela do comando tem apelido (a subconsulta com apelido conta), a
     nova ganha um: as iniciais das partes do nome separadas por `_` (`itens_pedido` → `ip`), em minúsculas, com
     2, 3… quando o apelido já está em uso no comando ou é palavra reservada (`ordem_nota` → `on2`). Sem
@@ -1560,7 +1576,8 @@ Só da tela:
   "Buscar mais linhas" vem ligado, e a primeira versão com esta regra o liga uma vez para todos os
   usuários que já existem, tenham ou não escolhido antes; quem o desligar depois disso fica com ele
   desligado. *Alterada a pedido do dono em 2026-12-23: antes vinha desligado.*
-  "Linhas por busca" depende da API (RN-SQL-016).
+  "Linhas por busca" depende da API (RN-SQL-016). Resultados tem também "Avisar quando um comando demorado
+  terminar" (RN-NOTIF-004). *Alterada a pedido do dono em 2026-12-25 (seção 46).*
 - **RN-SEG-001.** Bloqueio por inatividade, ligado por padrão em 10 minutos (de 1 a 240, e pode ser desligado). Sem
   tecla nem ponteiro em nenhuma janela do Prism por esse tempo (as janelas do resultado contam, RN-ABAS-015), e sem comando em andamento em nenhuma aba (o tempo conta a partir do
   fim do último; a execução da atualização automática, RN-GRADE-014, não conta como comando em andamento nem como
@@ -1645,8 +1662,10 @@ Só da tela:
   do catálogo já carregado (colunas, tipos, nulo, chave primária, chaves estrangeiras, índices),
   com o aviso de que não é o DDL do banco (padrões, restrições de conferência e opções de
   armazenamento não aparecem). Dá para copiar. Para uma visão o Prism não monta DDL: a seção
-  diz isso no lugar de um `CREATE TABLE`; quando o tipo do objeto ainda não é conhecido (a
-  árvore daquele esquema não foi carregada), o texto avisa que pode ser uma visão.
+  mostra o código que o banco guarda (RN-CAT-011); quando o tipo do objeto ainda não é conhecido (a
+  árvore daquele esquema não foi carregada) e o banco não devolve o código de uma visão, o texto
+  avisa que pode ser uma visão. *Alterada a pedido do dono em 2026-12-25 (seção 46): antes a
+  seção só dizia que o Prism não monta o DDL de uma visão.*
 - **RN-TABELA-009.** A Estrutura mostra uma seção por vez, escolhida numa lista lateral dentro
   da própria aba, como no DBeaver: Colunas, Chaves estrangeiras, Índices e DDL (e as que as
   RN-CAT-004 e 005 acrescentam). Cada entrada da lista diz quantos itens a seção tem; a seção
@@ -1694,7 +1713,9 @@ Com a API (tarefas próprias):
   banco a descreve, ou nulo) e `generated`: `always` quando é o banco que calcula o valor e não
   aceita outro (identidade "sempre", coluna calculada), `byDefault` quando o banco preenche se
   o valor não for informado (identidade "por padrão", `SERIAL` do Informix), ou nulo. A
-  Estrutura mostra a coluna "Padrão" (e diz que a coluna é gerada, quando for o caso).
+  Estrutura mostra a coluna "Padrão", que também diz se a coluna é identidade ou gerada (RN-CAT-012).
+  No MySQL, que guarda o texto e a data sem aspas, o literal sai entre aspas, como se escreve num
+  `CREATE TABLE`; a expressão e o `CURRENT_TIMESTAMP` saem como o banco os guarda.
 - **RN-CAT-002.** Regras da chave estrangeira: cada chave traz `onDelete` e `onUpdate`, com
   `noAction`, `restrict`, `cascade`, `setNull` ou `setDefault` (nulo quando o banco não
   informa). A Estrutura mostra "Ao excluir" e "Ao atualizar".
@@ -1710,13 +1731,22 @@ Com a API (tarefas próprias):
   expressão de cada `CHECK` da tabela, como o banco a descreve. A Estrutura ganha a seção.
 - **RN-CAT-006.** Definição da visão: `GET …/views/{view}/definition` devolve
   `{ definition }`, o texto que o banco guarda para a visão (nulo quando ele não devolve nada:
-  a visão não existe ou a conta não pode lê-la). Na aba de uma visão, a seção de DDL mostra
-  esse texto, que é o do banco.
+  a visão não existe ou a conta não pode lê-la; um texto em branco vale nulo, e um objeto que não é
+  visão responde nulo). Na aba de uma visão, a seção de DDL mostra esse texto, que é o do banco
+  (RN-CAT-011).
 - **RN-CAT-007.** O DDL da tabela continua montado pelo Prism (RN-TABELA-008), agora com o que
   o catálogo passou a devolver: padrão e coluna gerada, as regras das chaves estrangeiras, o
   método do índice e as restrições de conferência. O aviso passa a dizer o que ainda não
   aparece (opções de armazenamento, partições, gatilhos e comentários). Para montar o DDL o
   Prism só lê o catálogo: não chama utilitário do servidor nem procedimento que grave no banco.
+  A coluna que o banco numera ou calcula sai na forma dele, nunca como `DEFAULT`: `GENERATED
+  ALWAYS AS IDENTITY` ou `GENERATED BY DEFAULT AS IDENTITY` no PostgreSQL, no Db2, no Oracle e no
+  Firebird, `IDENTITY` no SQL Server, `AUTO_INCREMENT` no MySQL e no MariaDB quando a coluna começa
+  a chave primária, e o `SERIAL` do Informix, que já é o tipo; a calculada, com `GENERATED ALWAYS
+  AS (expressão)` (no PostgreSQL com `STORED`, e no SQL Server só `AS (expressão)`). A que o Prism
+  não sabe escrever (o banco não dá a expressão, ou não diz a forma) sai só com o tipo, e uma linha
+  de comentário antes do `CREATE TABLE` diz quais são. No PostgreSQL, outra linha avisa que do 18 em
+  diante a calculada também pode ser `VIRTUAL`. O padrão nulo (RN-CAT-012) não vira `DEFAULT NULL`.
 - Transações (commit manual por aba, confirmar e desfazer, nível de isolamento) e edição de
   célula mudam as garantias da seção de SQL (auto-commit, recusa de controle de transação, a
   conferência depois de cada comando) nos três bancos: ganham especificação própria, que o
@@ -2426,6 +2456,14 @@ até lá, o que depende delas está a provar.
     estado de erro, como o banco faz, e a barra volta ao normal;
   - `COMMIT AND CHAIN`, `ROLLBACK AND CHAIN`, `PREPARE TRANSACTION`, `COMMIT PREPARED` e `ROLLBACK PREPARED` continuam recusados
     nos dois modos (422 `TRANSACTION_CONTROL_NOT_SUPPORTED`);
+  - o `BEGIN` ou o `START TRANSACTION` com outro comando depois, sem `;` entre os dois (`BEGIN INSERT ...`), também é
+    recusado, sem enviar nada (422 `TRANSACTION_CONTROL_NOT_SUPPORTED`): o Prism abre a transação sem mandar o texto, e o que
+    viesse depois se perderia com a resposta de sucesso. Depois do `BEGIN` só valem as opções dele (`ISOLATION LEVEL`, `READ
+    ONLY`, `IMMEDIATE`...). No SQL Server, que não pede `;` entre os comandos, o `BEGIN TRAN` só abre a transação da aba
+    quando está sozinho (com nome ou `WITH MARK`, se houver); com mais alguma coisa, também depois de um `;`, ele é um lote, e
+    vai inteiro ao banco (RN-SQL-003). Em Auto-commit, o lote do SQL Server que deixa a transação aberta, também o que falha no meio, cai na rede de
+    segurança da RN-SESSAO-005: ela é desfeita, e a mensagem diz para pôr o `COMMIT` no mesmo lote ou executar antes o `BEGIN
+    TRAN` sozinho; *Alterada a pedido do dono em 2026-12-24.*
   - o comando que o banco não aceita dentro de transação (no Commit manual ou com transação explícita aberta): no PostgreSQL (`VACUUM`, `CREATE DATABASE`, `DROP DATABASE`, `CREATE`
     e `DROP TABLESPACE`, `ALTER SYSTEM`, `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`, `REINDEX ... CONCURRENTLY`), o
     Prism recusa sem enviar (422 `COMMAND_NOT_ALLOWED_IN_TRANSACTION`), com a dica de executá-lo numa aba em Auto-commit sem transação aberta, porque
@@ -2917,7 +2955,8 @@ Substitui, na seção 13, o "mais de uma janela" que ficava para depois.
 ### Abas e janelas
 
 - **RN-ABAS-001.** As abas mudam de lugar arrastando-as ao longo da barra de abas; pelo teclado,
-  Ctrl+Shift+PageUp e Ctrl+Shift+PageDown movem a aba ativa uma posição. A ordem vale enquanto a
+  Ctrl+Shift+PageUp e Ctrl+Shift+PageDown movem a aba ativa uma posição. Sem o Shift, as teclas trocam de aba
+  (RN-ABAS-020). A ordem vale enquanto a
   janela está aberta. A aba do resultado anda com a aba dela, e uma posição passa por uma aba com a do resultado
   (RN-ABAS-012). Solta fora da faixa, a aba vai para uma janela nova (RN-ABAS-010). Ctrl+W (Cmd+W no macOS) fecha a
   aba ativa, com as perguntas de fechar (RN-ABAS-004); com a aba do resultado ativa, volta o resultado ao painel
@@ -3013,6 +3052,8 @@ Substitui, na seção 13, o "mais de uma janela" que ficava para depois.
     029). *Alterada a pedido do dono em 2026-10-20 (seção 41).*
   - *Alterada a pedido do dono em 2026-10-27 (seção 42): o script que já estava aberto voltava à aba
     dele com o foco na árvore.*
+  - O título da seção tem, no fim, o botão "Abrir arquivo .sql…" (RN-ARQUIVO-001), que aparece também com a seção
+    recolhida. *Alterada a pedido do dono em 2026-12-25 (seção 46).*
 - **RN-SCRIPT-004.** Nome de 1 a 200 caracteres, sem caractere de controle e único por usuário
   (sem diferenciar maiúsculas); SQL de até 1 MB.
 
@@ -3146,6 +3187,8 @@ fechada, assim, ao reabrir já retorna as queries feitas".
   - O texto de cada aba vai até 1 MB (RN-SCRIPT-004). O que passa disso não é gravado, e a aba volta
     vazia, com o aviso.
   - Fechar uma aba a tira do que volta.
+  - O nome da aba de um arquivo .sql não é gravado: ela volta com o texto e com o nome de uma consulta comum
+    (RN-ARQUIVO-002). *Alterada a pedido do dono em 2026-12-25 (seção 46).*
   - A aba de consulta volta no lugar do resultado dela: a aba do resultado logo depois dela, ou a janela do resultado
     reaberta no tamanho e no lugar lembrados, com a área vazia (RN-ABAS-016).
 
@@ -3327,6 +3370,8 @@ que valia só nos Registros e nunca chegou à tela.
     completa sempre.
   - Nos Registros, as colunas são as da tabela. No resultado, as do resultado.
   - O nome é escrito como o banco pede (com aspas, quando precisa).
+  - As colunas são achadas também pelo meio do nome (RN-SQL-026); as palavras do filtro, só pelo começo.
+    *Alterada a pedido do dono em 2026-12-25 (seção 46).*
 - **RN-GRADE-012.** F5 atualiza, como no DBeaver (pedido de 2026-10-14: "F5 não atualiza os dados").
   - Nos Registros, F5 lê a tabela de novo, com o filtro e a ordem do campo: é o "Atualizar".
   - Na aba de consulta, F5 executa de novo o comando do resultado, com o filtro: é o "Executar de
@@ -3896,6 +3941,10 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
     `WHERE` no nível de fora (também quando vêm depois de um `WITH`). A tela lê o comando com o
     leitor da RN-SQL-002 (texto, nomes entre aspas, comentários e `$tag$` não contam) e, na dúvida,
     pergunta.
+  - O texto é lido com as regras do banco da conexão, e o que ele pode ler de mais de um jeito pergunta se uma das leituras for
+    irreversível (RN-PROT-005). Contam também: no SQL Server, o comando emendado sem `;`, colado a um número ou a um sinal de moeda
+    (`SELECT 1DROP TABLE t`); no MySQL e no MariaDB, o `ANALYZE DELETE` e o `DESCRIBE ANALYZE DELETE`, que executam; e, em todos, o comando
+    depois do `;` de um `EXPLAIN` ou de um `CREATE` de tabela, visão ou índice. *Alterada a pedido do dono em 2026-12-24.*
   - A pergunta é um aviso que ocupa a janela (o `ConfirmarComando` do canvas), antes de o comando
     sair da tela. No topo, o ambiente da conexão (próprio ou herdado, RN-PASTA-005), com a cor
     dele, e a conexão e o banco da aba. Depois o título ("Executar comando irreversível?" ou, em
@@ -4002,6 +4051,25 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
     mostra, o banco recusa: no Db2 a função escalar criada com `MODIFIES SQL DATA` não pode ser
     chamada por um `SELECT` (SQL0740N), e no Informix a rotina que grava chamada de dentro de um
     `SELECT` é recusada (-675, como na RN-SQL-013).
+  - Nos outros bancos, o que o servidor (ou o motor) recusa por conta própria, depois do texto:
+
+    | Banco | Segunda barreira | O que ela deixa passar, e só o texto recusa |
+    | --- | --- | --- |
+    | MySQL, MariaDB | transação só de leitura e a sessão nesse modo | `INTO OUTFILE`, `SET GLOBAL` |
+    | SQLite | `PRAGMA query_only` na sessão, também na verificação e na consulta da variável | `ATTACH`, `VACUUM INTO` |
+    | DuckDB | transação só de leitura | `COPY ... TO`, `EXPORT DATABASE`, `ATTACH` |
+    | Firebird | transação só de leitura do driver | `GEN_ID`, o próximo valor de sequência, `SET GENERATOR`, `RDB$PROFILER.START_SESSION` |
+    | ClickHouse | `readonly = 2` em cada comando | `KILL QUERY`, `SYSTEM STOP MERGES` |
+    | SQL Server, Oracle, BigQuery, Databricks | nenhuma | tudo: quem impõe é só o texto |
+
+    A função do usuário dentro de um `SELECT` passa pelo texto em todos os bancos, porque nada no comando diz que ela
+    grava; no Firebird também o procedimento sem parênteses no `FROM` (`SELECT * FROM grava`). O PostgreSQL, o MySQL, o
+    MariaDB, o Firebird, o Db2 e o Informix recusam o que ela grava. No Oracle a função com transação própria grava, e
+    nada a segura. A exportação roda numa conexão à parte: nela a barreira é a do PostgreSQL, a do MySQL e a do MariaDB,
+    e nos outros vale só o texto. *Alterada a pedido do dono em 2026-12-24.*
+  - O "Explicar" passa pela mesma recusa, com e sem `ANALYZE`, e roda na segunda barreira. Em qualquer conexão ele vale
+    para um comando só: com mais de um, 422 `MULTIPLE_STATEMENTS_NOT_SUPPORTED`, porque o `EXPLAIN` só alcança o primeiro
+    e os outros seriam executados. *Alterada a pedido do dono em 2026-12-24.*
   - A proteção que o banco garante para qualquer cliente continua sendo a do usuário do banco: para
     produção, o mais seguro é uma conta só com `SELECT`. O somente leitura do Prism protege de um
     engano no Prism, e não de quem tem a senha do banco.
@@ -4071,6 +4139,31 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
   - Na dúvida, não é leitura: uma coluna chamada `update` sem aspas faz a leitura ser recusada (com
     aspas, ela passa). E o `SET` é recusado também quando só muda o esquema ou o caminho de busca da
     sessão: para ler outro esquema, escreva o nome dele no comando (`esquema.tabela`).
+  - Cada banco é lido com as regras dele, e nenhum com as de outro (banco sem regra: nada passa). *Alterada a pedido do dono em 2026-12-24.*
+
+    | Banco | Texto, nome e comentário, além de `'...'`, `"..."`, `--` e `/* */` | Leituras a mais | Recusas a mais |
+    | --- | --- | --- | --- |
+    | SQLite | nomes entre `[ ]` e crases; o parêntese colado a um parâmetro, `$a(...)`, é parte dele | `EXPLAIN` do que ele só planeja; `PRAGMA` de uma lista fechada, sem valor | a função de tabela de um `PRAGMA` de fora da lista (`pragma_optimize(...)`) |
+    | MySQL, MariaDB | crases, `#`, barra invertida; `--` só com espaço depois, e lido também como conta depois do `e` de um número (`1.e-- 1`) | `SHOW`, `DESCRIBE`, `TABLE`, `CHECKSUM`, `HELP`, `EXPLAIN` sem `ANALYZE` de uma consulta | o `EXPLAIN` de uma gravação, que o servidor também recusa na transação só de leitura; `/*! */` e `/*M! */`, `LOCK IN SHARE MODE`, `SETVAL` |
+    | SQL Server | nomes entre `[ ]`; comentário aninhado; o `--` depois do `e` de um número não é comentário (`1e--2`), nem o que vem depois de um sinal de moeda (`$--1`); o sinal de moeda é um número, também sozinho (`SELECT €DROP TABLE t` são dois comandos) | as rotinas de catálogo (`sp_help`, `sp_columns`…), com argumentos escritos; a `sp_spaceused`, só com o nome do objeto (o segundo argumento atualiza o catálogo) | outro comando emendado sem `;`, `UPDLOCK`, `XLOCK`, `TABLOCKX`, `OPENQUERY`, `OPENROWSET`, `OPENDATASOURCE` |
+    | Oracle | `q'[...]'`, `nq'[...]'` | | `WITH FUNCTION`, `WITH PROCEDURE`, `EXPLAIN PLAN`; a rotina de um pacote que vem com o banco (`DBMS_...`, `UTL_...`) e não está na lista das que só leem |
+    | Firebird | `q'[...]'` | | nome seguido de `(` no `FROM` e no `JOIN`, `GEN_ID` que avança, `WITH LOCK`, as rotinas do `RDB$PROFILER` |
+    | DuckDB | `$tag$`, `E'...'`, com a parte que continua na linha de baixo; comentário aninhado | `FROM`, `TABLE`, `PIVOT`, `SHOW`, `DESCRIBE`, `SUMMARIZE`, `EXPLAIN` de uma consulta, `PRAGMA` de uma lista fechada | funções que mandam um comando a outro banco |
+    | ClickHouse | crases, `#`, `$tag$`, barra invertida; comentário aninhado | `FROM`, `SHOW`, `DESCRIBE`, `EXISTS`, `CHECK TABLE`, `EXPLAIN` de uma consulta; a função `merge(...)` | `PARALLEL WITH` |
+    | BigQuery | crases, `#`, três aspas, `r'...'`, barra invertida | `FROM` | `EXTERNAL_QUERY`, `\|> CREATE`, `\|> EXPORT` |
+    | Databricks | crases, `r'...'`, barra invertida; comentário aninhado | `FROM`, `TABLE`, `SHOW`, `DESCRIBE`, `EXPLAIN` de uma consulta | `USING` com um programa, `REMOTE_QUERY` |
+
+  - No PostgreSQL o texto `E'...'` continua na linha de baixo com o mesmo escape, e o espaço de fora do ASCII (o U+00A0, que
+    vem no texto colado de uma página) é uma letra, como ele o lê. No Informix também são recusadas a `task`, a `admin` e a
+    `lotofile`, que executam ou gravam o que recebem como texto. *Alterada a pedido do dono em 2026-12-24.*
+  - O texto conferido é o que vai ao banco: a troca das aspas duplas pelas do banco, onde o Prism a faz, vem antes da
+    conferência. No MySQL e no MariaDB não há troca, porque `"..."` já é um texto deles. *Alterada a pedido do dono em 2026-12-24.*
+  - O texto, o nome ou o comentário que não fecha é recusado. Fora do PostgreSQL, do Db2 e do Informix também o caractere
+    invisível, o espaço fora do comum e a aspa curva no meio do comando. Quando o banco pode ler o mesmo texto de mais de um
+    jeito, conforme a sessão, a versão ou o driver (a barra invertida no MySQL e no PostgreSQL, por exemplo), basta um deles gravar para o
+    comando ser recusado. *Alterada a pedido do dono em 2026-12-24.*
+  - Os casos de cada banco estão numa fixture escrita à mão, `src/test-fixtures/read-only/statements.json`, lida pelos
+    testes da API: os que passam e os que são recusados. *Alterada a pedido do dono em 2026-12-24.*
 - **RN-PROT-006.** As sessões abertas. Mudar as proteções (na conexão, numa pasta acima, ou movendo uma das duas)
   não fecha nenhuma sessão: o comando seguinte de cada sessão já segue a regra nova, porque a API lê as proteções do
   cofre a cada comando. O cursor aberto continua sendo lido ("Carregar mais"): ele é de uma leitura que já rodou. O
@@ -4093,6 +4186,10 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
     banco e o usuário dele já usam.
   - O que a própria sessão mudar no modo (um `set_config` num `SELECT`) não abre a porta: a leitura
     roda na transação só de leitura que o Prism abre, e a recusa do banco é a resposta (RN-PROT-002).
+  - O MySQL, o MariaDB (`SET SESSION TRANSACTION READ ONLY` ou `READ WRITE`) e o SQLite (`PRAGMA query_only`) têm o mesmo
+    modo da sessão. O DuckDB, o Firebird e o ClickHouse não o têm: a barreira deles vai em cada comando. O "Explicar" também
+    põe a sessão no modo. O modo é posto antes de o Prism abrir a transação do Commit manual, porque o MySQL e o MariaDB só o
+    aplicam às transações que começam depois dele. *Alterada a pedido do dono em 2026-12-24.*
 
 ### Verificação periódica
 
@@ -4112,7 +4209,9 @@ diz, de cada conexão e de cada pasta, as proteções que valem e de onde elas v
     mandar, com as mesmas frases; a leitura, só a API. Ela é lida até o fim a cada verificação: a
     que devolve muitas linhas custa isso a cada intervalo, e o texto de ajuda do campo pede uma que
     devolva uma linha. No PostgreSQL ela roda numa transação só de leitura: nem uma função chamada
-    por ela grava.
+    por ela grava. Nos outros bancos ela roda na segunda barreira deles (RN-PROT-002); a do SQLite é o modo da sessão, que o
+    comando seguinte da pessoa desfaz numa conexão que não é somente leitura, e dentro de uma transação do Commit manual vale
+    só a leitura do texto. *Alterada a pedido do dono em 2026-12-24.*
   - "Testar conexão" (RN-CONN-013) usa a consulta do formulário, quando há uma.
   - O intervalo e a consulta são da conexão; a pasta não os tem, e a cópia da conexão (RN-CONN-016)
     os leva.
@@ -9699,16 +9798,17 @@ RN-SQL-021, a RN-VERSAO-002 e as seções 9 e 24. A API ganha só o campo `resul
     - A primeira abre com 960×600 px, no centro do monitor da janela da aba.
     - Depois, o Prism lembra o tamanho, o lugar e se estava maximizada da última janela do resultado que mudou (ao
       mover, redimensionar e fechar), nesta instalação, e não por usuário, como o zoom (RN-ZOOM-001): num arquivo
-      `result-window.json`, ao lado do `zoom.json`, gravado só pelo processo principal. A próxima abre ali. O tamanho
-      lembrado de uma janela maximizada é o dela sem maximizar (`getNormalBounds()`).
+      `result-window.json`, ao lado do `zoom.json`, gravado só pelo processo principal. A próxima abre ali. O que se
+      lembra dela maximizada, minimizada e em tela cheia é o que se lembra da janela principal (RN-JANELA-003).
     - O arquivo é gravado de uma vez (num arquivo ao lado, depois trocado, como o `zoom.json`), no máximo uma vez a
       cada 500 ms enquanto a janela se move ou muda de tamanho, e mais uma ao fechar. Arquivo ausente ou ilegível é
       como se não existisse: vale o tamanho e o lugar da primeira, sem erro, e ele é regravado na próxima mudança. É
       contrato (RN-VERSAO-002), como o `zoom.json`.
     - Se o lugar lembrado não fica mais em nenhum monitor (o monitor saiu), ela abre com o tamanho lembrado, trazido
-      para caber, no centro do monitor da janela da aba. Com outra janela do resultado aberta no mesmo lugar, abre 32
-      px abaixo e à direita dela; a cascata volta ao primeiro lugar quando o deslocamento sairia da área útil do
-      monitor.
+      para caber, no centro do monitor da janela da aba. Com um pedaço da barra de título à vista, ela é trazida para
+      dentro do monitor que tem o maior pedaço dela, como a janela principal (RN-JANELA-003). Com outra janela do
+      resultado aberta no mesmo lugar, abre 32 px abaixo e à direita dela; a cascata volta ao primeiro lugar quando o
+      deslocamento sairia da área útil do monitor.
     - Levada pelo arraste da aba do resultado (RN-ABAS-010), abre com o tamanho lembrado e o canto de cima à esquerda
       onde a aba foi solta, trazida para dentro da área útil daquele monitor.
     - A janela nasce com os limites, e o processo principal os aplica de novo e os confere depois de criada, como na
@@ -9800,8 +9900,8 @@ RN-SQL-021, a RN-VERSAO-002 e as seções 9 e 24. A API ganha só o campo `resul
   - Os atalhos: os da grade e da área de resultado, e os da aba de consulta que valem com o foco no resultado (o F5, o
     Alt+X, RN-SQL-019; o Ctrl+S do "Salvar" das alterações com o foco na grade), valem igual na aba e na janela do
     resultado. Também o Ctrl+W (volta o resultado ao painel), o F6 (RN-ABAS-014) e os do zoom do programa. Na janela
-    do resultado, os atalhos do que ela não tem (o Ctrl+B e o Ctrl+Shift+E do navegador, o Ctrl+Shift+PageUp e
-    PageDown da faixa, o Ctrl+9 da conexão, o Ctrl+, de Configurações) não fazem nada; quem os segura é a raiz da
+    do resultado, os atalhos do que ela não tem (o Ctrl+B e o Ctrl+Shift+E do navegador, o Ctrl+PageUp e o
+    Ctrl+PageDown da faixa, com ou sem o Shift, o Ctrl+Tab, o Ctrl+9 da conexão, o Ctrl+, de Configurações) não fazem nada; quem os segura é a raiz da
     área de resultado nela (RN-ABAS-017).
   - A área de transferência funciona na janela do resultado como na janela da aba: copiar (Ctrl+C, Ctrl+Shift+C, o
     "Copiar" dos diálogos) e colar na grade.
@@ -11581,7 +11681,8 @@ SELECT p.id, p.criado, p.valor
     marcador do banco e manda os valores ao lado, com o tipo (RN-VAR-032). No PostgreSQL o marcador é `$1`, `$2`…, na
     ordem em que aparecem no texto final, um número por ocorrência (o mesmo `@x` duas vezes são `$1` e `$2`, com o
     mesmo valor); no Db2 e no Informix é `?`, um por ocorrência, na mesma ordem. O valor que é uma tentativa de
-    injeção (`'; DROP TABLE pedido; --`) é só um texto comparado com a coluna.
+    injeção (`'; DROP TABLE pedido; --`) é só um texto comparado com a coluna. O marcador é procurado com as regras de
+    texto, nome e comentário de cada banco (RN-PROT-005), as mesmas na tela e na API (`markers.json`). *Alterada a pedido do dono em 2026-12-24.*
   - **A lista** vira uma lista de marcadores, um por item, separados por `, `: `IN (@ids)`, com 3 itens, é `IN ($1,
     $2, $3)` ou `IN (?, ?, ?)`; o `null` da lista é um parâmetro nulo. A lista só entra como item de uma lista entre
     parênteses: o caractere antes dela (sem os espaços) é `(` ou `,`, e o de depois é `)` ou `,`; noutro lugar é o erro
@@ -12154,7 +12255,8 @@ SELECT p.id, p.criado, p.valor
     (422 `VARIABLE_QUERY_NOT_READ`, com o motivo no detalhe: "A consulta de uma variável tem de ser uma leitura: um
     DELETE não é."). No PostgreSQL em Auto-commit ela roda numa transação só de leitura, como a leitura de um comando
     (RN-SQL-013), e o que o banco recusar ali é a recusa dele; no Commit manual, dentro da transação da aba, e no Db2 e
-    no Informix, vale a leitura do texto.
+    no Informix, vale a leitura do texto. Nos outros bancos, em Auto-commit, vale também a segunda barreira deles
+    (RN-PROT-002), como na RN-VERIF-001. *Alterada a pedido do dono em 2026-12-24.*
   - Lê até `maxRows` linhas e mais uma: com a linha a mais, ou com mais de 100 colunas, ou com mais de 16 MiB de
     valores, para de ler, fecha a leitura e responde 422 `VARIABLE_QUERY_TOO_LARGE`, com `reason` (`rows`, `columns`
     ou `bytes`) e o limite. O binário vem no texto da grade (`0x…`), e a tela o recusa (RN-VAR-011).
@@ -12807,7 +12909,8 @@ RN-SCRIPT-003 e a RN-ABAS-001, alteradas no lugar, a citam.
     direita", "Fechar todas"), vale o fim, depois da última. "Cancelar" numa pergunta não fecha nada, e o foco volta a
     quem o tinha.
   - **Trocar de aba** pela faixa (o clique, as setas, a lista das abas) e por Voltar e Avançar: o foco fica na aba, na
-    faixa (RN-ABAS-018). O F6 segue a RN-ABAS-014. A troca que esconde o painel em que o foco estava (seguir uma chave
+    faixa (RN-ABAS-018). Pelo teclado, com o Ctrl+Tab ou o Ctrl+PageUp e PageDown (RN-ABAS-020 e 021), o foco entra na
+    aba, na entrada dela, para seguir digitando; se estava na faixa, continua na faixa. O F6 segue a RN-ABAS-014. A troca que esconde o painel em que o foco estava (seguir uma chave
     estrangeira, o duplo clique no diagrama, o Ctrl+clique no nome no editor) é um abrir por gesto: o foco vai à
     entrada da aba que ficou ativa.
   - Onde outra regra já diz para onde vai o foco, vale ela: a troca do lugar do resultado e o F6 (RN-ABAS-014), a aba
@@ -13022,8 +13125,6 @@ Cada mudança está escrita, inteira, na própria regra; aqui fica só a lista.
 - A busca nos outros bancos do servidor que ninguém abriu, sem abrir uma sessão para cada um.
 - O autocompletar do editor com todas as tabelas e visões do índice (RN-CONFIG-004).
 - A busca no servidor, pelo termo, para o banco cujo índice passa de 50.000 nomes.
-- Trocar de aba pelo Ctrl+Tab e pelo Ctrl+PageUp e Ctrl+PageDown, que hoje não existem (o Ctrl+Shift+PageUp e
-  PageDown movem a aba, RN-ABAS-001).
 - Levar o foco ao conteúdo da aba também no clique na faixa e no Voltar e Avançar, como no Eclipse (mudaria a
   RN-ABAS-018).
 - A cor do ambiente na faixa de abas (o sublinhado da aba ativa e o da aba do resultado) e no editor SQL (o cursor e as
@@ -13077,9 +13178,9 @@ Cada mudança está escrita, inteira, na própria regra; aqui fica só a lista.
 | **Alto** | DDL que não destrói: `CREATE`, `ALTER` sem `DROP`, `RENAME`, `GRANT`, `REVOKE`, `COMMENT`; Salvar da coluna inteira (RN-EDIT-019) | Senha da conexão revelada, somente leitura desligado, confirmação afrouxada, troca de senha, exportar conexões com as senhas, entradas com senha errada, guarda encurtada |
 | **Crítico** | Irreversível (RN-PROT-001): `DROP` (também dentro de `ALTER`), `TRUNCATE`, `DELETE` e `UPDATE` sem `WHERE` no nível de fora (também depois de `WITH`); importação que esvazia a tabela antes | Quinto erro de senha, registros apagados, diário ilegível substituído |
 
-- **RN-AUDIT-006.** Quem decide é a API, pelo texto que foi ao banco, com o leitor da RN-PROT-005 (`EditableSql.Lex`: texto, nomes entre aspas, comentários e `$tag$` não contam). O que o leitor não entende sobe para Atenção, no mínimo; o que pode ser irreversível e o leitor não tem certeza é Crítico, como a confirmação, que "na dúvida, pergunta". Um comando com vários `;` fica com o nível do mais perigoso.
+- **RN-AUDIT-006.** Quem decide é a API, pelo texto que foi ao banco, com o leitor da RN-PROT-005 (`EditableSql.Lex`: texto, nomes entre aspas, comentários e `$tag$` não contam). O que o leitor não entende sobe para Atenção, no mínimo; o que pode ser irreversível e o leitor não tem certeza é Crítico, como a confirmação, que "na dúvida, pergunta". Um comando com vários `;` fica com o nível do mais perigoso. O que o somente leitura recusa nunca é Informativo, em nenhum banco, e o texto que o banco pode ler de mais de um jeito fica com o nível da leitura mais perigosa; no Db2 vale só a leitura do banco, que é a da confirmação. *Alterada a pedido do dono em 2026-12-24.*
 - **RN-AUDIT-007.** O motivo do nível vai junto e aparece no detalhe, no mesmo texto da confirmação quando há: "DELETE sem WHERE: apaga todas as linhas de producao.apontamento.", "DROP COLUMN dentro de ALTER TABLE.", "Leitura."
-- **RN-AUDIT-008.** Os níveis estão numa fixture de ouro escrita à mão, `src/test-fixtures/audit/levels.json` (comando, banco, nível, motivo), lida pelos testes da API e da tela. A tela confere a parte do Crítico contra o seu leitor de irreversível (`protections.ts`), para a confirmação e a auditoria nunca discordarem. Mudar uma regra é mudar a fixture; nunca se regera a partir do código.
+- **RN-AUDIT-008.** Os níveis estão numa fixture de ouro escrita à mão, `src/test-fixtures/audit/levels.json` (comando, banco, nível, motivo), com casos de todos os bancos (*alterada a pedido do dono em 2026-12-24*), lida pelos testes da API e da tela. A tela confere a parte do Crítico contra o seu leitor de irreversível (`protections.ts`), para a confirmação e a auditoria nunca discordarem. Mudar uma regra é mudar a fixture; nunca se regera a partir do código.
 
 ### 43.4. Histórico (área de trabalho)
 
@@ -13168,6 +13269,20 @@ O túnel SSH, o SSL e o proxy da conexão ainda não têm todas as regras nesta 
 
 - **RN-REDE-005.** Confiar no primeiro acesso. Sem "Ignorar verificação de host", o túnel só abre quando a chave que o servidor SSH apresenta confere com a "Impressão digital do host" da conexão (`SHA256:…`, a do `ssh-keygen -lf`, comparada exata, com ou sem o `SHA256:` e o `=` do fim). A conexão que ainda não tem impressão digital aceita a chave do primeiro acesso e, quando abre uma sessão, grava a impressão digital dela na conexão (só se a conexão ainda leva o túnel ao mesmo host e à mesma porta e continua sem impressão digital e sem "Ignorar verificação de host": outra janela pode tê-la mudado enquanto a sessão abria; a gravação que não acontece não desfaz a sessão). O "Testar conexão", a exportação de dados, a importação e a cópia para outro banco também aceitam a chave do primeiro acesso, mas não a gravam. Daí em diante a chave que não confere é recusada antes de qualquer senha ir ao servidor, como uma falha da conexão (422 `DATABASE_CONNECTION_FAILED`): "A chave do servidor SSH (SHA256:…) não confere com a impressão digital gravada na conexão (SHA256:…). Pode haver outro servidor no caminho: confirme com quem administra o servidor (ssh-keygen -lf). Se a chave mudou mesmo, informe a nova em "Impressão digital do host", em Editar conexão." O campo em branco no "Editar conexão" mantém a impressão digital gravada, se o túnel continua no mesmo host e na mesma porta (como o segredo, RN-REDE-001): o formulário aberto antes do primeiro acesso não a conhece, e salvá-lo não a apaga. Para confiar numa chave nova, informa-se a impressão digital dela; o túnel que vai a outro servidor perde a gravada e confia de novo no primeiro acesso. O campo mostra, em branco, "Em branco: aceita e grava a do primeiro acesso".
 
+- **RN-REDE-009.** O SSL que cada banco cumpre. A aba SSL mostra só o que o driver do banco cumpre, e a API recusa o resto com 422 `CONNECTION_INVALID` no campo `ssl`, ao criar, testar e importar a conexão. O SSL pedido nunca é ignorado: quem o ligou acreditaria numa ligação cifrada que não existe. *Incluída em 2026-12-24, no conserto pedido pelo dono: no Oracle e no Firebird a aba não tinha efeito, e a conexão abria em claro.*
+
+  | Banco | Modos | Certificados | O que vale |
+  | --- | --- | --- | --- |
+  | PostgreSQL, Db2, Informix, MySQL, MariaDB, SQL Server, ClickHouse | os seis e "Padrão do driver" | os três campos | como antes desta regra |
+  | Oracle | `disable`, `require`, `verify-ca`, `verify-full` e "Padrão do driver", que é o `verify-full` | os três campos | TCPS |
+  | Firebird | `disable`, `prefer` (e o `allow`, que vale o mesmo), `require` e "Padrão do driver", que é o `require` | nenhum | WireCrypt |
+  | SQLite, DuckDB, BigQuery, Databricks | sem a aba | | |
+
+  - Oracle: SSL é TCPS, noutra porta (a usual é a 2484), e o driver não negocia; `allow` e `prefer` são recusados. O driver confere a autoridade do certificado do servidor em todos os modos, também no `require`: as do arquivo somam-se às do sistema, e o arquivo traz também as intermediárias. O `verify-full` confere ainda o nome do servidor, o que não dá para fazer pelo túnel nem pelo proxy, onde ele é recusado. O certificado de cliente vai com a chave privada dele, sem frase secreta. O "?" no host ou no banco é recusado, porque emendaria opções na ligação. Os certificados viram uma carteira do Oracle numa pasta temporária, só do usuário, apagada assim que a conexão abre.
+  - Firebird: não há SSL nem certificado, e nada confere quem é o servidor; `verify-ca`, `verify-full` e os certificados são recusados. Com o `require`, o Prism pergunta ao servidor se ele cifra antes de mandar a senha, e confere depois de abrir: o driver, sozinho, abre em claro com o servidor anterior ao 3.0. Sem a aba SSL fica como era: cifra se o servidor aceita.
+  - A conexão gravada antes desta regra com um SSL que o banco não cumpre não abre, com a mesma mensagem. Renomear e mover continuam valendo nela: a edição só é recusada quando muda o banco, o SSL, o host, o banco de dados ou a presença do túnel ou do proxy.
+  - A falha do Oracle ao ligar leva as causas de dentro (o nome que não confere, a autoridade desconhecida), e não só o "ORA-50201".
+
 ### 44.3. A exportação e a importação
 
 - **RN-REDE-004.** O túnel, o SSL e o proxy no arquivo de conexões (seção 34). A conexão que tem túnel SSH, SSL ou proxy os leva no arquivo como os grava, em `ssh`, `ssl` e `proxy` (os nomes dos campos do formulário, em camelCase); a que não tem não leva o campo. Vão o host, a porta, o usuário, o método, o caminho da chave privada, "Salvar credenciais", "Ignorar verificação de host" e a impressão digital, os tempos e o encaminhamento de porta do túnel; os caminhos dos certificados e o modo do SSL; o host, a porta, o usuário e "Salvar credenciais" do proxy. O usuário do túnel e o do proxy vão em toda escolha da RN-TRANSF-003, porque o túnel não abre sem ele. O segredo do túnel e a senha do proxy gravados vão com "Usuário e senha", como a senha do banco, também na conexão que não tem a senha do banco gravada: a escolha, a contagem "com a senha" e o pedido da senha do Prism (RN-TRANSF-005) valem para a conexão que tem algum segredo gravado (a senha do banco, o do túnel ou o do proxy). O que não vai não aparece no arquivo, nem vazio; o que está só na memória (RN-REDE-002) nunca vai. Na importação, cada objeto é conferido com as regras do formulário, com as mesmas frases (o host do túnel que falta é "Informe o host do túnel SSH.", o modo SSL que este Prism não conhece é "Escolha um modo SSL válido."), e o campo de tipo errado (o `ssh` que não é objeto, a porta em texto) torna a conexão não importável com a frase do tipo errado ("A porta do túnel SSH não está no formato que este Prism lê."), como na RN-TRANSF-010. O segredo que veio é gravado, se a conexão do arquivo tem "Salvar credenciais"; o que não veio é pedido ao conectar (RN-REDE-006). Na prévia, a segunda linha da conexão termina com o que ela traz, nessa ordem: "via SSH <usuário>@<host>:<porta>", "SSL <modo>" ("SSL", sem modo) e "proxy <usuário>@<host>:<porta>" (sem o usuário, só o host e a porta), nunca o segredo; a contagem "com a senha" conta também a que traz o segredo do túnel ou do proxy. O arquivo de um Prism anterior, sem esses campos, importa como antes.
@@ -13187,6 +13302,7 @@ O túnel SSH, o SSL e o proxy da conexão ainda não têm todas as regras nesta 
 
 - As regras do resto do túnel SSH, do SSL e do proxy: os campos e os tetos, o tempo do túnel e o intervalo do keep-alive.
 - Trazer o SSL na importação do DBeaver, que guarda os certificados e o modo em propriedades próprias de cada driver.
+- No SSL: conferir o nome do servidor no `verify-full` do Db2 e do Informix, o certificado de cliente no SQL Server e os certificados no ClickHouse, que hoje não têm efeito.
 - Repetir sozinho, depois de conectar, a prévia ou o trabalho da importação, da cópia e da exportação recusados por faltar o segredo (hoje a pessoa repete).
 
 ## 45. Complemento de 2026-11-05: as interfaces e os `type` nas variáveis
@@ -13297,3 +13413,206 @@ As duas primeiras partes não mudam regra: são as regras da seção 41 que a te
   RN-VAR-041).
 - A cor e o autocompletar dos campos do objeto sem anotação (`const c = { id: 1 }`, a consulta sem tipo): a forma dele
   só se sabe na execução.
+
+
+## 46. Complemento de 2026-12-25: a leva 1 das próximas funcionalidades
+
+**Pedido do dono em 2026-12-25:** implementar aos poucos a lista de `docs/proximas-funcionalidades.md`. Esta é a Leva 1, "Uso
+diário": abrir e salvar arquivos .sql, ver o código da visão e o padrão das colunas, achar o nome pelo meio, andar entre as
+abas pelo teclado, reabrir a janela onde ela estava e avisar quando um comando demorado termina.
+
+### 46.1. Abrir e salvar arquivos .sql
+
+- **RN-ARQUIVO-001.** "Abrir arquivo .sql…" abre arquivos do disco na área de trabalho, por Ctrl+O (Cmd+O no macOS), com
+  o foco em qualquer lugar dela, ou pelo botão no fim do título da seção "Scripts" do navegador, que aparece também com
+  a seção recolhida. O Início mostra o atalho. O diálogo é o do sistema, com vários arquivos de uma vez e os filtros
+  "SQL (*.sql)" e "Todos os arquivos". Ele começa na pasta de Downloads e, depois, na última pasta usada para abrir ou
+  salvar nesta abertura do app. Desistir não faz nada. O atalho não vale com um diálogo aberto nem no bloqueio.
+- **RN-ARQUIVO-002.** Cada arquivo abre numa aba de consulta nova, na ordem da escolha, e a última fica ativa. O nome da
+  aba é o do arquivo, sem a pasta e sem a extensão, e o texto é o do arquivo, com as quebras de linha como o editor as
+  guarda. A conexão é a de uma consulta nova por Ctrl+N: nenhuma, e a barra do editor pede uma. Nada é executado. A aba
+  não fica ligada ao arquivo: o Ctrl+S salva um script no cofre (RN-SCRIPT-001). Na próxima entrada ela volta com o
+  texto e com o nome de uma consulta comum (RN-ABAS-006).
+- **RN-ARQUIVO-003.** A codificação. A marca no começo do arquivo (BOM) manda e não entra no texto: UTF-8, UTF-16 LE ou
+  UTF-16 BE. Sem marca, o arquivo é UTF-8 se for UTF-8 válido, e senão Windows-1252. O que não segue a marca que tem, ou
+  tem um caractere nulo depois de lido, não é texto. Um UTF-16 sem marca cai neste caso.
+- **RN-ARQUIVO-004.** As recusas. O limite é o do texto de uma aba e de um script (RN-SCRIPT-004): 1 MB, contado em
+  UTF-8. O arquivo que passa dele, o que não é texto e o que não se lê (sem permissão, em uso, apagado, uma pasta) não
+  abrem, e cada um tem um aviso com o nome e o motivo: "grande.sql não foi aberto: o arquivo passa do limite de 1 MB.",
+  "foto.sql não foi aberto: não é um arquivo de texto.". Os outros escolhidos abrem mesmo assim.
+- **RN-ARQUIVO-005.** "Salvar em arquivo…" grava o texto inteiro do editor num arquivo, por Ctrl+Alt+S (Cmd+Option+S no
+  macOS), com o foco em qualquer lugar da aba de consulta, ou pelo botão da barra do editor, depois do Histórico, também
+  com um comando em andamento. O Ctrl+Shift+S continua sendo o "Salvar como" do script (RN-SCRIPT-001). O nome sugerido
+  é o da aba, limpo pelas regras dos nomes de arquivo (RN-EXPORT-014), com `.sql`; o nome escolhido sem extensão ganha
+  `.sql`, e se já existe um arquivo com esse nome, que o sistema não perguntou se podia substituir, grava como
+  `nome (2).sql`. O arquivo sai em UTF-8 sem marca, com as quebras de linha do editor (`\n`). Não há limite de 1 MB.
+  Salvar em arquivo não salva o script: o ponto de mudança não salva continua. A aba de execução não tem este comando.
+- **RN-ARQUIVO-006.** A gravação é inteira ou não é: o texto vai para um arquivo escondido ao lado do destino, que só no
+  fim ganha o nome dele. O arquivo substituído mantém as permissões, e o texto novo nunca fica mais aberto do que ele,
+  nem enquanto é gravado: o arquivo ao lado nasce só para a pessoa e ganha a permissão do antigo antes de tomar o nome
+  dele. Onde a permissão não se muda (um pendrive, uma pasta de rede), o texto é salvo do mesmo jeito. Um atalho grava no
+  arquivo para onde ele aponta, também quando esse arquivo não existe mais: ele é criado lá. Se a pasta de lá não existe,
+  a gravação falha com o motivo, e o atalho fica como estava.
+  Dentro da pasta de dados do Prism nada é gravado. Deu certo: "Arquivo fechamento.sql salvo.". Falhou: "O arquivo não
+  foi salvo: não há espaço no disco de destino. O texto continua na aba.", com o motivo de cada caso (RN-EXPORT-020), e
+  o arquivo que já existia fica como estava.
+- **RN-ARQUIVO-007.** O diálogo e o disco são do processo principal. A tela pede para abrir sem dizer nada e recebe o
+  nome do arquivo e o texto; para salvar, manda o título da aba e o texto e recebe o nome. Nenhum caminho vem da tela
+  nem vai a ela. O log diz só quantos arquivos abriram, quantos bytes foram gravados e, quando a gravação ou a cópia da
+  permissão falha, o código do sistema; nunca o nome, a pasta nem o texto (RN-LOG-001). Um diálogo de cada vez por
+  janela. Fora do app, os dois dizem que só funcionam no app do Prism.
+
+### 46.2. O código da visão e a origem do valor da coluna
+
+- **RN-CAT-011.** O código da visão na tela. Na aba de uma visão, a seção DDL chama-se "Código da visão" e mostra o
+  texto da RN-CAT-006, como o banco o devolve, só para ler, com o realce do SQL do banco. O texto inteiro aparece e
+  quem rola é a seção. "Copiar" copia o texto, e "Abrir no editor" o põe numa aba de consulta nova, da mesma conexão
+  e do mesmo banco, sem executar.
+  - O código só é pedido quando a seção aparece, e fica guardado. O "Atualizar" (e o F5) o pede de novo: na hora, se
+    a seção está à vista; se não, na próxima vez que ela aparecer.
+  - Enquanto o código não chega, a seção diz que carrega. Se o banco recusa, mostra a mensagem dele, como veio, e
+    "Tentar de novo", sem aviso à parte. Se o banco não devolve o código (`definition` nulo, ou um texto em branco,
+    que a API trata como nulo), diz isso e os dois motivos possíveis: a visão não existe mais, ou a conta não pode
+    ler o código dela. Sem código, os dois botões ficam apagados.
+  - Quando a árvore ainda não mostrou se o objeto é tabela ou visão, a seção também pede o código, e a resposta
+    decide: com código, é uma visão; sem código, ou com erro, sai o DDL aproximado da RN-TABELA-008, com o aviso de
+    que pode ser uma visão. De uma tabela conhecida o código nunca é pedido.
+- **RN-CAT-012.** De onde vem o valor da coluna. A resposta de `…/columns` ganha `identity`: verdadeiro quando é o banco
+  que numera a coluna (a identidade, o `SERIAL` do Informix, o `AUTO_INCREMENT` do MySQL). A coluna "Padrão" da
+  Estrutura, na tabela e na visão, mostra uma destas, e nada quando não há nenhuma:
+  - o padrão, como o banco o descreve; `NULL` é o mesmo que não ter padrão, também quando o banco o escreve convertido
+    para o tipo (`NULL::character varying`, no PostgreSQL) ou entre parênteses (`(NULL)`, no SQL Server). O `serial` do
+    PostgreSQL aparece assim, porque lá ele é só um padrão (`nextval(...)`);
+  - "Identidade (sempre)", quando o banco não aceita outro valor, ou "Identidade", quando aceita;
+  - "Gerada:" e a expressão, na coluna calculada, ou "Gerada pelo banco", quando o banco não dá a expressão.
+
+  O texto comprido é cortado em duas linhas, e a dica o mostra inteiro. A dica da identidade explica o que o banco faz.
+  Ele não toma o lugar dos outros: na janela mínima, o nome e o tipo da coluna continuam sem quebrar no meio da palavra.
+- **RN-CAT-013.** Collation da coluna. A resposta de `…/columns` ganha `collation`: o nome dela, só quando não é a que
+  a coluna teria sem dizer nenhuma; nula no resto. A Estrutura a mostra embaixo do tipo ("Collation: C"). Só o
+  PostgreSQL a informa por enquanto; nos outros bancos ela vem nula, e a tela não diz nada.
+
+### 46.3. Achar o nome pelo meio
+
+- **RN-SQL-026.** O autocompletar acha o nome pelo meio. *Pedido do dono em 2026-12-25.*
+  - Quem digita `apont` recebe também `tb_apontamento`. Vale para tabelas, visões, colunas e esquemas, no editor (os
+    nomes da RN-CONFIG-004, as colunas de `nome.` e as tabelas da junção, RN-SQL-025) e nas colunas do campo de filtro
+    (RN-TABELA-011).
+  - A ordem da lista, em quatro grupos: o nome igual ao digitado; o que começa por ele; o que tem uma palavra que
+    começa por ele; o que o contém em outro ponto. Uma palavra do nome começa depois de um sinal (`_`, espaço, hífen)
+    ou numa maiúscula (`tbCliente`, `IDCliente`). Dentro de cada grupo, vale a ordem de sempre.
+  - Com um caractere só, vale só o começo, para não encher a lista.
+  - Maiúsculas e acentos não fazem diferença, como na busca do navegador (RN-BUSCA-001).
+  - As palavras-chave, as funções e os apelidos do comando continuam só pelo começo. Os que começam pelo digitado
+    ficam antes dos nomes que só o contêm.
+  - Nas tabelas da junção, conta o nome da tabela, e não a condição pronta.
+  - A lista mostra o nome inteiro, com o trecho que casou em destaque. O nome escolhido entra como antes, com o esquema
+    e as aspas de que precisa, também com as aspas já abertas.
+  - A sugestão escolhida troca a palavra inteira que está antes do cursor: letras, com acento ou não, números, `_` e
+    `$`. `_prisma` vira `_prisma_migrations`, e `v$ses`, `v$session`. Vale também depois do ponto, inclusive quando é o
+    nome do esquema que começa por `_` ou tem acento. O que está depois do cursor fica. Nenhuma palavra-chave entra no
+    meio de uma palavra.
+  - Nenhuma ida a mais ao banco: a lista já aberta é filtrada de novo a cada tecla, com os nomes que ela já tem.
+
+### 46.4. Andar entre as abas pelo teclado
+
+- **RN-ABAS-020.** Ctrl+PageDown vai à aba seguinte, e Ctrl+PageUp, à anterior, na ordem da faixa, dando a volta nas
+  pontas. *Pedido do dono em 2026-12-25.*
+  - A aba do resultado (RN-ABAS-012) conta como uma aba da faixa, como já conta nas setas.
+  - Valem com o foco em qualquer lugar da janela da área de trabalho (o editor, a grade, o navegador, a faixa), como o
+    Ctrl+W (RN-ABAS-001). O foco entra na
+    aba, na entrada dela (o editor, na de consulta), ou continua na faixa, se estava lá (RN-ABAS-019).
+  - Com uma aba só, não fazem nada.
+  - Também não fazem nada com um diálogo, um menu ou uma lista aberta, com o cofre bloqueado ou com outra tela à
+    mostra (Configurações). Aberto é o que está por cima da tela e à mostra: a lista que faz parte da tela (os papéis
+    das Permissões) e o que ficou aberto numa aba ou numa tela escondida não seguram a tecla. O mesmo vale para o Ctrl+W
+    (RN-ABAS-001), o Voltar e o Avançar (RN-ABAS-018) e o foco (RN-ABAS-019). A lista de sugestões do editor não segura
+    a tecla, como não segura o Ctrl+W. O campo de edição de uma célula fica com as teclas dele.
+  - No macOS as teclas são as mesmas, com o Ctrl.
+  - Na janela do resultado, que não tem faixa, não fazem nada (RN-ABAS-015).
+  - Ctrl+Shift+PageUp e Ctrl+Shift+PageDown continuam movendo a aba (RN-ABAS-001).
+- **RN-ABAS-021.** Ctrl+Tab vai à última aba usada. *Pedido do dono em 2026-12-25.*
+  - Com o Ctrl segurado, cada Tab vai à aba usada antes daquela, e dá a volta no fim. Ctrl+Shift+Tab anda no sentido
+    contrário. Não há lista na tela: só troca a aba.
+  - A ordem de uso só muda quando o Ctrl é solto, ou quando a janela perde o foco: a aba em que se parou passa à
+    frente, e as do caminho não contam como usadas. Assim, Ctrl+Tab uma vez e outra alterna entre duas abas. O mesmo
+    vale para as abas por onde o Ctrl+PageDown e o Ctrl+PageUp passam.
+  - Ativar uma aba de outro jeito (o clique, abrir, fechar, Voltar e Avançar) conta como uso na hora.
+  - A aba que fecha, ou vai para outra janela, sai da ordem. As que voltam ao abrir o app (RN-ABAS-006) entram na ordem
+    da faixa, depois da ativa. A ordem é de cada janela e fica só na memória.
+  - Onde vale, o foco, a aba única, o que está aberto por cima, o macOS e a janela do resultado: como na RN-ABAS-020.
+  - A lista de atalhos da tela inicial mostra "Aba anterior ou seguinte" (Ctrl+PageUp/PageDown) e "Última aba usada"
+    (Ctrl+Tab).
+
+### 46.5. O lugar da janela principal
+
+- **RN-JANELA-002.** A janela principal reabre como foi fechada: no tamanho, no lugar, no monitor e no estado
+  (maximizada ou não). Os números são os do sistema (os limites normais da janela), que não dependem da escala do
+  monitor nem do zoom do programa (RN-ZOOM-001). A janela aparece no mesmo momento de antes, e o splash não muda.
+  - O lugar é desta instalação, e não de um usuário: a janela abre antes de se saber quem entra. Fica em
+    `main-window.json`, na pasta de dados, na mesma forma do `result-window.json` (RN-ABAS-013), e é contrato
+    (RN-VERSAO-002).
+  - Sem o arquivo, ou com ele estragado, a janela abre no tamanho padrão, no centro, como na primeira vez.
+  - Grava ao mover, ao mudar de tamanho, ao maximizar ou restaurar e ao fechar, no máximo uma vez a cada 500 ms, pela
+    troca do arquivo: ele nunca fica pela metade. O que falhar ao gravar vai ao log, e a janela segue.
+- **RN-JANELA-003.** O que não é lembrado e o que é ajustado.
+  - Se o monitor saiu, ou se a barra de título ficaria fora de todos, a janela abre com o tamanho lembrado, trazido para
+    caber, no centro do monitor principal. Com um pedaço da barra de título num monitor que ainda existe, ela é trazida
+    para dentro da área útil dele; entre dois, vale o que tem o maior pedaço da barra.
+    Ela nunca fica menor do que o mínimo da janela.
+  - Minimizada não é lembrada: vale o último estado normal ou maximizado.
+  - Em tela cheia (do sistema, ou quando a janela cobre o monitor inteiro sem estar maximizada), também não: a janela
+    reabre como estava antes dela.
+  - Maximizada, o arquivo guarda também o tamanho e o lugar de antes, para o restaurar. Quem a levou maximizada para
+    outro monitor a reabre maximizada nele.
+- **RN-JANELA-004.** Com várias janelas de área de trabalho, há um lugar só: o da última que se moveu, mudou de tamanho
+  ou fechou. Ao sair do programa, a ordem em que as janelas fecham não conta: vale a última em que a pessoa mexeu. As
+  outras janelas continuam nascendo como antes (RN-ABAS-002), e a do resultado tem o lugar dela (RN-ABAS-013).
+
+### 46.6. O aviso do sistema
+
+- **RN-NOTIF-001.** Quando um comando da pessoa demora mais do que o tempo escolhido (RN-NOTIF-004) e termina com o
+  Prism sem foco, o sistema mostra um aviso. Sem foco é nenhuma janela do app com o foco, nem a do resultado. Com o app
+  em foco, nada: a tela já mostra.
+  - Contam: executar, executar script, contar o total, exportar dados, importar dados e copiar para outro banco. Não
+    contam a atualização automática (RN-GRADE-014) nem o "Carregar mais", que ninguém deixa rodando.
+  - O tempo é o que a pessoa esperou, da ordem ao fim, com a abertura da sessão e as consultas das variáveis.
+  - Cancelado pela pessoa: nada, também quando o cancelamento chega tarde. A aba fechada no meio também não avisa.
+  - Um script é um aviso só, no fim. Se ele para num erro e pergunta o que fazer (RN-SQL-021), avisa ali, porque está
+    esperando a pessoa; depois da resposta, o tempo recomeça.
+  - A exportação cuja entrega falhou avisa uma vez, com erro. O "Salvar como…" seguinte não avisa de novo.
+- **RN-NOTIF-002.** O que o aviso diz.
+  - O título é "Comando concluído" ou "Comando com erro". O script em que algum comando falhou é "Comando com erro".
+  - O corpo traz o nome da conexão, a duração e as linhas, o que houver: "Produção · 42 s · 1.234 linhas". Se o banco
+    tem mais linhas do que as lidas, "primeiras 200 linhas". O aviso do script não conta linhas.
+  - Nunca traz o SQL, a mensagem do banco nem dados, porque aparece também na tela de bloqueio do sistema. O pedido que
+    a tela faz ao processo principal não tem campo para eles, e o que vier a mais é recusado.
+  - Com o cofre bloqueado (RN-SEG-001), sai sem o nome da conexão.
+  - O texto segue o idioma do app, e o som é o do sistema.
+- **RN-NOTIF-003.** Clicar no aviso traz à frente a janela do comando, restaurada se estava minimizada, e ativa a aba
+  dele, também com as Configurações ou o Construir na tela. Se a aba fechou, e na exportação, na importação e na cópia,
+  que não são de uma aba, só traz a janela. Se a janela fechou, traz outra do app.
+  - Quem mostra é o processo principal. Se o sistema não mostra avisos, nada acontece, e nada é dito.
+- **RN-NOTIF-004.** Configurações › Resultados tem "Avisar quando um comando demorado terminar": Desligado, 10 segundos,
+  30 segundos, 1 minuto ou 5 minutos. Vem em 30 segundos. É por usuário, nas preferências desta instalação
+  (RN-CONFIG-001). Sem o campo, ou com um valor que não é dos cinco, vale o padrão.
+
+### 46.7. O que muda nas regras existentes
+
+As regras abaixo foram alteradas no lugar:
+
+- **RN-SCRIPT-003**: o botão "Abrir arquivo .sql…" no título da seção Scripts.
+- **RN-ABAS-001, 015 e 019**: as teclas que trocam de aba, e para onde o foco vai com elas.
+- **RN-ABAS-006**: a aba de um arquivo volta com o nome de uma consulta comum.
+- **RN-CAT-001 e 006, RN-TABELA-003 e 008**: a coluna "Padrão" e o código da visão na seção DDL.
+- **RN-CONFIG-004, RN-SQL-025 e RN-TABELA-011**: o nome achado pelo meio.
+- **RN-CONFIG-005**: a escolha do aviso, em Resultados.
+- **RN-VERSAO-002**: o `main-window.json` entra no contrato.
+- **Seção 42**: o "trocar de aba pelo Ctrl+Tab" do "Fica para depois" entrou por esta seção.
+
+### 46.8. Fica para depois
+
+- Arrastar o arquivo .sql para a janela, e guardar o nome do arquivo na aba que volta.
+- A collation das colunas fora do PostgreSQL, e a expressão da coluna gerada no MySQL, no MariaDB e no SQLite, que hoje
+  aparece como "Gerada pelo banco".
+- O aviso ao salvar as edições da grade e ao executar os comandos do modo Construir.

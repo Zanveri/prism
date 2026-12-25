@@ -22,10 +22,13 @@ import { valuesShortcut, valuesShortcutLabel } from "../_lib/script-run";
 import { ancestorIds, buildScriptTree, folderIdOf, folderKey, scriptKey, scriptTreeLabels, scriptTreeMove, scriptTreeRowKey, visibleScriptRows, type ScriptTreeRow } from "../_lib/script-tree";
 import { focusedElement } from "../_lib/tab-focus";
 import { scriptsCopy } from "../_lib/scripts.copy";
+import { openFileShortcutLabel } from "../_lib/sql-files";
+import { sqlFilesCopy } from "../_lib/sql-files.copy";
 import type { Script, ScriptFolder, ScriptSummary } from "../_lib/scripts.schema";
 import { changeScriptPlace, deleteScript, editScriptOrRefuse, getScript, renameScriptOrRefuse, scriptsQuery } from "../_lib/scripts.service";
 import { connectionChecks } from "../_lib/use-connection-checks";
 import { useOpenFolders, useScriptsCollapsed } from "../_lib/use-navigator-layout";
+import { useOpenSqlFiles } from "../_lib/use-open-sql-files";
 import { useTypeAhead, type TypeAhead } from "../_lib/use-type-ahead";
 import { connectedConnectionIds } from "../_lib/workbench-model";
 import { useWorkbench } from "../_lib/workbench-state";
@@ -38,6 +41,8 @@ const copy = scriptsCopy;
 const treeId = "navigator-scripts";
 /** A plataforma, para o atalho do "Executar com valores…" (RN-VAR-026): Shift+Alt+X, ou Shift+Cmd+Option+X no macOS. */
 const platform = typeof navigator === "undefined" ? "" : navigator.platform;
+/** RN-ARQUIVO-001: o Ctrl+O (Cmd+O no macOS) na dica do botão do título. */
+const openFileKey = openFileShortcutLabel(platform);
 const actionLabels: Record<ScriptAction, string> = { open: copy.menu.open, runWithValues: copy.menu.runWithValues, rename: copy.menu.rename, edit: copy.menu.edit, move: copy.menu.move, copySql: copy.menu.copySql, makeGeneric: copy.menu.makeGeneric, bind: copy.menu.bind, delete: copy.menu.delete };
 const folderActionLabels: Record<ScriptFolderAction, string> = { newSubfolder: copy.folders.menu.newSubfolder, rename: copy.folders.menu.rename, move: copy.folders.menu.move, delete: copy.folders.menu.delete };
 
@@ -204,10 +209,13 @@ type Menu = { target: ScriptTreeRow | null; point: { x: number; y: number }; ini
  * As pastas começam fechadas e voltam abertas ou fechadas como a pessoa as deixou, por usuário (RN-SCRIPT-008 e RN-NAV-014, `useOpenFolders`). Recolhida, a seção
  * fica só com o título, e a escolha é lembrada por usuário (RN-NAV-012, `useScriptsCollapsed`). Depois de criar, renomear ou mover uma pasta ou um script, a
  * linha fica à vista (as pastas acima abrem, e se lembram), escolhida e com o foco.
+ *
+ * O botão no fim do título abre arquivos .sql do disco (RN-ARQUIVO-001), também com a seção recolhida.
  */
 export function ScriptsSection() {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const openSqlFiles = useOpenSqlFiles();
   const { tabs, openScriptTab, requestExecution, renameScript, forgetScript, setScriptPlace } = useWorkbench();
   const scripts = useQuery(scriptsQuery);
   const folders = useQuery(scriptFoldersQuery);
@@ -491,23 +499,28 @@ export function ScriptsSection() {
 
   return (
     <section ref={section} aria-label={copy.section.title} className={cn("flex min-h-0 flex-none flex-col border-t border-border", expanded && "max-h-[40%]")}>
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={treeId}
-        title={expanded ? copy.section.hide : copy.section.show}
-        onClick={() => setCollapsed(expanded)}
-        onKeyDown={titleKeyDown}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          openMenu(null, { x: event.clientX, y: event.clientY }, "menu");
-        }}
-        className="flex h-8 flex-none cursor-pointer items-center gap-1.5 px-3 text-xs font-semibold tracking-[0.06em] text-muted uppercase hover:text-ink"
-      >
-        <ChevronIcon className={cn("flex-none transition-transform", !expanded && "-rotate-90")} />
-        <span>{copy.section.title}</span>
-        {scripts.data === undefined || scripts.data.length === 0 ? null : <span className="font-normal tracking-normal normal-case">({scripts.data.length.toLocaleString(locale)})</span>}
-      </button>
+      <div className="flex h-8 flex-none items-center pr-1.5">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={treeId}
+          title={expanded ? copy.section.hide : copy.section.show}
+          onClick={() => setCollapsed(expanded)}
+          onKeyDown={titleKeyDown}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            openMenu(null, { x: event.clientX, y: event.clientY }, "menu");
+          }}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 self-stretch pl-3 text-xs font-semibold tracking-[0.06em] text-muted uppercase hover:text-ink"
+        >
+          <ChevronIcon className={cn("flex-none transition-transform", !expanded && "-rotate-90")} />
+          <span>{copy.section.title}</span>
+          {scripts.data === undefined || scripts.data.length === 0 ? null : <span className="font-normal tracking-normal normal-case">({scripts.data.length.toLocaleString(locale)})</span>}
+        </button>
+        <Button type="button" variant="ghost" size="icon" aria-label={sqlFilesCopy.open.action} title={`${sqlFilesCopy.open.action} (${openFileKey.label})`} aria-keyshortcuts={openFileKey.aria} onClick={openSqlFiles} className="size-6 flex-none">
+          <FolderIcon className="size-3.5" />
+        </Button>
+      </div>
       <div
         hidden={!expanded}
         onContextMenu={(event) => {

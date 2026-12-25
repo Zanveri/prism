@@ -23,7 +23,14 @@ public enum EDriverState
 /// durante o download, depois do primeiro byte; `Error` só em `Failed`. `RestartRequired` vale entre o fim de uma instalação ou de uma
 /// remoção e o reinício da API (RN-DRIVER-005 e 007).
 /// </summary>
-public sealed record DriverInfo(string ID, string Name, string Vendor, IReadOnlyList<EDatabaseEngine> Engines, EDriverState State, string? Version, long? SizeBytes, DriverLicense? License, string? PlatformNote, DriverProgress? Progress, DriverInstallFailure? Error, bool RestartRequired);
+public sealed record DriverInfo(string ID, string Name, string Vendor, IReadOnlyList<EDatabaseEngine> Engines, EDriverState State, string? Version, long? SizeBytes, DriverLicense? License, string? PlatformNote, DriverProgress? Progress, DriverInstallFailure? Error, bool RestartRequired)
+{
+    /// <summary>RN-DRIVER-003: as licenças do que a instalação baixa junto do driver, quando não são a dele: quem aceita vê todas.</summary>
+    public IReadOnlyList<DriverDependencyLicense> DependencyLicenses { get; init; } = [];
+}
+
+/// <summary>A licença de pacotes de que o driver depende, e quais são eles.</summary>
+public sealed record DriverDependencyLicense(string Name, string Url, IReadOnlyList<string> Packages);
 
 /// <summary>O nome da licença do fabricante e o endereço `https://` do texto oficial dela. O texto nunca é copiado para o Prism (RN-DRIVER-001).</summary>
 public sealed record DriverLicense(string Name, string Url);

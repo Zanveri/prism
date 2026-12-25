@@ -12,6 +12,7 @@ const available = {
   version: "12.1.3",
   sizeBytes: 115343360,
   license: { name: "IBM International Program License Agreement", url: "https://exemplo.local/licenca-ibm" },
+  dependencyLicenses: [],
   platformNote: null,
   progress: null,
   error: null,

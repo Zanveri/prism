@@ -2,7 +2,7 @@ import type { SqlFormatStyle } from "@/app/settings/_lib/preferences";
 import type { Engine } from "@/components/ui/engine-tag";
 
 import { uppercaseWords } from "./sql-keyword-case";
-import { statementHasBody } from "./sql-statements";
+import { opaqueSpans, statementHasBody, type Unclosed } from "./sql-statements";
 import { splitScript } from "./variables/script-items";
 
 export type SqlFormatOptions = {
@@ -28,51 +28,6 @@ type Token = {
   kind: TokenKind;
   text: string;
 };
-
-type DialectRules = {
-  escapeStrings: boolean;
-  dollarQuotes: boolean;
-  nestedComments: boolean;
-  braceComments: boolean;
-  carriageReturnEndsComment: boolean;
-};
-
-function dialectRulesOf(engine?: Engine): DialectRules {
-  switch (engine) {
-    case 1:
-      return {
-        escapeStrings: true,
-        dollarQuotes: true,
-        nestedComments: true,
-        braceComments: false,
-        carriageReturnEndsComment: true,
-      };
-    case 2:
-      return {
-        escapeStrings: false,
-        dollarQuotes: false,
-        nestedComments: true,
-        braceComments: false,
-        carriageReturnEndsComment: false,
-      };
-    case 3:
-      return {
-        escapeStrings: false,
-        dollarQuotes: false,
-        nestedComments: false,
-        braceComments: true,
-        carriageReturnEndsComment: false,
-      };
-    default:
-      return {
-        escapeStrings: true,
-        dollarQuotes: true,
-        nestedComments: true,
-        braceComments: false,
-        carriageReturnEndsComment: true,
-      };
-  }
-}
 
 /** Funções SQL comuns cuja caixa acompanha `uppercaseKeywords` quando seguidas de `(`. */
 const sqlFunctions: ReadonlySet<string> = new Set([
@@ -140,21 +95,22 @@ function isWordPart(ch: string): boolean {
   return /[\p{L}\p{M}\p{N}_$@#]/u.test(ch);
 }
 
-function matchDollarTag(sql: string, position: number): string | null {
-  if (sql.charCodeAt(position) !== 36) return null;
-  let end = position + 1;
-  if (end < sql.length && isDigitCode(sql.charCodeAt(end))) return null;
-  while (end < sql.length) {
-    const ch = sql[end];
-    if (ch === "$") return sql.slice(position, end + 1);
-    if (!/[\p{L}\p{M}\p{N}_]/u.test(ch)) return null;
-    end++;
-  }
-  return null;
+/** O que pode vir colado antes da aspa e faz parte do texto (`E'...'`, `N'...'`, `X'...'`, `q'[...]'`, `r'...'`): separado dela, o banco lê outra coisa. */
+const textPrefix = /^(?:[benx]|n?q|r|rb|br)$/i;
+
+/** O tipo do trecho que o leitor do banco diz que não é código. */
+function spanKind(kind: Unclosed, text: string): TokenKind {
+  if (kind !== "comment") return kind === "text" ? "string" : kind;
+  return text.startsWith("/*") || text.startsWith("{") ? "blockComment" : "lineComment";
 }
 
-function tokenizeSql(sql: string, rules: DialectRules): Token[] {
+/** O comando em pedaços. O que é texto, nome entre delimitadores e comentário quem diz é o leitor do banco (`opaqueSpans`, RN-SQL-002), e esses pedaços saem como entraram. */
+function tokenizeSql(sql: string, engine: Engine | undefined): Token[] {
   const result: Token[] = [];
+  const spans = opaqueSpans(sql, engine);
+  let nextSpan = 0;
+  /** Onde a última palavra acabou, para o texto que vem colado a ela. */
+  let wordEnd = -1;
   let pos = 0;
 
   while (pos < sql.length) {
@@ -164,141 +120,36 @@ function tokenizeSql(sql: string, rules: DialectRules): Token[] {
       continue;
     }
 
-    const next = sql.charCodeAt(pos + 1);
-
-    // Comentário de linha `--`
-    if (code === 45 && next === 45) {
-      let end = pos + 2;
-      while (
-        end < sql.length &&
-        sql.charCodeAt(end) !== 10 &&
-        !(rules.carriageReturnEndsComment && sql.charCodeAt(end) === 13)
-      ) {
-        end++;
-      }
-      const raw = sql.slice(pos, end).replace(/\r+$/, "");
-      result.push({ kind: "lineComment", text: raw });
-      pos = end;
+    const span = spans[nextSpan];
+    if (span?.start === pos) {
+      const raw = sql.slice(span.start, span.end);
+      const kind = spanKind(span.kind, raw);
+      const last = result.at(-1);
+      // O parêntese colado ao nome de um parâmetro do SQLite (`$a(...)`) também é do nome.
+      if (last !== undefined && wordEnd === pos && kind !== "blockComment" && kind !== "lineComment" && (textPrefix.test(last.text) || raw.startsWith("("))) {
+        result[result.length - 1] = { kind, text: last.text + raw };
+      } else result.push({ kind, text: kind === "lineComment" ? raw.replace(/[\r\n]+$/, "") : raw });
+      nextSpan++;
+      pos = span.end;
       continue;
     }
 
-    // Comentário de bloco `/* ... */`
-    if (code === 47 && next === 42) {
-      let depth = 1;
-      let end = pos + 2;
-      while (end < sql.length && depth > 0) {
-        if (rules.nestedComments && sql.charCodeAt(end) === 47 && sql.charCodeAt(end + 1) === 42) {
-          depth++;
-          end += 2;
-        } else if (sql.charCodeAt(end) === 42 && sql.charCodeAt(end + 1) === 47) {
-          depth--;
-          end += 2;
-        } else {
-          end++;
-        }
-      }
-      result.push({ kind: "blockComment", text: sql.slice(pos, end) });
-      pos = end;
-      continue;
-    }
+    /** Até onde um pedaço que começa aqui pode ir: o `#` do MySQL abre um comentário também colado ao nome. */
+    const limit = span?.start ?? sql.length;
 
-    // Comentário de chaves `{ ... }` do Informix
-    if (code === 123 && rules.braceComments) {
-      const close = sql.indexOf("}", pos + 1);
-      const end = close < 0 ? sql.length : close + 1;
-      result.push({ kind: "blockComment", text: sql.slice(pos, end) });
-      pos = end;
-      continue;
-    }
-
-    // String com escape `E'...'` ou `e'...'`
-    if (
-      rules.escapeStrings &&
-      (code === 69 || code === 101) &&
-      next === 39 &&
-      (pos === 0 || !isWordPart(sql[pos - 1]))
-    ) {
-      let end = pos + 2;
-      while (end < sql.length) {
-        const c = sql.charCodeAt(end);
-        if (c === 92) {
-          end += 2;
-        } else if (c === 39) {
-          if (sql.charCodeAt(end + 1) === 39) end += 2;
-          else {
-            end++;
-            break;
-          }
-        } else {
-          end++;
-        }
-      }
-      result.push({ kind: "string", text: sql.slice(pos, end) });
-      pos = end;
-      continue;
-    }
-
-    // String simples `'...'`
-    if (code === 39) {
-      let end = pos + 1;
-      while (end < sql.length) {
-        if (sql.charCodeAt(end) === 39) {
-          if (sql.charCodeAt(end + 1) === 39) end += 2;
-          else {
-            end++;
-            break;
-          }
-        } else {
-          end++;
-        }
-      }
-      result.push({ kind: "string", text: sql.slice(pos, end) });
-      pos = end;
-      continue;
-    }
-
-    // Identificador entre aspas duplas `"..."`
-    if (code === 34) {
-      let end = pos + 1;
-      while (end < sql.length) {
-        if (sql.charCodeAt(end) === 34) {
-          if (sql.charCodeAt(end + 1) === 34) end += 2;
-          else {
-            end++;
-            break;
-          }
-        } else {
-          end++;
-        }
-      }
-      result.push({ kind: "quoted", text: sql.slice(pos, end) });
-      pos = end;
-      continue;
-    }
-
-    // Dollar-quoted string `$tag$...$tag$` ou parâmetro `$1`
+    // Parâmetro `$1`
     if (code === 36) {
-      if (rules.dollarQuotes) {
-        const tag = matchDollarTag(sql, pos);
-        if (tag !== null) {
-          const close = sql.indexOf(tag, pos + tag.length);
-          const end = close < 0 ? sql.length : close + tag.length;
-          result.push({ kind: "dollar", text: sql.slice(pos, end) });
-          pos = end;
-          continue;
-        }
-      }
       let end = pos + 1;
-      while (end < sql.length && isWordPart(sql[end])) end++;
+      while (end < limit && isWordPart(sql[end])) end++;
       result.push({ kind: "word", text: sql.slice(pos, end) });
-      pos = end;
+      wordEnd = pos = end;
       continue;
     }
 
     // Número
     if (isDigitCode(code)) {
       let end = pos + 1;
-      while (end < sql.length && (isDigitCode(sql.charCodeAt(end)) || sql[end] === ".")) end++;
+      while (end < limit && (isDigitCode(sql.charCodeAt(end)) || sql[end] === ".")) end++;
       result.push({ kind: "number", text: sql.slice(pos, end) });
       pos = end;
       continue;
@@ -307,9 +158,9 @@ function tokenizeSql(sql: string, rules: DialectRules): Token[] {
     // Palavra / identificador / variável `@nome`
     if (isWordStart(sql[pos])) {
       let end = pos + 1;
-      while (end < sql.length && isWordPart(sql[end])) end++;
+      while (end < limit && isWordPart(sql[end])) end++;
       result.push({ kind: "word", text: sql.slice(pos, end) });
-      pos = end;
+      wordEnd = pos = end;
       continue;
     }
 
@@ -403,6 +254,8 @@ function shouldInsertSpace(prev: Token, curr: Token, beforePrev?: Token): boolea
   if (curr.text === "," || curr.text === ";" || curr.text === ")" || curr.text === ".") return false;
   if (prev.text === "(" || prev.text === ".") return false;
   if (curr.text === "::" || prev.text === "::") return false;
+  // Dois sinais de menos juntos seriam um comentário, e o resto da linha sairia do comando.
+  if (curr.text === "-" && prev.text === "-") return true;
 
   if (curr.text === "(" && prev.kind === "word") {
     const lower = prev.text.toLowerCase();
@@ -1353,7 +1206,6 @@ function semicolonAfterPos(sql: string, end: number): number {
 export function formatSql(sql: string, options: SqlFormatOptions): string {
   if (sql.trim().length === 0) return sql;
 
-  const rules = dialectRulesOf(options.engine);
   const items = splitScript(sql, options.engine, {
     blankLines: options.blankLines ?? true,
   });
@@ -1380,7 +1232,7 @@ export function formatSql(sql: string, options: SqlFormatOptions): string {
     }
 
     const rawText = withSemi ? `${item.text};` : item.text;
-    const tokens = tokenizeSql(rawText, rules);
+    const tokens = tokenizeSql(rawText, options.engine);
     blocks.push(formatQueryTokens(tokens, options));
   }
 

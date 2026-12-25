@@ -30,8 +30,9 @@ vi.mock("@codemirror/autocomplete", async (importOriginal) => {
 
 import { cachedLevels, completionNamespace, namesSource, sqlCompletion, sqlName } from "./sql-completion";
 import { uppercaseWords } from "./sql-keyword-case";
-import { isInsideComment, statementCount } from "./sql-statements";
-import { quoteIdentifier } from "./table-sql";
+import { sqlDialectOf } from "./sql-dialect";
+import { isInsideComment, sqlTokens, statementCount } from "./sql-statements";
+import { quoteIdentifier, quoteOpened } from "./table-sql";
 
 freezeParseBudget();
 
@@ -119,7 +120,7 @@ describe("sqlName: o nome como vai ao SQL (cru só o que o banco lê como está 
     });
 
     it("todo o resto, por quoteIdentifier: caixa mista, maiúsculas, espaço, número no começo, aspa, ponto e vírgula, comentário", () => {
-      expect(sqlName("Pedidos", engine)).toBe(quoteIdentifier("Pedidos"));
+      expect(sqlName("Pedidos", engine)).toBe(quoteIdentifier("Pedidos", engine));
       expect(sqlName("CLIENTES", engine)).toBe('"CLIENTES"');
       expect(sqlName("ordem de serviço", engine)).toBe('"ordem de serviço"');
       expect(sqlName("2fa", engine)).toBe('"2fa"');
@@ -427,18 +428,39 @@ describe("o que a sugestão insere nunca muda o comando (RN-TABELA-002: a mesma 
     });
 
     it.each(hostile)("%j: com as aspas já abertas pela pessoa a sugestão entra inteira e bem escrita (a biblioteca trocaria o rótulo sem dobrar a aspa de dentro)", (name) => {
-      const top = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name), { engine, dialect });
-      expect(top).toBe(`delete from ${quoteIdentifier(name)} where id = 5`);
+      const top = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name, engine), { engine, dialect });
+      expect(top).toBe(`delete from ${quoteIdentifier(name, engine)} where id = 5`);
       expect(statementCount(top, engine), top).toBe(1);
 
-      const topAlways = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name), { engine, dialect, schemaCompletion: "always" });
-      expect(topAlways).toBe(`delete from ${sqlName(schema, engine)}.${quoteIdentifier(name)} where id = 5`);
+      const topAlways = accept(`delete from "|" where id = 5`, levels, quoteIdentifier(name, engine), { engine, dialect, schemaCompletion: "always" });
+      expect(topAlways).toBe(`delete from ${sqlName(schema, engine)}.${quoteIdentifier(name, engine)} where id = 5`);
       expect(statementCount(topAlways, engine), topAlways).toBe(1);
 
-      const nested = accept(`delete from ${schema}."|" where id = 5`, levels, quoteIdentifier(name), { engine, dialect });
-      expect(nested).toBe(`delete from ${schema}.${quoteIdentifier(name)} where id = 5`);
+      const nested = accept(`delete from ${schema}."|" where id = 5`, levels, quoteIdentifier(name, engine), { engine, dialect });
+      expect(nested).toBe(`delete from ${schema}.${quoteIdentifier(name, engine)} where id = 5`);
       expect(statementCount(nested, engine), nested).toBe(1);
     });
+  });
+
+  it.each([
+    ["SQLite", 4, "["],
+    ["SQLite", 4, "`"],
+    ["SQL Server", 7, "["],
+    ["ClickHouse", 11, "`"],
+    ["BigQuery", 12, "`"],
+    ["Databricks", 13, "`"],
+  ] as const)("%s (banco %i): o nome já aberto com %s volta com ele, e nenhum nome escapa", (_, engine, opening) => {
+    // O nome do BigQuery não aceita a crase nem a barra invertida.
+    const names = [...hostile, "a]b", "a`b", "a\\"].filter((name) => engine !== 12 || !/[`\\]/.test(name));
+    const levels = [level(["tree", "c1", "schemas"], [node("schema", "erp")]), level(["tree", "c1", "schema", "erp", "objects", "tables"], names.map((name) => node("table", name)))];
+
+    for (const name of names) {
+      const written = quoteOpened(name, engine, opening);
+      const after = accept(`delete from ${opening}|${opening === "[" ? "]" : opening} where id = 5`, levels, written, { engine, dialect: sqlDialectOf(engine) });
+      expect(after).toBe(`delete from ${written} where id = 5`);
+      expect(statementCount(after, engine), after).toBe(1);
+      expect(sqlTokens(after, engine).map((token) => token.text)).toEqual(["delete", "from", "'", "where", "id", "=", "5"]);
+    }
   });
 });
 

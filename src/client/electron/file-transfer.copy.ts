@@ -37,6 +37,14 @@ const pt = {
     },
   },
 
+  /** "Abrir arquivo .sql…" e "Salvar em arquivo…" (RN-ARQUIVO-001 e 005): os dois diálogos do sistema. */
+  sqlFile: {
+    openTitle: "Abrir arquivo .sql",
+    saveTitle: "Salvar em arquivo",
+    /** O motivo de não abrir uma pasta, um dispositivo ou outra coisa que não é um arquivo; os outros são os de `source.unreadable`. */
+    notAFile: "não é um arquivo comum",
+  },
+
   desk: {
     /** O nome de cada formato no filtro do diálogo de salvar: "<nome> (*.<extensão>)". */
     formats: { csv: "CSV", tsv: "TSV", php: "PHP", xml: "XML", html: "HTML", json: "JSON", md: "Markdown", sql: "SQL", txt: "Texto", xlsx: "Excel", zip: "ZIP" },

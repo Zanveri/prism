@@ -64,3 +64,29 @@ describe("Resultados › onde o resultado das abas novas aparece (RN-CONFIG-010)
     ]);
   });
 });
+
+/** As escolhas do aviso de comando demorado, com o texto de cada uma, e a que está escolhida. */
+const noticeChoices = (html: string) => {
+  const inner = /<fieldset[^>]*aria-describedby="cfg-aviso-comando-dica"[^>]*>([\s\S]*?)<\/fieldset>/.exec(html)?.[1] ?? "";
+  return [...inner.matchAll(/<input([^>]*)\/?><span>([^<]*)<\/span>/g)].map(([, rest, label]) => ({ label, checked: rest.includes("checked") }));
+};
+
+describe("Resultados › avisar quando um comando demorado terminar (RN-NOTIF-004)", () => {
+  it("oferece desligado e os quatro tempos, e vem em 30 segundos", () => {
+    const html = render();
+
+    expect(html).toContain("Avisar quando um comando demorado terminar");
+    expect(html).toContain("O aviso do sistema só aparece com o Prism sem foco, e nunca mostra o SQL nem os dados.");
+    expect(noticeChoices(html)).toEqual([
+      { label: "Desligado", checked: false },
+      { label: "10 segundos", checked: false },
+      { label: "30 segundos", checked: true },
+      { label: "1 minuto", checked: false },
+      { label: "5 minutos", checked: false },
+    ]);
+  });
+
+  it("desligado pelo usuário, aparece desligado", () => {
+    expect(noticeChoices(render({ notices: { longCommandSeconds: 0 } })).filter((choice) => choice.checked)).toEqual([{ label: "Desligado", checked: true }]);
+  });
+});

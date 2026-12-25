@@ -119,6 +119,8 @@ const pt = {
     closeAll: "Fechar todas",
     closeShortcut: "Ctrl+W",
     closeShortcutMac: "Cmd+W",
+    // RN-ABAS-020 e 021: na lista de atalhos da tela inicial.
+    shortcuts: { neighbor: "Aba anterior ou seguinte", lastUsed: "Última aba usada" },
     // "Fechar todas", "Fechar as outras" e "Fechar as da direita" perguntam UMA vez quando alguma aba que fecha é consulta com SQL digitado: o que fecha não volta
     // na próxima entrada (RN-ABAS-006 e 007).
     confirmClose: {
@@ -375,7 +377,19 @@ const pt = {
       attributeInfo: (name: string) => `Inf. do atributo (${name})`,
       infoAndColumns: "Info. e Colunas",
       description: "Descrição",
-      columns: { title: "Colunas", empty: "A API não achou colunas para esta tabela.", number: "#", name: "Nome", type: "Tipo", nullable: "Aceita nulo", key: "Chave", description: "Descrição", yes: "sim", no: "não" },
+      columns: { title: "Colunas", empty: "A API não achou colunas para esta tabela.", number: "#", name: "Nome", type: "Tipo", nullable: "Aceita nulo", defaultValue: "Padrão", key: "Chave", description: "Descrição", yes: "sim", no: "não",
+        // RN-CAT-013: embaixo do tipo, só quando a coluna não usa a padrão do banco.
+        collation: (name: string) => `Collation: ${name}`,
+        // RN-CAT-012: de onde vem o valor da coluna quando ele não é informado.
+        fill: {
+          identityAlways: "Identidade (sempre)",
+          identityAlwaysHint: "O banco numera a linha e não aceita outro valor.",
+          identityByDefault: "Identidade",
+          identityByDefaultHint: "O banco numera a linha quando o valor não vem.",
+          generated: "Gerada:",
+          generatedByDatabase: "Gerada pelo banco",
+        },
+      },
       foreignKeys: { title: "Chaves estrangeiras", empty: "Esta tabela não tem chaves estrangeiras.", name: "Nome", columns: "Colunas", references: "Referência" },
       indexes: { title: "Índices", empty: "Esta tabela não tem índices.", name: "Nome", columns: "Colunas", unique: "Único" },
       permissions: { title: "Permissões" },
@@ -394,11 +408,21 @@ const pt = {
         notCopied: "Não foi possível copiar. Selecione o texto e copie com Ctrl+C.",
         unavailable: "O DDL aparece quando as colunas, as chaves estrangeiras e os índices chegarem.",
         empty: "A API não achou colunas para esta tabela: não há o que montar.",
-        // Uma visão não tem CREATE TABLE: o catálogo que o Prism lê não traz a consulta que a define.
-        view: "O Prism não monta o DDL de visões: o catálogo que ele lê não traz a consulta que define a visão, e um CREATE TABLE seria errado.",
+        // RN-CAT-011: uma visão não tem CREATE TABLE; a seção mostra o código que o banco guarda dela.
+        view: {
+          title: "Código da visão",
+          hint: "É o texto que o banco devolve. Em alguns bancos ele traz só a consulta, sem o CREATE VIEW.",
+          copyLabel: "Copiar o código da visão",
+          copied: "Código copiado.",
+          openInEditor: "Abrir no editor",
+          missing: "O banco não devolveu o código desta visão. A visão pode não existir mais, ou a conta desta conexão não pode ler o código dela.",
+        },
         // A aba não carrega o tipo do objeto: quando a árvore da conexão ainda não o mostrou, o texto diz que pode ser uma visão.
         maybeView: "O Prism não sabe se este objeto é uma tabela ou uma visão (a árvore desta conexão ainda não mostrou o grupo dele). Se for uma visão, este CREATE TABLE não vale.",
         unknownLine: "O Prism não sabe se este objeto é tabela ou visão: se for uma visão, este CREATE TABLE não vale.",
+        // RN-CAT-007: as colunas que o banco gera e que o texto não soube escrever, e o que ele supõe no PostgreSQL.
+        generatedLine: (names: string) => `O banco gera o valor destas colunas, mas este texto não diz como: ${names}.`,
+        storedLine: "As colunas calculadas saem como STORED; do PostgreSQL 18 em diante, elas também podem ser VIRTUAL.",
       },
     },
     // RN-TABELA-004: o diagrama da tabela e das que ela referencia.

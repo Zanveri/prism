@@ -55,12 +55,12 @@ internal static class QueryParameterBinding
             return new BoundQueryParameter(parameter.Value is null ? DBNull.Value : parameter.Value, Unknown: true);
 
         if (parameter.Value is not { } value)
-            return new BoundQueryParameter(DBNull.Value, Ibm: NullType(dialect, parameter.Type), DbType: dialect == ESqlDialect.Db2 && parameter.Type == EQueryParameterType.Boolean ? System.Data.DbType.Boolean : null);
+            return new BoundQueryParameter(DBNull.Value, Ibm: NullType(dialect, parameter.Type), DbType: dialect.UsesDb2Rules() && parameter.Type == EQueryParameterType.Boolean ? System.Data.DbType.Boolean : null);
 
         return parameter.Type switch
         {
             EQueryParameterType.Number => Number(dialect, value),
-            EQueryParameterType.Boolean => dialect == ESqlDialect.Db2
+            EQueryParameterType.Boolean => dialect.UsesDb2Rules()
                 ? new BoundQueryParameter(value == "true", System.Data.DbType.Boolean)
                 : new BoundQueryParameter(value == "true" ? "t" : "f", Ibm: EIbmParameterType.VarChar),
             EQueryParameterType.Date => new BoundQueryParameter(DateTime.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture), Ibm: EIbmParameterType.Date),
@@ -99,7 +99,7 @@ internal static class QueryParameterBinding
 
     private static EIbmParameterType TextType(ESqlDialect dialect, string text)
     {
-        if (dialect == ESqlDialect.Db2)
+        if (dialect.UsesDb2Rules())
             return Encoding.UTF8.GetByteCount(text) > Db2VarCharBytes ? EIbmParameterType.Clob : EIbmParameterType.VarChar;
 
         if (text.Length <= InformixVarCharCharacters)
@@ -112,7 +112,7 @@ internal static class QueryParameterBinding
         => type switch
         {
             EQueryParameterType.Number => EIbmParameterType.BigInt,
-            EQueryParameterType.Boolean => dialect == ESqlDialect.Db2 ? EIbmParameterType.None : EIbmParameterType.VarChar,
+            EQueryParameterType.Boolean => dialect.UsesDb2Rules() ? EIbmParameterType.None : EIbmParameterType.VarChar,
             EQueryParameterType.Date => EIbmParameterType.Date,
             EQueryParameterType.Timestamp => EIbmParameterType.Timestamp,
             _ => EIbmParameterType.VarChar

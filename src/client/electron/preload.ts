@@ -1,10 +1,12 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 import { versionFromArgv, windowIdFromArgv } from "./app-version";
+import type { CommandNoticeRequest } from "./command-notice-messages";
 import { localeFromArgv, type Locale } from "./locale";
 import type { DbeaverReleaseRequest, DbeaverSourceRequest } from "./dbeaver-messages";
 import type { ResultWindowFocus, ResultWindowNamed, ResultWindowRequest, ResultWindowTitle } from "./result-window-messages";
 import type { ChooseSourceRequest, CopyRequest, DeliverRequest, DestinationRequest, ReleaseRequest, RevealRequest, SourceRequest } from "./transfer-messages";
+import type { SqlFileSaveRequest } from "./sql-file-messages";
 import type { UpdatePreferences } from "./update/preferences";
 import type { CheckOutcome, UpdateNotice, UpdateProgress, UpdateState } from "./update/update-state";
 import type { PeerEvent, TabDragEnd, TabMoveRequest, TabRequest, VerificationClaim, VerificationDone, WindowSummary } from "./window-messages";
@@ -15,7 +17,9 @@ import type { WorkspaceReport } from "./workspace-messages";
  * da API, o aviso de que ela saiu, o pedido para reiniciá-la, a versão do app (RN-VERSAO-004) e a
  * pasta de dados em uso (só leitura). É tudo o que a tela recebe do processo principal, mais as
  * atualizações (`updates`), as janelas (`windows`), o que as outras janelas contam do cofre (`session`), as abas que voltam na próxima entrada
- * (`workspace`), o zoom do programa (`zoom`), a cor dos botões da janela (`windowBar`), o destino e a entrega das exportações de dados e o arquivo das importações (`transfers`).
+ * (`workspace`), o zoom do programa (`zoom`), a cor dos botões da janela (`windowBar`), o aviso do sistema de que um comando
+ * demorado terminou (`commandNotices`), o destino e a entrega das exportações de dados e o arquivo das importações (`transfers`),
+ * e os arquivos .sql (`sqlFiles`).
  */
 export type PrismBridge = {
   getApiConfig(): Promise<{ baseUrl: string; token: string }>;
@@ -40,7 +44,9 @@ export type PrismBridge = {
   workspace: PrismWorkspace;
   zoom: PrismZoom;
   windowBar: PrismWindowBar;
+  commandNotices: PrismCommandNotices;
   transfers: PrismTransfers;
+  sqlFiles: PrismSqlFiles;
   dbeaver: PrismDbeaver;
   /** Abre o valor de uma célula num editor de texto externo do sistema (`prism:open-external-editor`), sem devolver caminho (RN-SHELL-002). */
   openExternalEditor(request: { content: string; extension: string; name?: string }): Promise<unknown>;
@@ -83,6 +89,19 @@ export type PrismTransfers = {
 };
 
 /**
+ * Abrir e salvar arquivos .sql (RN-ARQUIVO-001 a 006). Os diálogos do sistema e o disco são do processo principal: a tela recebe o nome do arquivo e o texto.
+ * **Nenhum pedido leva um caminho, e nenhuma resposta devolve um**; a resposta (aqui sem tipo) a tela confere de novo.
+ */
+export type PrismSqlFiles = {
+  /** Há processo principal para abrir os diálogos? Fora do Electron não há, e a tela diz que só funciona no app. */
+  available: boolean;
+  /** O diálogo de abrir, com vários arquivos de uma vez, e o texto de cada um (`sqlFileOpenReplySchema`). */
+  open(): Promise<unknown>;
+  /** O diálogo de salvar, com o nome sugerido pelo título da aba, e a gravação (`sqlFileSaveReplySchema`). */
+  save(request: SqlFileSaveRequest): Promise<unknown>;
+};
+
+/**
  * A procura e a cópia do DBeaver (RN-DBEAVER-004 a 006). O processo principal acha a pasta do DBeaver (ou abre o diálogo de pasta do sistema), copia os
  * arquivos esperados para a pasta `transfers` da pasta de dados e responde só com o identificador da cópia (`dbeaverSourceReplySchema`); a API lê a cópia
  * por ele. **Nenhum pedido leva um caminho, e nenhuma resposta devolve um.**
@@ -102,6 +121,16 @@ export type PrismDbeaver = {
  */
 export type PrismWindowBar = {
   paint(symbolColor: string): Promise<void>;
+};
+
+/**
+ * O aviso do sistema de que um comando demorado terminou (RN-NOTIF-001 a 003). A tela conta o que o aviso pode dizer (`command-notice-messages.ts`: a conexão,
+ * a duração e a conta de linhas, nunca o SQL nem a mensagem do banco); o processo principal escreve a frase e o mostra, se nenhuma janela do app está com o
+ * foco. `onOpen`: a pessoa clicou no aviso, e a janela dele, já à frente, ativa a aba do comando.
+ */
+export type PrismCommandNotices = {
+  tell(request: CommandNoticeRequest): Promise<void>;
+  onOpen(listener: (open: unknown) => void): () => void;
 };
 
 /**
@@ -346,6 +375,14 @@ const bridge: PrismBridge = {
   windowBar: {
     paint: (symbolColor) => ipcRenderer.invoke("prism:window-bar", symbolColor),
   },
+  commandNotices: {
+    tell: (request) => ipcRenderer.invoke("prism:command-notice", request),
+    onOpen(listener) {
+      const handler = (_event: unknown, open: unknown) => listener(open);
+      ipcRenderer.on("prism:command-notice-open", handler);
+      return () => ipcRenderer.removeListener("prism:command-notice-open", handler);
+    },
+  },
   session: {
     share: (event) => ipcRenderer.invoke("prism:session-share", event),
     onPeer(listener) {
@@ -364,6 +401,11 @@ const bridge: PrismBridge = {
     chooseSource: (request) => ipcRenderer.invoke("prism:transfer-source", request),
     sourceStatus: (request) => ipcRenderer.invoke("prism:transfer-source-status", request),
     releaseSource: (request) => ipcRenderer.invoke("prism:transfer-source-release", request),
+  },
+  sqlFiles: {
+    available: true,
+    open: () => ipcRenderer.invoke("prism:sql-file-open"),
+    save: (request) => ipcRenderer.invoke("prism:sql-file-save", request),
   },
   dbeaver: {
     available: true,

@@ -11,6 +11,7 @@ import { claimWorkspaceRestore, onTabArrived, reportWorkspace, tellWindows, trim
 import { allowRefusal } from "@/lib/api/prism-api";
 import { workspaceSync } from "@/lib/api/workspace-sync";
 
+import { tellCommandFinished } from "./command-notice";
 import type { DatabaseSession } from "./database-sessions.schema";
 import { closeDatabaseSession, treeSessionIds } from "./database-sessions.service";
 import { filterHandoff } from "./filter-handoff";
@@ -49,8 +50,11 @@ export type { QueryTab };
 type WorkbenchState = {
   tabs: QueryTab[];
   activeTabId: string | null;
-  /** Abre uma aba de consulta; com `sql`, o editor já nasce com esse texto (nada é executado); com `database`, na sessão desse outro banco do servidor (RN-ARVORE-006). */
-  openQueryTab: (connectionId: string | null, sql?: string, database?: string) => void;
+  /**
+   * Abre uma aba de consulta; com `sql`, o editor já nasce com esse texto (nada é executado); com `database`, na sessão desse outro banco do servidor
+   * (RN-ARVORE-006); com `title`, com esse nome no lugar do "consulta-N.sql" (RN-ARQUIVO-002).
+   */
+  openQueryTab: (connectionId: string | null, sql?: string, database?: string, title?: string) => void;
   /** Abre a aba de uma tabela, ou volta para a que já está aberta; com `view`, já na vista pedida (RN-TABELA-001); com `database`, a tabela é desse outro banco do servidor. */
   openTableTab: (connectionId: string, table: { schema: string; name: string; view?: TableView; database?: string }) => void;
   setTableView: (tabId: string, view: TableView) => void;
@@ -266,7 +270,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   // RN-EXPORT-016 e 021: as exportações desta janela avisam pelos avisos do app; as da página de antes (que caiu ou recarregou) são canceladas; e sair do
   // cofre (o provedor desmonta) as esquece e solta os destinos.
-  useEffect(() => connectExports(toast, [loadTracker]), [toast]);
+  useEffect(() => connectExports(toast, [loadTracker], queryClient), [toast, queryClient]);
   // RN-IMPORT-019 e 020: as importações e as cópias desta janela avisam pelos avisos do app, e o "Abrir registros" abre a aba da tabela aqui; sair do cofre
   // fecha o assistente (solta o arquivo) e as esquece.
   const openRecordsRef = useRef<(table: { connectionId: string; database?: string; schema: string; name: string }) => void>(() => {});
@@ -408,6 +412,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         },
         title: () => titles.get(tab.id) ?? null,
         journal: true,
+        onFinished: (end) => tellCommandFinished(queryClient, { tabId: tab.id, connectionId: tab.connectionId }, end),
       }),
     [queryClient, toast, updateTab, titles],
   );
@@ -444,8 +449,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   // RN-ABAS-016 e RN-CONFIG-010: a aba de consulta nova nasce no lugar da preferência, lida na hora (mudar a preferência não muda as abas abertas).
   const openQueryTab = useCallback(
-    (connectionId: string | null, sql = "", database?: string) =>
-      addTab({ id: crypto.randomUUID(), title: `consulta-${nextNumber.current++}.sql`, connectionId, ...inDatabase(database), sessionId: null, sql, resultPlace: newTabPlace(resultPlacePreference(queryClient)) }),
+    (connectionId: string | null, sql = "", database?: string, title?: string) =>
+      addTab({ id: crypto.randomUUID(), title: title ?? `consulta-${nextNumber.current++}.sql`, connectionId, ...inDatabase(database), sessionId: null, sql, resultPlace: newTabPlace(resultPlacePreference(queryClient)) }),
     [addTab, queryClient],
   );
 

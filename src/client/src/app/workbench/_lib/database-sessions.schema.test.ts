@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { databaseSessionSchema, objectNamesSchema, referencingForeignKeysSchema } from "./database-sessions.schema";
+import { columnsSchema, databaseSessionSchema, objectNamesSchema, referencingForeignKeysSchema, viewDefinitionSchema } from "./database-sessions.schema";
 
 describe("databaseSessionSchema", () => {
   it("a resposta completa passa", () => {
@@ -26,6 +26,32 @@ describe("databaseSessionSchema", () => {
     expect(databaseSessionSchema.safeParse({ database: "mes" }).success).toBe(false);
     expect(databaseSessionSchema.safeParse({ id: "", database: "mes" }).success).toBe(false);
     expect(databaseSessionSchema.safeParse({ id: "s-1" }).success).toBe(false);
+  });
+});
+
+describe("columnsSchema (RN-CAT-012 e 013: a identidade e a collation)", () => {
+  const column = { name: "id", type: "integer", isNullable: false, isPrimaryKey: true, position: 1, defaultValue: null, generated: "always", comment: null };
+
+  it("a identidade e a collation passam como vieram", () => {
+    expect(columnsSchema.parse([{ ...column, identity: true, collation: "C" }])[0]).toMatchObject({ identity: true, collation: "C" });
+    expect(columnsSchema.parse([{ ...column, identity: false, collation: null }])[0]).toMatchObject({ identity: false, collation: null });
+  });
+
+  it("as duas são opcionais, e fora do formato valem nulas: a lista de colunas não cai por elas", () => {
+    expect(columnsSchema.parse([column])).toEqual([column]);
+    expect(columnsSchema.parse([{ ...column, identity: "sim", collation: 7 }])[0]).toMatchObject({ identity: null, collation: null });
+  });
+});
+
+describe("viewDefinitionSchema (RN-CAT-006: GET …/views/{view}/definition)", () => {
+  it("o texto passa como veio, com as quebras de linha, e o nulo é resposta", () => {
+    expect(viewDefinitionSchema.parse({ definition: " SELECT 1\n  FROM t;" })).toEqual({ definition: " SELECT 1\n  FROM t;" });
+    expect(viewDefinitionSchema.parse({ definition: null })).toEqual({ definition: null });
+  });
+
+  it("sem o campo, ou com outra coisa nele, a resposta é recusada", () => {
+    expect(viewDefinitionSchema.safeParse({}).success).toBe(false);
+    expect(viewDefinitionSchema.safeParse({ definition: 1 }).success).toBe(false);
   });
 });
 

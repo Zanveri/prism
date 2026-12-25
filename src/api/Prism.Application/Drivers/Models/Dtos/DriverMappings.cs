@@ -15,6 +15,7 @@ internal static class DriverMappings
             Version = driver.Version,
             SizeBytes = driver.SizeBytes,
             License = driver.License,
+            DependencyLicenses = driver.DependencyLicenses,
             PlatformNote = driver.PlatformNote,
             Progress = driver.Progress,
             Error = driver.Error is null ? null : new DriverErrorDto(CodeOf(driver.Error.Kind), driver.Error.Detail),

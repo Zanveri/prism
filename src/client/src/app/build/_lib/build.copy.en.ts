@@ -194,6 +194,8 @@ export const buildCopyEn: BuildCopy = {
       `${table} is marked to be dropped, but another table that stays in the model still has an FK to it.`,
     e14: (table: string) =>
       `${table} is an existing table with a change to the PK, auto-increment or schema, which does not fit the automatic ALTER.`,
+    e15: (engine: string) =>
+      `This model targets ${engine}, and Build only generates DDL for PostgreSQL, Db2 and Informix. The DDL shown does not work for it.`,
     w1: (table: string) =>
       `The new table ${table} has no primary key. Without a PK, duplicate rows are not blocked and FKs have nothing to point to.`,
     w2: (

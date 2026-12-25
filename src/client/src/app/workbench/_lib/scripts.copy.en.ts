@@ -89,7 +89,7 @@ export const scriptsCopyEn: ScriptsCopy = {
   noConnection: {
     title: "This tab has no connection",
     description: "The connection the script was saved on no longer exists. Choose another to run it.",
-    descriptionTab: "This tab's connection no longer exists. Choose another to run.",
+    descriptionTab: "This tab has no connection. Choose one to run.",
     descriptionGeneric: "Generic script: choose the connection it will run on.",
     connectedMark: "connected",
     label: "Connection",

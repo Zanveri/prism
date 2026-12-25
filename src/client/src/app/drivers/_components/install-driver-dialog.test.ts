@@ -23,6 +23,7 @@ const ibm: Driver = {
   version: "12.1.3",
   sizeBytes: 115343360,
   license: { name: "IBM International Program License Agreement", url: licenseUrl },
+  dependencyLicenses: [],
   platformNote: null,
   progress: null,
   error: null,
@@ -107,6 +108,22 @@ describe("o diálogo de instalação (item C)", () => {
     expect(markup).not.toContain("<b>x");
     expect(hasHref(markup)).toBe(false);
     expect(markup).not.toContain("<a ");
+  });
+
+  it("a licença diferente de um pacote que vem junto também se lê antes do aceite, com o endereço como texto (RN-DRIVER-003)", () => {
+    const driver: Driver = { ...ibm, dependencyLicenses: [{ name: "Termos da Microsoft", url: "https://exemplo.local/termos", packages: ["Pacote.Nativo", "Outro.Pacote"] }] };
+    const markup = render({ driver, accepted: true });
+
+    expect(markup).toContain("Também inclui");
+    expect(markup).toContain("Pacote.Nativo, Outro.Pacote: Termos da Microsoft");
+    expect(markup).toContain("https://exemplo.local/termos");
+    expect(hasHref(markup)).toBe(false);
+    expect(isDisabled(submitButton(markup))).toBe(false);
+  });
+
+  it("sem dependência com outra licença, nada a mais aparece; com uma que não se pode ler, o driver não se instala", () => {
+    expect(render()).not.toContain("Também inclui");
+    expect(isDisabled(submitButton(render({ driver: { ...ibm, dependencyLicenses: [null] }, accepted: true })))).toBe(true);
   });
 
   it("sem licença no catálogo o driver não pode ser instalado, nem com o aceite", () => {

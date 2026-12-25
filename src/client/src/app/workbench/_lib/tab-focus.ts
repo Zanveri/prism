@@ -16,31 +16,42 @@ export type FocusRegion = "strip" | "content" | "outside";
 /** Para onde o foco vai: à entrada da aba ativa, à aba dela na faixa, ou à linha do navegador que o Tab alcança. */
 export type FocusDestination = "entry" | "strip" | "navigator";
 
-const dialogOrMenu = '[aria-modal="true"], dialog[open], [role="menu"]';
-const listbox = '[role="listbox"]';
+const modal = '[aria-modal="true"], dialog[open]';
 
 /**
  * Um diálogo modal, um menu ou uma lista aberta. Vale para a leitura do foco (o que está dentro deles não conta como região: o diálogo que se fecha devolve o
  * foco a quem o tinha) e para os atalhos da janela, que não agem por baixo deles.
+ *
+ * O papel `listbox` não entra: ele diz o que a lista é, e não que ela está aberta. A de papéis das Permissões faz parte da tela, e contada aqui ela parava os
+ * atalhos da janela inteira. Quem diz que uma lista está aberta é quem a abre: o `combobox`, ou o botão com `aria-haspopup`, com `aria-expanded`.
  */
-const popup = `${dialogOrMenu}, ${listbox}`;
+const popup = `${modal}, [role="menu"], [role="combobox"][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]`;
 
-/** Há um diálogo modal, um menu ou uma lista aberta na página? */
-export function popupOpen(page: Pick<Document, "querySelector"> = document): boolean {
-  return page.querySelector(popup) !== null;
+/** A lista de sugestões do CodeMirror (o editor SQL e o filtro dos Registros), que mora num `.cm-tooltip`, no `body`: o editor não diz que ela está aberta. */
+const editorList = '.cm-tooltip [role="listbox"]';
+
+/** Algum está à mostra? O que ficou na página escondido (a aba atrás de outra, a tela que fica montada, o menu fechado do diagrama) não está aberto para ninguém. */
+function anyShown(page: Pick<Document, "querySelectorAll">, selector: string): boolean {
+  return [...page.querySelectorAll(selector)].some((element) => element.checkVisibility?.() !== false);
 }
 
-/** A lista de sugestões do CodeMirror (o editor SQL e o filtro dos Registros): um `listbox` dentro de um `.cm-tooltip`, no `body`. */
-const editorList = ".cm-tooltip";
+/** Há um diálogo modal aberto na página? */
+export function modalOpen(page: Pick<Document, "querySelectorAll"> = document): boolean {
+  return anyShown(page, modal);
+}
+
+/** Há um diálogo modal, um menu ou uma lista aberta na página? */
+export function popupOpen(page: Pick<Document, "querySelectorAll"> = document): boolean {
+  return anyShown(page, `${popup}, ${editorList}`);
+}
 
 /**
  * Há um diálogo, um menu ou uma lista que TOMOU o foco? É o `popupOpen` sem a lista de sugestões do CodeMirror: ela é do editor que tem o foco, e fecha quando ele o
  * perde, mas ainda está na página quando a aba que a pessoa abriu (o Ctrl+clique no nome de uma tabela, com a lista aberta de uma digitação) esconde o painel do editor.
  * Contada como popup, ela bloquearia o foco da aba nova, que cairia no corpo da página.
  */
-export function popupTakesFocus(page: Pick<Document, "querySelector" | "querySelectorAll">): boolean {
-  if (page.querySelector(dialogOrMenu) !== null) return true;
-  return [...page.querySelectorAll(listbox)].some((list) => list.closest(editorList) === null);
+export function popupTakesFocus(page: Pick<Document, "querySelectorAll">): boolean {
+  return anyShown(page, popup);
 }
 
 /**

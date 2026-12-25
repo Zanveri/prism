@@ -28,6 +28,7 @@ import type {
   ModelForeignKey,
   ModelTable,
 } from "./build-model.schema";
+import { defaultBuildEngines } from "./build-model.schema";
 import { buildCopy } from "./build.copy";
 import { buildUiCopy } from "./build-ui.copy";
 
@@ -46,6 +47,7 @@ export type ProblemCode =
   | "E12"
   | "E13"
   | "E14"
+  | "E15"
   | "W1"
   | "W2"
   | "W3"
@@ -320,6 +322,11 @@ export function checkModel(
   };
 
   const activeTables = model.tables.filter((t) => !t.dropInDatabase);
+
+  // E15: the model was saved for a database whose DDL the generator does not write; its text would come out in PostgreSQL syntax
+  if (!defaultBuildEngines.includes(engine)) {
+    pushProblem("E15", "error", null, null, buildCopy.problems.e15(rules.label));
+  }
 
   // E1: empty or control char in table, column, constraint, or index name
   for (const table of activeTables) {
