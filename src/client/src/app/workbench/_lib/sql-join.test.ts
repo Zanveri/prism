@@ -89,13 +89,13 @@ describe("joinSuggestions: depois de JOIN (RN-SQL-025)", () => {
   it("a chave que sai da tabela do comando: a condição com a coluna da tabela nova à esquerda", () => {
     const pedidos = stated("pedidos", "p", [out("fk_pedidos_cliente", ["cliente_id"], "clientes", ["id"])]);
 
-    expect(joinSuggestions({ ...base, tables: [pedidos], used: new Set(["p"]) })).toEqual([{ label: "clientes c ON c.id = p.cliente_id", detail: "fk_pedidos_cliente" }]);
+    expect(joinSuggestions({ ...base, tables: [pedidos], used: new Set(["p"]) })).toEqual([{ label: "clientes c ON c.id = p.cliente_id", detail: "fk_pedidos_cliente", table: "clientes" }]);
   });
 
   it("a chave que chega à tabela do comando (a outra a referencia)", () => {
     const pedidos = stated("pedidos", "p", [], [into("fk_itens_pedido", "public", "itens_pedido", ["pedido_id"], ["id"])]);
 
-    expect(joinSuggestions({ ...base, tables: [pedidos], used: new Set(["p"]) })).toEqual([{ label: "itens_pedido ip ON ip.pedido_id = p.id", detail: "fk_itens_pedido" }]);
+    expect(joinSuggestions({ ...base, tables: [pedidos], used: new Set(["p"]) })).toEqual([{ label: "itens_pedido ip ON ip.pedido_id = p.id", detail: "fk_itens_pedido", table: "itens_pedido" }]);
   });
 
   it("a chave composta junta as colunas com AND, na ordem da chave", () => {
@@ -156,8 +156,8 @@ describe("joinSuggestions: depois de JOIN (RN-SQL-025)", () => {
     const funcionarios = (qualifier: string) => stated("funcionarios", qualifier, [out("fk_gerente", ["gerente_id"], "funcionarios", ["id"])], [into("fk_gerente", "public", "funcionarios", ["gerente_id"], ["id"])]);
 
     expect(joinSuggestions({ ...base, tables: [funcionarios("f")], used: new Set(["f"]) })).toEqual([
-      { label: "funcionarios f2 ON f2.id = f.gerente_id", detail: "fk_gerente" },
-      { label: "funcionarios f2 ON f2.gerente_id = f.id", detail: "fk_gerente" },
+      { label: "funcionarios f2 ON f2.id = f.gerente_id", detail: "fk_gerente", table: "funcionarios" },
+      { label: "funcionarios f2 ON f2.gerente_id = f.id", detail: "fk_gerente", table: "funcionarios" },
     ]);
     expect(labels(joinSuggestions({ ...base, tables: [funcionarios("funcionarios")], usesAliases: false, used: new Set(["funcionarios"]) }))).toEqual(["funcionarios f ON f.id = funcionarios.gerente_id", "funcionarios f ON f.gerente_id = funcionarios.id"]);
   });
@@ -213,7 +213,7 @@ describe("joinSuggestions: depois de JOIN (RN-SQL-025)", () => {
   it("o Db2: nomes em maiúsculas crus, o esquema do usuário omitido, o apelido novo em minúsculas", () => {
     const pedidos = stated("PEDIDOS", "P", [out("FK_CLIENTE", ["CLIENTE_ID"], "CLIENTES", ["ID"], "MARIA")], [], "MARIA");
 
-    expect(joinSuggestions({ ...base, engine: db2, defaultSchemas: ["MARIA"], tables: [pedidos], used: new Set(["p"]) })).toEqual([{ label: "CLIENTES c ON c.ID = P.CLIENTE_ID", detail: "FK_CLIENTE" }]);
+    expect(joinSuggestions({ ...base, engine: db2, defaultSchemas: ["MARIA"], tables: [pedidos], used: new Set(["p"]) })).toEqual([{ label: "CLIENTES c ON c.ID = P.CLIENTE_ID", detail: "FK_CLIENTE", table: "CLIENTES" }]);
     const other = stated("PEDIDOS", "P", [out("FK_CLIENTE", ["CLIENTE_ID"], "CLIENTES", ["ID"], "ERP")], [], "MARIA");
     expect(labels(joinSuggestions({ ...base, engine: db2, defaultSchemas: ["MARIA"], tables: [other], used: new Set(["p"]) }))).toEqual(["ERP.CLIENTES c ON c.ID = P.CLIENTE_ID"]);
   });
@@ -228,8 +228,8 @@ describe("joinSuggestions: depois de JOIN (RN-SQL-025)", () => {
     const pedidos = stated("pedidos", "p", [out("fk_cobranca", ["cobranca_id"], "enderecos", ["id"]), out("fk_entrega", ["entrega_id"], "enderecos", ["id"])]);
 
     expect(joinSuggestions({ ...base, tables: [pedidos], used: new Set(["p"]) })).toEqual([
-      { label: "enderecos e ON e.id = p.cobranca_id", detail: "fk_cobranca" },
-      { label: "enderecos e ON e.id = p.entrega_id", detail: "fk_entrega" },
+      { label: "enderecos e ON e.id = p.cobranca_id", detail: "fk_cobranca", table: "enderecos" },
+      { label: "enderecos e ON e.id = p.entrega_id", detail: "fk_entrega", table: "enderecos" },
     ]);
   });
 

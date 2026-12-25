@@ -5,6 +5,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import type { Engine } from "@/components/ui/engine-tag";
 
 import { gridFilterCopy } from "./grid-filter.copy";
+import { containingNames, type CatalogCompletion } from "./name-completion";
 import { completionCopy } from "./sql-completion.copy";
 import { sqlName } from "./sql-completion";
 import { nameClosings } from "./sql-statements";
@@ -43,7 +44,7 @@ export function filterCompletionSource(columns: () => readonly FilterColumn[], e
     const opening = context.state.sliceDoc(node.from, node.from + 1);
     if (node.name === "QuotedIdentifier" && nameClosings[opening] !== undefined) {
       const currentEngine = engine();
-      const options = columns().map((column): Completion => ({ label: quoteOpened(column.name, currentEngine, opening), type: "property", ...(column.type === undefined ? {} : { detail: column.type }) }));
+      const options = columns().map((column): CatalogCompletion => ({ label: quoteOpened(column.name, currentEngine, opening), raw: column.name, type: "property", ...(column.type === undefined ? {} : { detail: column.type }) }));
       return { from: node.from, to: context.pos, options, filter: true };
     }
 
@@ -63,9 +64,9 @@ export function filterCompletionSource(columns: () => readonly FilterColumn[], e
 
     const written = (name: string) => sqlName(name, engine());
     const options: Completion[] = [
-      ...columns().map((column): Completion => {
+      ...columns().map((column): CatalogCompletion => {
         const apply = written(column.name);
-        return { label: column.name, type: "property", boost: 1, ...(apply === column.name ? {} : { apply }), detail: column.type ?? copy.column };
+        return { label: column.name, raw: column.name, type: "property", boost: 1, ...(apply === column.name ? {} : { apply }), detail: column.type ?? copy.column };
       }),
       ...filterKeywords.map((keyword): Completion => ({ label: keyword, type: "keyword", boost: -1, detail: copy.keyword })),
     ];
@@ -82,12 +83,13 @@ type FilterCompletionOptions = {
 
 /**
  * O autocompletar do campo de filtro (RN-TABELA-011), no molde do editor (RN-CONFIG-004): a lista abre sem nada escolhido (Enter segue aplicando o filtro até
- * a pessoa descer com as setas), filtra por prefixo, Esc a fecha, e Ctrl+Espaço a abre sempre, também com o autocompletar ao digitar desligado.
+ * a pessoa descer com as setas), filtra pelo que foi digitado, Esc a fecha, e Ctrl+Espaço a abre sempre, também com o autocompletar ao digitar desligado.
  */
 export function filterCompletion({ columns, engine, activateOnTyping }: FilterCompletionOptions): Extension {
   return [
     autocompletion({
-      override: [filterCompletionSource(columns, engine)],
+      // A coluna se acha também pelo meio (RN-SQL-026); as palavras do filtro, só pelo começo.
+      override: [containingNames(filterCompletionSource(columns, engine))],
       activateOnTyping,
       selectOnOpen: false,
       filterStrict: true,

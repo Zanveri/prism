@@ -8,6 +8,7 @@ import type { Engine } from "@/components/ui";
 
 import type { ObjectNames } from "./database-sessions.schema";
 import { databaseOfKey } from "./database-sessions.service";
+import { containingNames, type CatalogCompletion } from "./name-completion";
 import type { NavNode } from "./navigator-model";
 import { levelPathOf, type CachedLevel } from "./navigator-search";
 import { getSharedSchemaCompletion } from "./sql-catalog-cache";
@@ -177,7 +178,7 @@ export function completionNamespace(levels: readonly CachedLevel[], engine: Engi
  * A sugestão de um nome do catálogo. `raw` é o nome como o catálogo o devolve (o rótulo) e `prefix`, o que vai antes dele no texto (o esquema, no nível de
  * cima); ficam na sugestão para a pessoa que já abriu as aspas receber a mesma coisa bem escrita (`namesSource`).
  */
-export type NameCompletion = Completion & { raw: string; prefix: string };
+export type NameCompletion = CatalogCompletion & { prefix: string };
 
 /** A sugestão de um nome, com o que ela insere (`apply`) quando é outra coisa que o nome dela: o nome entre aspas, ou com o esquema na frente. */
 function named(completion: Completion, apply: string, prefix = ""): NameCompletion {
@@ -327,7 +328,9 @@ function keywordsSource(dialect: SQLDialect): CompletionSource {
 export function sqlCompletion({ dialect, engine, levels, objectNames, schemaCompletion, blankLines, shared, catalog, variables }: SqlCompletionOptions): Extension {
   // Onde a fonte das colunas completa `nome.`, a de nomes se cala: as colunas do cache saem de lá, com o tipo, e não duas vezes.
   const names = namesSource(levels, dialect, engine, objectNames, schemaCompletion, blankLines, shared);
-  const sql = [keywordsSource(dialect), catalog === undefined ? names : unlessOwned(names, catalog.owns), ...(catalog?.sources ?? [])];
+  // Os nomes do catálogo se acham também pelo meio (RN-SQL-026); as palavras-chave, só pelo começo.
+  const catalogNames = [catalog === undefined ? names : unlessOwned(names, catalog.owns), ...(catalog?.sources ?? [])].map(containingNames);
+  const sql = [keywordsSource(dialect), ...catalogNames];
 
   return [
     autocompletion({
@@ -335,7 +338,8 @@ export function sqlCompletion({ dialect, engine, levels, objectNames, schemaComp
       // escreve em minúsculas; com a conversão para maiúsculas ligada, a palavra vira `SELECT` quando a pessoa digita o que vem depois (`sql-keyword-case.ts`).
       override: variables === undefined ? sql : [...sql.map((source) => unlessQuiet(source, variables.quietsSql)), ...variables.sources],
       selectOnOpen: false,
-      // Só o que começa com o que foi digitado: a busca aproximada traria `var_pop` e `snapshot` para `apo`, e ruído demais para quem sabe o que escreve.
+      // Só o que começa com o que foi digitado: a busca aproximada traria `var_pop` e `snapshot` para `apo`, e ruído demais para quem sabe o que escreve. O nome do
+      // catálogo que só contém o digitado passa por aqui com o rótulo cortado no trecho (`containingNames`).
       filterStrict: true,
       icons: false,
       optionClass: (completion) => (completion.type === "keyword" || completion.type === "type" ? "cm-completion-keyword" : ""),

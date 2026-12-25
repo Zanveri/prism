@@ -267,8 +267,15 @@ describe("windowKeyAction: o que a raiz da janela do resultado faz com as teclas
     }
   });
 
+  it("as de andar entre as abas também não (RN-ABAS-020 e 021): a janela do resultado não tem faixa", () => {
+    for (const stopped of [key({ key: "PageUp" }), key({ key: "PageDown" }), key({ key: "Tab" }), key({ key: "Tab", shiftKey: true })]) {
+      expect(windowKeyAction(stopped)).toBe("stop");
+    }
+    expect(windowKeyAction(key({ key: "Tab", ctrlKey: false }))).toBeNull();
+  });
+
   it("as demais seguem: F5, Alt+X, Ctrl+S, Ctrl+C, as setas, e as mesmas teclas com outro modificador", () => {
-    for (const passing of [key({ key: "F5", ctrlKey: false }), key({ key: "x", ctrlKey: false, altKey: true }), key({ key: "s" }), key({ key: "c" }), key({ key: "ArrowDown", ctrlKey: false }), key({ key: "PageUp" }), key({ key: "w", shiftKey: true }), key({ key: "w", altKey: true }), key({ key: "e" }), key({ key: "b", shiftKey: true }), key({ key: "w", ctrlKey: false })]) {
+    for (const passing of [key({ key: "F5", ctrlKey: false }), key({ key: "x", ctrlKey: false, altKey: true }), key({ key: "s" }), key({ key: "c" }), key({ key: "ArrowDown", ctrlKey: false }), key({ key: "PageUp", ctrlKey: false }), key({ key: "w", shiftKey: true }), key({ key: "w", altKey: true }), key({ key: "e" }), key({ key: "b", shiftKey: true }), key({ key: "w", ctrlKey: false })]) {
       expect(windowKeyAction(passing)).toBeNull();
     }
   });

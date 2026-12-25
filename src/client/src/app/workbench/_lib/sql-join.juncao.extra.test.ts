@@ -32,7 +32,7 @@ type JoinCase = {
 };
 
 const run = ({ tables, used, usesAliases = true, engine = postgres, defaultSchemas = ["public"] }: Pick<JoinCase, "tables" | "used" | "usesAliases" | "engine" | "defaultSchemas">) =>
-  joinSuggestions({ tables, used: new Set(used), usesAliases, engine, defaultSchemas });
+  joinSuggestions({ tables, used: new Set(used), usesAliases, engine, defaultSchemas }).map(({ label, detail }) => ({ label, detail }));
 
 const suggestions = (expected: Expected) => expected.map(([label, detail]) => ({ label, detail }));
 

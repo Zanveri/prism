@@ -3,6 +3,7 @@ import type { Connection } from "@/app/connections/_lib/connections.schema";
 import type { HistoryItem, HistoryPage } from "./history.service";
 import type { ScriptSummary } from "./scripts.schema";
 import { sqlFilesCopy } from "./sql-files.copy";
+import { workbenchCopy } from "./workbench.copy";
 
 export const RECENT_QUERY_WINDOW_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -155,6 +156,9 @@ export function homeShortcuts(isMac: boolean): HomeShortcutItem[] {
     { label: "Alternar editor e resultado", keys: "F6" },
     { label: "Fechar aba ativa", keys: `${mod}+W` },
     { label: "Ir para uma aba", keys: `${mod}+1..9` },
+    // RN-ABAS-020 e 021: as teclas são as mesmas no macOS, com o Ctrl.
+    { label: workbenchCopy.tabs.shortcuts.neighbor, keys: "Ctrl+PageUp/PageDown" },
+    { label: workbenchCopy.tabs.shortcuts.lastUsed, keys: "Ctrl+Tab" },
     { label: "Duplo clique na barra de abas", keys: "Novo script" },
   ];
 }

@@ -208,15 +208,15 @@ export type WindowKey = "back" | "stop";
 
 /**
  * As teclas da janela do resultado que não sobem pela árvore do React até a janela da aba (RN-ABAS-015 e 017). O Ctrl+W (Cmd+W no macOS) volta o resultado ao
- * painel. O Ctrl+Shift+PageUp e PageDown da faixa, o Ctrl+9 da conexão, o Ctrl+B e o Ctrl+Shift+E do navegador e o Ctrl+, de Configurações são do que a janela do
- * resultado não tem: não fazem nada. As demais (F5, F6, Alt+X, Ctrl+S, as da grade) seguem.
+ * painel. O Ctrl+PageUp, o Ctrl+PageDown (também com o Shift) e o Ctrl+Tab da faixa, o Ctrl+9 da conexão, o Ctrl+B e o Ctrl+Shift+E do navegador e o Ctrl+, de
+ * Configurações são do que a janela do resultado não tem: não fazem nada. As demais (F5, F6, Alt+X, Ctrl+S, as da grade) seguem.
  */
 export function windowKeyAction(event: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): WindowKey | null {
   if (event.altKey || !(event.ctrlKey || event.metaKey)) return null;
 
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (key === "w" && !event.shiftKey) return "back";
-  if ((key === "PageUp" || key === "PageDown") && event.shiftKey) return "stop";
+  if (key === "PageUp" || key === "PageDown" || key === "Tab") return "stop";
   if (key === "9" && !event.shiftKey) return "stop";
   if (key === "b" && !event.shiftKey) return "stop";
   if (key === "e" && event.shiftKey) return "stop";

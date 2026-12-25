@@ -119,6 +119,8 @@ const pt = {
     closeAll: "Fechar todas",
     closeShortcut: "Ctrl+W",
     closeShortcutMac: "Cmd+W",
+    // RN-ABAS-020 e 021: na lista de atalhos da tela inicial.
+    shortcuts: { neighbor: "Aba anterior ou seguinte", lastUsed: "Última aba usada" },
     // "Fechar todas", "Fechar as outras" e "Fechar as da direita" perguntam UMA vez quando alguma aba que fecha é consulta com SQL digitado: o que fecha não volta
     // na próxima entrada (RN-ABAS-006 e 007).
     confirmClose: {

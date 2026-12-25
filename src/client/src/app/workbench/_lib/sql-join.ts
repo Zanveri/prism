@@ -36,8 +36,8 @@ export type StatementTable = TableName & {
   qualified?: boolean;
 };
 
-/** Uma sugestão: o texto que entra (`label`) e a chave que a motivou (`detail`). */
-export type LinkSuggestion = { label: string; detail: string };
+/** Uma sugestão: o texto que entra (`label`) e a chave que a motivou (`detail`); depois de `JOIN`, também a tabela nova (`table`), que se acha pelo meio do nome (RN-SQL-026). */
+export type LinkSuggestion = { label: string; detail: string; table?: string };
 
 const sameTable = (a: TableName, b: TableName) => a.schema === b.schema && a.name === b.name;
 
@@ -130,7 +130,7 @@ export function joinSuggestions({ tables, used, usesAliases, engine, defaultSche
       const key = `${label}\u0000${link.name}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      suggestions.push({ label, detail: link.name });
+      suggestions.push({ label, detail: link.name, table: link.table.name });
     }
   }
 
