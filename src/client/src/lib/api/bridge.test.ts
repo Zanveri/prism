@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { chooseExportDestination, chooseImportSource, claimVerification, closeResultWindow, copyExport, currentAppZoom, deliverExport, finishVerification, importSourceStatus, focusResultWindow, onAppZoomChanged, onResultWindowClosed, onResultWindowState, onVerificationPeer, onWindowCloseRequested, readDataFolder, releaseExportDestination, releaseImportSource, requestAppZoom, requestResultWindow, resultWindowsAvailable, revealExport, setResultWindowTitle, tellResultWindowReady, transfersAvailable } from "./bridge";
+import { chooseExportDestination, chooseImportSource, claimVerification, closeResultWindow, copyExport, currentAppZoom, deliverExport, finishVerification, importSourceStatus, focusResultWindow, onAppZoomChanged, onResultWindowClosed, onResultWindowState, onVerificationPeer, onWindowCloseRequested, openSqlFiles, readDataFolder, releaseExportDestination, releaseImportSource, requestAppZoom, requestResultWindow, resultWindowsAvailable, revealExport, saveSqlFile, setResultWindowTitle, sqlFilesAvailable, tellResultWindowReady, transfersAvailable } from "./bridge";
 
 /** A ponte com só o que a pasta de dados usa: o resto não importa aqui. */
 const bridgeAnswering = (reply: () => Promise<unknown>) => vi.stubGlobal("window", { prism: { getDataFolder: reply } });
@@ -269,6 +269,48 @@ describe("o arquivo das importações de dados (RN-IMPORT-018), do lado da tela"
     expect(calls).toEqual([{ fileId }]);
     vi.stubGlobal("window", {});
     await expect(releaseImportSource(fileId)).resolves.toBeUndefined();
+  });
+});
+
+describe("abrir e salvar arquivos .sql (RN-ARQUIVO-001 a 006), do lado da tela", () => {
+  const sqlFilesWith = (sqlFiles: Record<string, unknown>) => vi.stubGlobal("window", { prism: { sqlFiles: { available: true, ...sqlFiles } } });
+
+  it("`sqlFilesAvailable`: só com a ponte do Electron", () => {
+    sqlFilesWith({});
+    expect(sqlFilesAvailable()).toBe(true);
+    for (const window of [{}, { prism: {} }, { prism: { sqlFiles: { available: false } } }]) {
+      vi.stubGlobal("window", window);
+      expect(sqlFilesAvailable()).toBe(false);
+    }
+  });
+
+  it("abrir: a resposta é conferida com o schema, o caminho a mais é jogado fora, e o que não confere é `error`", async () => {
+    sqlFilesWith({ open: async () => ({ status: "opened", files: [{ status: "read", name: "clientes", sql: "select 1", path: "/home/<nome>/clientes.sql" }, { status: "tooLarge", name: "grande.sql" }] }) });
+    expect(await openSqlFiles()).toEqual({ status: "opened", files: [{ status: "read", name: "clientes", sql: "select 1" }, { status: "tooLarge", name: "grande.sql" }] });
+
+    sqlFilesWith({ open: async () => ({ status: "canceled" }) });
+    expect(await openSqlFiles()).toEqual({ status: "canceled" });
+
+    for (const open of [async () => null, async () => ({ status: "opened", files: [{ status: "read", name: "a" }] }), async () => Promise.reject(new Error("boom"))]) {
+      sqlFilesWith({ open });
+      expect(await openSqlFiles()).toEqual({ status: "error" });
+    }
+    vi.stubGlobal("window", {});
+    expect(await openSqlFiles()).toEqual({ status: "error" });
+  });
+
+  it("salvar: o pedido vai inteiro, e a ponte que falha ou responde fora da forma é a gravação que falhou, com a frase dada", async () => {
+    const asked: unknown[] = [];
+    sqlFilesWith({ save: async (request: unknown) => (asked.push(request), { status: "saved", fileName: "a.sql" }) });
+    expect(await saveSqlFile({ name: "a", sql: "select 1" }, "não gravou")).toEqual({ status: "saved", fileName: "a.sql" });
+    expect(asked).toEqual([{ name: "a", sql: "select 1" }]);
+
+    sqlFilesWith({ save: async () => ({ status: "failed", message: "não há espaço" }) });
+    expect(await saveSqlFile({ name: "a", sql: "" }, "não gravou")).toEqual({ status: "failed", message: "não há espaço" });
+    for (const save of [async () => ({ status: "saved" }), async () => Promise.reject(new Error("boom"))]) {
+      sqlFilesWith({ save });
+      expect(await saveSqlFile({ name: "a", sql: "" }, "não gravou")).toEqual({ status: "failed", message: "não gravou" });
+    }
   });
 });
 

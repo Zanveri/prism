@@ -3,7 +3,7 @@ import { chmod, open, readFile, realpath, rename, stat, unlink } from "node:fs/p
 import { basename, dirname, extname, join, parse, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 
-import { fileTransferCopy } from "./file-transfer.copy";
+import { fileTransferCopy, type FileTransferCopy } from "./file-transfer.copy";
 import { exportFileName } from "./file-name";
 import type { Locale } from "./locale";
 import {
@@ -85,14 +85,36 @@ async function exists(path: string): Promise<boolean> {
 
 const defaultCopy = (from: string, to: string, signal: AbortSignal) => pipeline(createReadStream(from), createWriteStream(to, { flags: "wx" }), { signal });
 
+/** O caminho para comparar com outro: no Windows e no macOS, sem diferenciar maiúsculas. */
+const comparablePath = (path: string, platform: NodeJS.Platform) => (platform === "win32" || platform === "darwin" ? path.toLowerCase() : path);
+
+/** A pasta (já resolvida pelo `realpath`) é a pasta de dados do Prism, ou está dentro dela? Nada que a pessoa salva vai para lá (os cofres). */
+export async function insideDataDir(realFolder: string, { dataDir, platform }: Pick<TransferDeskDeps, "dataDir" | "platform">): Promise<boolean> {
+  const data = comparablePath(await realpath(dataDir).catch(() => dataDir), platform);
+  const folder = comparablePath(realFolder, platform);
+  return folder === data || folder.startsWith(data.endsWith(sep) ? data : `${data}${sep}`);
+}
+
+/** Por que o arquivo não foi gravado, com a frase da tela, sem caminho (RN-EXPORT-020 e RN-ARQUIVO-006). */
+export function writeFailure(error: unknown, { targetExists, platform, text }: { targetExists: boolean; platform: NodeJS.Platform; text: FileTransferCopy }): { reason: DeliveryFailureReason; message: string } {
+  const code = codeOf(error);
+  const known = (reason: Exclude<DeliveryFailureReason, "other">) => ({ reason, message: text.desk.delivery[reason] });
+  if (code === "ENOSPC" || code === "EDQUOT") return known("diskFull");
+  if (code === "ENOENT" || code === "ENOTDIR") return known("folderMissing");
+  if (code === "EBUSY" || code === "ETXTBSY") return known("inUse");
+  // No Windows, a planilha aberta no Excel prende o arquivo, e o sistema responde "sem permissão" ao substituí-lo.
+  if ((code === "EPERM" || code === "EACCES") && platform === "win32" && targetExists) return known("inUse");
+  if (code === "EPERM" || code === "EACCES" || code === "EROFS") return known("notWritable");
+  return { reason: "other", message: text.desk.delivery.other(code) };
+}
+
 export function createTransferDesk(deps: TransferDeskDeps) {
   const transfersDir = join(deps.dataDir, "transfers");
   // As frases da entrega que falhou, sem caminho (RN-EXPORT-020; `file-transfer.copy.ts`): a tela as mostra depois de "<arquivo> não foi gravado: ".
   const text = fileTransferCopy(deps.locale);
   const move = deps.move ?? rename;
   const copy = deps.copy ?? defaultCopy;
-  const caseless = deps.platform === "win32" || deps.platform === "darwin";
-  const comparable = (path: string) => (caseless ? path.toLowerCase() : path);
+  const comparable = (path: string) => comparablePath(path, deps.platform);
 
   const destinations = new Map<string, Destination>();
   const deliveries = new Map<string, Delivery>();
@@ -105,17 +127,6 @@ export function createTransferDesk(deps: TransferDeskDeps) {
   const releases = new Map<number, number>();
   let releasesOfAll = 0;
   const releaseMark = (windowId: number) => `${releases.get(windowId) ?? 0}/${releasesOfAll}`;
-
-  async function insideDataDir(realFolder: string): Promise<boolean> {
-    let data: string;
-    try {
-      data = comparable(await realpath(deps.dataDir));
-    } catch {
-      data = comparable(deps.dataDir);
-    }
-    const folder = comparable(realFolder);
-    return folder === data || folder.startsWith(data.endsWith(sep) ? data : `${data}${sep}`);
-  }
 
   /**
    * A pasta aceita gravação? Um arquivo vazio de nome aleatório, criado e apagado: sem isso, a pessoa só saberia no fim de uma exportação longa. Responde o
@@ -159,7 +170,7 @@ export function createTransferDesk(deps: TransferDeskDeps) {
       return { status: "notWritable" };
     }
     // Dentro da pasta de dados (os cofres, as preferências, `transfers`) a exportação nunca grava.
-    if (await insideDataDir(realFolder)) return { status: "notWritable" };
+    if (await insideDataDir(realFolder, deps)) return { status: "notWritable" };
     const fileMode = await writable(realFolder);
     if (fileMode === null) return { status: "notWritable" };
     // O sistema perguntou antes de substituir só o nome que ele devolveu. Com a extensão posta aqui, o `nome.ext` que já existia nunca foi confirmado: conta
@@ -206,18 +217,6 @@ export function createTransferDesk(deps: TransferDeskDeps) {
     }
     // O pronto que não se apaga agora (no Windows, preso por outro programa) a API apaga ao esquecer o trabalho, ou na partida seguinte.
     await unlink(ready).catch(() => undefined);
-  }
-
-  function failureOf(error: unknown, targetExists: boolean): { reason: DeliveryFailureReason; message: string } {
-    const code = codeOf(error);
-    const known = (reason: Exclude<DeliveryFailureReason, "other">) => ({ reason, message: text.desk.delivery[reason] });
-    if (code === "ENOSPC" || code === "EDQUOT") return known("diskFull");
-    if (code === "ENOENT" || code === "ENOTDIR") return known("folderMissing");
-    if (code === "EBUSY" || code === "ETXTBSY") return known("inUse");
-    // No Windows, a planilha aberta no Excel prende o arquivo, e o sistema responde "sem permissão" ao substituí-lo.
-    if ((code === "EPERM" || code === "EACCES") && deps.platform === "win32" && targetExists) return known("inUse");
-    if (code === "EPERM" || code === "EACCES" || code === "EROFS") return known("notWritable");
-    return { reason: "other", message: text.desk.delivery.other(code) };
   }
 
   async function deliver(windowId: number, raw: unknown): Promise<DeliverReply> {
@@ -280,7 +279,7 @@ export function createTransferDesk(deps: TransferDeskDeps) {
       destination.state = "failed";
       destination.abort = null;
       deps.log(`exportação: a entrega do trabalho ${transferId} falhou: ${codeOf(error) ?? "sem código"}`);
-      return { status: "failed", ...failureOf(error, await exists(destination.path)) };
+      return { status: "failed", ...writeFailure(error, { targetExists: await exists(destination.path), platform: deps.platform, text }) };
     } finally {
       settle();
     }

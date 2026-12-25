@@ -9,5 +9,6 @@ export const apiCopyEn: ApiCopy = {
     export: "Export only works in the Prism app.",
     import: "Import only works in the Prism app.",
     dbeaver: "Import from DBeaver only works in the Prism app.",
+    sqlFile: "Opening and saving files only works in the Prism app.",
   },
 };
