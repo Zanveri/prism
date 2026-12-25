@@ -152,14 +152,16 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
 
     protected override string ColumnsSql => engine switch
     {
-        EDatabaseEngine.Sqlite => @"SELECT p.name AS column_name,
+        // `table_info` esconde a coluna calculada; `table_xinfo` a traz com `hidden` 2 (virtual) ou 3 (guardada). A `hidden` 1 é a coluna interna de uma tabela virtual.
+        EDatabaseEngine.Sqlite => $@"SELECT p.name AS column_name,
                                            COALESCE(NULLIF(p.type, ''), 'ANY') AS column_type,
                                            CASE WHEN p.""notnull"" = 0 THEN 1 ELSE 0 END AS is_nullable,
                                            CASE WHEN p.pk > 0 THEN 1 ELSE 0 END AS is_primary_key,
                                            p.cid + 1 AS column_position,
                                            p.dflt_value AS default_value,
-                                           CAST(NULL AS TEXT) AS generated
-                                      FROM pragma_table_info((SELECT name FROM sqlite_master WHERE 'main' = ? AND name = ?)) AS p
+                                           CASE WHEN p.hidden IN (2, 3) THEN '{ColumnGeneration.Always}' END AS generated
+                                      FROM pragma_table_xinfo((SELECT name FROM sqlite_master WHERE 'main' = ? AND name = ?)) AS p
+                                     WHERE p.hidden <> 1
                                      ORDER BY p.cid",
         EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => $@"SELECT COLUMN_NAME AS column_name,
                                                                       COLUMN_TYPE AS column_type,
@@ -215,6 +217,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                         AND c.TABLE_NAME = ?
                                         AND c.HIDDEN_COLUMN = 'NO'
                                       ORDER BY c.COLUMN_ID",
+        // `RDB$IDENTITY_TYPE` é 0 na identidade "sempre", que só existe do Firebird 4 em diante, e 1 na "por padrão".
         EDatabaseEngine.Firebird => $@"SELECT TRIM(rf.RDB$FIELD_NAME) AS column_name,
                                               CASE f.RDB$FIELD_TYPE
                                                    WHEN 7 THEN 'SMALLINT'
@@ -241,8 +244,10 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                               rf.RDB$FIELD_POSITION + 1 AS column_position,
                                               COALESCE(TRIM(SUBSTRING(COALESCE(rf.RDB$DEFAULT_SOURCE, f.RDB$DEFAULT_SOURCE) FROM 8)), f.RDB$COMPUTED_SOURCE) AS default_value,
                                               TRIM(CASE WHEN f.RDB$COMPUTED_BLR IS NOT NULL THEN '{ColumnGeneration.Always}'
+                                                        WHEN rf.RDB$IDENTITY_TYPE = 0 THEN '{ColumnGeneration.Always}'
                                                         WHEN rf.RDB$IDENTITY_TYPE IS NOT NULL THEN '{ColumnGeneration.ByDefault}'
-                                                    END) AS generated, rf.RDB$DESCRIPTION AS comment
+                                                    END) AS generated, rf.RDB$DESCRIPTION AS comment,
+                                              CASE WHEN rf.RDB$IDENTITY_TYPE IS NULL THEN 0 ELSE 1 END AS is_identity
                                          FROM RDB$RELATION_FIELDS rf
                                          JOIN RDB$FIELDS f ON f.RDB$FIELD_NAME = rf.RDB$FIELD_SOURCE
                                         WHERE 'PUBLIC' = ?
@@ -259,6 +264,22 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                          WHERE database = ?
                                            AND table = ?
                                          ORDER BY position",
+        // O DuckDB põe a expressão da coluna calculada no lugar do padrão, e nenhuma coluna do catálogo separa as duas: quem separa é o texto da tabela, que ele mesmo
+        // escreve (`nome TIPO GENERATED ALWAYS AS(...)`, com o nome entre aspas só quando precisa).
+        EDatabaseEngine.DuckDb => $@"SELECT c.column_name AS column_name,
+                                            c.data_type AS column_type,
+                                            CASE c.is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
+                                            0 AS is_primary_key,
+                                            c.ordinal_position AS column_position,
+                                            c.column_default AS default_value,
+                                            CASE WHEN regexp_matches(t.sql, '[( ](' || regexp_escape(c.column_name) || '|' || regexp_escape('""' || replace(c.column_name, '""', '""""') || '""') || ') '
+                                                                            || regexp_escape(c.data_type) || ' GENERATED ALWAYS AS[(]') THEN '{ColumnGeneration.Always}'
+                                             END AS generated
+                                       FROM information_schema.columns AS c
+                                       LEFT JOIN duckdb_tables() AS t ON t.database_name = c.table_catalog AND t.schema_name = c.table_schema AND t.table_name = c.table_name
+                                      WHERE c.table_schema = ?
+                                        AND c.table_name = ?
+                                      ORDER BY c.ordinal_position",
         _ => @"SELECT column_name AS column_name,
                       data_type AS column_type,
                       CASE is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
@@ -417,9 +438,10 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                            CASE WHEN p.""notnull"" = 0 THEN 1 ELSE 0 END AS is_nullable,
                                            CASE WHEN p.pk > 0 THEN 1 ELSE 0 END AS is_primary_key
                                       FROM sqlite_master AS m
-                                      JOIN pragma_table_info(m.name) AS p
+                                      JOIN pragma_table_xinfo(m.name) AS p
                                      WHERE 'main' = ?
                                        AND m.type = 'table'
+                                       AND p.hidden <> 1
                                        AND m.name NOT LIKE 'sqlite_%'
                                      ORDER BY m.name, p.cid",
         EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => @"SELECT c.TABLE_NAME AS table_name,

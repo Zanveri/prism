@@ -1,0 +1,91 @@
+using Prism.Infrastructure.Databases.Clients;
+using Prism.Infrastructure.Databases.Models;
+using Prism.TestingCore.Extensions;
+using Serilog.Core;
+using System.Reflection;
+
+namespace Prism.UnitTesting.Databases;
+
+/// <summary>
+/// RN-CAT-001 e RN-CAT-012 nos bancos com driver sob demanda. O SQLite roda de verdade, num arquivo (o driver vem com o produto). O Firebird e o MySQL não têm
+/// servidor aqui: o que se confere é o pedaço da consulta que cada versão deles provou, num contêiner, que devolve o certo.
+/// </summary>
+public sealed class ManagedEngineColumnsTests : IDisposable
+{
+    private readonly string _file = Path.Combine(Path.GetTempPath(), $"prism-colunas-{Guid.NewGuid():N}.db");
+
+    public void Dispose()
+        => File.Delete(_file);
+
+    private async Task<IDatabaseConnection> OpenSqliteAsync(params string[] commands)
+    {
+        var opened = await new ManagedEngineDatabaseClient(EDatabaseEngine.Sqlite, Logger.None).OpenAsync(new ConnectionSettings(EDatabaseEngine.Sqlite, string.Empty, 0, _file, string.Empty, string.Empty), CancellationToken.None);
+        Assert.True(opened.IsSuccess, opened.IsFailure ? opened.Error.Message : null);
+
+        foreach (var sql in commands)
+        {
+            var ran = await opened.Value.ExecuteAsync(sql, CancellationToken.None);
+            Assert.True(ran.IsSuccess, ran.IsFailure ? ran.Error.Message : null);
+        }
+
+        return opened.Value;
+    }
+
+    private static string ColumnsSql(AdoDatabaseConnection connection)
+        => (string)connection.GetType().GetProperty("ColumnsSql", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
+
+    private static ManagedEngineDatabaseConnection Connection(EDatabaseEngine engine)
+        => new(engine, new ConnectionSettings(engine, "db.exemplo.local", 1, "estoque", "analista", "segredo"), Logger.None);
+
+    [Trait("ManagedEngineDatabaseConnection", "GetColumnsAsync")]
+    [Fact(DisplayName = "OK a coluna calculada do SQLite aparece na lista e no diagrama, como gerada sempre")]
+    public async Task GetColumns_ShouldShowTheComputedColumnsOfSqlite()
+    {
+        //Arrange
+        await using var connection = await OpenSqliteAsync(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, a INT DEFAULT 1, g INT GENERATED ALWAYS AS (a * 2) VIRTUAL, h NUMERIC(10,2) AS (a * 3) STORED NOT NULL, z TEXT)");
+
+        //Act
+        var columns = await connection.GetColumnsAsync("main", "t", CancellationToken.None);
+        var diagram = await connection.GetDiagramAsync("main", CancellationToken.None);
+
+        //Assert
+        Assert.Equal(
+            [
+                new ColumnInfo("id", "INTEGER", true, true, 1, null, null),
+                new ColumnInfo("a", "INT", true, false, 2, "1", null),
+                new ColumnInfo("g", "INT", true, false, 3, null, ColumnGeneration.Always),
+                new ColumnInfo("h", "NUMERIC(10,2)", false, false, 4, null, ColumnGeneration.Always),
+                new ColumnInfo("z", "TEXT", true, false, 5, null, null)
+            ],
+            columns.Value);
+        Assert.Equal(["id", "a", "g", "h", "z"], diagram.Value.Tables.Single().Columns.Select(column => column.Name));
+    }
+
+    [Trait("ManagedEngineDatabaseConnection", "GetColumnsAsync")]
+    [Fact(DisplayName = "OK as colunas escondidas de uma tabela virtual do SQLite continuam de fora")]
+    public async Task GetColumns_ShouldNotShowTheHiddenColumnsOfAVirtualTable()
+    {
+        //Arrange
+        await using var connection = await OpenSqliteAsync("CREATE VIRTUAL TABLE busca USING fts5(titulo, corpo)");
+
+        //Act
+        var columns = await connection.GetColumnsAsync("main", "busca", CancellationToken.None);
+
+        //Assert: a tabela tem mais duas, `busca` e `rank`, que só servem a quem escreve a busca.
+        Assert.Equal(["titulo", "corpo"], columns.Value.Select(column => column.Name));
+    }
+
+    /// <summary>`RDB$IDENTITY_TYPE` é 0 na `GENERATED ALWAYS` (do 4 em diante) e 1 na `BY DEFAULT` (a única do 3).</summary>
+    [Trait("ManagedEngineDatabaseConnection", "GetColumnsAsync")]
+    [Fact(DisplayName = "OK a identidade \"sempre\" do Firebird não sai como \"por padrão\", e as duas saem como identidade")]
+    public void ColumnsSql_ShouldTellTheFirebirdIdentitiesApart()
+    {
+        //Act
+        var sql = ColumnsSql(Connection(EDatabaseEngine.Firebird));
+
+        //Assert
+        Assert.Matches(@"WHEN rf\.RDB\$IDENTITY_TYPE = 0 THEN 'always'\s+WHEN rf\.RDB\$IDENTITY_TYPE IS NOT NULL THEN 'byDefault'", sql);
+        Assert.Matches(@"CASE WHEN rf\.RDB\$IDENTITY_TYPE IS NULL THEN 0 ELSE 1 END AS is_identity\s+FROM RDB\$RELATION_FIELDS", sql);
+    }
+}
