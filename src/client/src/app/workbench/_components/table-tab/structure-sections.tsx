@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
 
 import { Button, RefreshIcon } from "@/components/ui";
 import { pluginsCopy } from "@/lib/plugins/plugins.copy";
@@ -30,6 +30,9 @@ const text = copy.structure;
  * de quebra depois de cada `_` e `.` (`Breakable`), para a linha cair entre as palavras; o `anywhere` fica como último recurso. As células de uma palavra só e
  * de largura conhecida (o número, "sim" e "não", a marca de chave) não quebram. O padrão é a exceção (`Fill`): uma expressão não tem tamanho, e o que passa de
  * duas linhas fica na dica.
+ *
+ * O navegador reparte a largura pelo tamanho do conteúdo, e um padrão comprido tomaria a do nome e a do tipo, que quebrariam no meio da palavra ("descric/ao").
+ * Num painel que comporta (`@2xl`), as células dos dois guardam a largura da maior palavra delas (`wordWidth`), com teto.
  */
 const headerCell = "sticky top-0 z-10 h-9 border-b border-border bg-raised px-4 text-left text-xs font-medium whitespace-nowrap text-muted";
 const cell = "h-9 border-b border-selected px-4 py-2";
@@ -73,6 +76,10 @@ function Breakable({ text: value }: { text: string }) {
     ),
   );
 }
+
+/** A largura da maior palavra de uma célula, em caracteres, até `most`: a variável que `wordCell` lê. */
+const wordWidth = (words: readonly string[], most: number) => ({ "--word": `${Math.min(Math.max(...words.map((word) => word.length)), most)}ch` }) as CSSProperties;
+const wordCell = "@2xl:min-w-[calc(var(--word)+2rem)]";
 
 /** A marca de chave: a primária no acento, a estrangeira no azul do canvas (o mesmo do PostgreSQL: o canvas não tem outro). */
 function Keys({ keys }: { keys: StructureColumn["keys"] }) {
@@ -366,6 +373,8 @@ export function StructureSections({
       case "columns": {
         const clickable = hasEnrichment && Boolean(onSelectColumn);
         const hasExtraDescription = extraColumns.some((extra) => extra.key === "description" || extra.label.toLowerCase() === text.columns.description.toLowerCase());
+        // As colunas de um plugin disputam a mesma largura: com elas, a tabela só cabe se tudo puder quebrar.
+        const keepsWords = extraColumns.length === 0;
         const showCatalogDescription = !hasExtraDescription && (showDescription || columns.rows.some((row) => Boolean(row.comment?.trim())));
 
         const tableEl = (
@@ -428,7 +437,7 @@ export function StructureSections({
                     aria-selected={clickable ? isSelected : undefined}
                   >
                     <td className={cn(cell, "text-right whitespace-nowrap text-subtle")}>{row.position}</td>
-                    <td className={cn(textCell, mono, "font-medium")}>
+                    <td className={cn(textCell, mono, "font-medium", keepsWords && wordCell)} style={keepsWords ? wordWidth(breakableParts(row.name), 16) : undefined}>
                       <Breakable text={row.name} />
                     </td>
                     {extraColumns.map((extra) => {
@@ -441,7 +450,7 @@ export function StructureSections({
                         </td>
                       );
                     })}
-                    <td className={cn(textCell, mono, "text-body")}>
+                    <td className={cn(textCell, mono, "text-body", keepsWords && wordCell)} style={keepsWords ? wordWidth(row.type.split(" "), 14) : undefined}>
                       {row.type}
                       {row.collation === null ? null : <span className="block font-sans text-xs text-muted">{text.columns.collation(row.collation)}</span>}
                     </td>

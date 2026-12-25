@@ -407,6 +407,25 @@ describe("a tabela da seção usa a largura toda: nada de barra horizontal, e o 
     }
   });
 
+  it("um padrão comprido não quebra o nome nem o tipo no meio de uma palavra: num painel que comporta, a célula guarda a largura da maior palavra, com teto", () => {
+    const wide = structureColumns(
+      [
+        { name: "tx_descricao", type: "character varying(200)", isNullable: false, isPrimaryKey: false, position: 1, defaultValue: "'um valor padrão bem comprido para a coluna'" },
+        { name: "x".repeat(60), type: `enum('${"a".repeat(60)}')`, isNullable: true, isPrimaryKey: false, position: 2 },
+      ],
+      [],
+    );
+    const draw = (enrichment?: { extraColumns: { key: string; label: string }[]; columnValues: Record<string, Record<string, string>> }) =>
+      [...renderToStaticMarkup(createElement(StructureSections, { ...propsOf(), columns: { view: ready, rows: wide }, enrichment })).matchAll(/<td([^>]*)>/g)].map((match) => match[1]).filter((attrs) => attrs.includes("--word"));
+
+    // "descricao" (9), "varying(200)" (12) e os tetos de 16 e 14, mais os 2rem do espaço dos lados.
+    expect(draw().map((attrs) => /--word:([^";]*)/.exec(attrs)?.[1])).toEqual(["9ch", "12ch", "16ch", "14ch"]);
+    // Só a partir de 42rem de painel: num mais estreito, a tabela cabe primeiro, e a palavra quebra.
+    for (const attrs of draw()) expect(attrs).toContain("@2xl:min-w-[calc(var(--word)+2rem)]");
+    // As colunas de um plugin disputam a mesma largura: com elas, tudo quebra como antes.
+    expect(draw({ extraColumns: [{ key: "nota", label: "Nota" }], columnValues: {} })).toEqual([]);
+  });
+
   it("os nomes ganham um ponto de quebra depois de cada `_` e de cada `.`: a linha cai entre as palavras do nome, e o texto é o mesmo", () => {
     const foreignKeysMarkup = renderLongRaw("foreignKeys");
 
