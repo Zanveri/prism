@@ -253,8 +253,8 @@ uninstall": `ELECTRON_EXEC_PATH=<outra cópia>/node_modules/electron/dist/electr
   contas de `result-window-place.ts` (só o mínimo é outro, `appWindowMinimum`). `placeMainWindow` diz onde reabrir, e
   `placeToRemember` o que lembrar: nulo minimizada, em tela cheia ou cobrindo o monitor sem estar maximizada. No Linux, o
   `getNormalBounds()` da janela maximizada pode ser o tamanho maximizado (maximizada pelo atalho do sistema, aberta assim, ou
-  de volta de minimizada): por isso `beforeMaximized`, que a janela do resultado também usa, recebe o último lugar lembrado,
-  que no `main.ts` começa como o lugar com que a janela nasceu. O `main.ts` só
+  de volta de minimizada): por isso `beforeMaximized` recebe o último lugar lembrado,
+  que no `main.ts` começa como o lugar com que a janela nasceu. A janela do resultado passa pela mesma conta (`placeOf`), com o mínimo dela. O `main.ts` só
   ouve a janela depois de ela aparecer, e na saída do app a ordem de fechamento das janelas não conta.
 - **O aviso de comando demorado** (RN-NOTIF-001 a 004). A tela conta o fim por `prism:command-notice`, e o clique volta por
   `prism:command-notice-open` com o id da aba. `command-notice.ts` (sem Electron, com teste) vê o foco e escreve a frase;
@@ -1385,7 +1385,7 @@ rolagem, a seleção e as larguras sairiam junto.
   Prism pediu, `user` nos outros casos (o X da barra, Alt+F4, Cmd+W). Só `user` volta o resultado ao painel.
 - **O lugar** (`result-window-file.ts`, `result-window-place.ts`, sem Electron, com teste): `result-window.json` ao lado do `zoom.json` (contrato,
   RN-VERSAO-002; `{x, y, width, height, maximized}`, arquivo ilegível vale "como se não existisse"), gravado de uma vez, no máximo a cada 500 ms (e na hora
-  ao fechar). A primeira abre 960×600 no centro do monitor da janela da aba; depois o lembrado (o tamanho sem maximizar, `beforeMaximized`); o lugar entra
+  ao fechar). A primeira abre 960×600 no centro do monitor da janela da aba; depois o lembrado (`placeToRemember`, a conta da janela principal); o lugar entra
   no monitor com o maior pedaço da barra de título (`areaOfTitleBar`, a mesma da janela principal), e sem um pedaço dela em monitor nenhum vira o centro; outra janela do resultado no mesmo lugar desloca 32 px (a cascata volta ao primeiro lugar quando sairia da área útil);
   levada pelo arraste, abre onde a aba foi solta (`at`, que só vale onde o processo principal não lê o ponteiro: o Wayland).
 - **Os diálogos do sistema** do resultado (o destino do "Exportar dados", o arquivo do "Importar…") levam o nome da janela (`resultWindow` nos schemas de

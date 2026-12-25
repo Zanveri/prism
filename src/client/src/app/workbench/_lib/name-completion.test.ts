@@ -297,6 +297,22 @@ describe("a sugestão troca a palavra inteira, também a que o `lang-sql` não l
     }
   });
 
+  it.each([postgres, db2, informix, sqlite, mysql, 6, sqlServer, 8, 9, 10, 11] as Engine[])("no banco %s, o nome de antes do ponto com sinal ou acento traz só o que é dele", async (engine) => {
+    for (const [typed, names] of [["_interno.", ["_fila", "lote"]], ["ação.", ["etapa"]]] as const) {
+      const list = listFor("select * from |", engine);
+      await list.type(typed);
+      expect(list.names().map((name) => name.replace(/["`[\]]/g, "")), typed).toEqual(names);
+    }
+  });
+
+  it("depois do ponto de um esquema entre aspas, os apelidos do comando não entram", async () => {
+    for (const engine of [postgres, db2]) {
+      const list = listFor('select * from pedido _fim join "_interno".|', engine);
+      await list.type("_f");
+      expect(list.names().map((name) => name.replaceAll('"', ""))).toEqual(["_fila"]);
+    }
+  });
+
   it("a palavra inteira segue filtrando a lista aberta, sem perguntar de novo", async () => {
     const read = vi.fn(() => levels);
     const list = completionList("select * from |", [sql({ dialect: PostgreSQL }), sqlCompletion({ dialect: PostgreSQL, engine: postgres, levels: read })]);

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { mainWindowFileName, placeMainWindow, placeToRemember, readMainWindow } from "./main-window";
-import { writeResultWindow, type SavedResultWindow } from "./result-window-file";
+import { resultWindowMinimum, writeResultWindow, type SavedResultWindow } from "./result-window-file";
 
 const saved: SavedResultWindow = { x: 120, y: 80, width: 1300, height: 800, maximized: false };
 const screen1 = { x: 0, y: 0, width: 1920, height: 1040 };
@@ -128,6 +128,13 @@ describe("o que se lembra de como a janela está (RN-JANELA-003)", () => {
     expect(placeToRemember(byTheSystem)).toEqual({ ...screen1, maximized: true });
   });
 
+  it("a janela do resultado segue a mesma regra, com o mínimo dela", () => {
+    const small = { x: 100, y: 60, width: 500, height: 330 };
+
+    expect(placeToRemember({ ...now, normal: small, bounds: small }, resultWindowMinimum)).toEqual({ ...small, maximized: false });
+    expect(placeToRemember({ ...now, normal: screen1, bounds: screen1, maximized: true, before: { ...small, maximized: false } }, resultWindowMinimum)).toEqual({ ...small, maximized: true });
+  });
+
   it("os números são os do `getNormalBounds()`, arredondados e nunca abaixo do mínimo da janela principal", () => {
     expect(placeToRemember({ ...now, normal: { x: 10.4, y: 20.6, width: 900, height: 650.7 } })).toEqual({ x: 10, y: 21, width: 1024, height: 700, maximized: false });
   });
@@ -163,7 +170,7 @@ describe("a ligação no processo principal (RN-JANELA-002 a 004)", () => {
     const create = bodyOf("function createAppWindow(");
 
     expect(create).toContain("let ownPlace: SavedResultWindow | null = bounds === undefined ? null : { ...bounds, maximized };");
-    expect(create).toContain("before: ownPlace,");
+    expect(create).toContain("const placeNow = () => placeOf(window, ownPlace, appWindowMinimum);");
     // `show()` só troca o lugar depois de o usar como o de antes.
     expect(create.slice(create.indexOf("    show() {"))).toMatch(/window\.show\(\);\s+shown = true;\s+ownPlace = placeNow\(\);/);
   });

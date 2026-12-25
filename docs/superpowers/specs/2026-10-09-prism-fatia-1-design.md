@@ -9798,8 +9798,8 @@ RN-SQL-021, a RN-VERSAO-002 e as seções 9 e 24. A API ganha só o campo `resul
     - A primeira abre com 960×600 px, no centro do monitor da janela da aba.
     - Depois, o Prism lembra o tamanho, o lugar e se estava maximizada da última janela do resultado que mudou (ao
       mover, redimensionar e fechar), nesta instalação, e não por usuário, como o zoom (RN-ZOOM-001): num arquivo
-      `result-window.json`, ao lado do `zoom.json`, gravado só pelo processo principal. A próxima abre ali. O tamanho
-      lembrado de uma janela maximizada é o dela sem maximizar (`getNormalBounds()`).
+      `result-window.json`, ao lado do `zoom.json`, gravado só pelo processo principal. A próxima abre ali. O que se
+      lembra dela maximizada, minimizada e em tela cheia é o que se lembra da janela principal (RN-JANELA-003).
     - O arquivo é gravado de uma vez (num arquivo ao lado, depois trocado, como o `zoom.json`), no máximo uma vez a
       cada 500 ms enquanto a janela se move ou muda de tamanho, e mais uma ao fechar. Arquivo ausente ou ilegível é
       como se não existisse: vale o tamanho e o lugar da primeira, sem erro, e ele é regravado na próxima mudança. É

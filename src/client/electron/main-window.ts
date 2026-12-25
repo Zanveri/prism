@@ -1,4 +1,4 @@
-import { readResultWindow, type SavedResultWindow } from "./result-window-file";
+import { readResultWindow, type SavedResultWindow, type WindowMinimum } from "./result-window-file";
 import { areaOfTitleBar, beforeMaximized, centered, fitInto, savedPlace } from "./result-window-place";
 import { appWindowMinimum, type Rect } from "./window-hub";
 
@@ -34,8 +34,10 @@ const covers = (outer: Rect, inner: Rect) => outer.x <= inner.x && outer.y <= in
  *
  * Maximizada num monitor, o lugar de antes pode ter ficado em outro (o atalho do sistema que leva a janela de um para o outro). O sistema maximiza a janela no
  * monitor onde ela nasce: o lugar lembrado (`beforeMaximized`) entra, então, no monitor onde ela está agora.
+ *
+ * A janela do resultado segue a mesma conta, com o mínimo dela (RN-ABAS-013).
  */
-export function placeToRemember({ normal, bounds, maximized, minimized, fullScreen, display, before }: WindowNow): SavedResultWindow | null {
+export function placeToRemember({ normal, bounds, maximized, minimized, fullScreen, display, before }: WindowNow, minimum: WindowMinimum = appWindowMinimum): SavedResultWindow | null {
   if (minimized || fullScreen || (!maximized && covers(bounds, display.bounds))) return null;
-  return savedPlace(maximized ? fitInto(beforeMaximized({ normal, bounds, before }), display.workArea) : normal, maximized, appWindowMinimum);
+  return savedPlace(maximized ? fitInto(beforeMaximized({ normal, bounds, before }), display.workArea) : normal, maximized, minimum);
 }

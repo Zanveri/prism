@@ -15,7 +15,7 @@ import { permissionAllowed } from "./permissions";
 import { mainWindowFileName, placeMainWindow, placeToRemember, readMainWindow } from "./main-window";
 import { applicationMenuTemplate, hasWindowBar, isSymbolColor, isWaylandSession, menuShortcutIgnored, windowBarOptions, windowBarOverlayHeight, windowIconFile } from "./platform";
 import type { ApiConfigReply } from "./preload";
-import { createResultWindowSaver, readResultWindow, resultWindowFileName, writeResultWindow, type SavedResultWindow } from "./result-window-file";
+import { createResultWindowSaver, readResultWindow, resultWindowFileName, resultWindowMinimum, writeResultWindow, type SavedResultWindow, type WindowMinimum } from "./result-window-file";
 import {
   readyTimeoutMs,
   resultWindowFocusSchema,
@@ -24,7 +24,7 @@ import {
   type ResultWindowClosed,
   type ResultWindowState,
 } from "./result-window-messages";
-import { beforeMaximized, placeResultWindow, sameRect, savedPlace } from "./result-window-place";
+import { placeResultWindow, sameRect } from "./result-window-place";
 import { createResultWindows, type ResultWindowEntry } from "./result-windows";
 import { createSplash, splashGeometry } from "./splash";
 import { startUp } from "./startup";
@@ -40,7 +40,7 @@ import { resolveOrigin, updatesBlocked, type UpdateOrigin } from "./update/origi
 import { formatOf, type InstallFacts } from "./update/packages";
 import { createUpdater, type Updater } from "./update/updater";
 import { navigationAllowed, preferencesMatch, resultWindowOptions } from "./web-lockdown";
-import { boundsMatch, createWindowHub, newWindowBounds, type HubWindow, type Point, type Rect } from "./window-hub";
+import { appWindowMinimum, boundsMatch, createWindowHub, newWindowBounds, type HubWindow, type Point, type Rect } from "./window-hub";
 import { createWorkspaceHub, saveWorkspaceThroughApi } from "./workspace-hub";
 import type { SavedWorkspace } from "./workspace-messages";
 import { isAppZoom, nextAppZoom, zoomFactor, zoomShortcut, type AppZoom } from "./zoom";
@@ -169,6 +169,23 @@ const mainPlaceSaver = createResultWindowSaver({
   schedule: scheduleSave,
   log: (message) => console.log(`[prism] ${message}`),
 });
+
+/** O que lembrar de uma janela, a do app ou a do resultado, como ela está agora (`placeToRemember`); `before` é o último lugar dela. */
+function placeOf(window: BrowserWindow, before: SavedResultWindow | null, minimum: WindowMinimum) {
+  const bounds = window.getBounds();
+  return placeToRemember(
+    {
+      normal: window.getNormalBounds(),
+      bounds,
+      maximized: window.isMaximized(),
+      minimized: window.isMinimized(),
+      fullScreen: window.isFullScreen(),
+      display: screen.getDisplayMatching(bounds),
+      before,
+    },
+    minimum,
+  );
+}
 
 /** O lugar lembrado (`result-window.json`, RN-ABAS-013): lido na primeira janela do resultado desta abertura; depois, o último que uma janela mudou. */
 const resultWindowFilePath = join(app.getPath("userData"), resultWindowFileName);
@@ -358,13 +375,13 @@ function adoptResultWindow(openerId: number, opener: BrowserWindow, child: Brows
   let ownPlace: SavedResultWindow = { ...plan.bounds, maximized: plan.maximized };
   const remember = (final: boolean) => {
     if (!handle.shown || child.isDestroyed()) return;
-    const normal = child.getNormalBounds();
-    const maximized = child.isMaximized();
-    const saved = savedPlace(maximized ? beforeMaximized({ normal, bounds: child.getBounds(), before: ownPlace }) : normal, maximized);
-    ownPlace = saved;
-    rememberedPlace = saved;
-    if (final) resultSaver.close(saved);
-    else resultSaver.change(saved);
+    const place = placeOf(child, ownPlace, resultWindowMinimum);
+    // Minimizada ou em tela cheia, vale o último lugar dela: ao fechar assim, é ele que fica.
+    if (place === null && !final) return;
+    ownPlace = place ?? ownPlace;
+    rememberedPlace = ownPlace;
+    if (final) resultSaver.close(ownPlace);
+    else resultSaver.change(ownPlace);
   };
   child.on("move", () => remember(false));
   child.on("resize", () => remember(false));
@@ -941,18 +958,7 @@ function createAppWindow(bounds?: Rect, maximized = false) {
   // maximizada, o sistema pode já não dizer o tamanho de antes.
   let shown = false;
   let ownPlace: SavedResultWindow | null = bounds === undefined ? null : { ...bounds, maximized };
-  const placeNow = () => {
-    const at = window.getBounds();
-    return placeToRemember({
-      normal: window.getNormalBounds(),
-      bounds: at,
-      maximized: window.isMaximized(),
-      minimized: window.isMinimized(),
-      fullScreen: window.isFullScreen(),
-      display: screen.getDisplayMatching(at),
-      before: ownPlace,
-    });
-  };
+  const placeNow = () => placeOf(window, ownPlace, appWindowMinimum);
   const placeChanged = () => {
     const place = shown && !window.isDestroyed() ? placeNow() : null;
     if (place === null) return;

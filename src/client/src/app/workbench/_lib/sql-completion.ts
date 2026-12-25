@@ -1,5 +1,5 @@
 import { autocompletion, CompletionContext, type Completion, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
-import { keywordCompletionSource, schemaCompletionSource, type SQLDialect, type SQLNamespace } from "@codemirror/lang-sql";
+import { keywordCompletionSource, schemaCompletionSource, StandardSQL, type SQLDialect, type SQLNamespace } from "@codemirror/lang-sql";
 import { syntaxTree } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import type { QueryClient } from "@tanstack/react-query";
@@ -200,7 +200,7 @@ const notAWord = new Set(["String", "LineComment", "BlockComment", "SpecialVar",
  * A resposta de `source` (a do `lang-sql`) para a palavra inteira do cursor. Ele divide a que não lê (`_prisma` é um sinal e `prisma`; `ação`, duas palavras), e a
  * sugestão entraria só no lugar do último pedaço: `__prisma_migrations`. Aí ele é perguntado no começo dela, onde diz o que vale depois do ponto ou sem ele.
  */
-function forWholeWord(source: CompletionSource, context: CompletionContext, dialect: SQLDialect, engine: Engine | undefined, blankLines: boolean): CompletionResult | null {
+function forWholeWord(source: CompletionSource, context: CompletionContext, engine: Engine | undefined, blankLines: boolean): CompletionResult | null {
   // A fonte do `lang-sql` é síncrona.
   const result = source(context) as CompletionResult | null;
   const path = (context.matchBefore(nameBeforeCursor)?.text ?? "").split(".");
@@ -210,18 +210,20 @@ function forWholeWord(source: CompletionSource, context: CompletionContext, dial
   const node = syntaxTree(context.state).resolveInner(context.pos, -1);
   if ((notAWord.has(node.name) && node.from <= from) || (node.name === "Number" && !context.explicit)) return result;
 
-  // O nome de antes do ponto que ele não lê (`_interno.`) vai entre aspas, num texto à parte.
+  // O nome de antes do ponto que ele não lê (`_interno.`) vai entre aspas, num texto à parte. O texto é lido no SQL padrão, em que a aspa dupla é sempre de nome:
+  // no do Oracle e no do MySQL do `lang-sql`, ela é de texto, e a resposta seria a lista inteira.
   const parents = path.slice(0, -1);
   if (!parents.every(readWhole)) {
-    const doc = parents.map((parent) => `${quoteIdentifier(parent, engine)}.`).join("");
-    const nested = source(new CompletionContext(EditorState.create({ doc, extensions: dialect.extension }), doc.length, true)) as CompletionResult | null;
+    const doc = parents.map((parent) => `"${parent}".`).join("");
+    const nested = source(new CompletionContext(EditorState.create({ doc, extensions: StandardSQL.extension }), doc.length, true)) as CompletionResult | null;
     return nested === null ? null : { ...nested, from, validFor: wordChars };
   }
 
   const whole = source(new CompletionContext(context.state, from, true)) as CompletionResult | null;
   if (whole === null) return null;
-  // Os apelidos (`constant`) ele também divide: valem os que o leitor do projeto acha.
-  const analysis = parents.length > 0 ? null : analyzeAt(context.state.doc.toString(), context.pos, engine, blankLines);
+  // Os apelidos (`constant`) ele também divide: valem os que o leitor do projeto acha. Depois de um ponto, também o de um nome entre aspas, não há apelido.
+  const afterDot = context.state.sliceDoc(Math.max(from - 1, 0), from) === ".";
+  const analysis = afterDot ? null : analyzeAt(context.state.doc.toString(), context.pos, engine, blankLines);
   const aliases = new Set([analysis?.references ?? [], ...(analysis?.outerReferences ?? [])].flat().flatMap(({ aliasText }) => aliasText ?? []));
   return { ...whole, options: [...whole.options.filter((option) => option.type !== "constant"), ...[...aliases].map((label): Completion => ({ label, type: "constant" }))], validFor: wordChars };
 }
@@ -291,7 +293,7 @@ export function namesSource(
         : (built.plain ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, false) }));
     }
 
-    const result = forWholeWord(source, context, dialect, engine, readBlankLines?.() ?? false);
+    const result = forWholeWord(source, context, engine, readBlankLines?.() ?? false);
     const opening = result === null ? "" : context.state.sliceDoc(result.from, result.from + 1);
     if (result === null || nameClosings[opening] === undefined) return result;
 
