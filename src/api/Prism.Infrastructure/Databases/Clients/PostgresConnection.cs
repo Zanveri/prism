@@ -99,7 +99,8 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
     /// <summary>
     /// RN-CAT-001. O padrão e a expressão da coluna calculada (`attgenerated`, do 12 em diante) estão em `pg_attrdef`, e saem como o
     /// `psql` os mostra (`pg_get_expr` legível). A identidade (`attidentity`, do 10 em diante) não tem padrão: o valor vem da sequência
-    /// dela. O `serial` é só um padrão (`nextval(...)`), e não é coluna gerada.
+    /// dela. O `serial` é só um padrão (`nextval(...)`), e não é coluna gerada. RN-CAT-013: a collation que vale mostrar é a que não é a do
+    /// tipo da coluna.
     /// </summary>
     protected override string ColumnsSql => $@"SELECT pg_attribute.attname AS name,
                                                      pg_catalog.format_type(pg_attribute.atttypid, pg_attribute.atttypmod) AS type,
@@ -110,7 +111,13 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
                                                      CASE WHEN pg_attribute.attidentity = 'a' OR pg_attribute.attgenerated IN ('s', 'v') THEN '{ColumnGeneration.Always}'
                                                           WHEN pg_attribute.attidentity = 'd' THEN '{ColumnGeneration.ByDefault}'
                                                       END AS generated,
-                                                     pg_catalog.col_description(pg_attribute.attrelid, pg_attribute.attnum) AS comment
+                                                     pg_catalog.col_description(pg_attribute.attrelid, pg_attribute.attnum) AS comment,
+                                                     pg_attribute.attidentity IN ('a', 'd') AS is_identity,
+                                                     (SELECT pg_collation.collname
+                                                        FROM pg_catalog.pg_collation
+                                                        JOIN pg_catalog.pg_type ON pg_type.typcollation <> pg_collation.oid
+                                                       WHERE pg_collation.oid = pg_attribute.attcollation
+                                                         AND pg_type.oid = pg_attribute.atttypid) AS collation_name
                                                 FROM pg_catalog.pg_attribute
                                                 JOIN pg_catalog.pg_class ON pg_class.oid = pg_attribute.attrelid
                                                 JOIN pg_catalog.pg_namespace ON pg_namespace.oid = pg_class.relnamespace
