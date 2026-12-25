@@ -354,6 +354,8 @@ export const workbenchCopyEn: WorkbenchCopy = {
         },
         maybeView: "Prism does not know whether this object is a table or a view (this connection’s tree has not shown its group yet). If it is a view, this CREATE TABLE is not valid.",
         unknownLine: "Prism does not know whether this object is a table or a view: if it is a view, this CREATE TABLE is not valid.",
+        generatedLine: (names: string) => `The database generates the values of these columns, but this text does not say how: ${names}.`,
+        storedLine: "Computed columns appear as STORED; from PostgreSQL 18 on, they can also be VIRTUAL.",
       },
     },
     diagram: {
