@@ -159,6 +159,15 @@ describe("a ligação no processo principal (RN-JANELA-002 a 004)", () => {
     expect(create.slice(create.indexOf("    show() {"))).toMatch(/if \(maximized\) window\.maximize\(\);\s+window\.show\(\);/);
   });
 
+  it("aberta maximizada, o lugar de antes é o com que ela nasceu, mesmo que o sistema já não o diga na hora de aparecer", () => {
+    const create = bodyOf("function createAppWindow(");
+
+    expect(create).toContain("let ownPlace: SavedResultWindow | null = bounds === undefined ? null : { ...bounds, maximized };");
+    expect(create).toContain("before: ownPlace,");
+    // `show()` só troca o lugar depois de o usar como o de antes.
+    expect(create.slice(create.indexOf("    show() {"))).toMatch(/window\.show\(\);\s+shown = true;\s+ownPlace = placeNow\(\);/);
+  });
+
   it("toda janela do app grava ao se mover, mudar de tamanho, maximizar e fechar; a janela do resultado, não", () => {
     const create = bodyOf("function createAppWindow(");
 
