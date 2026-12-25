@@ -41,6 +41,8 @@ A 0.9.0 traz as primeiras melhorias da lista de próximas funcionalidades: arqui
 - **Filtro da grade no MySQL e no MariaDB:** o nome da coluna ia com as aspas erradas, e o filtro voltava sem linhas e sem erro. O mesmo valia para arrastar a coluna ao editor e para copiar o nome.
 - **SSL no Oracle e no Firebird:** a opção não tinha efeito, e a conexão abria sem criptografia.
 - **Somente leitura:** a proteção lê os comandos com as regras de cada banco. Em alguns, comandos que gravam passavam e leituras comuns eram recusadas.
+- **DDL da tabela:** a coluna calculada, a identidade e o padrão de texto do MySQL saem na forma que o banco aceita. No SQLite, a coluna calculada não aparecia na Estrutura.
+- **Atalhos que paravam de funcionar:** depois de abrir um diagrama ou a seção Permissões de uma tabela, o Ctrl+W, o Voltar e o Avançar deixavam de responder.
 - **Comando que começa por `BEGIN`:** o que vinha depois dele no mesmo texto era descartado, com resposta de sucesso.
 
 ## [0.8.0] - 2026-12-21
