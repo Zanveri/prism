@@ -279,6 +279,13 @@ const pt = {
     nullTextError: "Use de 1 a 12 caracteres, que não sejam só espaços.",
     autoLoadMore: "Buscar mais linhas ao rolar até o fim da grade",
     autoLoadMoreHint: "A grade pede a página seguinte sozinha, uma por vez, e para se você cancelar.",
+    longCommand: {
+      label: "Avisar quando um comando demorado terminar",
+      off: "Desligado",
+      seconds: (count: number) => `${count} segundos`,
+      minutes: (count: number) => (count === 1 ? "1 minuto" : `${count} minutos`),
+      hint: "O aviso do sistema só aparece com o Prism sem foco, e nunca mostra o SQL nem os dados.",
+    },
     dataFormat: {
       title: "Formatação de tipos de dados",
       hint: "Define como cada tipo de dado aparece na grade de resultados. Por padrão, apenas booleanos usam caixinha interativa ([x] / [ ], alternável com Espaço) e os demais tipos aparecem sem formatação.",
