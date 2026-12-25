@@ -101,6 +101,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
     closeAll: "Close all",
     closeShortcut: "Ctrl+W",
     closeShortcutMac: "Cmd+W",
+    shortcuts: { neighbor: "Previous or next tab", lastUsed: "Last used tab" },
     confirmClose: {
       title: (total: number) => `Close ${formatCount(total, "tab", "tabs")}?`,
       description: (withSql: number) => `Among them, ${formatCount(withSql, "query with typed SQL", "queries with typed SQL")}: what is closed does not come back on the next sign-in.`,

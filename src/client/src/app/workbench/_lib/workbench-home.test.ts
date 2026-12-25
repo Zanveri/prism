@@ -100,6 +100,13 @@ describe("workbench-home", () => {
     expect(mac.some((s) => s.keys === "⌘+N")).toBe(true);
   });
 
+  it("mostra as teclas de andar entre as abas, com o Ctrl também no macOS (RN-ABAS-020 e 021)", () => {
+    for (const shortcuts of [homeShortcuts(false), homeShortcuts(true)]) {
+      expect(shortcuts).toContainEqual({ label: "Aba anterior ou seguinte", keys: "Ctrl+PageUp/PageDown" });
+      expect(shortcuts).toContainEqual({ label: "Última aba usada", keys: "Ctrl+Tab" });
+    }
+  });
+
   it("pagina o histórico recente seguindo o cursor next e para assim que sai da janela de dias", async () => {
     const pages = new Map<number | undefined, { items: HistoryItem[]; next: number | null }>([
       [undefined, { items: [historyEntry({ id: 20, lastAt: "2026-12-02T10:00:00Z", rows: 200 })], next: 20 }],

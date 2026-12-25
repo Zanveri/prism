@@ -101,6 +101,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
     closeAll: "Cerrar todas",
     closeShortcut: "Ctrl+W",
     closeShortcutMac: "Cmd+W",
+    shortcuts: { neighbor: "Pestaña anterior o siguiente", lastUsed: "Última pestaña usada" },
     confirmClose: {
       title: (total: number) => `¿Cerrar ${formatCount(total, "pestaña", "pestañas")}?`,
       description: (withSql: number) => `Entre ellas, ${formatCount(withSql, "consulta con SQL escrito", "consultas con SQL escrito")}: lo que se cierra no vuelve en la próxima entrada.`,
