@@ -253,8 +253,8 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 
 #### Arquivos de script
 
-- [ ] **Abrir um arquivo .sql do disco no editor** (`sql-011`, **valor alto**, esforço P, leva 1, conferido). "Import SQL script" (Ctrl+Alt+Shift+O) carrega um arquivo do disco no editor; File > Open File e o arrastar também abrem o .sql.
-- [ ] **Salvar o texto do editor num arquivo .sql** (`sql-012`, **valor alto**, esforço P, leva 1, conferido). "Export SQL script" grava o texto do editor num arquivo escolhido no disco.
+- [x] **Abrir um arquivo .sql do disco no editor** (`sql-011`, **valor alto**, esforço P, leva 1, conferido). "Import SQL script" (Ctrl+Alt+Shift+O) carrega um arquivo do disco no editor; File > Open File e o arrastar também abrem o .sql.
+- [x] **Salvar o texto do editor num arquivo .sql** (`sql-012`, **valor alto**, esforço P, leva 1, conferido). "Export SQL script" grava o texto do editor num arquivo escolhido no disco.
 - [ ] **Buscar texto dentro de todos os scripts** (`sql-017`, **valor alto**, esforço M, leva 6, conferido). Search > File (Ctrl+H) procura um texto ou expressão regular nos scripts do projeto, com maiúsculas, palavra inteira, prévia dos trechos e substituição em lote.
 - [ ] **Reverter o script ao que está salvo** (`sql-016`, valor médio, esforço P). File > Revert descarta o que mudou e volta ao texto salvo.
 - [ ] **Salvar o script sozinho** (`sql-022`, valor médio, esforço P). Preferências de auto-save: ao alterar, ao executar e ao fechar, sem perguntar. *Falta no Prism:* Gravar no próprio script salvo ao executar, ao fechar ou depois de um tempo parado; hoje só o Ctrl+S e a pergunta ao fechar.
@@ -348,7 +348,7 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 #### Autocompletar
 
 - [ ] **Trocar o * pela lista de colunas** (`sql-152`, **valor alto**, esforço P, leva 5, conferido). Ctrl+Espaço no * do SELECT escreve todas as colunas da tabela, com o alias. Depende de `sql-151`.
-- [ ] **Achar o nome pelo meio** (`sql-155`, **valor alto**, esforço P, leva 1, conferido). "Search inside names" sugere também os nomes que contêm o que foi digitado, e não só os que começam por ele.
+- [x] **Achar o nome pelo meio** (`sql-155`, **valor alto**, esforço P, leva 1, conferido). "Search inside names" sugere também os nomes que contêm o que foi digitado, e não só os que começam por ele.
 - [ ] **Colunas das tabelas do comando sem escrever o alias** (`sql-151`, **valor alto**, esforço M, leva 5, conferido). Em SELECT, WHERE, GROUP BY e ORDER BY a lista já traz as colunas das tabelas do FROM, com o alias na frente se a opção pedir.
 - [ ] **Alias automático ao completar a tabela** (`sql-159`, valor médio, esforço P). Ao escolher a tabela no FROM, o editor escreve também um alias curto (opção Insert table aliases). *Falta no Prism:* O alias também no FROM, com a preferência de ligar.
 - [ ] **Chamar a lista com o automático desligado** (`sql-160`, valor médio, esforço P). Com a ativação automática desligada, Ctrl+Espaço continua abrindo a lista. *Falta no Prism:* Desligar só a abertura ao digitar, mantendo o Ctrl+Espaço.
@@ -738,8 +738,8 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 
 #### Editor de objeto
 
-- [ ] **Ver o código da visão** (`nav-037`, **valor alto**, esforço P, leva 1, conferido). A visão tem a aba Source/Definition com o SELECT que a define, com realce de sintaxe e botão de copiar. *Falta no Prism:* A tela: chamar a rota e mostrar o texto na seção DDL da visão.
-- [ ] **Padrão, identidade e coluna gerada na lista de colunas** (`nav-046`, **valor alto**, esforço P, leva 1, conferido). A aba Columns mostra o valor padrão, se a coluna é identidade ou auto incremento, a expressão da coluna gerada, a collation e o comentário. *Falta no Prism:* As colunas Padrão e Gerada na tabela; expressão e collation pedem campo novo.
+- [x] **Ver o código da visão** (`nav-037`, **valor alto**, esforço P, leva 1, conferido). A visão tem a aba Source/Definition com o SELECT que a define, com realce de sintaxe e botão de copiar. *Falta no Prism:* A tela: chamar a rota e mostrar o texto na seção DDL da visão.
+- [x] **Padrão, identidade e coluna gerada na lista de colunas** (`nav-046`, **valor alto**, esforço P, leva 1, conferido). A aba Columns mostra o valor padrão, se a coluna é identidade ou auto incremento, a expressão da coluna gerada, a collation e o comentário. *Falta no Prism:* As colunas Padrão e Gerada na tabela; expressão e collation pedem campo novo.
 - [ ] **Ver o código de procedures e functions** (`nav-038`, **valor alto**, esforço M, leva 3, conferido). Duplo clique numa procedure, function ou package abre o código-fonte com realce, mais a aba de parâmetros e dependências.
 - [ ] **Gatilhos da tabela e o código deles** (`nav-041`, **valor alto**, esforço M, PostgreSQL, Db2, Informix, MySQL, MariaDB, SQLite, SQL Server, Oracle, Firebird, leva 3, conferido). A tabela (e o esquema) tem a pasta Triggers com o evento, o momento, se está ligado, e o código-fonte de cada gatilho.
 - [ ] **Dependências do objeto** (`nav-043`, **valor alto**, esforço M, PostgreSQL, Db2, Oracle, Firebird, leva 9, conferido). A aba Dependencies lista os objetos que usam este (visões, funções, tabelas) e os que ele usa, e abre cada um.
@@ -1031,7 +1031,7 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 
 #### Tarefas e agendamento
 
-- [ ] **Aviso do sistema quando o comando demorado termina** (`conn-107`, **valor alto**, esforço P, leva 1, conferido). Preferences › User Interface › Notifications: aviso do sistema, com som se a pessoa quiser, ao fim de uma operação que passou do tempo escolhido, e avisos por tipo de evento. Junta `sql-064`.
+- [x] **Aviso do sistema quando o comando demorado termina** (`conn-107`, **valor alto**, esforço P, leva 1, conferido). Preferences › User Interface › Notifications: aviso do sistema, com som se a pessoa quiser, ao fim de uma operação que passou do tempo escolhido, e avisos por tipo de evento. Junta `sql-064`.
 - [ ] **Tarefas salvas** (`conn-102`, **valor alto**, esforço G, leva 10, conferido). Database › Tasks: salva uma exportação, importação ou execução de script com nome, roda com um clique, edita, copia, agrupa em pastas e tem tempo máximo. O painel Database Tasks lista todas. Junta `data-164`, `data-194`.
 - [ ] **Agendar tarefas** (`conn-104`, valor médio, esforço GG, só nas edições pagas). Agenda uma tarefa (uma vez, de hora em hora, por dia, semana, mês ou expressão cron) no agendador do sistema, e ela roda com o programa fechado. Depende de `conn-060`, `conn-102`, `conn-111`; junta `sql-231`.
 - [ ] **Histórico de execuções da tarefa** (`conn-103`, valor baixo, esforço P). No painel de tarefas, cada execução mostra quando começou, quanto levou e se deu erro, com o log de cada uma; Help › Clear History… apaga esse histórico. Depende de `conn-102`.
@@ -1057,8 +1057,8 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 
 #### Janela e aplicativo
 
-- [ ] **Lembrar o tamanho e a posição da janela** (`conn-118`, **valor alto**, esforço P, leva 1, conferido). O programa guarda a disposição das janelas e reabre no mesmo tamanho e lugar. *Falta no Prism:* A janela principal reabrir no tamanho, no monitor e no estado (maximizada) em que foi fechada.
-- [ ] **Andar entre as abas pelo teclado** (`conn-122`, **valor alto**, esforço P, leva 1, conferido). Ctrl+PageUp e Ctrl+PageDown trocam de aba, Ctrl+F6 vai à última usada e Ctrl+E abre a lista de editores. *Falta no Prism:* Ctrl+Tab pela ordem de uso e Ctrl+PageUp e PageDown.
+- [x] **Lembrar o tamanho e a posição da janela** (`conn-118`, **valor alto**, esforço P, leva 1, conferido). O programa guarda a disposição das janelas e reabre no mesmo tamanho e lugar. *Falta no Prism:* A janela principal reabrir no tamanho, no monitor e no estado (maximizada) em que foi fechada.
+- [x] **Andar entre as abas pelo teclado** (`conn-122`, **valor alto**, esforço P, leva 1, conferido). Ctrl+PageUp e Ctrl+PageDown trocam de aba, Ctrl+F6 vai à última usada e Ctrl+E abre a lista de editores. *Falta no Prism:* Ctrl+Tab pela ordem de uso e Ctrl+PageUp e PageDown.
 - [ ] **Dois editores lado a lado** (`conn-120`, valor médio, esforço G). Arrastar a aba para um lado da área divide a tela, e Window › Editor › Toggle Split Editor mostra o mesmo editor em dois pedaços. *Falta no Prism:* Dividir a mesma janela em duas áreas de abas, lado a lado ou uma sobre a outra. Junta `sql-137`.
 - [ ] **O que o duplo clique na conexão faz** (`conn-123`, valor baixo, esforço P). Preferences › Connections › Navigator: duplo clique expande, conecta, edita, ou abre o editor SQL (o último ou um novo).
 - [ ] **Banco de exemplo para experimentar** (`conn-124`, valor baixo, esforço P, SQLite). Help › Create Sample Database cria um SQLite pronto (loja de música) já conectado.

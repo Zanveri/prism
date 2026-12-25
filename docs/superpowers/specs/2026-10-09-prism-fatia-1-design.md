@@ -1075,8 +1075,8 @@ com as fontes, está em os registros internos do projeto.
   de uma versão é `vX.Y.Z`; pré-lançamento é `vX.Y.Z-beta.N` (o formato `-rc.N` é aceito, mas não
   é usado nesta entrega). Não há ramo por versão (RN-VERSAO-008).
 - **RN-VERSAO-002.** O contrato que o número protege, já que um aplicativo não tem API pública: o formato do cofre e a
-  estrutura da pasta de dados, os arquivos de configuração quando existirem (o `zoom.json`, RN-ZOOM-001, e o
-  `result-window.json`, RN-ABAS-013), o arquivo da exportação das conexões (com o número de formato próprio,
+  estrutura da pasta de dados, os arquivos de configuração quando existirem (o `zoom.json`, RN-ZOOM-001, o
+  `result-window.json`, RN-ABAS-013, e o `main-window.json`, RN-JANELA-002), o arquivo da exportação das conexões (com o número de formato próprio,
   RN-TRANSF-007), o que cada formato da exportação de dados escreve com as mesmas escolhas (seção 35: uma opção nova,
   que começa com o comportamento de antes, não quebra), o que a importação de dados lê com as mesmas escolhas (seção 36:
   o arquivo que uma versão importa, a seguinte importa com os mesmos valores), os atalhos e comandos documentados, e a
@@ -1092,7 +1092,7 @@ com as fontes, está em os registros internos do projeto.
   (seção 36): entrou o que a importação de dados lê. Alterada a pedido do dono em 2026-10-20 (seção 39): os arquivos de
   configuração passaram a ser nomeados, com o `result-window.json`. Alterada a pedido do dono em 2026-10-20 (seção 40):
   o que o Prism lê do DBeaver fica fora do contrato. Alterada a pedido do dono em 2026-10-20 (seção 41): entrou a
-  linguagem das variáveis.*
+  linguagem das variáveis. Alterada a pedido do dono em 2026-12-25 (seção 46): entrou o `main-window.json`.*
 - **RN-VERSAO-003.** A versão mora em um lugar só: o campo `version` de
   `src/client/package.json`. A API recebe o mesmo número na publicação (`-p:Version=`), e
   nenhum `.csproj` declara versão. A tag de uma versão é sempre `v` + esse número, criada pelo lançamento (RN-VERSAO-008); a
@@ -1469,7 +1469,7 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   ClickHouse a barra invertida de dentro do nome vai dobrada, e no BigQuery a crase vai com uma barra na frente. Nos valores do
   filtro, no ClickHouse, no BigQuery e no Databricks, a aspa e a barra invertida também vão com uma barra na frente. *Alterada a
   pedido do dono em 2026-12-24.*
-- **RN-TABELA-003.** Estrutura: colunas (nome, tipo, nulo, chave; o padrão entra quando a API o devolver), chaves estrangeiras
+- **RN-TABELA-003.** Estrutura: colunas (nome, tipo, nulo, padrão e chave; RN-CAT-012), chaves estrangeiras
   (nome, colunas, tabela e colunas referenciadas) e índices (nome, colunas, único), pelas três
   consultas de catálogo que a API já tem. O DDL da tabela fica para depois.
 - **RN-TABELA-004.** Diagrama: a tabela e as tabelas que as chaves estrangeiras dela apontam,
@@ -1523,7 +1523,8 @@ Só da tela:
   chave de ligar e desligar. Com as variáveis (seção 41), o autocompletar completa também os nomes declarados,
   depois de `@` e dentro das declarações, e as funções da linguagem; a conversão para maiúsculas não muda nada
   dentro das declarações; e o Editor de SQL ganha "Mostrar o valor das variáveis no fim da linha", ligada por
-  padrão (RN-VAR-025). *Alterada a pedido do dono em 2026-10-20 (seção 41).*
+  padrão (RN-VAR-025). Os nomes de esquemas, tabelas, visões e colunas são achados também pelo meio (RN-SQL-026);
+  as palavras-chave, só pelo começo. *Alterada a pedido do dono em 2026-10-20 (seção 41) e em 2026-12-25 (seção 46).*
   - As colunas de `nome.`: depois de `nome.` (também com letras depois do ponto), onde `nome` é uma tabela ou
     visão do catálogo que a árvore já carregou (com ou sem o esquema, com ou sem aspas) ou o apelido de uma
     tabela no comando em que o cursor está (`FROM pedidos p`, `JOIN clientes AS c`, `UPDATE pedidos p`, a
@@ -1550,7 +1551,8 @@ Só da tela:
     tabela que já está no `FROM`/`JOIN`/`UPDATE` do comando, escrita antes do cursor (no nível dele: a subconsulta em
     que ele está, ou o comando; o alvo do `INSERT INTO` e as tabelas escritas adiante não contam), com a condição pronta: `clientes c ON c.id = p.cliente_id`. A chave composta junta as colunas
     com `AND`, na ordem da chave. O nome da tabela é escrito como o autocompletar escreve (RN-CONFIG-004:
-    `sqlName`, com o esquema quando não é o padrão da sessão). A sugestão mostra, ao lado, o nome da chave.
+    `sqlName`, com o esquema quando não é o padrão da sessão). A sugestão mostra, ao lado, o nome da chave. A tabela
+    sugerida é achada também pelo meio do nome dela, e não pela condição (RN-SQL-026).
   - O apelido da tabela nova: se alguma tabela do comando tem apelido (a subconsulta com apelido conta), a
     nova ganha um: as iniciais das partes do nome separadas por `_` (`itens_pedido` → `ip`), em minúsculas, com
     2, 3… quando o apelido já está em uso no comando ou é palavra reservada (`ordem_nota` → `on2`). Sem
@@ -1574,7 +1576,8 @@ Só da tela:
   "Buscar mais linhas" vem ligado, e a primeira versão com esta regra o liga uma vez para todos os
   usuários que já existem, tenham ou não escolhido antes; quem o desligar depois disso fica com ele
   desligado. *Alterada a pedido do dono em 2026-12-23: antes vinha desligado.*
-  "Linhas por busca" depende da API (RN-SQL-016).
+  "Linhas por busca" depende da API (RN-SQL-016). Resultados tem também "Avisar quando um comando demorado
+  terminar" (RN-NOTIF-004). *Alterada a pedido do dono em 2026-12-25 (seção 46).*
 - **RN-SEG-001.** Bloqueio por inatividade, ligado por padrão em 10 minutos (de 1 a 240, e pode ser desligado). Sem
   tecla nem ponteiro em nenhuma janela do Prism por esse tempo (as janelas do resultado contam, RN-ABAS-015), e sem comando em andamento em nenhuma aba (o tempo conta a partir do
   fim do último; a execução da atualização automática, RN-GRADE-014, não conta como comando em andamento nem como
@@ -1659,8 +1662,10 @@ Só da tela:
   do catálogo já carregado (colunas, tipos, nulo, chave primária, chaves estrangeiras, índices),
   com o aviso de que não é o DDL do banco (padrões, restrições de conferência e opções de
   armazenamento não aparecem). Dá para copiar. Para uma visão o Prism não monta DDL: a seção
-  diz isso no lugar de um `CREATE TABLE`; quando o tipo do objeto ainda não é conhecido (a
-  árvore daquele esquema não foi carregada), o texto avisa que pode ser uma visão.
+  mostra o código que o banco guarda (RN-CAT-011); quando o tipo do objeto ainda não é conhecido (a
+  árvore daquele esquema não foi carregada) e o banco não devolve o código de uma visão, o texto
+  avisa que pode ser uma visão. *Alterada a pedido do dono em 2026-12-25 (seção 46): antes a
+  seção só dizia que o Prism não monta o DDL de uma visão.*
 - **RN-TABELA-009.** A Estrutura mostra uma seção por vez, escolhida numa lista lateral dentro
   da própria aba, como no DBeaver: Colunas, Chaves estrangeiras, Índices e DDL (e as que as
   RN-CAT-004 e 005 acrescentam). Cada entrada da lista diz quantos itens a seção tem; a seção
@@ -1708,7 +1713,7 @@ Com a API (tarefas próprias):
   banco a descreve, ou nulo) e `generated`: `always` quando é o banco que calcula o valor e não
   aceita outro (identidade "sempre", coluna calculada), `byDefault` quando o banco preenche se
   o valor não for informado (identidade "por padrão", `SERIAL` do Informix), ou nulo. A
-  Estrutura mostra a coluna "Padrão" (e diz que a coluna é gerada, quando for o caso).
+  Estrutura mostra a coluna "Padrão", que também diz se a coluna é identidade ou gerada (RN-CAT-012).
 - **RN-CAT-002.** Regras da chave estrangeira: cada chave traz `onDelete` e `onUpdate`, com
   `noAction`, `restrict`, `cascade`, `setNull` ou `setDefault` (nulo quando o banco não
   informa). A Estrutura mostra "Ao excluir" e "Ao atualizar".
@@ -1724,8 +1729,9 @@ Com a API (tarefas próprias):
   expressão de cada `CHECK` da tabela, como o banco a descreve. A Estrutura ganha a seção.
 - **RN-CAT-006.** Definição da visão: `GET …/views/{view}/definition` devolve
   `{ definition }`, o texto que o banco guarda para a visão (nulo quando ele não devolve nada:
-  a visão não existe ou a conta não pode lê-la). Na aba de uma visão, a seção de DDL mostra
-  esse texto, que é o do banco.
+  a visão não existe ou a conta não pode lê-la; um texto em branco vale nulo, e um objeto que não é
+  visão responde nulo). Na aba de uma visão, a seção de DDL mostra esse texto, que é o do banco
+  (RN-CAT-011).
 - **RN-CAT-007.** O DDL da tabela continua montado pelo Prism (RN-TABELA-008), agora com o que
   o catálogo passou a devolver: padrão e coluna gerada, as regras das chaves estrangeiras, o
   método do índice e as restrições de conferência. O aviso passa a dizer o que ainda não
@@ -2939,7 +2945,8 @@ Substitui, na seção 13, o "mais de uma janela" que ficava para depois.
 ### Abas e janelas
 
 - **RN-ABAS-001.** As abas mudam de lugar arrastando-as ao longo da barra de abas; pelo teclado,
-  Ctrl+Shift+PageUp e Ctrl+Shift+PageDown movem a aba ativa uma posição. A ordem vale enquanto a
+  Ctrl+Shift+PageUp e Ctrl+Shift+PageDown movem a aba ativa uma posição. Sem o Shift, as teclas trocam de aba
+  (RN-ABAS-020). A ordem vale enquanto a
   janela está aberta. A aba do resultado anda com a aba dela, e uma posição passa por uma aba com a do resultado
   (RN-ABAS-012). Solta fora da faixa, a aba vai para uma janela nova (RN-ABAS-010). Ctrl+W (Cmd+W no macOS) fecha a
   aba ativa, com as perguntas de fechar (RN-ABAS-004); com a aba do resultado ativa, volta o resultado ao painel
@@ -3035,6 +3042,8 @@ Substitui, na seção 13, o "mais de uma janela" que ficava para depois.
     029). *Alterada a pedido do dono em 2026-10-20 (seção 41).*
   - *Alterada a pedido do dono em 2026-10-27 (seção 42): o script que já estava aberto voltava à aba
     dele com o foco na árvore.*
+  - O título da seção tem, no fim, o botão "Abrir arquivo .sql…" (RN-ARQUIVO-001), que aparece também com a seção
+    recolhida. *Alterada a pedido do dono em 2026-12-25 (seção 46).*
 - **RN-SCRIPT-004.** Nome de 1 a 200 caracteres, sem caractere de controle e único por usuário
   (sem diferenciar maiúsculas); SQL de até 1 MB.
 
@@ -3168,6 +3177,8 @@ fechada, assim, ao reabrir já retorna as queries feitas".
   - O texto de cada aba vai até 1 MB (RN-SCRIPT-004). O que passa disso não é gravado, e a aba volta
     vazia, com o aviso.
   - Fechar uma aba a tira do que volta.
+  - O nome da aba de um arquivo .sql não é gravado: ela volta com o texto e com o nome de uma consulta comum
+    (RN-ARQUIVO-002). *Alterada a pedido do dono em 2026-12-25 (seção 46).*
   - A aba de consulta volta no lugar do resultado dela: a aba do resultado logo depois dela, ou a janela do resultado
     reaberta no tamanho e no lugar lembrados, com a área vazia (RN-ABAS-016).
 
@@ -3349,6 +3360,8 @@ que valia só nos Registros e nunca chegou à tela.
     completa sempre.
   - Nos Registros, as colunas são as da tabela. No resultado, as do resultado.
   - O nome é escrito como o banco pede (com aspas, quando precisa).
+  - As colunas são achadas também pelo meio do nome (RN-SQL-026); as palavras do filtro, só pelo começo.
+    *Alterada a pedido do dono em 2026-12-25 (seção 46).*
 - **RN-GRADE-012.** F5 atualiza, como no DBeaver (pedido de 2026-10-14: "F5 não atualiza os dados").
   - Nos Registros, F5 lê a tabela de novo, com o filtro e a ordem do campo: é o "Atualizar".
   - Na aba de consulta, F5 executa de novo o comando do resultado, com o filtro: é o "Executar de
@@ -9876,8 +9889,8 @@ RN-SQL-021, a RN-VERSAO-002 e as seções 9 e 24. A API ganha só o campo `resul
   - Os atalhos: os da grade e da área de resultado, e os da aba de consulta que valem com o foco no resultado (o F5, o
     Alt+X, RN-SQL-019; o Ctrl+S do "Salvar" das alterações com o foco na grade), valem igual na aba e na janela do
     resultado. Também o Ctrl+W (volta o resultado ao painel), o F6 (RN-ABAS-014) e os do zoom do programa. Na janela
-    do resultado, os atalhos do que ela não tem (o Ctrl+B e o Ctrl+Shift+E do navegador, o Ctrl+Shift+PageUp e
-    PageDown da faixa, o Ctrl+9 da conexão, o Ctrl+, de Configurações) não fazem nada; quem os segura é a raiz da
+    do resultado, os atalhos do que ela não tem (o Ctrl+B e o Ctrl+Shift+E do navegador, o Ctrl+PageUp e o
+    Ctrl+PageDown da faixa, com ou sem o Shift, o Ctrl+Tab, o Ctrl+9 da conexão, o Ctrl+, de Configurações) não fazem nada; quem os segura é a raiz da
     área de resultado nela (RN-ABAS-017).
   - A área de transferência funciona na janela do resultado como na janela da aba: copiar (Ctrl+C, Ctrl+Shift+C, o
     "Copiar" dos diálogos) e colar na grade.
@@ -12885,7 +12898,8 @@ RN-SCRIPT-003 e a RN-ABAS-001, alteradas no lugar, a citam.
     direita", "Fechar todas"), vale o fim, depois da última. "Cancelar" numa pergunta não fecha nada, e o foco volta a
     quem o tinha.
   - **Trocar de aba** pela faixa (o clique, as setas, a lista das abas) e por Voltar e Avançar: o foco fica na aba, na
-    faixa (RN-ABAS-018). O F6 segue a RN-ABAS-014. A troca que esconde o painel em que o foco estava (seguir uma chave
+    faixa (RN-ABAS-018). Pelo teclado, com o Ctrl+Tab ou o Ctrl+PageUp e PageDown (RN-ABAS-020 e 021), o foco entra na
+    aba, na entrada dela, para seguir digitando; se estava na faixa, continua na faixa. O F6 segue a RN-ABAS-014. A troca que esconde o painel em que o foco estava (seguir uma chave
     estrangeira, o duplo clique no diagrama, o Ctrl+clique no nome no editor) é um abrir por gesto: o foco vai à
     entrada da aba que ficou ativa.
   - Onde outra regra já diz para onde vai o foco, vale ela: a troca do lugar do resultado e o F6 (RN-ABAS-014), a aba
@@ -13100,8 +13114,6 @@ Cada mudança está escrita, inteira, na própria regra; aqui fica só a lista.
 - A busca nos outros bancos do servidor que ninguém abriu, sem abrir uma sessão para cada um.
 - O autocompletar do editor com todas as tabelas e visões do índice (RN-CONFIG-004).
 - A busca no servidor, pelo termo, para o banco cujo índice passa de 50.000 nomes.
-- Trocar de aba pelo Ctrl+Tab e pelo Ctrl+PageUp e Ctrl+PageDown, que hoje não existem (o Ctrl+Shift+PageUp e
-  PageDown movem a aba, RN-ABAS-001).
 - Levar o foco ao conteúdo da aba também no clique na faixa e no Voltar e Avançar, como no Eclipse (mudaria a
   RN-ABAS-018).
 - A cor do ambiente na faixa de abas (o sublinhado da aba ativa e o da aba do resultado) e no editor SQL (o cursor e as
@@ -13390,3 +13402,191 @@ As duas primeiras partes não mudam regra: são as regras da seção 41 que a te
   RN-VAR-041).
 - A cor e o autocompletar dos campos do objeto sem anotação (`const c = { id: 1 }`, a consulta sem tipo): a forma dele
   só se sabe na execução.
+
+
+## 46. Complemento de 2026-12-25: a leva 1 das próximas funcionalidades
+
+**Pedido do dono em 2026-12-25:** implementar aos poucos a lista de `docs/proximas-funcionalidades.md`. Esta é a Leva 1, "Uso
+diário": abrir e salvar arquivos .sql, ver o código da visão e o padrão das colunas, achar o nome pelo meio, andar entre as
+abas pelo teclado, reabrir a janela onde ela estava e avisar quando um comando demorado termina.
+
+### 46.1. Abrir e salvar arquivos .sql
+
+- **RN-ARQUIVO-001.** "Abrir arquivo .sql…" abre arquivos do disco na área de trabalho, por Ctrl+O (Cmd+O no macOS), com
+  o foco em qualquer lugar dela, ou pelo botão no fim do título da seção "Scripts" do navegador, que aparece também com
+  a seção recolhida. O Início mostra o atalho. O diálogo é o do sistema, com vários arquivos de uma vez e os filtros
+  "SQL (*.sql)" e "Todos os arquivos". Ele começa na pasta de Downloads e, depois, na última pasta usada para abrir ou
+  salvar nesta abertura do app. Desistir não faz nada. O atalho não vale com um diálogo aberto nem no bloqueio.
+- **RN-ARQUIVO-002.** Cada arquivo abre numa aba de consulta nova, na ordem da escolha, e a última fica ativa. O nome da
+  aba é o do arquivo, sem a pasta e sem a extensão, e o texto é o do arquivo, com as quebras de linha como o editor as
+  guarda. A conexão é a de uma consulta nova por Ctrl+N: nenhuma, e a barra do editor pede uma. Nada é executado. A aba
+  não fica ligada ao arquivo: o Ctrl+S salva um script no cofre (RN-SCRIPT-001). Na próxima entrada ela volta com o
+  texto e com o nome de uma consulta comum (RN-ABAS-006).
+- **RN-ARQUIVO-003.** A codificação. A marca no começo do arquivo (BOM) manda e não entra no texto: UTF-8, UTF-16 LE ou
+  UTF-16 BE. Sem marca, o arquivo é UTF-8 se for UTF-8 válido, e senão Windows-1252. O que não segue a marca que tem, ou
+  tem um caractere nulo depois de lido, não é texto. Um UTF-16 sem marca cai neste caso.
+- **RN-ARQUIVO-004.** As recusas. O limite é o do texto de uma aba e de um script (RN-SCRIPT-004): 1 MB, contado em
+  UTF-8. O arquivo que passa dele, o que não é texto e o que não se lê (sem permissão, em uso, apagado, uma pasta) não
+  abrem, e cada um tem um aviso com o nome e o motivo: "grande.sql não foi aberto: o arquivo passa do limite de 1 MB.",
+  "foto.sql não foi aberto: não é um arquivo de texto.". Os outros escolhidos abrem mesmo assim.
+- **RN-ARQUIVO-005.** "Salvar em arquivo…" grava o texto inteiro do editor num arquivo, por Ctrl+Alt+S (Cmd+Option+S no
+  macOS), com o foco em qualquer lugar da aba de consulta, ou pelo botão da barra do editor, depois do Histórico, também
+  com um comando em andamento. O Ctrl+Shift+S continua sendo o "Salvar como" do script (RN-SCRIPT-001). O nome sugerido
+  é o da aba, limpo pelas regras dos nomes de arquivo (RN-EXPORT-014), com `.sql`; o nome escolhido sem extensão ganha
+  `.sql`, e se já existe um arquivo com esse nome, que o sistema não perguntou se podia substituir, grava como
+  `nome (2).sql`. O arquivo sai em UTF-8 sem marca, com as quebras de linha do editor (`\n`). Não há limite de 1 MB.
+  Salvar em arquivo não salva o script: o ponto de mudança não salva continua. A aba de execução não tem este comando.
+- **RN-ARQUIVO-006.** A gravação é inteira ou não é: o texto vai para um arquivo escondido ao lado do destino, que só no
+  fim ganha o nome dele. O arquivo substituído mantém as permissões, e um atalho grava no arquivo para onde ele aponta.
+  Dentro da pasta de dados do Prism nada é gravado. Deu certo: "Arquivo fechamento.sql salvo.". Falhou: "O arquivo não
+  foi salvo: não há espaço no disco de destino. O texto continua na aba.", com o motivo de cada caso (RN-EXPORT-020), e
+  o arquivo que já existia fica como estava.
+- **RN-ARQUIVO-007.** O diálogo e o disco são do processo principal. A tela pede para abrir sem dizer nada e recebe o
+  nome do arquivo e o texto; para salvar, manda o título da aba e o texto e recebe o nome. Nenhum caminho vem da tela
+  nem vai a ela. O log diz só quantos arquivos abriram e quantos bytes foram gravados, nunca o nome, a pasta nem o texto
+  (RN-LOG-001). Um diálogo de cada vez por janela. Fora do app, os dois dizem que só funcionam no app do Prism.
+
+### 46.2. O código da visão e a origem do valor da coluna
+
+- **RN-CAT-011.** O código da visão na tela. Na aba de uma visão, a seção DDL chama-se "Código da visão" e mostra o
+  texto da RN-CAT-006, como o banco o devolve, só para ler, com o realce do SQL do banco. O texto inteiro aparece e
+  quem rola é a seção. "Copiar" copia o texto, e "Abrir no editor" o põe numa aba de consulta nova, da mesma conexão
+  e do mesmo banco, sem executar.
+  - O código só é pedido quando a seção aparece, e fica guardado. O "Atualizar" (e o F5) o pede de novo: na hora, se
+    a seção está à vista; se não, na próxima vez que ela aparecer.
+  - Enquanto o código não chega, a seção diz que carrega. Se o banco recusa, mostra a mensagem dele, como veio, e
+    "Tentar de novo", sem aviso à parte. Se o banco não devolve o código (`definition` nulo, ou um texto em branco,
+    que a API trata como nulo), diz isso e os dois motivos possíveis: a visão não existe mais, ou a conta não pode
+    ler o código dela. Sem código, os dois botões ficam apagados.
+  - Quando a árvore ainda não mostrou se o objeto é tabela ou visão, a seção também pede o código, e a resposta
+    decide: com código, é uma visão; sem código, ou com erro, sai o DDL aproximado da RN-TABELA-008, com o aviso de
+    que pode ser uma visão. De uma tabela conhecida o código nunca é pedido.
+- **RN-CAT-012.** De onde vem o valor da coluna. A resposta de `…/columns` ganha `identity`: verdadeiro quando é o banco
+  que numera a coluna (a identidade, o `SERIAL` do Informix, o `AUTO_INCREMENT` do MySQL). A coluna "Padrão" da
+  Estrutura, na tabela e na visão, mostra uma destas, e nada quando não há nenhuma:
+  - o padrão, como o banco o descreve; `NULL` é o mesmo que não ter padrão. O `serial` do PostgreSQL aparece assim,
+    porque lá ele é só um padrão (`nextval(...)`);
+  - "Identidade (sempre)", quando o banco não aceita outro valor, ou "Identidade", quando aceita;
+  - "Gerada:" e a expressão, na coluna calculada, ou "Gerada pelo banco", quando o banco não dá a expressão.
+
+  O texto comprido é cortado em duas linhas, e a dica o mostra inteiro. A dica da identidade explica o que o banco faz.
+- **RN-CAT-013.** Collation da coluna. A resposta de `…/columns` ganha `collation`: o nome dela, só quando não é a que
+  a coluna teria sem dizer nenhuma; nula no resto. A Estrutura a mostra embaixo do tipo ("Collation: C"). Só o
+  PostgreSQL a informa por enquanto; nos outros bancos ela vem nula, e a tela não diz nada.
+
+### 46.3. Achar o nome pelo meio
+
+- **RN-SQL-026.** O autocompletar acha o nome pelo meio. *Pedido do dono em 2026-12-25.*
+  - Quem digita `apont` recebe também `tb_apontamento`. Vale para tabelas, visões, colunas e esquemas, no editor (os
+    nomes da RN-CONFIG-004, as colunas de `nome.` e as tabelas da junção, RN-SQL-025) e nas colunas do campo de filtro
+    (RN-TABELA-011).
+  - A ordem da lista, em quatro grupos: o nome igual ao digitado; o que começa por ele; o que tem uma palavra que
+    começa por ele; o que o contém em outro ponto. Uma palavra do nome começa depois de um sinal (`_`, espaço, hífen)
+    ou numa maiúscula (`tbCliente`, `IDCliente`). Dentro de cada grupo, vale a ordem de sempre.
+  - Com um caractere só, vale só o começo, para não encher a lista.
+  - Maiúsculas e acentos não fazem diferença, como na busca do navegador (RN-BUSCA-001).
+  - As palavras-chave, as funções e os apelidos do comando continuam só pelo começo. Os que começam pelo digitado
+    ficam antes dos nomes que só o contêm.
+  - Nas tabelas da junção, conta o nome da tabela, e não a condição pronta.
+  - A lista mostra o nome inteiro, com o trecho que casou em destaque. O nome escolhido entra como antes, com o esquema
+    e as aspas de que precisa, também com as aspas já abertas.
+  - Nenhuma ida a mais ao banco: a lista já aberta é filtrada de novo a cada tecla, com os nomes que ela já tem.
+
+### 46.4. Andar entre as abas pelo teclado
+
+- **RN-ABAS-020.** Ctrl+PageDown vai à aba seguinte, e Ctrl+PageUp, à anterior, na ordem da faixa, dando a volta nas
+  pontas. *Pedido do dono em 2026-12-25.*
+  - A aba do resultado (RN-ABAS-012) conta como uma aba da faixa, como já conta nas setas.
+  - Valem com o foco em qualquer lugar da janela da área de trabalho (o editor, a grade, o navegador, a faixa), como o
+    Ctrl+W (RN-ABAS-001). O foco entra na
+    aba, na entrada dela (o editor, na de consulta), ou continua na faixa, se estava lá (RN-ABAS-019).
+  - Com uma aba só, não fazem nada.
+  - Também não fazem nada com um diálogo, um menu ou uma lista aberta, com o cofre bloqueado ou com outra tela à
+    mostra (Configurações). A lista de sugestões do editor não segura a tecla, como não segura o Ctrl+W. O campo de
+    edição de uma célula fica com as teclas dele.
+  - No macOS as teclas são as mesmas, com o Ctrl.
+  - Na janela do resultado, que não tem faixa, não fazem nada (RN-ABAS-015).
+  - Ctrl+Shift+PageUp e Ctrl+Shift+PageDown continuam movendo a aba (RN-ABAS-001).
+- **RN-ABAS-021.** Ctrl+Tab vai à última aba usada. *Pedido do dono em 2026-12-25.*
+  - Com o Ctrl segurado, cada Tab vai à aba usada antes daquela, e dá a volta no fim. Ctrl+Shift+Tab anda no sentido
+    contrário. Não há lista na tela: só troca a aba.
+  - A ordem de uso só muda quando o Ctrl é solto, ou quando a janela perde o foco: a aba em que se parou passa à
+    frente, e as do caminho não contam como usadas. Assim, Ctrl+Tab uma vez e outra alterna entre duas abas. O mesmo
+    vale para as abas por onde o Ctrl+PageDown e o Ctrl+PageUp passam.
+  - Ativar uma aba de outro jeito (o clique, abrir, fechar, Voltar e Avançar) conta como uso na hora.
+  - A aba que fecha, ou vai para outra janela, sai da ordem. As que voltam ao abrir o app (RN-ABAS-006) entram na ordem
+    da faixa, depois da ativa. A ordem é de cada janela e fica só na memória.
+  - Onde vale, o foco, a aba única, o que está aberto por cima, o macOS e a janela do resultado: como na RN-ABAS-020.
+  - A lista de atalhos da tela inicial mostra "Aba anterior ou seguinte" (Ctrl+PageUp/PageDown) e "Última aba usada"
+    (Ctrl+Tab).
+
+### 46.5. O lugar da janela principal
+
+- **RN-JANELA-002.** A janela principal reabre como foi fechada: no tamanho, no lugar, no monitor e no estado
+  (maximizada ou não). Os números são os do sistema (os limites normais da janela), que não dependem da escala do
+  monitor nem do zoom do programa (RN-ZOOM-001). A janela aparece no mesmo momento de antes, e o splash não muda.
+  - O lugar é desta instalação, e não de um usuário: a janela abre antes de se saber quem entra. Fica em
+    `main-window.json`, na pasta de dados, na mesma forma do `result-window.json` (RN-ABAS-013), e é contrato
+    (RN-VERSAO-002).
+  - Sem o arquivo, ou com ele estragado, a janela abre no tamanho padrão, no centro, como na primeira vez.
+  - Grava ao mover, ao mudar de tamanho, ao maximizar ou restaurar e ao fechar, no máximo uma vez a cada 500 ms, pela
+    troca do arquivo: ele nunca fica pela metade. O que falhar ao gravar vai ao log, e a janela segue.
+- **RN-JANELA-003.** O que não é lembrado e o que é ajustado.
+  - Se o monitor saiu, ou se a barra de título ficaria fora de todos, a janela abre com o tamanho lembrado, trazido para
+    caber, no centro do monitor principal. Num monitor que ainda existe, ela é trazida para dentro da área útil dele.
+    Ela nunca fica menor do que o mínimo da janela.
+  - Minimizada não é lembrada: vale o último estado normal ou maximizado.
+  - Em tela cheia (do sistema, ou quando a janela cobre o monitor inteiro sem estar maximizada), também não: a janela
+    reabre como estava antes dela.
+  - Maximizada, o arquivo guarda também o tamanho e o lugar de antes, para o restaurar. Quem a levou maximizada para
+    outro monitor a reabre maximizada nele.
+- **RN-JANELA-004.** Com várias janelas de área de trabalho, há um lugar só: o da última que se moveu, mudou de tamanho
+  ou fechou. Ao sair do programa, a ordem em que as janelas fecham não conta: vale a última em que a pessoa mexeu. As
+  outras janelas continuam nascendo como antes (RN-ABAS-002), e a do resultado tem o lugar dela (RN-ABAS-013).
+
+### 46.6. O aviso do sistema
+
+- **RN-NOTIF-001.** Quando um comando da pessoa demora mais do que o tempo escolhido (RN-NOTIF-004) e termina com o
+  Prism sem foco, o sistema mostra um aviso. Sem foco é nenhuma janela do app com o foco, nem a do resultado. Com o app
+  em foco, nada: a tela já mostra.
+  - Contam: executar, executar script, contar o total, exportar dados, importar dados e copiar para outro banco. Não
+    contam a atualização automática (RN-GRADE-014) nem o "Carregar mais", que ninguém deixa rodando.
+  - O tempo é o que a pessoa esperou, da ordem ao fim, com a abertura da sessão e as consultas das variáveis.
+  - Cancelado pela pessoa: nada, também quando o cancelamento chega tarde. A aba fechada no meio também não avisa.
+  - Um script é um aviso só, no fim. Se ele para num erro e pergunta o que fazer (RN-SQL-021), avisa ali, porque está
+    esperando a pessoa; depois da resposta, o tempo recomeça.
+  - A exportação cuja entrega falhou avisa uma vez, com erro. O "Salvar como…" seguinte não avisa de novo.
+- **RN-NOTIF-002.** O que o aviso diz.
+  - O título é "Comando concluído" ou "Comando com erro". O script em que algum comando falhou é "Comando com erro".
+  - O corpo traz o nome da conexão, a duração e as linhas, o que houver: "Produção · 42 s · 1.234 linhas". Se o banco
+    tem mais linhas do que as lidas, "primeiras 200 linhas". O aviso do script não conta linhas.
+  - Nunca traz o SQL, a mensagem do banco nem dados, porque aparece também na tela de bloqueio do sistema. O pedido que
+    a tela faz ao processo principal não tem campo para eles, e o que vier a mais é recusado.
+  - Com o cofre bloqueado (RN-SEG-001), sai sem o nome da conexão.
+  - O texto segue o idioma do app, e o som é o do sistema.
+- **RN-NOTIF-003.** Clicar no aviso traz à frente a janela do comando, restaurada se estava minimizada, e ativa a aba
+  dele, também com as Configurações ou o Construir na tela. Se a aba fechou, e na exportação, na importação e na cópia,
+  que não são de uma aba, só traz a janela. Se a janela fechou, traz outra do app.
+  - Quem mostra é o processo principal. Se o sistema não mostra avisos, nada acontece, e nada é dito.
+- **RN-NOTIF-004.** Configurações › Resultados tem "Avisar quando um comando demorado terminar": Desligado, 10 segundos,
+  30 segundos, 1 minuto ou 5 minutos. Vem em 30 segundos. É por usuário, nas preferências desta instalação
+  (RN-CONFIG-001). Sem o campo, ou com um valor que não é dos cinco, vale o padrão.
+
+### 46.7. O que muda nas regras existentes
+
+As regras abaixo foram alteradas no lugar:
+
+- **RN-SCRIPT-003**: o botão "Abrir arquivo .sql…" no título da seção Scripts.
+- **RN-ABAS-001, 015 e 019**: as teclas que trocam de aba, e para onde o foco vai com elas.
+- **RN-ABAS-006**: a aba de um arquivo volta com o nome de uma consulta comum.
+- **RN-CAT-001 e 006, RN-TABELA-003 e 008**: a coluna "Padrão" e o código da visão na seção DDL.
+- **RN-CONFIG-004, RN-SQL-025 e RN-TABELA-011**: o nome achado pelo meio.
+- **RN-CONFIG-005**: a escolha do aviso, em Resultados.
+- **RN-VERSAO-002**: o `main-window.json` entra no contrato.
+- **Seção 42**: o "trocar de aba pelo Ctrl+Tab" do "Fica para depois" entrou por esta seção.
+
+### 46.8. Fica para depois
+
+- Arrastar o arquivo .sql para a janela, e guardar o nome do arquivo na aba que volta.
+- A collation das colunas fora do PostgreSQL, e a expressão da coluna gerada no MySQL e no DuckDB.
+- O aviso ao salvar as edições da grade e ao executar os comandos do modo Construir.

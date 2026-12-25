@@ -21,6 +21,7 @@ vi.mock("../_components/tab-strip", () => ({ tabElementId: (id: string) => `tab-
 
 import { vaultLock } from "@/lib/api/vault-lock";
 
+import { tabFocus } from "./tab-focus";
 import { useTabWalk } from "./use-tab-walk";
 
 type Listener = (event: unknown) => void;
@@ -44,6 +45,8 @@ function fakeWindow() {
 }
 
 const page: { popup: boolean; editorList: boolean; onKey: (event: { preventDefault: () => void }) => void } = { popup: false, editorList: false, onKey: () => {} };
+/** Um elemento com o foco, na faixa das abas ou no conteúdo de uma. */
+const elementIn = (region: "strip" | "content") => ({ tagName: "BUTTON", closest: (selector: string) => (selector === `[data-tab-${region}]` ? {} : null) }) as unknown as Element;
 const focused: string[] = [];
 let fake: ReturnType<typeof fakeWindow>;
 
@@ -56,6 +59,7 @@ beforeEach(() => {
     querySelector: () => (page.popup ? {} : null),
     querySelectorAll: () => (page.editorList ? [{ closest: () => ({}) }] : []),
     getElementById: (id: string) => ({ focus: () => void focused.push(id) }),
+    activeElement: elementIn("strip"),
   });
   Object.assign(world, { tabs: [], activeTabId: null, resultActive: false });
   vi.clearAllMocks();
@@ -85,7 +89,7 @@ const press = (key: string, extra: Record<string, unknown> = {}) => fake.fire("k
 const releaseCtrl = () => fake.fire("keyup", { key: "Control" });
 
 describe("Ctrl+PageDown e Ctrl+PageUp (RN-ABAS-020)", () => {
-  it("vão à aba seguinte e à anterior na ordem da faixa, dando a volta, com o foco na aba, na faixa, como no clique", () => {
+  it("vão à aba seguinte e à anterior na ordem da faixa, dando a volta, e com o foco na faixa ele fica na faixa", () => {
     show(["a", "b", "c"], "b");
 
     const event = press("PageDown");
@@ -97,6 +101,17 @@ describe("Ctrl+PageDown e Ctrl+PageUp (RN-ABAS-020)", () => {
     expect(world.showEntry).toHaveBeenLastCalledWith("a", "query");
     press("PageUp");
     expect(world.showEntry).toHaveBeenLastCalledWith("c", "query");
+  });
+
+  it("fora da faixa, pedem o foco dentro da aba (RN-ABAS-019), para seguir digitando nela", () => {
+    const editor = elementIn("content");
+    Object.assign(document, { activeElement: editor });
+    show(["a", "b"], "a");
+
+    press("PageDown");
+
+    expect(focused).toEqual([]);
+    expect(tabFocus.take("b")).toEqual({ tabId: "b", from: editor, fromPopup: false });
   });
 
   it("passam pela aba do resultado, que é uma entrada da faixa (RN-ABAS-012)", () => {

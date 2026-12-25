@@ -4,14 +4,15 @@ import { vaultLock } from "@/lib/api/vault-lock";
 
 import { tabElementId } from "../_components/tab-strip";
 import { resultEntryKey, resultTabElementId, stripEntries } from "./result-place";
-import { popupTakesFocus } from "./tab-focus";
+import { focusedElement, popupTakesFocus, regionOf, tabFocus } from "./tab-focus";
 import { createTabWalk, tabWalkShortcut } from "./tab-walk";
 import { useWorkbench } from "./workbench-state";
 
 /**
  * Andar entre as abas pelo teclado (RN-ABAS-020 e 021): Ctrl+PageDown e Ctrl+PageUp pela ordem da faixa, Ctrl+Tab e Ctrl+Shift+Tab pela ordem de uso. Valem com
- * o foco em qualquer lugar da janela da área de trabalho (`onScreen`), como o Ctrl+W, e ativam a aba pelo mesmo caminho do clique nela, com o foco nela, na
- * faixa. A conta é de `tab-walk.ts`, e a ordem de uso fica só na memória.
+ * o foco em qualquer lugar da janela da área de trabalho (`onScreen`), como o Ctrl+W, e ativam a aba pelo mesmo caminho do clique nela. Quem anda pela faixa fica na
+ * faixa; de qualquer outro lugar, o foco entra na aba (`tabFocus`, RN-ABAS-019), para seguir digitando nela. A conta é de `tab-walk.ts`, e a ordem de uso fica só na
+ * memória.
  */
 export function useTabWalk(onScreen: boolean): void {
   const { tabs, activeTabId, resultActive, showEntry } = useWorkbench();
@@ -45,8 +46,11 @@ export function useTabWalk(onScreen: boolean): void {
       if (entry === undefined) return;
 
       event.preventDefault();
+      const from = focusedElement();
+      const inStrip = regionOf(from) === "strip";
       latest.current.showEntry(entry.tab.id, entry.result ? "result" : "query");
-      document.getElementById(entry.result ? resultTabElementId(entry.tab.id) : tabElementId(entry.tab.id))?.focus({ preventScroll: true });
+      if (inStrip) document.getElementById(entry.result ? resultTabElementId(entry.tab.id) : tabElementId(entry.tab.id))?.focus({ preventScroll: true });
+      else tabFocus.request(entry.tab.id, from);
     }
 
     function onKeyUp(event: KeyboardEvent) {

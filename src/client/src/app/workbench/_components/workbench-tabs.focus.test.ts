@@ -815,16 +815,29 @@ describe("andar entre as abas pelo teclado vale em toda a janela da área de tra
   it.each([
     ["Ctrl+PageDown", { key: "PageDown", ctrlKey: true }],
     ["Ctrl+Tab", { key: "Tab", ctrlKey: true }],
-  ])("%s com o foco no navegador troca de aba e leva o foco à aba, na faixa", (_name, key) => {
+  ])("%s com o foco no navegador troca de aba, e o foco entra nela", (_name, key) => {
     show(["a", "b"], "a");
+    const enter = entryOf("b");
+    rt.workbench.showEntry.mockImplementationOnce(() => show(["a", "b"], "b"));
     render();
-    const tabB = page.element({ id: "aba-b", inside: [strip] });
     page.focus(page.element({ id: "linha-da-arvore" }));
 
     const event = page.key(key);
+    render();
 
     expect(rt.workbench.showEntry).toHaveBeenCalledExactlyOnceWith("b", "query");
-    expect(page.active()).toBe(tabB);
+    expect(enter).toHaveBeenCalledOnce();
     expect(event.preventDefault).toHaveBeenCalledOnce();
+  });
+
+  it("com o foco na faixa, ele continua na faixa, na aba nova", () => {
+    show(["a", "b"], "a");
+    render();
+    const tabB = page.element({ id: "aba-b", inside: [strip] });
+    page.focus(page.element({ id: "aba-a", inside: [strip] }));
+
+    page.key({ key: "PageDown", ctrlKey: true });
+
+    expect(page.active()).toBe(tabB);
   });
 });

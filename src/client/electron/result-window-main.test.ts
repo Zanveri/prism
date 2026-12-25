@@ -119,7 +119,9 @@ describe("as janelas do resultado não são janelas do app (RN-ABAS-004, 007 e 0
     const parent = bodyFrom(main, "function dialogParent(");
     expect(parent).toContain("resultWindows.find(windowId, resultWindow)");
     expect(parent).toContain("appWindows.get(windowId)");
-    expect(main).toContain("showSaveDialog(windowId, options, resultWindow)");
+    // O diálogo de salvar é um só para a exportação e o "Salvar em arquivo…" (RN-ARQUIVO-005), e a entrega das exportações usa este.
+    expect(bodyFrom(main, "async function showSaveDialog(")).toContain("dialogParent(windowId, resultWindow)");
+    expect(bodyFrom(main, "const transferDesk = createTransferDesk({")).toContain("showSaveDialog,");
     expect(main).toContain("showOpenDialog(windowId, options, resultWindow)");
   });
 });
