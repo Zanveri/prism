@@ -230,7 +230,15 @@ describe("Resultados (RN-CONFIG-005)", () => {
 
     expect(valueOf(html, "cfg-linhas-por-busca")).toBe("200");
     expect(html).toContain("De 50 a 1.000 linhas por página");
-    expect([...html.matchAll(/<input\b[^>]*>/g)].map((match) => /id="([^"]*)"/.exec(match[0])?.[1] ?? "(checkbox)")).toEqual(["cfg-linhas-por-busca", "cfg-nulo", "(checkbox)", "cfg-tipo-cabecalho", "(checkbox)", "(checkbox)"]);
+    // Sem id: "buscar mais linhas", os dois lugares do resultado e as cinco escolhas do aviso de comando demorado (RN-NOTIF-004).
+    expect([...html.matchAll(/<input\b[^>]*>/g)].map((match) => /id="([^"]*)"/.exec(match[0])?.[1] ?? /name="([^"]*)"/.exec(match[0])?.[1] ?? "(checkbox)")).toEqual([
+      "cfg-linhas-por-busca",
+      "cfg-nulo",
+      "(checkbox)",
+      "cfg-tipo-cabecalho",
+      ...Array<string>(2).fill("cfg-lugar-resultado"),
+      ...Array<string>(5).fill("cfg-aviso-comando"),
+    ]);
 
     const custom = results(render("results", { results: { rowsPerPage: 500 } }).markup);
     expect(valueOf(custom, "cfg-linhas-por-busca")).toBe("500");

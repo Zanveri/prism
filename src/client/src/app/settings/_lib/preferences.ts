@@ -86,6 +86,9 @@ export type SchemaCompletionMode = (typeof schemaCompletionModes)[number];
  */
 export const resultPlacePreferences = ["panel", "tab", "window"] as const;
 
+/** RN-NOTIF-004: quanto um comando tem de demorar para o sistema avisar que ele terminou, em segundos; 0 é desligado. */
+export const longCommandSteps = [0, 10, 30, 60, 300] as const;
+
 export const preferenceLimits = {
   fontSize: { min: 10, max: 24 },
   tabSize: { min: 1, max: 8 },
@@ -163,6 +166,10 @@ const fields = {
     /** Tempo limite padrão (em segundos) para execução de comandos e planos (0 = sem limite, até 86.400; padrão 0). */
     commandSeconds: z.int().min(preferenceLimits.commandTimeoutSeconds.min).max(preferenceLimits.commandTimeoutSeconds.max),
   },
+  notices: {
+    /** RN-NOTIF-004: avisar quando um comando que demorou mais que isto terminar com o Prism sem foco (0 = desligado; padrão 30). */
+    longCommandSeconds: z.literal(longCommandSteps),
+  },
   security: {
     /** RN-SEG-001: bloquear o Prism depois de um tempo sem uso. */
     lockEnabled: z.boolean(),
@@ -181,6 +188,7 @@ const strict = z.object({
   results: z.object(fields.results),
   transactions: z.object(fields.transactions),
   timeouts: z.object(fields.timeouts),
+  notices: z.object(fields.notices),
   security: z.object(fields.security),
   dataColors: z.object(fields.dataColors),
   dataFormat: z.object(fields.dataFormat),
@@ -223,6 +231,7 @@ export const defaultPreferences: Preferences = freeze({
   results: { rowsPerPage: 200, nullText: "NULL", autoLoadMore: true, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
   transactions: { mode: "autoCommit", isolationLevel: "default" },
   timeouts: { connectSeconds: 30, commandSeconds: 0 },
+  notices: { longCommandSeconds: 30 },
   security: { lockEnabled: true, lockAfterMinutes: 10 },
   dataColors: defaultDataColors,
   dataFormat: defaultDataFormat,
@@ -295,6 +304,7 @@ export function parsePreferences(raw: string | null): Preferences {
     results: readGroup(fields.results, defaultPreferences.results, source.results),
     transactions: readGroup(fields.transactions, defaultPreferences.transactions, source.transactions),
     timeouts: readGroup(fields.timeouts, defaultPreferences.timeouts, source.timeouts),
+    notices: readGroup(fields.notices, defaultPreferences.notices, source.notices),
     security: readGroup(fields.security, defaultPreferences.security, source.security),
     dataColors: readGroup(fields.dataColors, defaultPreferences.dataColors, source.dataColors),
     dataFormat: readGroup(fields.dataFormat, defaultPreferences.dataFormat, source.dataFormat),

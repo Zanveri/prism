@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, screen, session, shell, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent, type OpenDialogOptions, type SaveDialogOptions, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, Notification, protocol, screen, session, shell, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent, type OpenDialogOptions, type SaveDialogOptions, type WebContents } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -8,8 +8,11 @@ import { pathToFileURL } from "node:url";
 import { apiExecutable } from "../scripts/api-layout.mjs";
 import { apiExitMessage, closeVaultAndStop, startApi, type ApiProcess } from "./api-process";
 import { versionArgument, windowArgument } from "./app-version";
+import { createCommandNotices } from "./command-notice";
+import type { CommandNoticeOpen } from "./command-notice-messages";
 import { userDataDir } from "./data-dir";
 import { permissionAllowed } from "./permissions";
+import { mainWindowFileName, placeMainWindow, placeToRemember, readMainWindow } from "./main-window";
 import { applicationMenuTemplate, hasWindowBar, isSymbolColor, isWaylandSession, menuShortcutIgnored, windowBarOptions, windowBarOverlayHeight, windowIconFile } from "./platform";
 import type { ApiConfigReply } from "./preload";
 import { createResultWindowSaver, readResultWindow, resultWindowFileName, writeResultWindow, type SavedResultWindow } from "./result-window-file";
@@ -147,16 +150,33 @@ type ResultBrowser = {
   isDestroyed(): boolean;
 };
 
+/** Um temporizador que se cancela, para a gravação do lugar das janelas. */
+function scheduleSave(run: () => void, ms: number): () => void {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+}
+
+/**
+ * O lugar da janela principal (`main-window.json`, RN-JANELA-002 a 004). `mainPlace` é o último que uma janela do app mudou nesta abertura: com várias
+ * abertas, vale a que se moveu ou fechou por último.
+ */
+const mainWindowFilePath = join(app.getPath("userData"), mainWindowFileName);
+let mainPlace: SavedResultWindow | null = null;
+const mainPlaceSaver = createResultWindowSaver({
+  what: "janela principal",
+  write: (saved) => writeResultWindow(mainWindowFilePath, saved),
+  now: () => Date.now(),
+  schedule: scheduleSave,
+  log: (message) => console.log(`[prism] ${message}`),
+});
+
 /** O lugar lembrado (`result-window.json`, RN-ABAS-013): lido na primeira janela do resultado desta abertura; depois, o último que uma janela mudou. */
 const resultWindowFilePath = join(app.getPath("userData"), resultWindowFileName);
 let rememberedPlace: SavedResultWindow | null | undefined;
 const resultSaver = createResultWindowSaver({
   write: (saved) => writeResultWindow(resultWindowFilePath, saved),
   now: () => Date.now(),
-  schedule(run, ms) {
-    const timer = setTimeout(run, ms);
-    return () => clearTimeout(timer);
-  },
+  schedule: scheduleSave,
   log: (message) => console.log(`[prism] ${message}`),
 });
 
@@ -201,6 +221,33 @@ function bringForward(window: BrowserWindow): void {
   window.show();
   window.focus();
 }
+
+/** Os avisos mostrados, dos mais novos: sem uma referência, o coletor leva o aviso, e o clique nele (também na central de avisos) não faz nada. */
+const shownNotices: Notification[] = [];
+const maxShownNotices = 20;
+
+/** O aviso do sistema de que um comando demorado terminou (RN-NOTIF-001 a 003, `command-notice.ts`). O som é o do sistema. */
+const commandNotices = createCommandNotices({
+  locale: appLocale,
+  supported: () => Notification.isSupported(),
+  appFocused: () => BrowserWindow.getFocusedWindow() !== null,
+  show(text, onClick) {
+    const notice = new Notification(text);
+    notice.on("click", onClick);
+    shownNotices.push(notice);
+    if (shownNotices.length > maxShownNotices) shownNotices.shift();
+    notice.show();
+  },
+  open(windowId, tabId) {
+    const origin = openerOf(windowId);
+    const window = origin ?? liveWindows()[0];
+    if (window === undefined) return;
+
+    bringForward(window);
+    const open: CommandNoticeOpen | null = origin === undefined || tabId === null ? null : { tabId };
+    if (open !== null) window.webContents.send("prism:command-notice-open", open);
+  },
+});
 
 /** As janelas do resultado nascem escondidas e aparecem prontas: `show()` e `focus()` quando a pessoa a pediu naquela hora, e `showInactive()` quando não. */
 function showResultWindow(entry: ResultWindowEntry<ResultBrowser>): void {
@@ -817,9 +864,10 @@ function settleBounds(window: BrowserWindow, bounds: Rect, moment: string) {
 
 /**
  * Cria uma janela do app escondida: quem decide quando ela aparece é quem a pediu (a primeira, `startUp`, depois de a tela estar pronta para ser
- * vista, RN-MARCA-003; as outras, assim que estão prontas). Sem `bounds`, o tamanho de sempre, no centro da tela.
+ * vista, RN-MARCA-003; as outras, assim que estão prontas). Sem `bounds`, o tamanho de sempre, no centro da tela. `maximized`: ela aparece maximizada
+ * (RN-JANELA-002), e `bounds` é o tamanho a que volta.
  */
-function createAppWindow(bounds?: Rect) {
+function createAppWindow(bounds?: Rect, maximized = false) {
   const id = ++lastWindowId;
   const window = new BrowserWindow({
     ...(bounds ?? { width: 1440, height: 900 }),
@@ -884,10 +932,43 @@ function createAppWindow(bounds?: Rect) {
     void dbeaverSource.releaseWindow(id);
   });
 
+  // RN-JANELA-002 a 004: o lugar desta janela, gravado enquanto ela se move ou muda de tamanho e quando fecha. Escondida, à espera da abertura, ela ainda não
+  // está em lugar nenhum. `ownPlace` é o último lugar dela, o que vale se ela fechar minimizada ou em tela cheia.
+  let shown = false;
+  let ownPlace: SavedResultWindow | null = null;
+  const placeNow = () => {
+    const at = window.getBounds();
+    return placeToRemember({
+      normal: window.getNormalBounds(),
+      bounds: at,
+      maximized: window.isMaximized(),
+      minimized: window.isMinimized(),
+      fullScreen: window.isFullScreen(),
+      display: screen.getDisplayMatching(at),
+    });
+  };
+  const placeChanged = () => {
+    const place = shown && !window.isDestroyed() ? placeNow() : null;
+    if (place === null) return;
+    ownPlace = place;
+    mainPlace = place;
+    mainPlaceSaver.change(place);
+  };
+  const placeClosed = () => {
+    if (!shown) return;
+    // Com o app saindo, todas fecham juntas, em ordem de abertura, e isso não é a pessoa escolher a última: vale a que se moveu ou fechou antes.
+    if (quitting === "no") mainPlace = placeNow() ?? ownPlace ?? mainPlace;
+    if (mainPlace !== null) mainPlaceSaver.close(mainPlace);
+  };
+  window.on("move", placeChanged);
+  window.on("resize", placeChanged);
+  window.on("maximize", placeChanged);
+  window.on("unmaximize", placeChanged);
+
   // RN-ABAS-004: fechar a janela fecha as abas dela, com as perguntas de fechar cada uma. Quem pergunta é a tela; quando as abas fecharam, ela pede
   // `prism:windows-close` e o fechamento passa. Sem área de trabalho montada (o login, a tela recarregando) e com o app saindo, fecha direto.
   window.on("close", (event) => {
-    if (quitting !== "no" || closeApproved.has(id) || !hub.isReady(id)) return;
+    if (quitting !== "no" || closeApproved.has(id) || !hub.isReady(id)) return placeClosed();
 
     event.preventDefault();
     // RN-ABAS-007: a última janela fecha o app, e as abas dela voltam na próxima entrada: a tela só pergunta pelo que não volta.
@@ -940,14 +1021,24 @@ function createAppWindow(bounds?: Rect) {
     hubWindow,
     whenReadyToShow: () => ready,
     show() {
-      if (!window.isDestroyed()) window.show();
+      if (window.isDestroyed()) return;
+      // Só agora: maximizar também mostra a janela, e antes disto quem está na tela é o splash (RN-MARCA-003).
+      if (maximized) window.maximize();
+      window.show();
+      shown = true;
+      ownPlace = placeNow();
     },
   };
 }
 
-/** A janela da abertura: a primeira do centro das janelas. */
+/** A janela da abertura: a primeira do centro das janelas. Reabre onde a última fechou (RN-JANELA-002); sem lugar lembrado, no de sempre. */
 function createMainWindow() {
-  const created = createAppWindow();
+  const remembered = readMainWindow(mainWindowFilePath);
+  const workAreas = screen.getAllDisplays().map((display) => display.workArea);
+  const created =
+    remembered === null
+      ? createAppWindow()
+      : createAppWindow(placeMainWindow({ remembered, workAreas, primaryWorkArea: screen.getPrimaryDisplay().workArea }), remembered.maximized);
   hub.add(created.hubWindow);
   return created;
 }
@@ -1048,6 +1139,11 @@ ipcMain.handle("prism:workspace-flush", (event) => {
 ipcMain.handle("prism:session-share", (event, peerEvent: unknown) => {
   assertFromApp(event);
   hub.share(windowIdOf(event.sender), peerEvent);
+});
+// RN-NOTIF-001 a 003: um comando que passou do tempo escolhido terminou nesta janela. O `commandNotices` confere o pedido com o schema e vê o foco.
+ipcMain.handle("prism:command-notice", (event, request: unknown) => {
+  assertFromApp(event);
+  commandNotices.tell(windowIdOf(event.sender), request);
 });
 // RN-VERIF-002: a verificação periódica de uma conexão conectada em mais de uma janela sai de uma só por intervalo (a vez é pedida aqui), e a resposta
 // vai às outras. O centro confere o pedido e o fim com o schema; daqui nada chama a API.

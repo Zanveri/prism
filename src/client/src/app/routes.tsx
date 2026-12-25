@@ -1,5 +1,6 @@
 import { Navigate, Outlet, type RouteObject } from "react-router";
 
+import { CommandNotices } from "@/app/_components/command-notices";
 import { RemountOnLock } from "@/app/_components/remount-on-lock";
 import { TabHistory } from "@/app/_components/tab-history";
 import { VaultGuard } from "@/app/_components/vault-guard";
@@ -56,6 +57,7 @@ export const routes: RouteObject[] = [
             <SettingsShortcut />
             <TabHistory />
             <ConnectionChecks />
+            <CommandNotices />
             <WorkbenchSlot>
               <WorkbenchPage />
             </WorkbenchSlot>
