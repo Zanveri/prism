@@ -215,7 +215,8 @@ export async function refreshStructure(queryClient: QueryClient, connectionId: s
   forgetFailedLists(queryClient, connectionId);
   const keys = tables.map((table) => structurePrefix(connectionId, table.schema, table.name, database));
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
-  const lost = () => keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey }).some((query) => isSessionLost(query.state.error)));
+  // Só conta o erro do que o `refetchQueries` refaz: o da consulta desligada (o código da visão com a seção escondida) ficaria, e cada "Atualizar" abriria outra sessão.
+  const lost = () => keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey }).some((query) => !query.isDisabled() && isSessionLost(query.state.error)));
   const refetch = () =>
     Promise.all([
       ...keys.map((queryKey) => queryClient.refetchQueries({ queryKey })),
@@ -247,7 +248,8 @@ export async function refreshSchema(queryClient: QueryClient, connectionId: stri
   forgetFailedLists(queryClient, connectionId);
   const queryKey = schemaPrefix(connectionId, schema, database);
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
-  const lost = () => queryClient.getQueryCache().findAll({ queryKey }).some((query) => isSessionLost(query.state.error));
+  // `active`, como o que o `invalidateQueries` refaz: o erro da lista que ninguém mostra ficaria, e cada "Atualizar" abriria outra sessão.
+  const lost = () => queryClient.getQueryCache().findAll({ queryKey, type: "active" }).some((query) => isSessionLost(query.state.error));
   const invalidate = () => queryClient.invalidateQueries({ queryKey });
 
   const before = sessionId();
@@ -270,11 +272,12 @@ export async function refreshDatabase(queryClient: QueryClient, connectionId: st
   forgetFailedLists(queryClient, connectionId);
   const scopes = structureScopes({ type: "database", connectionId, ...(database === undefined ? {} : { database }) });
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
+  // `active`, como em `refreshSchema`.
   const lost = () =>
     scopes.some((scope) =>
       queryClient
         .getQueryCache()
-        .findAll({ queryKey: scope.queryKey, predicate: scope.predicate })
+        .findAll({ queryKey: scope.queryKey, predicate: scope.predicate, type: "active" })
         .some((query) => isSessionLost(query.state.error)),
     );
   const invalidate = () => Promise.all(scopes.map((scope) => queryClient.invalidateQueries({ queryKey: scope.queryKey, predicate: scope.predicate })));

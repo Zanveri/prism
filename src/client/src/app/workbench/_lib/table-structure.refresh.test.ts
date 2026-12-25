@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isSessionLost } from "./database-sessions.service";
-import { columnsQuery, refreshStructure, structureKey, viewDefinitionQuery } from "./table-structure.service";
+import { columnsQuery, databaseSchemasQuery, refreshDatabase, refreshSchema, refreshStructure, schemaObjectsQuery, structureKey, viewDefinitionQuery } from "./table-structure.service";
 
 /**
  * A API trocada, sem rede: o `apiRequest` é o único ponto onde a tela fala com ela, então o serviço de verdade (as
@@ -153,6 +153,70 @@ describe("refreshStructure: 'Atualizar' e 'Tentar de novo' da Estrutura e do Dia
 
     observer.setOptions(definitionOf(queryClient, true));
     await vi.waitFor(() => expect(definitionCalls()).toBe(2));
+    unsubscribe();
+  });
+
+  it("o erro de sessão perdida do código da visão com a seção escondida não abre outra sessão a cada 'Atualizar'", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const columns = new QueryObserver(queryClient, columnsQuery(connection, table.schema, table.name, queryClient));
+    const definition = new QueryObserver(queryClient, definitionOf(queryClient, false));
+    const unsubscribes = [columns.subscribe(() => {}), definition.subscribe(() => {})];
+    await vi.waitFor(() => expect(columns.getCurrentResult().isSuccess).toBe(true));
+
+    // A sessão caiu, o código foi pedido com ela e falhou, e a pessoa voltou a Colunas.
+    api.dead.add("s1");
+    definition.setOptions(definitionOf(queryClient, true));
+    await vi.waitFor(() => expect(definition.getCurrentResult().isError).toBe(true));
+    definition.setOptions(definitionOf(queryClient, false));
+
+    const reopened = [];
+    for (let time = 0; time < 3; time++) reopened.push((await refreshStructure(queryClient, connection, [table])).sessionReopened);
+
+    expect(reopened).toEqual([true, false, false]);
+    expect(api.opened).toEqual(["s1", "s2"]);
+    expect(columnsOf(queryClient)).toBe("coluna_v1_s2");
+
+    // Ao voltar à seção, o código vem pela sessão nova.
+    definition.setOptions(definitionOf(queryClient, true));
+    await vi.waitFor(() => expect(definition.getCurrentResult().isSuccess).toBe(true));
+    for (const unsubscribe of unsubscribes) unsubscribe();
+  });
+});
+
+describe("refreshSchema e refreshDatabase: a sessão caída se recupera uma vez só", () => {
+  const objects = (schema: string) => [{ name: schema, kind: "table", estimatedRows: null, comment: null }];
+  const answers = () =>
+    api.request.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (options?.method === "POST") {
+        const id = `s${api.opened.length + 1}`;
+        api.opened.push(id);
+        return { ok: true, data: { id, database: "mes" } };
+      }
+      if (api.dead.has(/database-sessions\/([^/]+)\//.exec(path)?.[1] ?? "")) return notFound;
+      return { ok: true, data: path.endsWith("/schemas") ? [{ name: "producao", isSystem: false, tables: 1, views: 0, routines: 0 }] : path.endsWith("/columns") ? column("id") : objects("apontamento") };
+    });
+
+  it.each([
+    ["Esquema", (queryClient: QueryClient) => schemaObjectsQuery(connection, "producao", "tables", queryClient), (queryClient: QueryClient) => refreshSchema(queryClient, connection, "producao")],
+    ["Banco", (queryClient: QueryClient) => databaseSchemasQuery(connection, queryClient), (queryClient: QueryClient) => refreshDatabase(queryClient, connection)],
+  ] as const)("na aba de %s, o erro que ficou na lista de uma tabela já fechada não abre outra sessão a cada 'Atualizar'", async (_, listQuery, refresh) => {
+    answers();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const list = new QueryObserver<unknown>(queryClient, listQuery(queryClient) as never);
+    const unsubscribe = list.subscribe(() => {});
+    await vi.waitFor(() => expect(list.getCurrentResult().isSuccess).toBe(true));
+
+    // A sessão caiu, a aba de uma tabela pediu as colunas com ela, falhou e foi fechada: ninguém mais olha aquela lista.
+    api.dead.add("s1");
+    await queryClient.prefetchQuery(columnsQuery(connection, table.schema, table.name, queryClient));
+    expect(isSessionLost(errorOf(queryClient))).toBe(true);
+
+    const reopened = [];
+    for (let time = 0; time < 3; time++) reopened.push((await refresh(queryClient)).sessionReopened);
+
+    expect(reopened).toEqual([true, false, false]);
+    expect(api.opened).toEqual(["s1", "s2"]);
+    expect(list.getCurrentResult().isSuccess).toBe(true);
     unsubscribe();
   });
 });
