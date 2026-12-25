@@ -2,6 +2,7 @@ import type { Connection } from "@/app/connections/_lib/connections.schema";
 
 import type { HistoryItem, HistoryPage } from "./history.service";
 import type { ScriptSummary } from "./scripts.schema";
+import { sqlFilesCopy } from "./sql-files.copy";
 
 export const RECENT_QUERY_WINDOW_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -143,6 +144,7 @@ export function homeShortcuts(isMac: boolean): HomeShortcutItem[] {
   const formatKey = isMac ? "⇧⌥F" : "Ctrl+Shift+F";
   return [
     { label: "Novo script genérico", keys: `${mod}+N` },
+    { label: sqlFilesCopy.open.home, keys: `${mod}+O` },
     { label: "Acesso rápido", keys: `${mod}+R` },
     { label: "Executar comando", keys: `${mod}+Enter` },
     { label: "Executar script inteiro", keys: scriptKey },
