@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, screen, session, shell, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, Notification, protocol, screen, session, shell, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent, type WebContents } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -8,6 +8,8 @@ import { pathToFileURL } from "node:url";
 import { apiExecutable } from "../scripts/api-layout.mjs";
 import { apiExitMessage, closeVaultAndStop, startApi, type ApiProcess } from "./api-process";
 import { versionArgument, windowArgument } from "./app-version";
+import { createCommandNotices } from "./command-notice";
+import type { CommandNoticeOpen } from "./command-notice-messages";
 import { userDataDir } from "./data-dir";
 import { permissionAllowed } from "./permissions";
 import { mainWindowFileName, placeMainWindow, placeToRemember, readMainWindow } from "./main-window";
@@ -218,6 +220,33 @@ function bringForward(window: BrowserWindow): void {
   window.show();
   window.focus();
 }
+
+/** Os avisos mostrados, dos mais novos: sem uma referência, o coletor leva o aviso, e o clique nele (também na central de avisos) não faz nada. */
+const shownNotices: Notification[] = [];
+const maxShownNotices = 20;
+
+/** O aviso do sistema de que um comando demorado terminou (RN-NOTIF-001 a 003, `command-notice.ts`). O som é o do sistema. */
+const commandNotices = createCommandNotices({
+  locale: appLocale,
+  supported: () => Notification.isSupported(),
+  appFocused: () => BrowserWindow.getFocusedWindow() !== null,
+  show(text, onClick) {
+    const notice = new Notification(text);
+    notice.on("click", onClick);
+    shownNotices.push(notice);
+    if (shownNotices.length > maxShownNotices) shownNotices.shift();
+    notice.show();
+  },
+  open(windowId, tabId) {
+    const origin = openerOf(windowId);
+    const window = origin ?? liveWindows()[0];
+    if (window === undefined) return;
+
+    bringForward(window);
+    const open: CommandNoticeOpen | null = origin === undefined || tabId === null ? null : { tabId };
+    if (open !== null) window.webContents.send("prism:command-notice-open", open);
+  },
+});
 
 /** As janelas do resultado nascem escondidas e aparecem prontas: `show()` e `focus()` quando a pessoa a pediu naquela hora, e `showInactive()` quando não. */
 function showResultWindow(entry: ResultWindowEntry<ResultBrowser>): void {
@@ -1086,6 +1115,11 @@ ipcMain.handle("prism:workspace-flush", (event) => {
 ipcMain.handle("prism:session-share", (event, peerEvent: unknown) => {
   assertFromApp(event);
   hub.share(windowIdOf(event.sender), peerEvent);
+});
+// RN-NOTIF-001 a 003: um comando que passou do tempo escolhido terminou nesta janela. O `commandNotices` confere o pedido com o schema e vê o foco.
+ipcMain.handle("prism:command-notice", (event, request: unknown) => {
+  assertFromApp(event);
+  commandNotices.tell(windowIdOf(event.sender), request);
 });
 // RN-VERIF-002: a verificação periódica de uma conexão conectada em mais de uma janela sai de uma só por intervalo (a vez é pedida aqui), e a resposta
 // vai às outras. O centro confere o pedido e o fim com o schema; daqui nada chama a API.

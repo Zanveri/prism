@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 import { versionFromArgv, windowIdFromArgv } from "./app-version";
+import type { CommandNoticeRequest } from "./command-notice-messages";
 import { localeFromArgv, type Locale } from "./locale";
 import type { DbeaverReleaseRequest, DbeaverSourceRequest } from "./dbeaver-messages";
 import type { ResultWindowFocus, ResultWindowNamed, ResultWindowRequest, ResultWindowTitle } from "./result-window-messages";
@@ -15,7 +16,8 @@ import type { WorkspaceReport } from "./workspace-messages";
  * da API, o aviso de que ela saiu, o pedido para reiniciá-la, a versão do app (RN-VERSAO-004) e a
  * pasta de dados em uso (só leitura). É tudo o que a tela recebe do processo principal, mais as
  * atualizações (`updates`), as janelas (`windows`), o que as outras janelas contam do cofre (`session`), as abas que voltam na próxima entrada
- * (`workspace`), o zoom do programa (`zoom`), a cor dos botões da janela (`windowBar`), o destino e a entrega das exportações de dados e o arquivo das importações (`transfers`).
+ * (`workspace`), o zoom do programa (`zoom`), a cor dos botões da janela (`windowBar`), o aviso do sistema de que um comando
+ * demorado terminou (`commandNotices`), o destino e a entrega das exportações de dados e o arquivo das importações (`transfers`).
  */
 export type PrismBridge = {
   getApiConfig(): Promise<{ baseUrl: string; token: string }>;
@@ -40,6 +42,7 @@ export type PrismBridge = {
   workspace: PrismWorkspace;
   zoom: PrismZoom;
   windowBar: PrismWindowBar;
+  commandNotices: PrismCommandNotices;
   transfers: PrismTransfers;
   dbeaver: PrismDbeaver;
   /** Abre o valor de uma célula num editor de texto externo do sistema (`prism:open-external-editor`), sem devolver caminho (RN-SHELL-002). */
@@ -102,6 +105,16 @@ export type PrismDbeaver = {
  */
 export type PrismWindowBar = {
   paint(symbolColor: string): Promise<void>;
+};
+
+/**
+ * O aviso do sistema de que um comando demorado terminou (RN-NOTIF-001 a 003). A tela conta o que o aviso pode dizer (`command-notice-messages.ts`: a conexão,
+ * a duração e a conta de linhas, nunca o SQL nem a mensagem do banco); o processo principal escreve a frase e o mostra, se nenhuma janela do app está com o
+ * foco. `onOpen`: a pessoa clicou no aviso, e a janela dele, já à frente, ativa a aba do comando.
+ */
+export type PrismCommandNotices = {
+  tell(request: CommandNoticeRequest): Promise<void>;
+  onOpen(listener: (open: unknown) => void): () => void;
 };
 
 /**
@@ -345,6 +358,14 @@ const bridge: PrismBridge = {
   },
   windowBar: {
     paint: (symbolColor) => ipcRenderer.invoke("prism:window-bar", symbolColor),
+  },
+  commandNotices: {
+    tell: (request) => ipcRenderer.invoke("prism:command-notice", request),
+    onOpen(listener) {
+      const handler = (_event: unknown, open: unknown) => listener(open);
+      ipcRenderer.on("prism:command-notice-open", handler);
+      return () => ipcRenderer.removeListener("prism:command-notice-open", handler);
+    },
   },
   session: {
     share: (event) => ipcRenderer.invoke("prism:session-share", event),

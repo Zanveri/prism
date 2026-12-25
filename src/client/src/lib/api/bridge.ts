@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { commandNoticeOpenSchema, type CommandNoticeRequest } from "../../../electron/command-notice-messages";
 import { dbeaverSourceReplySchema, type DbeaverMode, type DbeaverSourceReply } from "../../../electron/dbeaver-messages";
 import type { PrismBridge, PrismWorkspace } from "../../../electron/preload";
 import {
@@ -128,6 +129,27 @@ export async function paintWindowBar(symbolColor: string): Promise<void> {
   }
 }
 
+/** RN-NOTIF-001: um comando demorado terminou. O processo principal mostra o aviso do sistema se nenhuma janela do app está com o foco. Nunca lança. */
+export function tellCommandNotice(notice: CommandNoticeRequest): void {
+  try {
+    void getBridge()
+      .commandNotices.tell(notice)
+      .catch(() => undefined);
+  } catch {
+    // Sem a ponte: não há aviso do sistema, e a tela já mostra o fim do comando.
+  }
+}
+
+/** RN-NOTIF-003: a pessoa clicou no aviso de um comando desta janela; o id é o da aba dele. O que não confere é ignorado. */
+export function onCommandNoticeOpened(listener: (tabId: string) => void): () => void {
+  return listen(() =>
+    getBridge().commandNotices.onOpen((raw) => {
+      const parsed = commandNoticeOpenSchema.safeParse(raw);
+      if (parsed.success) listener(parsed.data.tabId);
+    }),
+  );
+}
+
 /**
  * Fora do Electron (só em desenvolvimento) não há processo principal para juntar e gravar as abas (RN-ABAS-006): a própria tela faz o papel dele, com o
  * mesmo centro (`workspace-hub.ts`), uma janela só e a gravação direto na API. É um só por página, como o processo principal é um só para todas as janelas.
@@ -230,6 +252,8 @@ export function getBridge(): PrismBridge {
       zoom: { get: async () => null, set: async () => null, onChanged: () => () => {} },
       // Fora do Electron a barra é a do navegador: não há botões do sistema sobre a barra superior (RN-JANELA-001).
       windowBar: { paint: async () => {} },
+      // Fora do Electron não há processo principal para mostrar o aviso do sistema (RN-NOTIF-001).
+      commandNotices: { tell: async () => {}, onOpen: () => () => {} },
       // RN-EXPORT-019: fora do Electron não há processo principal para escolher o destino nem a área de transferência do sistema: o "Exportar" do assistente
       // diz que só funciona no app do Prism e não pede nada à API. Nenhum destes é chamado (a tela confere `available` antes); se for, recusa.
       transfers: {
