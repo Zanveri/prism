@@ -1,10 +1,10 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
 import { databaseSessionKey, treeKey } from "./database-sessions.service";
 import { navKey, type NavPath } from "./navigator-model";
 import { structureKey } from "./table-structure.service";
-import { connectedConnectionIds, forgetMissingConnections, isConnected, isDatabaseTab, isSchemaTab, isTableTab, nextActiveTab, ownedByMissingConnection, pruneWorkbench, type QueryTab } from "./workbench-model";
+import { connectedConnectionIds, connectionOwnedFamilies, forgetMissingConnections, isConnected, isDatabaseTab, isSchemaTab, isTableTab, nextActiveTab, ownedByMissingConnection, pruneWorkbench, purgeDisconnectedCaches, type QueryTab } from "./workbench-model";
 
 function tab(id: string, connectionId: string): QueryTab {
   return { id, title: `consulta-${id}.sql`, connectionId, sessionId: `sessao-${id}`, sql: `select '${id}'` };
@@ -196,5 +196,47 @@ describe("isTableTab, isSchemaTab e isDatabaseTab", () => {
     expect([isTableTab(tableTab), isSchemaTab(tableTab), isDatabaseTab(tableTab)]).toEqual([true, false, false]);
     expect([isTableTab(schemaTab), isSchemaTab(schemaTab), isDatabaseTab(schemaTab)]).toEqual([false, true, false]);
     expect([isTableTab(databaseTab), isSchemaTab(databaseTab), isDatabaseTab(databaseTab)]).toEqual([false, false, true]);
+  });
+});
+
+describe("purgeDisconnectedCaches e famílias de plugins ligadas à conexão", () => {
+  it("connectionOwnedFamilies inclui as famílias de plugins ligadas à conexão", () => {
+    expect(connectionOwnedFamilies).toContain("plugin-table-enrichment");
+    expect(connectionOwnedFamilies).toContain("internal-table-description");
+    expect(connectionOwnedFamilies).toContain("plugin-boolean-detection");
+  });
+
+  it("remove sessão, árvore e consultas inativas de estrutura/plugins ao desconectar sem derrubar vistas abertas observando", () => {
+    const queryClient = new QueryClient();
+    const activeStructureKey = structureKey("c1", "public", "aberta", "columns");
+    const inactiveStructureKey = structureKey("c1", "public", "fechada", "columns");
+    const inactivePluginKey = ["plugin-boolean-detection", "c1", 1, "public.fechada", "id:int:number", ""];
+    const inactiveEnrichKey = ["plugin-table-enrichment", "c1", "public", "fechada"];
+    const inactiveInternalDescKey = ["internal-table-description", "c1", "fechada"];
+    const otherConnKey = structureKey("c2", "public", "outra", "columns");
+
+    queryClient.setQueryData(databaseSessionKey("c1"), { id: "s1", database: "mes" });
+    queryClient.setQueryData(treeKey({ type: "database", connectionId: "c1" }), []);
+    queryClient.setQueryData(activeStructureKey, [{ name: "id" }]);
+    queryClient.setQueryData(inactiveStructureKey, [{ name: "id" }]);
+    queryClient.setQueryData(inactivePluginKey, ["ativo"]);
+    queryClient.setQueryData(inactiveEnrichKey, { tableDescription: null, extraColumns: [], columnValues: {} });
+    queryClient.setQueryData(inactiveInternalDescKey, "desc");
+    queryClient.setQueryData(otherConnKey, [{ name: "id" }]);
+
+    const observer = new QueryObserver(queryClient, { queryKey: activeStructureKey, enabled: false });
+    const stop = observer.subscribe(() => {});
+
+    purgeDisconnectedCaches(queryClient, "c1");
+    stop();
+
+    expect(queryClient.getQueryData(databaseSessionKey("c1"))).toBeUndefined();
+    expect(queryClient.getQueryData(treeKey({ type: "database", connectionId: "c1" }))).toBeUndefined();
+    expect(queryClient.getQueryData(activeStructureKey)).toEqual([{ name: "id" }]);
+    expect(queryClient.getQueryData(inactiveStructureKey)).toBeUndefined();
+    expect(queryClient.getQueryData(inactivePluginKey)).toBeUndefined();
+    expect(queryClient.getQueryData(inactiveEnrichKey)).toBeUndefined();
+    expect(queryClient.getQueryData(inactiveInternalDescKey)).toBeUndefined();
+    expect(queryClient.getQueryData(otherConnKey)).toEqual([{ name: "id" }]);
   });
 });

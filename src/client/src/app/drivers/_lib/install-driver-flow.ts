@@ -6,7 +6,7 @@ import { allowRefusal, ApiRequestError } from "@/lib/api/prism-api";
 
 import { driversCopy } from "./drivers.copy";
 import { keepPollingAfterInstall } from "./drivers.polling";
-import type { Driver } from "./drivers.schema";
+import { hasReadableLicenses, type Driver } from "./drivers.schema";
 import { driversKey, installDriver } from "./drivers.service";
 
 /**
@@ -49,7 +49,7 @@ type InstallFlowOptions = {
  * velho: ele não envia de novo, e a pessoa o fecha e abre outra vez com a lista nova.
  */
 function canInstall(state: InstallFlowState, driver: Driver): boolean {
-  return state.accepted && driver.license !== null && !state.pending && state.refusal === null;
+  return state.accepted && hasReadableLicenses(driver) && !state.pending && state.refusal === null;
 }
 
 /**

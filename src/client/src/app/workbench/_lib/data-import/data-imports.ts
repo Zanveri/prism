@@ -8,6 +8,7 @@ import { throughMutationCache } from "@/lib/api/mutation-cache";
 import { allowRefusal, type ApiResult } from "@/lib/api/prism-api";
 import { vaultLock } from "@/lib/api/vault-lock";
 
+import { tellCommandFinished } from "../command-notice";
 import { askNetworkSecretFor } from "../credentials-missing";
 import { exportTracker, nextTransferSeq, workbenchMounted } from "../data-export/data-exports";
 import { createTransferExits } from "../data-export/export-exits";
@@ -107,6 +108,9 @@ export const loadTracker = createLoadTracker({
   openRecords: (table) => openRecords(table),
   markImported,
   sequence: nextTransferSeq,
+  finished: (connectionId, end) => {
+    if (queryClient !== null) tellCommandFinished(queryClient, { tabId: null, connectionId }, end);
+  },
 });
 
 export function useTrackedLoads(): readonly TrackedLoad[] {

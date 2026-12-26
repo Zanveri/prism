@@ -119,6 +119,8 @@ const pt = {
     closeAll: "Fechar todas",
     closeShortcut: "Ctrl+W",
     closeShortcutMac: "Cmd+W",
+    // RN-ABAS-020 e 021: na lista de atalhos da tela inicial.
+    shortcuts: { neighbor: "Aba anterior ou seguinte", lastUsed: "Última aba usada" },
     // "Fechar todas", "Fechar as outras" e "Fechar as da direita" perguntam UMA vez quando alguma aba que fecha é consulta com SQL digitado: o que fecha não volta
     // na próxima entrada (RN-ABAS-006 e 007).
     confirmClose: {
@@ -289,7 +291,7 @@ const pt = {
     recount: "Contar de novo",
     recounting: "contando de novo…",
     // RN-SQL-007.
-    cursorClosed: "O cursor foi fechado. Execute de novo para continuar.",
+    cursorClosed: "A leitura paginada foi encerrada pelo banco ou por outro comando. Execute de novo para carregar mais linhas.",
     rerun: "Executar de novo",
     null: "NULL",
     // RN-GRADE-021: a dica e o nome do botão de ordenar do cabeçalho dizem o que o próximo clique faz; desabilitado, com o motivo depois.
@@ -321,7 +323,7 @@ const pt = {
     exportHint: (count: number, hasMore: boolean) => (hasMore ? `Exporta as ${count.toLocaleString("pt-BR")} linhas carregadas. As que ainda não foram carregadas não entram no arquivo.` : `Exporta as ${count.toLocaleString("pt-BR")} linhas.`),
     recordsEmpty: "Nenhum registro carregado.",
     recordsEmptyHint: "Use Atualizar para carregar os registros.",
-    recordsCursorClosed: "O cursor foi fechado. Atualize para continuar.",
+    recordsCursorClosed: "A leitura paginada foi encerrada. Atualize para carregar mais linhas.",
     // A pessoa desconectou a conexão: nada reconecta sozinho, e "Atualizar" é o clique que conecta e carrega.
     // RN-TABELA-007: o valor de uma chave estrangeira leva à tabela referenciada, já filtrada por ele.
     followTitle: (table: string, column: string) => `Abrir ${table}, filtrada por ${column}`,
@@ -375,9 +377,22 @@ const pt = {
       attributeInfo: (name: string) => `Inf. do atributo (${name})`,
       infoAndColumns: "Info. e Colunas",
       description: "Descrição",
-      columns: { title: "Colunas", empty: "A API não achou colunas para esta tabela.", number: "#", name: "Nome", type: "Tipo", nullable: "Aceita nulo", key: "Chave", description: "Descrição", yes: "sim", no: "não" },
+      columns: { title: "Colunas", empty: "A API não achou colunas para esta tabela.", number: "#", name: "Nome", type: "Tipo", nullable: "Aceita nulo", defaultValue: "Padrão", key: "Chave", description: "Descrição", yes: "sim", no: "não",
+        // RN-CAT-013: embaixo do tipo, só quando a coluna não usa a padrão do banco.
+        collation: (name: string) => `Collation: ${name}`,
+        // RN-CAT-012: de onde vem o valor da coluna quando ele não é informado.
+        fill: {
+          identityAlways: "Identidade (sempre)",
+          identityAlwaysHint: "O banco numera a linha e não aceita outro valor.",
+          identityByDefault: "Identidade",
+          identityByDefaultHint: "O banco numera a linha quando o valor não vem.",
+          generated: "Gerada:",
+          generatedByDatabase: "Gerada pelo banco",
+        },
+      },
       foreignKeys: { title: "Chaves estrangeiras", empty: "Esta tabela não tem chaves estrangeiras.", name: "Nome", columns: "Colunas", references: "Referência" },
       indexes: { title: "Índices", empty: "Esta tabela não tem índices.", name: "Nome", columns: "Colunas", unique: "Único" },
+      permissions: { title: "Permissões" },
       keys: { PK: "Chave primária", FK: "Chave estrangeira" },
       openDiagram: "Ver no diagrama",
       // RN-TABELA-008: o DDL que o Prism monta do catálogo. A primeira linha do texto copiado repete o aviso.
@@ -393,11 +408,21 @@ const pt = {
         notCopied: "Não foi possível copiar. Selecione o texto e copie com Ctrl+C.",
         unavailable: "O DDL aparece quando as colunas, as chaves estrangeiras e os índices chegarem.",
         empty: "A API não achou colunas para esta tabela: não há o que montar.",
-        // Uma visão não tem CREATE TABLE: o catálogo que o Prism lê não traz a consulta que a define.
-        view: "O Prism não monta o DDL de visões: o catálogo que ele lê não traz a consulta que define a visão, e um CREATE TABLE seria errado.",
+        // RN-CAT-011: uma visão não tem CREATE TABLE; a seção mostra o código que o banco guarda dela.
+        view: {
+          title: "Código da visão",
+          hint: "É o texto que o banco devolve. Em alguns bancos ele traz só a consulta, sem o CREATE VIEW.",
+          copyLabel: "Copiar o código da visão",
+          copied: "Código copiado.",
+          openInEditor: "Abrir no editor",
+          missing: "O banco não devolveu o código desta visão. A visão pode não existir mais, ou a conta desta conexão não pode ler o código dela.",
+        },
         // A aba não carrega o tipo do objeto: quando a árvore da conexão ainda não o mostrou, o texto diz que pode ser uma visão.
         maybeView: "O Prism não sabe se este objeto é uma tabela ou uma visão (a árvore desta conexão ainda não mostrou o grupo dele). Se for uma visão, este CREATE TABLE não vale.",
         unknownLine: "O Prism não sabe se este objeto é tabela ou visão: se for uma visão, este CREATE TABLE não vale.",
+        // RN-CAT-007: as colunas que o banco gera e que o texto não soube escrever, e o que ele supõe no PostgreSQL.
+        generatedLine: (names: string) => `O banco gera o valor destas colunas, mas este texto não diz como: ${names}.`,
+        storedLine: "As colunas calculadas saem como STORED; do PostgreSQL 18 em diante, elas também podem ser VIRTUAL.",
       },
     },
     // RN-TABELA-004: o diagrama da tabela e das que ela referencia.
@@ -560,7 +585,7 @@ const pt = {
     commandCancelled: "Comando cancelado.",
     // RN-AVISO-003: o cursor fechou (5 minutos sem leitura, RN-SQL-007) e os valores cortados (RN-SQL-011).
     // O aviso é o mesmo na aba de consulta ("Executar de novo") e na de tabela ("Atualizar"): o executor não sabe de qual das duas veio.
-    cursorClosed: "O cursor foi fechado. Use Executar de novo (na consulta) ou Atualizar (na tabela) para carregar mais linhas.",
+    cursorClosed: "A leitura paginada desta consulta foi encerrada (a sessão foi desconectada ou outro comando foi executado). Use Executar de novo (na consulta) ou Atualizar (na tabela) para carregar mais linhas.",
     valuesTruncated: "Alguns valores do resultado foram cortados.",
     // RN-AVISO-003 e RN-TABELA-007: o filtro que o clique numa chave estrangeira pediu e que a aba da tabela não chegou a enviar (estava ocupada com outro
     // comando, ou a conexão foi desconectada) até o prazo do pedido acabar. Nada foi aplicado; o caminho é clicar de novo.

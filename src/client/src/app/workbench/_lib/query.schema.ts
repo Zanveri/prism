@@ -14,6 +14,25 @@ export type QueryColumn = z.infer<typeof queryColumnSchema>;
 export type QueryRow = (string | null)[];
 
 /**
+ * Valida a matriz de linhas sem clonar cada array interno (como `z.array(z.array(...))` faria):
+ * evita duplicar o pico de memória ao receber páginas grandes da API local.
+ */
+function isQueryRows(value: unknown): value is QueryRow[] {
+  if (!Array.isArray(value)) return false;
+  for (let rowIndex = 0; rowIndex < value.length; rowIndex++) {
+    const row = value[rowIndex];
+    if (!Array.isArray(row)) return false;
+    for (let colIndex = 0; colIndex < row.length; colIndex++) {
+      const cell = row[colIndex];
+      if (cell !== null && typeof cell !== "string") return false;
+    }
+  }
+  return true;
+}
+
+const queryRowsSchema = z.custom<QueryRow[]>(isQueryRows);
+
+/**
  * Uma página de linhas. `truncatedCells` são pares `[linha, coluna]` relativos à página.
  * `totalRows` só vem preenchido quando o comando gravou e devolveu linhas (RN-SQL-013): ele foi
  * executado até o fim, esse é o total que devolveu, e não há cursor aberto para ler o resto.
@@ -64,7 +83,7 @@ export type QueryResult = QueryPage | QueryAffected;
  */
 const responseSchema = z.object({
   columns: z.array(queryColumnSchema).nullish(),
-  rows: z.array(z.array(z.string().nullable())).nullish(),
+  rows: queryRowsSchema.nullish(),
   hasMore: z.boolean().nullish(),
   elapsedMs: z.number(),
   truncatedCells: z.array(z.tuple([z.number().int(), z.number().int()])).nullish(),
@@ -107,7 +126,7 @@ export const queryResultSchema = responseSchema.transform((response, context): Q
 export const variableQueryResultSchema = z
   .object({
     columns: z.array(z.object({ name: z.string(), type: z.string(), kind: z.enum(["text", "number", "datetime", "boolean", "binary"]) })),
-    rows: z.array(z.array(z.string().nullable())),
+    rows: queryRowsSchema,
     elapsedMs: z.number(),
   })
   .refine((result) => result.rows.every((row) => row.length === result.columns.length), "Há linha com tamanho diferente do número de colunas.");

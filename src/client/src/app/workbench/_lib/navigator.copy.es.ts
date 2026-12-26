@@ -67,6 +67,7 @@ export const navigatorCopyEs: NavigatorCopy = {
     deleteConnection: "Eliminar",
     renameConnection: "Renombrar",
     duplicateConnection: "Duplicar conexión",
+    resetOrder: "Restaurar orden predeterminado",
   },
 
   typeAhead: {

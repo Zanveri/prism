@@ -1,5 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
+import { trimRendererMemory } from "@/lib/api/bridge";
+
 import { isPersonBusy, type QueryRunner } from "./use-query-runner";
 import type { QueryTab } from "./workbench-model";
 
@@ -53,6 +55,7 @@ export function discardForLock({ runners, tabs, createRunner, setTabs, queryClie
   }
   setTabs(withoutSessions);
   dropDataAtLock(queryClient);
+  trimRendererMemory();
 }
 
 /**

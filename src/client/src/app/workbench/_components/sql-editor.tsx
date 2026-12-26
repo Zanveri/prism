@@ -31,12 +31,13 @@ import { isMacPlatform } from "@/lib/utils/platform";
 import { hasFailedList, markFailedList } from "../_lib/catalog-fetch-failures";
 import type { ObjectNames } from "../_lib/database-sessions.schema";
 import { databaseSessionKey, isSessionLost, objectNamesKey, objectNamesQuery, reopenDatabaseSession } from "../_lib/database-sessions.service";
-import type { CachedLevel } from "../_lib/navigator-search";
 import { completionTheme, highlight } from "../_lib/completion-theme";
+import { richSqlHighlight } from "../_lib/rich-sql-highlight";
+import { getSharedLinkCatalog } from "../_lib/sql-catalog-cache";
 import { catalogCompletion, type CatalogCompletion } from "../_lib/sql-catalog-completion";
 import { cachedLevels, sqlCompletion } from "../_lib/sql-completion";
 import { tableLinks } from "../_lib/table-link-extension";
-import { defaultSchemasOf, linkCatalog, tableLinkAt, type LinkCatalog, type TableLink } from "../_lib/table-links";
+import { defaultSchemasOf, tableLinkAt, type TableLink } from "../_lib/table-links";
 import { liveEditors } from "../_lib/live-editors";
 import { sqlEditorDropTargets } from "../_lib/sql-editor-drop";
 import { flashRun, runFlash } from "../_lib/run-flash";
@@ -135,6 +136,13 @@ const editorTheme = (preferences: EditorPreferences, dark: boolean) => {
       },
       ".cm-search-match": { backgroundColor: "color-mix(in srgb, var(--color-accent) 22%, transparent)", borderRadius: "2px" },
       ".cm-search-match-current": { backgroundColor: "color-mix(in srgb, var(--color-accent) 40%, transparent)", outline: "1px solid var(--color-accent)" },
+      // Colorização rica de sintaxe SQL (estilo DBeaver), ativa só quando o usuário marca a opção em Aparência.
+      ".cm-rich-table, .cm-rich-table span": { color: "var(--rich-syntax-table, var(--color-ink))" },
+      ".cm-rich-column, .cm-rich-column span": { color: "var(--rich-syntax-column, var(--color-ink))" },
+      ".cm-rich-fn, .cm-rich-fn span": { color: "var(--rich-syntax-fn, var(--color-syntax-keyword))" },
+      ".cm-rich-op, .cm-rich-op span": { color: "var(--rich-syntax-op, var(--color-ink))" },
+      ".cm-rich-bool, .cm-rich-bool span": { color: "var(--rich-syntax-bool, var(--color-syntax-keyword))" },
+      ".cm-rich-type, .cm-rich-type span": { color: "var(--rich-syntax-type, var(--color-syntax-keyword))" },
       // RN-LINK-001: o nome de uma tabela com o Ctrl apertado. A cor de link do tema também por cima da cor de sintaxe do que estiver dentro (o nome entre aspas).
       ".cm-table-link": { color: "var(--color-link)", textDecoration: "underline", textUnderlineOffset: "3px", cursor: "pointer" },
       ".cm-table-link *": { color: "var(--color-link)", cursor: "pointer" },
@@ -159,6 +167,7 @@ const completionSlot = new Compartment();
 const caseSlot = new Compartment();
 /** A gramática do banco (as cores e o que o `lang-sql` lê): troca quando a aba passa a ter outro banco, como a aba sem conexão que recebe uma (RN-SCRIPT-003). */
 const languageSlot = new Compartment();
+const richSyntaxSlot = new Compartment();
 const wrapSlot = new Compartment();
 
 /** A largura da tabulação: a de um caractere de tabulação e o que a tecla Tab insere (em espaços). */
@@ -421,9 +430,6 @@ type SqlEditorProps = {
 /** O macOS usa o ⌘ onde os outros usam o Ctrl (RN-LINK-001). */
 const isMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
 
-/** Os níveis da árvore são os mesmos objetos enquanto nenhuma consulta deles mudou: o catálogo dos links só é refeito quando algum muda. */
-const sameLevels = (a: readonly CachedLevel[], b: readonly CachedLevel[]) => a.length === b.length && a.every((level, index) => level.key === b[index].key && level.nodes === b[index].nodes);
-
 /**
  * O editor de SQL (CodeMirror 6). O texto não é estado do React: mora no editor, que avisa quem o
  * guarda com atraso, para uma tecla não redesenhar a área de trabalho. Ctrl+Enter executa
@@ -436,13 +442,13 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
   // Com "seguir o sistema", o esquema vem do sistema, e muda com o app aberto.
   const systemIsLight = useSyncExternalStore(subscribeSystemScheme, systemPrefersLight, () => false);
   const dark = resolveScheme(preferences.theme, systemIsLight) === "dark";
-  const { fontFamily, fontSize, tabSize, autocomplete, schemaCompletion, uppercaseKeywords, formatStyle, blankLineSeparates, showVariableValues } = preferences.editor;
+  const { fontFamily, fontSize, tabSize, autocomplete, schemaCompletion, uppercaseKeywords, formatStyle, blankLineSeparates, showVariableValues, richSqlHighlighting } = preferences.editor;
   // Os nomes sugeridos são os da árvore da conexão DESTA aba, que ela passa por propriedade: as abas ficam todas montadas, e ler a aba ativa
   // daria ao editor de uma aba os nomes da conexão de outra.
   const queryClient = useQueryClient();
   // O que só vale ao criar o editor: a mesma referência em todas as renderizações. As preferências do editor entram aqui para a
   // criação; depois, os efeitos de baixo as reconfiguram ao vivo quando mudam (Configurações abre por cima, com o editor montado).
-  const [initial] = useState(() => ({ sql: initialSql, tabId, selection: initialSelection, engine, editor: { fontFamily, fontSize, tabSize }, dark, autocomplete, uppercaseKeywords }));
+  const [initial] = useState(() => ({ sql: initialSql, tabId, selection: initialSelection, engine, editor: { fontFamily, fontSize, tabSize }, dark, autocomplete, uppercaseKeywords, richSqlHighlighting }));
   const applied = useRef(`${fontFamily}|${fontSize}|${tabSize}|${dark}`);
   // O banco de agora, lido pelas funções do editor na hora em que rodam (executar, separar o comando, sugerir).
   const engineNow = useRef(engine);
@@ -616,17 +622,14 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
   // Os níveis da árvore são lidos na hora do pedido, da conexão desta aba (só o cache: as colunas de `tabela.` e as chaves da junção quem busca é o `catalogCompletion`, RN-CONFIG-004).
   const readLevels = useEffectEvent(() => (connectionId === null ? [] : cachedLevels(queryClient, connectionId, database)));
   const readObjectNames = useEffectEvent(() => (connectionId === null ? undefined : queryClient.getQueryData<ObjectNames>(objectNamesKey(connectionId, database))));
-  // RN-LINK-001: o catálogo é o do autocompletar (o cache da árvore do banco da aba, sem consulta nova), e o esquema padrão sai do usuário da conexão.
-  const catalogCache = useRef<{ levels: CachedLevel[]; names: ObjectNames | undefined; catalog: LinkCatalog } | null>(null);
+  // RN-LINK-001: o catálogo é compartilhado entre todas as abas do mesmo banco (`sql-catalog-cache.ts`) e descartado ao desconectar.
   const findLink = useEffectEvent((sql: string, offset: number, tokens: Parameters<typeof tableLinkAt>[5]): TableLink | null => {
     if (connectionId === null || onOpenTable === undefined) return null;
     const levels = readLevels();
     const names = readObjectNames();
-    if (catalogCache.current === null || catalogCache.current.names !== names || !sameLevels(catalogCache.current.levels, levels)) {
-      catalogCache.current = { levels, names, catalog: linkCatalog(levels, names) };
-    }
+    const catalog = getSharedLinkCatalog(queryClient, connectionId, database, levels, names);
     const userName = queryClient.getQueryData<{ id: string; userName: string }[]>(connectionsQuery.queryKey)?.find((connection) => connection.id === connectionId)?.userName;
-    return tableLinkAt(sql, offset, engineNow.current, catalogCache.current.catalog, defaultSchemasOf(engineNow.current, userName), tokens);
+    return tableLinkAt(sql, offset, engineNow.current, catalog, defaultSchemasOf(engineNow.current, userName), tokens);
   });
   const openLink = useEffectEvent((link: TableLink) => onOpenTable?.({ schema: link.schema, name: link.name }));
   const needsLinkCatalog = useEffectEvent(() => {
@@ -746,6 +749,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
       objectNames: () => readObjectNames(),
       schemaCompletion: () => schemaCompletionNow.current,
       blankLines: () => blankLinesNow.current,
+      shared: { queryClient, connectionId: () => connectionNow(), database: () => databaseNow() },
       catalog: catalogCompletionRef.current,
       variables: variableCompletion.current,
     });
@@ -870,6 +874,7 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
           selectionMatchHighlight,
           languageSlot.of(sql({ dialect: dialectOf(initial.engine) })),
           syntaxHighlighting(highlight),
+          richSyntaxSlot.of(initial.richSqlHighlighting ? richSqlHighlight : []),
           themeSlot.of(editorTheme(initial.editor, initial.dark)),
           tabSlot.of(tabSettings(initial.editor.tabSize)),
           caseSlot.of(initial.uppercaseKeywords ? keywordCase(initial.engine, () => blankLinesNow.current) : []),
@@ -1029,6 +1034,11 @@ export function SqlEditor({ ref, initialSql, tabId, initialSelection = null, eng
   useEffect(() => {
     view.current?.dispatch({ effects: setShowVariableValues.of(showVariableValues) });
   }, [showVariableValues]);
+
+  // Colorização rica de sintaxe SQL (estilo DBeaver), ao vivo.
+  useEffect(() => {
+    view.current?.dispatch({ effects: richSyntaxSlot.reconfigure(richSqlHighlighting ? richSqlHighlight : []) });
+  }, [richSqlHighlighting]);
 
   // A fonte, o tamanho, a tabulação e o esquema de cor mudam no editor que já existe, sem recriá-lo.
   useEffect(() => {

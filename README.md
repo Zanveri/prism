@@ -31,10 +31,10 @@ Get the newest version on the **[Prism page](https://zanveri.com/products/prism)
 | --- | --- | --- |
 | Windows x64 | `Prism-<version>-win-x64.exe` | the installer (recommended): asks for administrator rights to install for all users; if you say no, it installs only for you. It updates itself from inside the app, and an all-users installation asks for administrator rights on each update |
 | Windows x64 | `Prism-<version>-win-x64.zip` | the portable copy, no installation; each update is a new download |
-| Linux x64 | `Prism-<version>-linux-x86_64.AppImage` | runs on most distributions, no installation |
-| Linux x64 | `Prism-<version>-linux-amd64.deb` | Debian, Ubuntu and derivatives |
-| Linux x64 | `Prism-<version>-linux-x86_64.rpm` | Fedora, RHEL, openSUSE and derivatives |
-| Linux x64 | `Prism-<version>-linux-x64.tar.gz` | the app folder, to extract |
+| Linux x64 | `Prism-<version>-linux-x86_64.AppImage` | runs on most distributions, no installation; it updates itself from inside the app |
+| Linux x64 | `Prism-<version>-linux-amd64.deb` | Debian, Ubuntu, Linux Mint and derivatives; it updates itself from inside the app, with the administrator password |
+| Linux x64 | `Prism-<version>-linux-x86_64.rpm` | Fedora, RHEL, openSUSE and derivatives; it updates itself from inside the app, with the administrator password |
+| Linux x64 | `Prism-<version>-linux-x64.tar.gz` | the app folder, to extract; each update is a new download |
 | macOS Apple Silicon | `Prism-<version>-mac-arm64.dmg` and `….zip` | Macs with an M processor |
 | macOS Intel | `Prism-<version>-mac-x64.dmg` and `….zip` | Macs with an Intel processor |
 

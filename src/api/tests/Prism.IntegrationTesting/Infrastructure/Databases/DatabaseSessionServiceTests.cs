@@ -573,30 +573,24 @@ public sealed class DatabaseSessionServiceTests
     }
 
     /// <summary>
-    /// RN-SQL-007, com um erro que o banco deixou no fim do resultado (divisão por zero na linha 300): o fechamento por ociosidade
-    /// descarta o erro junto com o cursor e termina a transação da tentativa. A sessão volta a `idle` no banco, e não fica em
-    /// `idle in transaction (aborted)` até o próximo comando.
+    /// Com o limite de tempo do cursor removido, executar uma nova consulta na sessão encerra o cursor anterior imediatamente
+    /// (descartando inclusive um erro pendente no fim do resultado antigo), devolve a transação de leitura ao estado <c>idle</c>
+    /// e reutiliza exatamente a mesma conexão física no PostgreSQL (sem abrir conexão nova).
     /// </summary>
     [Test]
-    public async Task Cursor_IdleWithAnErrorStillToCome_IsClosed_AndTheSessionGoesBackToIdle()
+    public async Task NewQuery_WithAnOpenCursorAndPendingError_ClosesTheOldCursor_AndReusesTheSameConnection()
     {
         var session = await OpenSessionAsync();
-        var pid = (await ExecutePageAsync(session.ID, "SELECT pg_backend_pid()")).Rows[0][0];
-        await ExecutePageAsync(session.ID, ErrorAtRow300Query);
+        var pidBefore = (await ExecutePageAsync(session.ID, "SELECT pg_backend_pid()")).Rows[0][0];
+        var first = await ExecutePageAsync(session.ID, ErrorAtRow300Query);
 
-        _clock.Advance(TimeSpan.FromMinutes(5));
-        var watch = Stopwatch.StartNew();
-        long idle;
-        while ((idle = await ObserveAsync($"SELECT COUNT(*) FROM pg_stat_activity WHERE pid = {pid} AND state = 'idle'")) != 1 && watch.Elapsed < Patience)
-            await Task.Delay(25);
+        var afterwards = await ExecutePageAsync(session.ID, "SELECT pg_backend_pid()");
+        var pidAfter = afterwards.Rows[0][0];
+        var idle = await ObserveAsync($"SELECT COUNT(*) FROM pg_stat_activity WHERE pid = {pidBefore} AND state = 'idle'");
 
-        var next = await _service.FetchNextAsync(session.ID, CancellationToken.None);
-        var afterwards = await _service.ExecuteAsync(session.ID, "SELECT 1", CancellationToken.None);
-
+        Assert.That(first.HasMore, Is.True);
+        Assert.That(pidAfter, Is.EqualTo(pidBefore));
         Assert.That(idle, Is.EqualTo(1));
-        Assert.That(next.IsFailure, Is.True);
-        Assert.That(next.Error.Kind, Is.EqualTo(EDatabaseFailure.NoOpenCursor));
-        Assert.That(afterwards.IsSuccess, Is.True, afterwards.IsFailure ? afterwards.Error.Message : null);
     }
 
     /// <summary>Fechar a sessão com um erro pendente no cursor não deixa conexão nem transação no banco.</summary>
@@ -613,72 +607,80 @@ public sealed class DatabaseSessionServiceTests
     }
 
     /// <summary>
-    /// RN-SQL-007: cinco minutos sem leitura fecham o cursor, e cada leitura recomeça a contagem. O fechamento roda fora da chamada que
-    /// avançou o relógio e ocupa a sessão por alguns milissegundos: enquanto isso "carregar mais" responde `SessionBusy`.
+    /// Sem limite de tempo ocioso no cursor: mesmo depois de horas sem leitura, "carregar mais" continua lendo do mesmo cursor;
+    /// ao executar uma nova consulta, o cursor anterior é encerrado na mesma conexão.
     /// </summary>
     [Test]
-    public async Task Cursor_IdleForFiveMinutes_IsClosed()
+    public async Task Cursor_StaysOpenWithoutTimeLimit_AndNewQueryReplacesItOnSameConnection()
     {
         var session = await OpenSessionAsync();
+        var pidBefore = (await ExecutePageAsync(session.ID, "SELECT pg_backend_pid()")).Rows[0][0];
         await ExecutePageAsync(session.ID, PedidoQuery);
 
-        _clock.Advance(TimeSpan.FromSeconds(299));
-        var beforeTimeout = await _service.FetchNextAsync(session.ID, CancellationToken.None);
-        _clock.Advance(TimeSpan.FromSeconds(299));
-        var afterAnotherRead = await _service.FetchNextAsync(session.ID, CancellationToken.None);
-        _clock.Advance(TimeSpan.FromMinutes(5));
-
-        var watch = Stopwatch.StartNew();
-        var afterTimeout = await _service.FetchNextAsync(session.ID, CancellationToken.None);
-        while (afterTimeout.IsFailure && afterTimeout.Error.Kind == EDatabaseFailure.SessionBusy && watch.Elapsed < Patience)
-        {
-            await Task.Delay(25);
-            afterTimeout = await _service.FetchNextAsync(session.ID, CancellationToken.None);
-        }
+        _clock.Advance(TimeSpan.FromHours(2));
+        var secondPage = await _service.FetchNextAsync(session.ID, CancellationToken.None);
+        _clock.Advance(TimeSpan.FromHours(4));
+        var thirdPage = await _service.FetchNextAsync(session.ID, CancellationToken.None);
 
         var executedAgain = await ExecutePageAsync(session.ID, PedidoQuery);
+        var pidAfter = (await ExecutePageAsync(session.ID, "SELECT pg_backend_pid()")).Rows[0][0];
 
-        Assert.That(beforeTimeout.IsSuccess, Is.True);
-        Assert.That(beforeTimeout.Value.Rows[0][0], Is.EqualTo("1201"));
-        Assert.That(afterAnotherRead.IsSuccess, Is.True);
-        Assert.That(afterAnotherRead.Value.Rows[0][0], Is.EqualTo("1401"));
-        Assert.That(afterTimeout.IsFailure, Is.True);
-        Assert.That(afterTimeout.Error.Kind, Is.EqualTo(EDatabaseFailure.NoOpenCursor));
+        Assert.That(secondPage.IsSuccess, Is.True, secondPage.IsFailure ? secondPage.Error.Message : null);
+        Assert.That(secondPage.Value.Rows[0][0], Is.EqualTo("1201"));
+        Assert.That(thirdPage.IsSuccess, Is.True, thirdPage.IsFailure ? thirdPage.Error.Message : null);
+        Assert.That(thirdPage.Value.Rows[0][0], Is.EqualTo("1401"));
         Assert.That(executedAgain.Rows[0][0], Is.EqualTo("1001"));
+        Assert.That(pidAfter, Is.EqualTo(pidBefore));
     }
 
     /// <summary>
-    /// RN-PROT-002 e RN-SQL-007: a recusa da conexão somente leitura no meio de um cursor aberto não chega a ele nem conta como leitura. Aos cinco
-    /// minutos da última página o cursor fecha, como fecharia sem ela, e a transação só de leitura da leitura paginada acaba junto; o relógio que
-    /// segue andando depois disso não tem mais o que fechar.
+    /// No PostgreSQL, <c>SET LOCAL idle_in_transaction_session_timeout = 0</c> dentro da transação só de leitura da paginação
+    /// evita que o servidor derrube o cursor aberto mesmo quando a sessão tem timeout curto configurado; ao encerrar o cursor,
+    /// o valor original da sessão volta automaticamente.
     /// </summary>
     [Test]
-    public async Task Cursor_AfterAReadOnlyRefusal_IsClosedFiveMinutesAfterTheLastRead()
+    public async Task PostgresCursor_SurvivesShortIdleInTransactionSessionTimeout_AndRestoresSettingAfterward()
+    {
+        var session = await OpenSessionAsync();
+        var configured = await _service.ExecuteAsync(session.ID, "SET idle_in_transaction_session_timeout = '200ms'", CancellationToken.None);
+        Assert.That(configured.IsSuccess, Is.True, configured.IsFailure ? configured.Error.Message : null);
+
+        var first = await ExecutePageAsync(session.ID, PedidoQuery);
+        Assert.That(first.HasMore, Is.True);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+
+        var second = await _service.FetchNextAsync(session.ID, CancellationToken.None);
+        var restoredTimeout = (await ExecutePageAsync(session.ID, "SHOW idle_in_transaction_session_timeout")).Rows[0][0];
+
+        Assert.That(second.IsSuccess, Is.True, second.IsFailure ? second.Error.Message : null);
+        Assert.That(second.Value.Rows[0][0], Is.EqualTo("1201"));
+        Assert.That(restoredTimeout, Is.EqualTo("200ms"));
+    }
+
+    /// <summary>
+    /// RN-PROT-002: a recusa da conexão somente leitura no meio de um cursor aberto não fecha o cursor nem tem limite de tempo;
+    /// "carregar mais" segue funcionando até que outro comando válido rode ou a sessão feche.
+    /// </summary>
+    [Test]
+    public async Task Cursor_AfterAReadOnlyRefusal_RemainsReadableWithoutTimeLimit()
     {
         var session = await OpenSessionAsync();
         var read = await _service.ExecuteAsync(session.ID, PedidoQuery, null, QueryPaging.DefaultPageSize, true, CancellationToken.None);
 
-        _clock.Advance(TimeSpan.FromMinutes(1));
+        _clock.Advance(TimeSpan.FromMinutes(10));
         var refused = await _service.ExecuteAsync(session.ID, "DELETE FROM loja.pedido", null, QueryPaging.DefaultPageSize, true, CancellationToken.None);
-        _clock.Advance(TimeSpan.FromMinutes(4));
-
-        var watch = Stopwatch.StartNew();
-        var afterTimeout = await _service.FetchNextAsync(session.ID, CancellationToken.None);
-        while (afterTimeout.IsFailure && afterTimeout.Error.Kind == EDatabaseFailure.SessionBusy && watch.Elapsed < Patience)
-        {
-            await Task.Delay(25);
-            afterTimeout = await _service.FetchNextAsync(session.ID, CancellationToken.None);
-        }
-
         _clock.Advance(TimeSpan.FromHours(3));
+
+        var nextPage = await _service.FetchNextAsync(session.ID, CancellationToken.None);
         var executedAgain = await _service.ExecuteAsync(session.ID, PedidoQuery, null, QueryPaging.DefaultPageSize, true, CancellationToken.None);
 
         Assert.That(read.IsSuccess, Is.True, read.IsFailure ? read.Error.Message : null);
         Assert.That(read.Value.Page!.HasMore, Is.True);
         Assert.That(refused.IsFailure, Is.True);
         Assert.That(refused.Error.Kind, Is.EqualTo(EDatabaseFailure.ConnectionReadOnly));
-        Assert.That(afterTimeout.IsFailure, Is.True);
-        Assert.That(afterTimeout.Error.Kind, Is.EqualTo(EDatabaseFailure.NoOpenCursor));
+        Assert.That(nextPage.IsSuccess, Is.True, nextPage.IsFailure ? nextPage.Error.Message : null);
+        Assert.That(nextPage.Value.Rows[0][0], Is.EqualTo("1201"));
         Assert.That(executedAgain.IsSuccess, Is.True, executedAgain.IsFailure ? executedAgain.Error.Message : null);
         Assert.That(executedAgain.Value.Page!.Rows[0][0], Is.EqualTo("1001"));
     }

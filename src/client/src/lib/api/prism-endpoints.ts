@@ -5,6 +5,7 @@
 export const prismEndpoints = {
   publicSessions: "api/public/sessions",
   publicUsers: "api/public/users",
+  publicUpdatesAvailable: "api/public/updates/available",
   userPassword: "api/user/password",
   userFolders: "api/user/folders",
   userFolder: (id: string) => `api/user/folders/${encodeURIComponent(id)}`,
@@ -40,7 +41,11 @@ export const prismEndpoints = {
   userDatabaseSessionColumns: (id: string, schema: string, table: string) => `${tablePath(id, schema, table)}/columns`,
   userDatabaseSessionIndexes: (id: string, schema: string, table: string) => `${tablePath(id, schema, table)}/indexes`,
   userDatabaseSessionChecks: (id: string, schema: string, table: string) => `${tablePath(id, schema, table)}/checks`,
+  userDatabaseSessionPermissions: (id: string, schema: string, table: string) => `${tablePath(id, schema, table)}/permissions`,
+  userDatabaseSessionPermissionsPreview: (id: string, schema: string, table: string) => `${tablePath(id, schema, table)}/permissions/preview`,
   userDatabaseSessionForeignKeys: (id: string, schema: string, table: string) => `${tablePath(id, schema, table)}/foreign-keys`,
+  // RN-CAT-006: o código da visão, como o banco o guarda.
+  userDatabaseSessionViewDefinition: (id: string, schema: string, view: string) => `api/user/database-sessions/${encodeURIComponent(id)}/schemas/${encodeURIComponent(schema)}/views/${encodeURIComponent(view)}/definition`,
   userDatabaseSessionReferencedBy: (id: string, schema: string, table: string) => `${tablePath(id, schema, table)}/referenced-by`,
   userDatabaseSessionQueries: (id: string) => `api/user/database-sessions/${encodeURIComponent(id)}/queries`,
   userDatabaseSessionExplain: (id: string) => `api/user/database-sessions/${encodeURIComponent(id)}/explain`,

@@ -30,7 +30,8 @@ export function isPackageFile(version: string, fileName: string): boolean {
 }
 
 /**
- * O que o processo principal sabe da instalação em uso. `appImage`: o app roda de um AppImage (a variável `APPIMAGE` existe).
+ * O que o processo principal sabe da instalação em uso. `appImage`: o app roda de um AppImage (`runningAppImage`, em
+ * `linux-install.ts`).
  * `debInstalled`: o dpkg tem o pacote `prism` registrado. `hasRpm`: o sistema tem o `rpm`. `nsisInstalled`: no Windows, o
  * desinstalador que o instalador deixa está ao lado do executável (`Uninstall Prism.exe`); sem ele, o app roda do zip portátil.
  */
@@ -39,16 +40,18 @@ export type InstallFacts = { platform: string; arch: string; appImage: boolean; 
 /**
  * O formato da instalação em uso (RN-ATUALIZA-006). Windows: o instalador, se o app foi instalado por ele; rodando do zip
  * portátil, o zip (o instalador criaria OUTRA instalação, com atalhos, e a pasta do zip continuaria antiga). macOS: o `dmg`.
- * Linux: AppImage quando o app roda de um; instalado por pacote (o `deb` e o `rpm` do electron-builder instalam em `/opt`),
- * `deb` se o dpkg tem o pacote, senão `rpm` se o sistema tem rpm; em qualquer outro caso, `tar.gz`. Só o instalador do
- * Windows é executado pelo app; todo o resto é entregue na pasta de downloads.
+ * Linux: AppImage quando o app roda de um; instalado por pacote (o `deb` e o `rpm` do electron-builder instalam em `/opt/Prism`),
+ * `deb` se o dpkg tem o pacote, senão `rpm` se o sistema tem rpm; em qualquer outro caso, `tar.gz`, também o descompactado em outra
+ * pasta de `/opt`: para ele, instalar o pacote criaria OUTRA instalação, e o Prism em uso continuaria antigo. O instalador do Windows é
+ * executado pelo app, e o AppImage, o `deb` e o `rpm` são instalados por ele quando dá (`linux-install.ts`); o resto é entregue na
+ * pasta de downloads.
  */
-function formatOf({ platform, appImage, execPath, debInstalled, hasRpm, nsisInstalled }: InstallFacts): InstallFormat | null {
+export function formatOf({ platform, appImage, execPath, debInstalled, hasRpm, nsisInstalled }: InstallFacts): InstallFormat | null {
   if (platform === "win32") return nsisInstalled ? "nsis" : "zip";
   if (platform === "darwin") return "dmg";
   if (platform !== "linux") return null;
   if (appImage) return "AppImage";
-  if (!execPath.startsWith("/opt/")) return "tar.gz";
+  if (!execPath.startsWith("/opt/Prism/")) return "tar.gz";
   if (debInstalled) return "deb";
   return hasRpm ? "rpm" : "tar.gz";
 }

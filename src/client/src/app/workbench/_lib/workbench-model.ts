@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { parseNavKey } from "./navigator-model";
 import type { ScriptRef } from "./saved-scripts";
 import type { RunValueEntry } from "./scripts.schema";
+import { evictSharedCatalogForConnection } from "./sql-catalog-cache";
 
 /** As vistas da aba de uma tabela: os registros, a estrutura (colunas, chaves estrangeiras e índices) e o diagrama. */
 export type TableView = "data" | "structure" | "diagram";
@@ -154,10 +155,25 @@ export function pruneWorkbench(snapshot: WorkbenchSnapshot, existing: ReadonlySe
 }
 
 /**
- * As famílias de consulta que são de UMA conexão, com o id dela na posição 1 da chave: a sessão da árvore, os níveis da árvore e a
- * estrutura de cada tabela, que a aba da tabela mostra (`["table-structure", conexão, esquema, tabela, nível]`).
+ * As famílias de consulta que são de UMA conexão, com o id dela na posição 1 da chave: a sessão da árvore, os níveis da árvore, a
+ * estrutura de cada tabela (`["table-structure", conexão, esquema, tabela, nível]`) e os metadados de plugins ligados à conexão.
  */
-export const connectionOwnedFamilies = ["database-session", "tree", "table-structure"] as const;
+export const connectionOwnedFamilies = [
+  "database-session",
+  "tree",
+  "table-structure",
+  "plugin-table-enrichment",
+  "internal-table-description",
+  "plugin-boolean-detection",
+] as const;
+
+/** Famílias derivadas da conexão cujas entradas sem observador ativo podem ser descartadas ao desconectar sem reabrir sessão em abas abertas. */
+const inactiveOnDisconnectFamilies = [
+  "table-structure",
+  "plugin-table-enrichment",
+  "internal-table-description",
+  "plugin-boolean-detection",
+] as const;
 
 /** Uma consulta de uma dessas famílias: de quem a conexão sumiu da lista? */
 export function ownedByMissingConnection(queryKey: readonly unknown[], existing: ReadonlySet<string>): boolean {
@@ -166,10 +182,26 @@ export function ownedByMissingConnection(queryKey: readonly unknown[], existing:
 
 /**
  * A conexão saiu da lista (excluída, ou de qualquer outro jeito): a API já encerrou as sessões dela (RN-CONN-014), e o que a tela
- * guardava em cache dela, nas três famílias, não aponta para mais nada. Quem chama já tirou os nós abertos e as abas dela, para
+ * guardava em cache dela não aponta para mais nada. Quem chama já tirou os nós abertos e as abas dela, para
  * nenhuma consulta removida ser refeita na hora.
  */
 export function forgetMissingConnections(queryClient: QueryClient, existing: ReadonlySet<string>): void {
   const predicate = (query: { queryKey: readonly unknown[] }) => ownedByMissingConnection(query.queryKey, existing);
   for (const family of connectionOwnedFamilies) queryClient.removeQueries({ queryKey: [family], predicate });
+}
+
+/**
+ * Limpa do cache tudo o que uma conexão desconectada não precisa segurar em memória: a sessão e a árvore inteiras, e todas as
+ * consultas inativas (sem aba aberta observando) da Estrutura e dos plugins — evitando reabrir sessão em vistas abertas desconectadas.
+ */
+export function purgeDisconnectedCaches(queryClient: QueryClient, connectionId: string): void {
+  queryClient.removeQueries({ queryKey: ["database-session", connectionId] });
+  queryClient.removeQueries({ queryKey: ["tree", connectionId] });
+  evictSharedCatalogForConnection(queryClient, connectionId);
+  for (const family of inactiveOnDisconnectFamilies) {
+    queryClient.removeQueries({
+      queryKey: [family, connectionId],
+      predicate: (query) => query.getObserversCount() === 0,
+    });
+  }
 }

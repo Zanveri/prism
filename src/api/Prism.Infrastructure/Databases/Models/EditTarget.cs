@@ -8,6 +8,9 @@ namespace Prism.Infrastructure.Databases.Models;
 /// <param name="OneAtATime">RN-EDIT-012: o banco não tem log de transação (Informix sem log), e o "Salvar" grava uma alteração por vez.</param>
 public sealed record EditTarget(IReadOnlyList<EditTable> Tables, IReadOnlyList<EditColumn> Columns, bool RowOperations, bool OneAtATime);
 
+/// <summary>Chave virtual escolhida pelo usuário para uma tabela sem chave primária/única no resultado.</summary>
+public sealed record VirtualTableKey(int Table, IReadOnlyList<int> Columns);
+
 /// <summary>Uma tabela do `FROM`.</summary>
 /// <param name="Key">As colunas da chave, pela posição delas no resultado; vazia quando a tabela não se edita.</param>
 /// <param name="Kind">
@@ -19,7 +22,9 @@ public sealed record EditTarget(IReadOnlyList<EditTable> Tables, IReadOnlyList<E
 /// a primeira candidata, a primária antes das outras, também a que não está inteira no resultado ou tem coluna de um tipo que a edição não converte. Vazia
 /// quando a tabela não tem chave nenhuma ou não é uma tabela. É por ela, e não por <paramref name="Key"/>, que o "Gerar SQL" da tela acha a chave.
 /// </param>
-public sealed record EditTable(string Schema, string Name, IReadOnlyList<int> Key, bool Editable, string? Reason, string Kind, IReadOnlyList<string> KeyColumns);
+/// <param name="VirtualKey">Verdadeiro quando <paramref name="Key"/> foi definida manualmente como chave primária virtual.</param>
+/// <param name="VirtualKeyCandidates">As colunas desta tabela no resultado elegíveis para compor uma chave primária virtual (vazia quando há chave real ou não é uma tabela editável).</param>
+public sealed record EditTable(string Schema, string Name, IReadOnlyList<int> Key, bool Editable, string? Reason, string Kind, IReadOnlyList<string> KeyColumns, bool VirtualKey = false, IReadOnlyList<int>? VirtualKeyCandidates = null);
 
 /// <summary>RN-GRADE-020: o tipo de cada tabela do `FROM` no alvo da edição, como a tela o lê.</summary>
 public static class EditTableKind

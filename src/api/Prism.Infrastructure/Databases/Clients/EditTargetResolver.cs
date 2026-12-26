@@ -32,7 +32,8 @@ internal static class EditTargetResolver
     private static string Ambiguous => Texts.Get(nameof(Ambiguous));
 
     /// <param name="catalogs">O que o catálogo achou de cada tabela do `FROM`, na mesma ordem; nulo na que ele não acha como tabela nem visão. Nulo no todo: o catálogo não foi consultado (o resultado inteiro é só leitura).</param>
-    public static Result<EditTarget, DatabaseFailure> Resolve(ESqlDialect dialect, ResultSource source, IReadOnlyList<QueryColumn> columns, IReadOnlyList<EditCatalogTable?>? catalogs)
+    /// <param name="virtualKeys">Chaves primárias virtuais escolhidas pelo usuário para tabelas sem chave real no resultado.</param>
+    public static Result<EditTarget, DatabaseFailure> Resolve(ESqlDialect dialect, ResultSource source, IReadOnlyList<QueryColumn> columns, IReadOnlyList<EditCatalogTable?>? catalogs, IReadOnlyList<VirtualTableKey>? virtualKeys = null)
     {
         if (source.Reason is not null || source.Tables.Count == 0 || catalogs is null || catalogs.Count != source.Tables.Count)
             return NotEditable(source.Reason ?? EditableSql.UnknownOrigin);
@@ -66,14 +67,34 @@ internal static class EditTargetResolver
             // RN-GRADE-020: a chave pelo nome, para o "Gerar SQL": a que a edição usa, quando ela acha uma; senão, a primeira candidata.
             IReadOnlyList<int> key = [];
             IReadOnlyList<string> keyColumns = kind == EditTableKind.Table ? CandidateKeys(catalog!).FirstOrDefault()?.Columns ?? [] : [];
+            var isVirtualKey = false;
+            IReadOnlyList<int> virtualKeyCandidates = [];
             if (reason is null)
             {
                 var table = index;
-                (key, var used, reason) = KeyOf(dialect, name, catalog!, [.. origins.Select(origin => origin.Table == table ? origin.Column : null)], columns);
+                var tableOrigins = origins.Select(origin => origin.Table == table ? origin.Column : null).ToArray();
+                (key, var used, reason) = KeyOf(dialect, name, catalog!, tableOrigins, columns);
                 keyColumns = used?.Columns ?? keyColumns;
+
+                if (reason is not null)
+                {
+                    virtualKeyCandidates = EligibleVirtualKeyColumns(dialect, tableOrigins, columns);
+                    if (virtualKeyCandidates.Count > 0 && virtualKeys?.FirstOrDefault(item => item.Table == table) is { Columns.Count: > 0 } requested)
+                    {
+                        var candidateSet = virtualKeyCandidates.ToHashSet();
+                        var chosen = requested.Columns.Distinct().ToList();
+                        if (chosen.Count > 0 && chosen.All(candidateSet.Contains))
+                        {
+                            key = chosen;
+                            keyColumns = [.. chosen.Select(position => tableOrigins[position]!.Name)];
+                            isVirtualKey = true;
+                            reason = null;
+                        }
+                    }
+                }
             }
 
-            tables.Add(new EditTable(catalog?.Schema ?? source.Tables[index].Name.Schema ?? string.Empty, name, key, reason is null, reason, kind, keyColumns));
+            tables.Add(new EditTable(catalog?.Schema ?? source.Tables[index].Name.Schema ?? string.Empty, name, key, reason is null, reason, kind, keyColumns, isVirtualKey, virtualKeyCandidates));
         }
 
         var editColumns = columns.Select((column, index) =>
@@ -114,7 +135,7 @@ internal static class EditTargetResolver
         => before.RowOperations == now.RowOperations
            && before.OneAtATime == now.OneAtATime
            && before.Tables.Count == now.Tables.Count
-           && before.Tables.Zip(now.Tables).All(pair => pair.First.Schema == pair.Second.Schema && pair.First.Name == pair.Second.Name && pair.First.Editable == pair.Second.Editable && pair.First.Key.SequenceEqual(pair.Second.Key))
+           && before.Tables.Zip(now.Tables).All(pair => pair.First.Schema == pair.Second.Schema && pair.First.Name == pair.Second.Name && pair.First.Editable == pair.Second.Editable && pair.First.VirtualKey == pair.Second.VirtualKey && pair.First.Key.SequenceEqual(pair.Second.Key))
            && before.Columns.SequenceEqual(now.Columns);
 
     private static Result<EditTarget, DatabaseFailure> NotEditable(string reason)
@@ -288,6 +309,24 @@ internal static class EditTargetResolver
         return missing.Count > 0
             ? ([], null, Texts.Get("KeyIncompleteReason", name, string.Join(", ", missing)))
             : ([], null, Texts.Get("KeyUnsupportedTypeReason", name));
+    }
+
+    /// <summary>As colunas da tabela presentes no resultado que podem compor uma chave primária virtual (tipos comparáveis/suportados, exceto binários).</summary>
+    private static List<int> EligibleVirtualKeyColumns(ESqlDialect dialect, ColumnInfo?[] origins, IReadOnlyList<QueryColumn> columns)
+    {
+        var eligible = new List<int>();
+        for (var position = 0; position < origins.Length; position++)
+        {
+            if (origins[position] is not { } origin)
+                continue;
+
+            if (EditValues.TypeOf(dialect, origin.Type, columns[position].Kind) is EEditType.Binary or EEditType.Unsupported)
+                continue;
+
+            eligible.Add(position);
+        }
+
+        return eligible;
     }
 
     /// <summary>

@@ -14,7 +14,7 @@ const id = z.string().min(1).max(200);
 const name = z.string().max(10_000);
 const count = z.number().int().min(0);
 /** O texto do editor que passa: 32 MB de texto é mais do que um editor aguenta. */
-const maxSqlLength = 32 * 1024 * 1024;
+export const maxSqlLength = 32 * 1024 * 1024;
 
 /** RN-VAR-032: o tipo de um parâmetro. */
 const parameterTypeSchema = z.enum(["text", "number", "boolean", "date", "timestamp"]);
@@ -151,7 +151,7 @@ const memorySchema = z.object({
   layout: z.object({ mode: z.enum(["split", "collapsed", "maximized"]), resultPercent: z.number().min(0).max(100) }).optional(),
   diagram: z.object({ zoom: z.number().positive().max(100), left: z.number().finite(), top: z.number().finite() }).optional(),
   records: z.object({ draft: z.string().max(1_000_000), query: z.object({ where: z.string().max(1_000_000), sort: z.object({ column: name, direction: z.enum(["asc", "desc"]) }).nullable() }) }).optional(),
-  structure: z.enum(["columns", "foreignKeys", "indexes", "ddl"]).optional(),
+  structure: z.enum(["columns", "foreignKeys", "indexes", "permissions", "ddl"]).optional(),
   grid: z.object({ key: z.string().max(1_000_000), widths: z.record(z.string().regex(/^\d{1,6}$/), z.number().positive().max(100_000)) }).optional(),
 });
 

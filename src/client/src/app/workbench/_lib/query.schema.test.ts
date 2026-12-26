@@ -75,6 +75,15 @@ describe("queryResultSchema (seção 6: página de resultado)", () => {
   it("resultado sem coluna nenhuma e sem linha nenhuma passa", () => {
     expect(queryResultSchema.parse({ columns: [], rows: [], hasMore: false, elapsedMs: 0 })).toMatchObject({ kind: "rows", columns: [], rows: [] });
   });
+
+  it("valida a matriz de linhas sem clonar os arrays recebidos da API (evita duplicar RAM no parse)", () => {
+    const rawRows: (string | null)[][] = [["1", "a"], ["2", null]];
+    const parsed = queryResultSchema.parse({ columns, rows: rawRows, hasMore: false, elapsedMs: 1 });
+    if (parsed.kind !== "rows") throw new Error("esperava rows");
+
+    expect(parsed.rows).toBe(rawRows);
+    expect(parsed.rows[0]).toBe(rawRows[0]);
+  });
 });
 
 describe("queryPageSchema (queries/next)", () => {

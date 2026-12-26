@@ -18,7 +18,7 @@ import type { MakeQuestion } from "./use-command-confirmation";
 import { credentialsMissingField, credentialsRequests } from "./credentials-missing";
 import { changeTransactionMode, closeDatabaseSession, endTransaction, getColumns, getObjectNames, openDatabaseSession } from "./database-sessions.service";
 import { queryOutcomeCopy } from "./query-outcome.copy";
-import { createScriptRun, finishRun, keptResultIds, platformScriptShortcut, scriptEndToast, scriptResultCap, startEntry, withEntry, withSavedResult, type ScriptChoice, type ScriptError, type ScriptRun } from "./script-run";
+import { createScriptRun, finishRun, keptResultIds, platformScriptShortcut, scriptEndToast, scriptResultCap, scriptTotals, startEntry, withEntry, withSavedResult, type ScriptChoice, type ScriptError, type ScriptRun } from "./script-run";
 import { scriptRunCopy } from "./script-run.copy";
 import { scriptsCopy } from "./scripts.copy";
 import { gridFilterCopy } from "./grid-filter.copy";
@@ -265,6 +265,13 @@ export function isPersonBusy(state: RunnerState): boolean {
   return isBusyState(state) && !isAutoRun(state);
 }
 
+/**
+ * RN-NOTIF-001: um comando da pessoa terminou (executar, o script, contar o total; "carregar mais" não conta). `elapsedMs` é o que ela esperou, da ordem ao
+ * fim, com a abertura da sessão, e não o tempo que o banco mediu; `rows`, a conta de linhas quando há uma (`more`: o banco tem mais do que as lidas). Nada do
+ * comando nem da mensagem do banco vem aqui.
+ */
+export type FinishedCommand = { outcome: "done" | "error"; elapsedMs: number; rows: { count: number; more: boolean } | null };
+
 /** O resultado de antes da execução automática que a pessoa interrompeu: o banco executou o comando novo, e o cursor dele fechou (RN-SQL-007). */
 function withCursorClosed(result: ResultState | null): ResultState | null {
   return result?.status === "rows" && result.hasMore && !result.cursorClosed ? { ...result, cursorClosed: true } : result;
@@ -455,14 +462,30 @@ type QueryRunnerOptions = {
   title?: () => string | null;
   /** Grava a origem do comando no diário e invalida a lista do histórico (RN-HIST-002). */
   journal?: boolean;
+  /** RN-NOTIF-001: um comando da pessoa terminou, bem ou com erro. O que ela cancelou, e o da aba que saiu de cena, não chegam aqui. */
+  onFinished?: (end: FinishedCommand) => void;
 };
 
 function withTruncated(current: ReadonlyMap<number, ReadonlySet<number>>, cells: [number, number][], rowOffset: number): ReadonlyMap<number, ReadonlySet<number>> {
   if (cells.length === 0) return current;
 
   const next = new Map(current);
+  const owned = new Set<number>();
   // Os índices da API são relativos à página (seção 6).
-  for (const [row, column] of cells) next.set(rowOffset + row, new Set([...(next.get(rowOffset + row) ?? []), column]));
+  for (const [row, column] of cells) {
+    const absolute = rowOffset + row;
+    let set = next.get(absolute) as Set<number> | undefined;
+    if (set === undefined) {
+      set = new Set<number>();
+      next.set(absolute, set);
+      owned.add(absolute);
+    } else if (!owned.has(absolute)) {
+      set = new Set(set);
+      next.set(absolute, set);
+      owned.add(absolute);
+    }
+    set.add(column);
+  }
   return next;
 }
 
@@ -481,8 +504,14 @@ function withTruncated(current: ReadonlyMap<number, ReadonlySet<number>>, cells:
  * de transação recusado antes de executar, API fora do ar, resposta inválida) deixa o resultado e o
  * cursor dele como estavam, e avisa.
  */
-export function createQueryRunner({ connectionId, database, queryClient, toast, onSession, initial, title, evaluator, journal = false }: QueryRunnerOptions): QueryRunner {
+export function createQueryRunner({ connectionId, database, queryClient, toast, onSession, initial, title, evaluator, journal = false, onFinished }: QueryRunnerOptions): QueryRunner {
   let state: RunnerState = initial?.state ?? { status: "idle" };
+  /**
+   * Buffer mutável de linhas do resultado atual: `loadMore` acrescenta com `push` (crescimento geométrico amortizado O(N) no V8)
+   * em vez de `[...current.rows, ...rows]` (que copiava todo o array a cada página em O(N²/P) e fragmentava o Large Object Space).
+   */
+  let ownedRows: QueryRow[] | null = null;
+  let historyTimer: ReturnType<typeof setTimeout> | null = null;
   const listeners = new Set<() => void>();
   const values = createTabValuesStore(initial?.values);
   const reveal = createRevealStore();
@@ -560,9 +589,29 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     publishScript(null);
   }
 
+  /**
+   * RN-NOTIF-001: desde quando a pessoa espera o comando em andamento; nulo quando o fim dele já foi contado, e na execução da atualização automática, que
+   * ninguém espera. `sameWait`: as consultas das variáveis terminaram (`assignOutside`), e o comando que as usa vem em seguida: para ela é uma espera só.
+   */
+  let awaitedSince: number | null = null;
+  let sameWait = false;
+
   function set(next: RunnerState) {
+    if (isAutoRun(next)) awaitedSince = null;
+    else if (isPersonBusy(next) && !isPersonBusy(state)) {
+      if (!sameWait) awaitedSince = performance.now();
+      sameWait = false;
+    }
     state = next;
     for (const listener of listeners) listener();
+  }
+
+  /** RN-NOTIF-001: o comando da pessoa terminou. O que ela cancelou não conta, nem quando o cancelamento chegou tarde. */
+  function finished(outcome: FinishedCommand["outcome"], rows: FinishedCommand["rows"] = null) {
+    const since = awaitedSince;
+    awaitedSince = null;
+    sameWait = false;
+    if (since !== null && !cancelRequested) onFinished?.({ outcome, elapsedMs: performance.now() - since, rows });
   }
 
   function patchRows(patch: Partial<RowsState>) {
@@ -627,7 +676,9 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     } catch (error) {
       // A aba foi solta depois de este comando começar: o que estiver em andamento agora é de outro comando, e não é dele que o erro fala.
       if (started !== epoch) return;
+      const awaited = isPersonBusy(state);
       settle();
+      if (awaited) finished("error");
       if (!(typeof error === "object" && error !== null && reported.has(error))) toast.error(copy.unexpectedError);
     }
   }
@@ -671,12 +722,34 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     };
   }
 
+  function clearHistoryTimer() {
+    if (historyTimer !== null) {
+      clearTimeout(historyTimer);
+      historyTimer = null;
+    }
+  }
+
   function refreshHistory(origin?: QueryOrigin) {
+    clearHistoryTimer();
     if (!journal || origin === "auto-refresh") return;
     if (typeof (queryClient as { invalidateQueries?: unknown }).invalidateQueries === "function") {
       void queryClient.invalidateQueries({ queryKey: ["journal", "history"] });
       void queryClient.invalidateQueries({ queryKey: ["user-journal"] });
     }
+  }
+
+  /** Durante paginações seguidas (`loadMore`), agrupa a invalidação do Histórico para evitar milhares de refetches por segundo. */
+  function scheduleLoadMoreHistoryRefresh(hasMore: boolean) {
+    if (!journal) return;
+    if (!hasMore) {
+      refreshHistory();
+      return;
+    }
+    if (historyTimer !== null) return;
+    historyTimer = setTimeout(() => {
+      historyTimer = null;
+      refreshHistory();
+    }, 1500);
   }
 
   function rowsPerPagePreference(): number {
@@ -966,6 +1039,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
       if (!result.ok && result.error.code === "FILTER_INVALID" && target.filter !== undefined) {
         refusal = { code: "FILTER_INVALID", message: result.error.detail ?? result.error.title };
         settle();
+        finished("error");
         return;
       }
       // O que está na tela agora, e não o de quando o comando começou: uma edição no meio já tirou a posição de um erro.
@@ -974,13 +1048,15 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
         const next = failed(result.error, target, shown);
         // O que a API não aceitou deixa na tela o que estava, com o script dele (RN-SQL-020).
         if (clearsScript && next !== shown) dropScript();
-        return set(next);
+        set(next);
+        return finished("error");
       }
 
       if (clearsScript) dropScript();
       const data = result.data;
       if (data.kind === "affected") {
         set({ status: "affected", rowsAffected: data.rowsAffected, elapsedMs: data.elapsedMs });
+        finished("done", data.rowsAffected < 0 ? null : { count: data.rowsAffected, more: false });
         toast.success(uncommitted(copy.commandExecuted(data.rowsAffected)));
         return;
       }
@@ -988,6 +1064,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
       // RN-AVISO-003: o aviso é um por resultado, e o resultado que a atualização automática refaz é o mesmo: quem já foi avisado não é de novo (nem pelo
       // "carregar mais" que vem depois dela).
       if (!auto) truncationWarned = false;
+      ownedRows = data.rows;
       set({
         status: "rows",
         id: auto && previous?.status === "rows" && sameColumns(previous.columns, data.columns) ? previous.id : ++resultId,
@@ -1012,6 +1089,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
         filterApplied: data.filterApplied ?? null,
         read: data.read ?? null,
       });
+      finished("done", { count: data.totalRows ?? data.rows.length, more: data.totalRows === null && data.hasMore });
       // RN-SQL-013 e RN-AVISO-002: o comando gravou e está confirmado; as linhas são o que ele devolveu.
       if (data.totalRows !== null) toast.success(uncommitted(copy.commandCompleted(data.totalRows)));
       // RN-GRADE-014: a execução automática não repete o aviso de valores cortados; as células seguem marcadas, e "carregar mais" ainda avisa.
@@ -1382,10 +1460,16 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
         if (!(await assignOutside(plan, request.doc, request.engine, all, results, dependent, subject))) return;
       } else for (const stored of results.values()) applyStored(stored);
 
-      if (item.kind === "declaration") return reveal.reveal(plan.model.items[item.index].parsed?.name ?? null);
+      if (item.kind === "declaration") {
+        finished("done");
+        return reveal.reveal(plan.model.items[item.index].parsed?.name ?? null);
+      }
       if (lateBind) {
         const bound = bindItem(plan.model, item.index, scopeBefore(plan.model, item.index, new Map(), values.snapshot().values), request.engine);
-        if (!bound.ok) return refuseVariables([lineOf(bound.error)], "command");
+        if (!bound.ok) {
+          refuseVariables([lineOf(bound.error)], "command");
+          return finished("error");
+        }
         target = { ...base, sent: bound.command };
       }
       hooks?.begin?.();
@@ -1439,8 +1523,10 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     if (assigned.kind === "error") {
       const at = plan.model.items[assigned.index].start;
       if (!assigned.stop) refuseVariables([{ ...locate(plan.model.source, at), message: assigned.error.message ?? assigned.error.title, offset: at }], subject);
+      finished("error");
       return false;
     }
+    sameWait = true;
     return true;
   }
 
@@ -1613,6 +1699,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
         });
         const end = script === null ? null : scriptEndToast(script, title?.() ?? null);
         if (end !== null) toast[end.tone](end.message);
+        if (phase !== "cancelled") finished(phase === "stopped" || (script !== null && scriptTotals(script).errors > 0) ? "error" : "done");
         closing?.();
       };
       // Nada chegou ao banco nem foi respondido sobre um comando: a tela volta ao que estava, com o script de antes.
@@ -1666,6 +1753,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
             step.stored = null;
             set(shown ?? { status: "idle" });
             patch((run) => ({ ...withEntry(run, index, { status: "error", error: outcome.error }), phase: "paused", current: index }));
+            finished("error");
             const decision = await new Promise<ScriptChoice>((resolve) => (deciding = resolve));
             if (started !== epoch) return;
             if (decision === "retry") continue;
@@ -1684,6 +1772,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
               }
               set(shown ?? { status: "idle" });
               patch((run) => ({ ...withEntry(run, index, { status: "error", error: bound.error }), phase: "paused", current: index }));
+              finished("error");
               const choice = await new Promise<ScriptChoice>((resolve) => (deciding = resolve));
               if (started !== epoch) return;
               if (choice === "stop") return finish("stopped");
@@ -1717,6 +1806,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
               live = null;
               patch((run) => withEntry(run, index, { status: "ok", affected: data.rowsAffected, elapsedMs: data.elapsedMs }));
             } else {
+              ownedRows = data.rows;
               const rows: RowsState = {
                 status: "rows",
                 id: ++resultId,
@@ -1763,7 +1853,8 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
           if (!commandError && !answered) {
             // Nada foi respondido sobre um comando: o que o Ctrl+Enter faria (o aviso central já disse o que houve), e a tela como estava.
             publishScript(before);
-            return set(failed(error, target, shown));
+            set(failed(error, target, shown));
+            return finished("error");
           }
 
           answered = true;
@@ -1796,9 +1887,11 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
             continue;
           }
 
-          // RN-SQL-021: a pergunta. O executor mostra o erro (e o editor, a posição dele) e não está ocupado enquanto ela espera.
+          // RN-SQL-021: a pergunta. O executor mostra o erro (e o editor, a posição dele) e não está ocupado enquanto ela espera. RN-NOTIF-001: é a vez da pessoa,
+          // que pode estar longe; o tempo dela não conta, e o relógio recomeça quando o script segue.
           set(next);
           patch((run) => ({ ...withEntry(run, index, { status: "error", error: reason }), phase: "paused", current: index }));
+          finished("error");
           const choice = await new Promise<ScriptChoice>((resolve) => (deciding = resolve));
           if (started !== epoch) return;
           if (choice === "stop") return finish("stopped");
@@ -1866,9 +1959,12 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
 
       if (page.ok) {
         const { rows, truncatedCells, hasMore } = page.data;
-        set({ ...current, rows: [...current.rows, ...rows], truncated: withTruncated(current.truncated, truncatedCells, current.rows.length), hasMore, pages: current.pages + 1, loadingMore: false, cancelling: false });
+        const previousLength = current.rows.length;
+        if (ownedRows !== current.rows) ownedRows = current.rows.slice();
+        for (let i = 0; i < rows.length; i++) ownedRows.push(rows[i]);
+        set({ ...current, rows: ownedRows, truncated: withTruncated(current.truncated, truncatedCells, previousLength), hasMore, pages: current.pages + 1, loadingMore: false, cancelling: false });
         warnTruncated(page.data);
-        if (rows.length > 0) refreshHistory();
+        if (rows.length > 0) scheduleLoadMoreHistoryRefresh(hasMore);
         outcome = { kind: "loaded" };
         return;
       }
@@ -1919,6 +2015,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
       // Cancelar a contagem não mexe no resultado nem no cursor (RN-SQL-010); a que terminou antes mostra o total. A que falhou, ou foi
       // cancelada, deixa o total de antes à vista (o de uma contagem anterior, quando é "Contar de novo").
       patchRows({ counting: false, cancelling: false, ...(counted.ok ? { total: counted.data.total } : {}) });
+      finished(counted.ok ? "done" : "error", counted.ok ? { count: counted.data.total, more: false } : null);
     });
   };
 
@@ -1959,6 +2056,12 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     const answer = deciding;
     deciding = null;
     answer?.("stop");
+    clearHistoryTimer();
+    // Encerra o Worker dedicado do navegador ao desconectar (ele reabre sob demanda na próxima avaliação); os valores da aba ficam até `retire()` (RN-VAR-023).
+    if (evaluator === undefined && host !== null) {
+      host.dispose();
+      host = null;
+    }
 
     return released;
   }
@@ -1967,6 +2070,8 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
     const released = release();
 
     retired = true;
+    ownedRows = null;
+    clearHistoryTimer();
     // RN-VAR-023 e RN-SEG-001: os valores saem com o executor (aba fechada, banco ou conexão trocados, bloqueio), e o Worker também.
     values.clear();
     host?.dispose();

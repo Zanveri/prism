@@ -59,7 +59,8 @@ describe("a tela de Configurações", () => {
     expect(markup).toMatch(/<header class="window-bar [^"]*"/);
     expect(markup).not.toMatch(/<header[^>]*\bflex-wrap\b/);
     expect(markup).toContain(`<span title="${userName}" class="truncate">${userName}</span>`);
-    expect(markup).toMatch(/<a [^>]*href="\/workbench"[^>]*>.*<span>Fechar<\/span><kbd[^>]*>Esc<\/kbd><\/a>/);
+    expect(markup).toMatch(/<a [^>]*href="\/workbench"[^>]*><svg[^>]*data-icon="arrow-left"[^>]*>[\s\S]*?<\/svg><span>Voltar<\/span><kbd[^>]*>Esc<\/kbd><\/a>/);
+    expect(markup).not.toContain("⬅️");
   });
 
   /** A navegação, e cada entrada dela: o texto (com "|" entre as partes), o endereço, a classe e se é a página aberta. */
@@ -206,7 +207,7 @@ describe("Resultados (RN-CONFIG-005)", () => {
   const valueOf = (html: string, id: string) => new RegExp(`<input[^>]*id="${id}"[^>]*>`).exec(html)?.[0].match(/value="([^"]*)"/)?.[1];
   const autoLoad = (html: string) => /<input type="checkbox"([^>]*)\/?>(?:(?!<\/label>)[\s\S])*Buscar mais linhas ao rolar até o fim da grade/.exec(html)?.[1] ?? "";
 
-  it("tem o texto do nulo (NULL, até 12 caracteres, na fonte da interface, como a grade o desenha) e 'buscar mais linhas ao rolar', desligado", () => {
+  it("tem o texto do nulo (NULL, até 12 caracteres, na fonte da interface, como a grade o desenha) e 'buscar mais linhas ao rolar', ligado", () => {
     const html = results(render("results").markup);
 
     expect(html).toContain("Mostrar valores nulos como");
@@ -214,14 +215,14 @@ describe("Resultados (RN-CONFIG-005)", () => {
     const field = /<input[^>]*id="cfg-nulo"[^>]*>/.exec(html)?.[0] ?? "";
     expect(field).toMatch(/maxLength="12"/i);
     expect(field).not.toContain("font-mono");
-    expect(autoLoad(html)).not.toContain("checked");
+    expect(autoLoad(html)).toContain("checked");
   });
 
   it("mostra o que o usuário escolheu", () => {
-    const html = results(render("results", { results: { nullText: "∅", autoLoadMore: true } }).markup);
+    const html = results(render("results", { results: { nullText: "∅", autoLoadMore: false } }).markup);
 
     expect(valueOf(html, "cfg-nulo")).toBe("∅");
-    expect(autoLoad(html)).toContain("checked");
+    expect(autoLoad(html)).not.toContain("checked");
   });
 
   it("'Linhas por busca' permite escolher de 50 a 1.000 linhas com padrão 200 (RN-SQL-016)", () => {
@@ -229,7 +230,15 @@ describe("Resultados (RN-CONFIG-005)", () => {
 
     expect(valueOf(html, "cfg-linhas-por-busca")).toBe("200");
     expect(html).toContain("De 50 a 1.000 linhas por página");
-    expect([...html.matchAll(/<input\b[^>]*>/g)].map((match) => /id="([^"]*)"/.exec(match[0])?.[1] ?? "(checkbox)")).toEqual(["cfg-linhas-por-busca", "cfg-nulo", "(checkbox)", "cfg-tipo-cabecalho", "(checkbox)", "(checkbox)"]);
+    // Sem id: "buscar mais linhas", os dois lugares do resultado e as cinco escolhas do aviso de comando demorado (RN-NOTIF-004).
+    expect([...html.matchAll(/<input\b[^>]*>/g)].map((match) => /id="([^"]*)"/.exec(match[0])?.[1] ?? /name="([^"]*)"/.exec(match[0])?.[1] ?? "(checkbox)")).toEqual([
+      "cfg-linhas-por-busca",
+      "cfg-nulo",
+      "(checkbox)",
+      "cfg-tipo-cabecalho",
+      ...Array<string>(2).fill("cfg-lugar-resultado"),
+      ...Array<string>(5).fill("cfg-aviso-comando"),
+    ]);
 
     const custom = results(render("results", { results: { rowsPerPage: 500 } }).markup);
     expect(valueOf(custom, "cfg-linhas-por-busca")).toBe("500");
@@ -476,6 +485,7 @@ describe("Drivers (RN-NAV-006: a lista que era a tela de Drivers)", () => {
     version: "12.1.3",
     sizeBytes: 115343360,
     license: { name: "Licença IBM", url: "https://exemplo.local/licenca" },
+    dependencyLicenses: [],
     platformNote: null,
     progress: null,
     error: null,
@@ -551,6 +561,8 @@ describe("Aparência: tema", () => {
     expect(cards(markup)).toEqual(only("Prism Escuro"));
     expect(followSystem(markup)).not.toContain("checked");
     expect(markup).toMatch(/Prévia<\/span><span class="font-semibold">Prism Escuro<\/span>/);
+    expect(markup).toContain("Colorir mais os textos SQL");
+    expect(markup).not.toContain("(estilo DBeaver)");
   });
 
   it.each([

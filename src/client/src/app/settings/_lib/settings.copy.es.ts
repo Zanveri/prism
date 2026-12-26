@@ -4,6 +4,7 @@ export const settingsCopyEs: SettingsCopy = {
   title: "Configuración",
   titleWithShortcut: "Configuración (Ctrl+,)",
   close: "Cerrar",
+  back: "Volver",
   closeKey: "Esc",
   navLabel: "Secciones de la configuración",
   numberError: (min: number, max: number) => `Usa un número entero de ${min} a ${max}.`,
@@ -67,6 +68,8 @@ export const settingsCopyEs: SettingsCopy = {
     },
     preview: "Vista previa",
     followSystem: "Seguir el modo claro u oscuro del sistema",
+    richSqlHighlighting: "Colorear más el texto SQL",
+    richSqlHighlightingHint: "Desactivado por defecto. Al marcarlo, cada tema aplica colores propios para tablas, columnas, funciones, operadores, tipos y booleanos en el editor SQL.",
     note: "El tema vale para toda la interfaz: editor, cuadrículas, paneles y barras de desplazamiento. Si sigue al sistema, se usa Prism Oscuro o Prism Claro.",
     fonts: {
       ui: "Fuente de la interfaz",
@@ -255,6 +258,13 @@ export const settingsCopyEs: SettingsCopy = {
     nullTextError: "Usa de 1 a 12 caracteres que no sean solo espacios.",
     autoLoadMore: "Buscar más filas al desplazarse hasta el final de la cuadrícula",
     autoLoadMoreHint: "La cuadrícula pide la página siguiente sola, una por vez, y se detiene si cancelas.",
+    longCommand: {
+      label: "Avisar cuando termine un comando largo",
+      off: "Desactivado",
+      seconds: (count) => `${count} segundos`,
+      minutes: (count) => (count === 1 ? "1 minuto" : `${count} minutos`),
+      hint: "El aviso del sistema solo aparece con Prism sin foco, y nunca muestra el SQL ni los datos.",
+    },
     dataFormat: {
       title: "Formato de tipos de datos",
       hint: "Define cómo aparece cada tipo de dato en la cuadrícula de resultados. Por defecto, solo los booleanos usan casilla interactiva ([x] / [ ], alternable con Espacio) y los demás tipos aparecen sin formato.",

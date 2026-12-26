@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type KeyboardEvent, type UIEvent } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject, type UIEvent } from "react";
 import {
   AlertIcon,
   Button,
@@ -19,6 +20,7 @@ import {
   groupByDay,
   splitPreviewLines
 } from "../_lib/history";
+import { measureRendered, observeRenderedOffset } from "../_lib/row-measure";
 import { historyCopy } from "../_lib/history.copy";
 import {
   getHistory,
@@ -38,6 +40,161 @@ export type HistoryPanelProps = {
 };
 
 const PAGE_LIMIT = 100;
+const HISTORY_MAX_PAGES = 10;
+const HISTORY_GC_TIME_MS = 2 * 60_000;
+const HISTORY_VIRTUALIZE_THRESHOLD = 60;
+
+type HistoryFlatRow =
+  | { kind: "day"; key: string; day: string }
+  | { kind: "item"; key: string; item: HistoryItem };
+
+const VirtualizedHistoryList = memo(function VirtualizedHistoryList({
+  scrollRef,
+  flatRows,
+  selectedId,
+  showConnection,
+  onSelect,
+  onInsert,
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  flatRows: readonly HistoryFlatRow[];
+  selectedId: number | null;
+  showConnection: boolean;
+  onSelect: (id: number) => void;
+  onInsert: (sql: string) => void;
+}) {
+  // eslint-disable-next-line react-hooks/incompatible-library -- o virtualizador devolve funções que não se memorizam; nada aqui depende disso.
+  const listVirtualizer = useVirtualizer({
+    count: flatRows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (index) => (flatRows[index]?.kind === "day" ? 26 : 92),
+    measureElement: measureRendered,
+    observeElementOffset: observeRenderedOffset,
+    overscan: 10
+  });
+
+  return (
+    <div
+      style={{
+        height: `${listVirtualizer.getTotalSize()}px`,
+        position: "relative",
+        width: "100%"
+      }}
+    >
+      {listVirtualizer.getVirtualItems().map((virtualRow) => {
+        const row = flatRows[virtualRow.index];
+        if (!row) return null;
+        return (
+          <div
+            key={row.key}
+            data-index={virtualRow.index}
+            ref={listVirtualizer.measureElement}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: "100%",
+              transform: `translateY(${virtualRow.start}px)`
+            }}
+          >
+            {row.kind === "day" ? (
+              <div className="border-b border-border/60 bg-panel/95 px-3 py-1 text-[10px] font-semibold tracking-wider text-subtle uppercase">
+                {row.day}
+              </div>
+            ) : (
+              <HistoryEntryRow
+                item={row.item}
+                isSelected={selectedId === row.item.id}
+                showConnection={showConnection}
+                onSelect={onSelect}
+                onInsert={onInsert}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+const HistoryEntryRow = memo(function HistoryEntryRow({
+  item,
+  isSelected,
+  showConnection,
+  onSelect,
+  onInsert,
+}: {
+  item: HistoryItem;
+  isSelected: boolean;
+  showConnection: boolean;
+  onSelect: (id: number) => void;
+  onInsert: (sql: string) => void;
+}) {
+  const { preview, extraLines } = splitPreviewLines(item.text, 3);
+  const time = formatHistoryTime(item.lastAt || item.startedAt);
+  return (
+    <div
+      role="option"
+      aria-selected={isSelected}
+      tabIndex={-1}
+      onClick={() => onSelect(item.id)}
+      onDoubleClick={() => onInsert(item.text)}
+      className={cn(
+        "cursor-pointer border-b border-border/50 px-3 py-2 transition-colors",
+        isSelected ? "bg-selected" : "hover:bg-selected/60"
+      )}
+    >
+      <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+        <span className="font-mono text-subtle">{time}</span>
+        <OutcomeBadge outcome={item.outcome} />
+        <span className="font-mono text-muted">
+          {historyCopy.durationFormat(item.durationMs)}
+        </span>
+        {item.rows !== null && (
+          <span className="text-muted">
+            · {historyCopy.rowsFormat(item.rows)}
+          </span>
+        )}
+        {item.repeat > 1 && (
+          <span
+            title={historyCopy.repeatTitle(item.repeat)}
+            className="ml-auto rounded bg-raised px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted"
+          >
+            {historyCopy.repeatBadge(item.repeat)}
+          </span>
+        )}
+      </div>
+
+      {showConnection && item.connectionName && (
+        <div className="mb-1 flex items-center gap-1.5 text-[11px] text-muted">
+          {item.environmentName && item.environmentColor && (
+            <EnvironmentPill
+              name={item.environmentName}
+              color={item.environmentColor}
+            />
+          )}
+          <span className="truncate font-medium text-ink">
+            {item.connectionName}
+          </span>
+          {item.database && (
+            <span className="truncate font-mono text-[10px] text-subtle">
+              / {item.database}
+            </span>
+          )}
+        </div>
+      )}
+
+      <pre className="line-clamp-3 font-mono text-xs leading-snug break-all whitespace-pre-wrap">
+        <HighlightedSql text={preview} />
+      </pre>
+      {extraLines > 0 && (
+        <div className="mt-0.5 text-[10px] text-subtle">
+          {historyCopy.moreLines(extraLines)}
+        </div>
+      )}
+    </div>
+  );
+});
 
 function OutcomeBadge({ outcome }: { outcome: HistoryOutcome }) {
   const label = historyCopy.outcomes[outcome] ?? historyCopy.outcomes.interrupted;
@@ -82,6 +239,12 @@ export function HistoryPanel({
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [hasListHost, setHasListHost] = useState(false);
+
+  useEffect(() => {
+    if (listRef.current !== null) setHasListHost(true);
+  }, []);
 
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -102,6 +265,8 @@ export function HistoryPanel({
         limit: PAGE_LIMIT
       }),
     initialPageParam: undefined as number | undefined,
+    maxPages: HISTORY_MAX_PAGES,
+    gcTime: HISTORY_GC_TIME_MS,
     getNextPageParam: (lastPage) =>
       lastPage.length === PAGE_LIMIT
         ? lastPage[lastPage.length - 1]?.id
@@ -123,17 +288,32 @@ export function HistoryPanel({
     }
   });
 
-  const pages = historyQuery.data?.pages ?? [];
-  const items: HistoryItem[] = [];
-  for (const page of pages) {
-    for (const item of page) {
-      items.push(item);
+  const items = useMemo<HistoryItem[]>(() => {
+    const pages = historyQuery.data?.pages ?? [];
+    const out: HistoryItem[] = [];
+    for (const page of pages) {
+      for (const item of page) {
+        out.push(item);
+      }
     }
-  }
+    return out;
+  }, [historyQuery.data]);
 
   const selected =
     items.find((item) => item.id === selectedId) ?? items[0] ?? null;
-  const groups = groupByDay(items);
+  const groups = useMemo(() => groupByDay(items), [items]);
+  const flatRows = useMemo<HistoryFlatRow[]>(() => {
+    const out: HistoryFlatRow[] = [];
+    for (const group of groups) {
+      out.push({ kind: "day", key: `day:${group.day}`, day: group.day });
+      for (const item of group.items) {
+        out.push({ kind: "item", key: `item:${item.id}`, item });
+      }
+    }
+    return out;
+  }, [groups]);
+
+  const virtualized = hasListHost && flatRows.length > HISTORY_VIRTUALIZE_THRESHOLD;
 
   function handleCopy(item: HistoryItem) {
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -313,6 +493,7 @@ export function HistoryPanel({
 
       {/* Lista agrupada por dia */}
       <div
+        ref={listRef}
         onScroll={handleListScroll}
         className="min-h-0 flex-1 overflow-y-auto"
       >
@@ -326,83 +507,32 @@ export function HistoryPanel({
               ? historyCopy.emptyFiltered
               : historyCopy.empty}
           </div>
+        ) : virtualized ? (
+          <VirtualizedHistoryList
+            scrollRef={listRef}
+            flatRows={flatRows}
+            selectedId={selected?.id ?? null}
+            showConnection={scope === "all"}
+            onSelect={setSelectedId}
+            onInsert={onInsertAtCursor}
+          />
         ) : (
           groups.map((group) => (
             <div key={group.day} className="border-b border-border/60 last:border-b-0">
               <div className="sticky top-0 z-10 border-b border-border/60 bg-panel/95 px-3 py-1 text-[10px] font-semibold tracking-wider text-subtle uppercase backdrop-blur-xs">
                 {group.day}
               </div>
-              <div className="divide-y divide-border/50">
-                {group.items.map((item) => {
-                  const isSelected = selected?.id === item.id;
-                  const { preview, extraLines } = splitPreviewLines(item.text, 3);
-                  const time = formatHistoryTime(item.lastAt || item.startedAt);
-                  return (
-                    <div
-                      key={item.id}
-                      role="option"
-                      aria-selected={isSelected}
-                      tabIndex={-1}
-                      onClick={() => setSelectedId(item.id)}
-                      onDoubleClick={() => onInsertAtCursor(item.text)}
-                      className={cn(
-                        "cursor-pointer px-3 py-2 transition-colors",
-                        isSelected
-                          ? "bg-selected"
-                          : "hover:bg-selected/60"
-                      )}
-                    >
-                      <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-                        <span className="font-mono text-subtle">{time}</span>
-                        <OutcomeBadge outcome={item.outcome} />
-                        <span className="font-mono text-muted">
-                          {historyCopy.durationFormat(item.durationMs)}
-                        </span>
-                        {item.rows !== null && (
-                          <span className="text-muted">
-                            · {historyCopy.rowsFormat(item.rows)}
-                          </span>
-                        )}
-                        {item.repeat > 1 && (
-                          <span
-                            title={historyCopy.repeatTitle(item.repeat)}
-                            className="ml-auto rounded bg-raised px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted"
-                          >
-                            {historyCopy.repeatBadge(item.repeat)}
-                          </span>
-                        )}
-                      </div>
-
-                      {scope === "all" && item.connectionName && (
-                        <div className="mb-1 flex items-center gap-1.5 text-[11px] text-muted">
-                          {item.environmentName && item.environmentColor && (
-                            <EnvironmentPill
-                              name={item.environmentName}
-                              color={item.environmentColor}
-                            />
-                          )}
-                          <span className="truncate font-medium text-ink">
-                            {item.connectionName}
-                          </span>
-                          {item.database && (
-                            <span className="truncate font-mono text-[10px] text-subtle">
-                              / {item.database}
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      <pre className="line-clamp-3 font-mono text-xs leading-snug break-all whitespace-pre-wrap">
-                        <HighlightedSql text={preview} />
-                      </pre>
-                      {extraLines > 0 && (
-                        <div className="mt-0.5 text-[10px] text-subtle">
-                          {historyCopy.moreLines(extraLines)}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+              <div>
+                {group.items.map((item) => (
+                  <HistoryEntryRow
+                    key={item.id}
+                    item={item}
+                    isSelected={selected?.id === item.id}
+                    showConnection={scope === "all"}
+                    onSelect={setSelectedId}
+                    onInsert={onInsertAtCursor}
+                  />
+                ))}
               </div>
             </div>
           ))

@@ -86,6 +86,7 @@ const pt = {
     // RN-NAV-009 e RN-CONN-016.
     renameConnection: "Renomear",
     duplicateConnection: "Duplicar conexão",
+    resetOrder: "Voltar à ordenação padrão",
   },
 
   // RN-ARVORE-009: o indicador de ir ao item pelas primeiras letras, nas duas árvores. `none` é o que o leitor de tela anuncia (`aria-live`).

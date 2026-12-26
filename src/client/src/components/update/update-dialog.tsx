@@ -6,7 +6,7 @@ import { canceledAheadNote } from "@/app/workbench/_lib/data-import/transfer-exi
 import { Button, Dialog, FormMessage, RefreshIcon, StatusBadge, useToast } from "@/components/ui";
 import { getBridge } from "@/lib/api/bridge";
 
-import type { UpdateNotice, UpdateState } from "../../../electron/update/update-state";
+import type { UpdateNotice, UpdateOffer, UpdateState } from "../../../electron/update/update-state";
 import { ReleaseNotes } from "./release-notes";
 import { adoptUpdateState, dismissUpdate, useUpdateSnapshot } from "./update-store";
 import { updateCopy } from "./update.copy";
@@ -27,13 +27,25 @@ function formatMegabytes(bytes: number): string {
 }
 
 /**
- * Baixado e conferido, a instalação segue sozinha? Só com o instalador do Windows, que é o que o texto do diálogo promete
- * ("o Prism fecha, instala a versão nova e abre de novo"). Nos outros formatos o passo seguinte grava na pasta de downloads
+ * Baixado e conferido, a instalação segue sozinha? Quando é o Prism que instala (`automatic`), que é o que o texto do diálogo
+ * promete ("o Prism fecha, instala a versão nova e abre de novo"). Senão o passo seguinte grava na pasta de downloads
  * da pessoa e abre o gerenciador de arquivos: espera o clique dela em "Mostrar na pasta de downloads".
  */
 export function installsRightAway(state: UpdateState): boolean {
-  return state.status === "ready" && state.format === "nsis";
+  return state.status === "ready" && state.automatic;
 }
+
+/**
+ * RN-EXPORT-023 e RN-IMPORT-021: as transferências em andamento só são canceladas com a saída confirmada. No Windows, mandar instalar já é a
+ * confirmação. No Linux ainda falta a senha de administrador, ou a cópia do AppImage, e sem elas nada muda: quem cancela é o fechamento do
+ * cofre, que o processo principal faz depois (`stopApi`, em `main.ts`).
+ */
+export function cancelsTransfersFirst(state: OfferState): boolean {
+  return state.automatic && state.format === "nsis";
+}
+
+/** O `deb` e o `rpm` são instalados pelo gerenciador do sistema, que pede a senha de administrador antes (RN-ATUALIZA-006). */
+const asksPassword = (format: UpdateOffer["format"]) => format === "deb" || format === "rpm";
 
 /** O aviso, ao abrir, da atualização do Windows que não foi instalada (RN-INSTALA-003): a versão que não entrou e a de agora. */
 export function noticeToast({ version, current, forAllUsers }: UpdateNotice): { title: string; description: string } {
@@ -54,7 +66,7 @@ export type UpdateDialogViewProps = {
   onNoStartupCheckChange: (checked: boolean) => void;
   /**
    * RN-EXPORT-023: a frase das exportações em andamento ("As 2 exportações em andamento serão canceladas."), que entra no aviso do que a instalação faz
-   * quando ela encerra o Prism (o instalador do Windows); nula sem nenhuma.
+   * quando ela encerra o Prism (`automatic`); nula sem nenhuma.
    */
   exportsNote?: string | null;
 };
@@ -68,13 +80,13 @@ export type UpdateDialogViewProps = {
  * marca (RN-ATUALIZA-010).
  */
 export function UpdateDialogView({ state, noStartupCheck, busy, onUpdate, onLater, onSkip, onCancel, onInstall, onNoStartupCheckChange, exportsNote = null }: UpdateDialogViewProps) {
-  const { status, current, format, forAllUsers, releases } = state;
-  // O que encerra o Prism é só o instalador do Windows: nos outros formatos a instalação é da pessoa, com o Prism fechado por ela.
-  const closing = (text: string) => (format === "nsis" && exportsNote !== null ? `${text} ${exportsNote}` : text);
+  const { status, current, format, automatic, forAllUsers, releases } = state;
+  // Só a instalação que o Prism faz sozinho o encerra: nas outras quem instala é a pessoa, com o Prism fechado por ela.
+  const closing = (text: string) => (automatic && exportsNote !== null ? `${text} ${exportsNote}` : text);
   const [latest] = releases;
   const downloading = status === "downloading";
   const installing = status === "installing";
-  const manual = format !== null && format !== "nsis";
+  const manual = format !== null && !automatic;
   const percent = downloading && state.totalBytes !== null && state.totalBytes > 0 ? Math.min(100, Math.floor((state.receivedBytes / state.totalBytes) * 100)) : null;
 
   const footer =
@@ -142,7 +154,7 @@ export function UpdateDialogView({ state, noStartupCheck, busy, onUpdate, onLate
           </p>
           {offering ? (
             <p data-update-next className="text-sm text-ink">
-              {format === null ? copy.next.unavailable : manual ? copy.next.manual : closing(forAllUsers ? copy.next.nsisForAll : copy.next.nsis)}
+              {format === null ? copy.next.unavailable : manual ? copy.next.manual : closing(forAllUsers ? copy.next.automaticForAll : asksPassword(format) ? copy.next.withPassword : copy.next.automatic)}
             </p>
           ) : null}
         </div>
@@ -176,14 +188,14 @@ export function UpdateDialogView({ state, noStartupCheck, busy, onUpdate, onLate
         {status === "ready" ? (
           <FormMessage tone="success">
             <p className="font-semibold">{copy.ready}</p>
-            <p className="mt-1">{manual ? copy.readyManual : closing(copy.readyNsis)}</p>
+            <p className="mt-1">{manual ? copy.readyManual : closing(copy.readyAutomatic)}</p>
           </FormMessage>
         ) : null}
 
         {installing ? (
           <FormMessage tone="success">
             <p className="font-semibold">{copy.installing}</p>
-            <p className="mt-1">{forAllUsers ? copy.installingDetailForAll : copy.installingDetail}</p>
+            <p className="mt-1">{forAllUsers ? copy.installingDetailForAll : asksPassword(format) ? copy.installingDetailWithPassword : copy.installingDetail}</p>
           </FormMessage>
         ) : null}
 
@@ -240,8 +252,8 @@ export function UpdateDialogView({ state, noStartupCheck, busy, onUpdate, onLate
  * aparece assim que a consulta do início acha algo, com o cofre aberto ou fechado, e também na tela de erro da API. Fecha com
  * "Depois" e volta quando outra consulta achar versão (`checkId`).
  *
- * "Atualizar agora" pede o download da versão que o processo principal achou. Conferido o arquivo, o instalador do Windows
- * segue sozinho (o app para a API, roda o instalador e encerra); nos outros formatos o diálogo espera o clique em "Mostrar
+ * "Atualizar agora" pede o download da versão que o processo principal achou. Conferido o arquivo, a
+ * instalação segue sozinha quando é o Prism que a faz (ele para a API, instala e encerra); senão o diálogo espera o clique em "Mostrar
  * na pasta de downloads" (RN-ATUALIZA-005 e 006). A tela só manda a versão; endereço, caminho e nome de arquivo nunca saem daqui.
  */
 /** O painel do diálogo de versão nova, se ele está na tela. */
@@ -271,7 +283,7 @@ export function UpdateDialog() {
   const open = state.status !== "none" && state.checkId !== dismissed;
   // RN-EXPORT-023 e RN-IMPORT-021: a conta das transferências em andamento, lida enquanto o diálogo oferece a instalação que encerra o Prism (o cofre
   // aberto nesta janela).
-  const closesPrism = open && state.format === "nsis" && (state.status === "available" || state.status === "failed" || state.status === "ready" || state.status === "downloading");
+  const closesPrism = open && state.automatic && (state.status === "available" || state.status === "failed" || state.status === "ready" || state.status === "downloading");
   const transfersAhead = useTransfersAhead(closesPrism);
 
   // A atualização que não foi instalada (RN-INSTALA-003): o processo principal guarda o aviso, e a primeira janela que pergunta
@@ -370,10 +382,8 @@ export function UpdateDialog() {
     }
   }
 
-  // RN-EXPORT-023 e RN-IMPORT-021: a instalação que encerra o Prism cancela antes as transferências em andamento (o `DELETE` de cada uma) e solta os
-  // destinos das exportações.
   const install = async () => {
-    if (state.format === "nsis") await transferExits.cancelForExit();
+    if (cancelsTransfersFirst(state)) await transferExits.cancelForExit();
     adoptUpdateState(await updates.install(version));
   };
 

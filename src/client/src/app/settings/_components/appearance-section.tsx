@@ -9,6 +9,7 @@ import { localeNames, locales } from "../../../../electron/locale";
 
 import { fontStack } from "../_lib/fonts";
 import { navigatorDensities } from "../_lib/preferences";
+import { richSyntaxPalettes } from "../_lib/rich-syntax";
 import { appliedTheme, subscribeSystemScheme, systemPrefersLight, type ThemeId } from "../_lib/theme";
 import { settingsCopy } from "../_lib/settings.copy";
 import { findThemeOption, themeOptions, themePreviews, type ThemeOption } from "../_lib/themes";
@@ -17,7 +18,7 @@ import { AppZoomControl } from "./app-zoom-control";
 import { DataColorsSection } from "./data-colors-section";
 import { FontPicker } from "./font-picker";
 import { SettingsCard } from "./settings-card";
-import { appliedPalette, fontSample, SqlSample, themeSample } from "./sql-sample";
+import { appliedPalette, fontSample, richThemeSample, SqlSample, themeSample } from "./sql-sample";
 
 const copy = settingsCopy.appearance;
 const fontCopy = copy.fonts;
@@ -28,8 +29,9 @@ const languageCopy = copy.language;
  * O cartão de um tema: uma faixa com as cores dele e o nome. As cores são as da prévia do tema (ou da variante ativa dele), e não as do que está aplicado. A faixa é
  * só para os olhos (`aria-hidden`): o nome acessível do botão é o do tema, e não "SELECT nome 'texto' 42 Prism Claro claro".
  */
-function ThemeCard({ option, previewMode, kindLabel, selected, onPick }: { option: ThemeOption; previewMode: ThemeId; kindLabel: string; selected: boolean; onPick: () => void }) {
+function ThemeCard({ option, previewMode, kindLabel, selected, richSql, onPick }: { option: ThemeOption; previewMode: ThemeId; kindLabel: string; selected: boolean; richSql: boolean; onPick: () => void }) {
   const colors = themePreviews[previewMode];
+  const rich = richSql ? richSyntaxPalettes[previewMode] : null;
 
   return (
     <button
@@ -41,7 +43,8 @@ function ThemeCard({ option, previewMode, kindLabel, selected, onPick }: { optio
     >
       <span aria-hidden="true" className="flex h-10 items-center gap-1.5 overflow-hidden rounded-[5px] border px-2.5 font-mono text-xs whitespace-nowrap" style={{ background: colors.bg, borderColor: colors.linha }}>
         <span style={{ color: colors.kw }}>SELECT</span>
-        <span style={{ color: colors.fg }}>nome</span>
+        <span style={{ color: rich ? rich.column : colors.fg }}>nome</span>
+        {rich ? <span style={{ color: rich.table }}>tbl</span> : null}
         <span style={{ color: colors.str }}>&apos;texto&apos;</span>
         <span style={{ color: colors.num }}>42</span>
       </span>
@@ -105,7 +108,9 @@ export function AppearanceSection({ anchor }: { anchor: string }) {
   const systemIsLight = useSyncExternalStore(subscribeSystemScheme, systemPrefersLight, () => false);
 
   const applied = appliedTheme(preferences.theme, systemIsLight);
+  const richSql = preferences.editor.richSqlHighlighting;
   const colors = themePreviews[applied];
+  const previewPalette = richSql ? { ...colors, rich: richSyntaxPalettes[applied] } : colors;
   const { option: activeOption, variant: activeVariant } = findThemeOption(applied);
   const previewTitle = activeVariant ? `${activeOption.name} · ${activeVariant.label}` : activeOption.name;
 
@@ -116,7 +121,7 @@ export function AppearanceSection({ anchor }: { anchor: string }) {
           const isSelected = activeOption.mode === option.mode;
           const previewMode = isSelected && activeVariant ? activeVariant.mode : option.mode;
           const kindLabel = isSelected && activeVariant ? activeVariant.kind : option.kind;
-          return <ThemeCard key={option.mode} option={option} previewMode={previewMode} kindLabel={kindLabel} selected={isSelected} onPick={() => update({ theme: option.mode })} />;
+          return <ThemeCard key={option.mode} option={option} previewMode={previewMode} kindLabel={kindLabel} selected={isSelected} richSql={richSql} onPick={() => update({ theme: option.mode })} />;
         })}
       </div>
 
@@ -149,7 +154,21 @@ export function AppearanceSection({ anchor }: { anchor: string }) {
           <span>{copy.preview}</span>
           <span className="font-semibold">{previewTitle}</span>
         </div>
-        <SqlSample lines={themeSample} palette={colors} className="max-h-28" />
+        <SqlSample lines={richSql ? richThemeSample : themeSample} palette={previewPalette} className="max-h-28" />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <label className="flex cursor-pointer items-center gap-2.5">
+          <input
+            id="cfg-cor-sql-rica"
+            type="checkbox"
+            checked={richSql}
+            onChange={(event) => update({ editor: { richSqlHighlighting: event.target.checked } })}
+            className="m-0 size-[18px] flex-none cursor-pointer accent-accent"
+          />
+          <span>{copy.richSqlHighlighting}</span>
+        </label>
+        <p className="text-xs text-muted">{copy.richSqlHighlightingHint}</p>
       </div>
 
       <label className="flex items-center gap-2.5">

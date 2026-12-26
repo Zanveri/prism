@@ -2,6 +2,7 @@ import { isValidElement, type ReactNode } from "react";
 import { Navigate, type RouteObject } from "react-router";
 import { describe, expect, it } from "vitest";
 
+import { CommandNotices } from "@/app/_components/command-notices";
 import { RemountOnLock } from "@/app/_components/remount-on-lock";
 import { TabHistory } from "@/app/_components/tab-history";
 import { VaultGuard } from "@/app/_components/vault-guard";
@@ -89,8 +90,8 @@ describe("rotas: onde o estado da área de trabalho e do Construir é montado", 
     expect(isValidElement<{ to: unknown; replace?: boolean }>(bare?.element) && bare.element.type === Navigate ? bare.element.props : null).toEqual({ to: { pathname: "/settings/account", search: "" }, replace: true });
   });
 
-  it("o tema e as fontes do usuário (RN-CONFIG-008), o atalho Ctrl+, e o Voltar e Avançar das abas (RN-ABAS-018) são montados dentro do provedor, portanto do guard: sem o cofre aberto não há usuário nem cofre", () => {
-    for (const component of [ThemeSync, FontSync, SettingsShortcut, TabHistory]) {
+  it("o tema e as fontes do usuário (RN-CONFIG-008), o atalho Ctrl+, o Voltar e Avançar das abas (RN-ABAS-018) e o clique no aviso do sistema (RN-NOTIF-003) são montados dentro do provedor, portanto do guard: sem o cofre aberto não há usuário nem cofre", () => {
+    for (const component of [ThemeSync, FontSync, SettingsShortcut, TabHistory, CommandNotices]) {
       expect(elementsOf(providers[0].route.element).some((element) => element.type === component)).toBe(true);
       expect(placed.filter(({ route }) => elementsOf(route.element).some((element) => element.type === component))).toHaveLength(1);
     }

@@ -1,4 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
 using Prism.Infrastructure.Databases.Models;
+using Prism.Infrastructure.Vault.Models;
 using Prism.IntegrationTesting.Api.Support;
 using Prism.IntegrationTesting.Configurations;
 using Prism.TestingCore.Fakers.Users;
@@ -144,6 +146,51 @@ public sealed class TransfersTests
 
         var list = await ReadJsonAsync(await host.Client.GetAsync(TransfersPath));
         Assert.That(list.EnumerateArray().Select(transfer => transfer.GetProperty("id").GetGuid()), Is.EqualTo(new[] { id }));
+    }
+
+    /// <summary>
+    /// RN-COFRE-014: conferir a senha com os parâmetros de produção devolve a memória com uma coleta que para o processo inteiro, e uma exportação grande
+    /// em andamento só pode senti-la como uma pausa curta: segue rodando e termina com todas as linhas. A maior pausa vai para a saída do teste, sem
+    /// limite aqui: na pipeline os testes disputam a CPU.
+    /// </summary>
+    [Test]
+    public async Task Reveal_WithAnExportRunning_DoesNotInterruptIt()
+    {
+        await using var host = await ApiHost.StartAsync(services => services.Configure<VaultOptions>(vault =>
+        {
+            vault.MemoryKiB = 65536;
+            vault.Iterations = 3;
+            vault.Parallelism = 4;
+        }));
+        var password = UserFakers.RandomPassword();
+        await host.CreateUserAsync(UserName, password);
+        var connectionID = await host.Client.CreateConnectionAsync(_settings);
+
+        var id = await StartExportAsync(host, new
+        {
+            source = new { kind = "query", connectionID, sql = "SELECT n, repeat('x', 200) AS texto FROM generate_series(1, 2000000) AS n", name = "grande" },
+            columns = new[] { new { position = 0, name = "n" }, new { position = 1, name = "texto" } },
+            count = false,
+            format = "csv",
+            output = new { bom = false, zip = false, clipboard = false },
+            windowID = 1
+        });
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await Task.Delay(150);
+            var revealed = await host.Client.PostAsJsonAsync($"/api/user/connections/{connectionID}/password/reveal", new { password });
+            var pause = GC.GetGCMemoryInfo(GCKind.FullBlocking).PauseDurations.ToArray().Max();
+            var state = (await ReadJsonAsync(await host.Client.GetAsync($"{TransfersPath}/{id}"))).GetProperty("state").GetString();
+
+            await TestContext.Out.WriteLineAsync($"Maior pausa da coleta: {pause.TotalMilliseconds:F1} ms.");
+            Assert.That(revealed.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(state, Is.EqualTo("running"));
+        }
+
+        var done = await WaitForEndAsync(host, id);
+        Assert.That(done.GetProperty("state").GetString(), Is.EqualTo("done"), done.ToString());
+        Assert.That(done.GetProperty("rows").GetInt64(), Is.EqualTo(2_000_000));
     }
 
     /// <summary>RN-EXPORT-016: o `DELETE` do trabalho que terminou o esquece e apaga o arquivo; depois dele, o trabalho é 404.</summary>

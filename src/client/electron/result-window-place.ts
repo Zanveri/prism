@@ -1,5 +1,5 @@
 import type { Point, Rect } from "./window-hub";
-import { resultWindowFirst, resultWindowMinimum, type SavedResultWindow } from "./result-window-file";
+import { resultWindowFirst, resultWindowMinimum, type SavedResultWindow, type WindowMinimum } from "./result-window-file";
 
 /** O deslocamento da cascata: a janela do resultado que abriria em cima de outra abre tanto abaixo e à direita (RN-ABAS-013). */
 export const cascadeStep = 32;
@@ -13,10 +13,30 @@ export function fitInto(rect: Rect, workArea: Rect): Rect {
   return { x: clamp(rect.x, workArea.x, workArea.x + workArea.width - width), y: clamp(rect.y, workArea.y, workArea.y + workArea.height - height), width, height };
 }
 
-const contains = (rect: Rect, point: Point) => point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.width && point.y < rect.y + rect.height;
-
-const centered = (size: { width: number; height: number }, workArea: Rect): Rect =>
+export const centered = (size: { width: number; height: number }, workArea: Rect): Rect =>
   fitInto({ x: workArea.x + Math.round((workArea.width - size.width) / 2), y: workArea.y + Math.round((workArea.height - size.height) / 2), ...size }, workArea);
+
+/** A altura da faixa do alto da janela que conta como a barra de título. */
+const titleBarHeight = 40;
+
+/** A área do pedaço que os dois retângulos têm em comum; 0 sem nenhum. */
+function overlap(a: Rect, b: Rect): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return width > 0 && height > 0 ? width * height : 0;
+}
+
+/** O monitor com o maior pedaço da barra de título do lugar lembrado; sem um pedaço dela em monitor nenhum, o lugar não vale mais. */
+export function areaOfTitleBar(remembered: SavedResultWindow, workAreas: readonly Rect[]): Rect | undefined {
+  const bar = { x: remembered.x, y: remembered.y, width: remembered.width, height: titleBarHeight };
+  let area: Rect | undefined;
+  let largest = 0;
+  for (const workArea of workAreas) {
+    const piece = overlap(bar, workArea);
+    if (piece > largest) [area, largest] = [workArea, piece];
+  }
+  return area;
+}
 
 export type PlaceInput = {
   /** O lugar lembrado (`result-window.json`), se há. */
@@ -44,8 +64,8 @@ export function placeResultWindow({ remembered, drop, openerWorkArea, workAreas,
   const size = remembered === null ? resultWindowFirst : { width: Math.max(remembered.width, resultWindowMinimum.width), height: Math.max(remembered.height, resultWindowMinimum.height) };
   if (drop !== null) return fitInto({ x: drop.at.x, y: drop.at.y, ...size }, drop.workArea);
 
-  // O lugar lembrado vale se a barra de título dele (o canto de cima, um pouco para dentro) ainda está em algum monitor.
-  const where = remembered === null ? undefined : workAreas.find((area) => contains(area, { x: remembered.x + 40, y: remembered.y + 20 }));
+  // O lugar lembrado vale se a barra de título dele ainda está em algum monitor.
+  const where = remembered === null ? undefined : areaOfTitleBar(remembered, workAreas);
   const [first, area] = remembered !== null && where !== undefined ? [fitInto({ x: remembered.x, y: remembered.y, ...size }, where), where] : [centered(size, openerWorkArea), openerWorkArea];
 
   let rect = first;
@@ -59,8 +79,17 @@ export function placeResultWindow({ remembered, drop, openerWorkArea, workAreas,
 }
 
 /** O lugar a gravar: o tamanho de uma janela sem maximizar (`getNormalBounds()`), arredondado, e se estava maximizada. */
-export function savedPlace(normal: Rect, maximized: boolean): SavedResultWindow {
-  return { x: Math.round(normal.x), y: Math.round(normal.y), width: Math.max(Math.round(normal.width), resultWindowMinimum.width), height: Math.max(Math.round(normal.height), resultWindowMinimum.height), maximized };
+export function savedPlace(normal: Rect, maximized: boolean, minimum: WindowMinimum = resultWindowMinimum): SavedResultWindow {
+  return { x: Math.round(normal.x), y: Math.round(normal.y), width: Math.max(Math.round(normal.width), minimum.width), height: Math.max(Math.round(normal.height), minimum.height), maximized };
+}
+
+/**
+ * O tamanho e o lugar de uma janela maximizada sem maximizar. No Linux, o `getNormalBounds()` dela pode ser o tamanho maximizado (a que o atalho do sistema
+ * maximizou, a que abriu assim, a que voltou de minimizada): o de antes é o último já lembrado (`before`).
+ */
+export function beforeMaximized({ normal, bounds, before }: { normal: Rect; bounds: Rect; before: Rect | null }): Rect {
+  const { x, y, width, height } = before !== null && sameRect(normal, bounds) ? before : normal;
+  return { x, y, width, height };
 }
 
 /** Dois retângulos iguais (a conferência dos limites depois de criada a janela, RN-ABAS-010). */

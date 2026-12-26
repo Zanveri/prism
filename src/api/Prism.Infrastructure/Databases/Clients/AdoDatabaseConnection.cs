@@ -79,6 +79,8 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>RN-EDIT-005: o ponto de salvamento do "Salvar" dentro da transação manual, desfeito quando ele falha.</summary>
     private const string EditSavepoint = "prism_edit";
     private static string UndoneTransactionMessage => Texts.Get(nameof(UndoneTransactionMessage), TransactionControlMessage);
+    /// <summary>RN-SESSAO-005: o que se responde ao comando que o banco executou e que deixou uma transação aberta, já desfeita.</summary>
+    protected virtual string StrayTransactionMessage => TransactionControlMessage;
     private static string WritesAfterTheFirstPageMessage => Texts.Get(nameof(WritesAfterTheFirstPageMessage));
     private static string SeveralStatementsMessage => Texts.Get(nameof(SeveralStatementsMessage));
     private static string NotCountableMessage => Texts.Get(nameof(NotCountableMessage));
@@ -169,6 +171,12 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// </summary>
     private DbTransaction? _manualTransaction;
 
+    /// <summary>
+    /// RN-PROT-006: a transação só de leitura que o driver abre para o comando de uma conexão somente leitura (<see cref="BeginReadOnlyTransactionAsync"/>), no banco
+    /// que não a abre por um comando. Termina com o cursor, como a do <see cref="BeginReadOnlySql"/>.
+    /// </summary>
+    private DbTransaction? _readTransaction;
+
     /// <summary>RN-TX-009: no PostgreSQL, um erro deixou a transação manual inteira com erro: o banco só aceita o Rollback.</summary>
     private bool _manualFailed;
 
@@ -233,7 +241,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     {
         ESqlDialect.PostgreSql => EDatabaseEngine.PostgreSql,
         ESqlDialect.Db2 => EDatabaseEngine.Db2,
-        _ => EDatabaseEngine.Informix,
+        ESqlDialect.Informix => EDatabaseEngine.Informix,
+        // O driver de mais de um banco (o do MySQL e o gerenciado) diz o dele: o dialeto não basta.
+        _ => throw new NotSupportedException($"{QueryDialect}")
     };
 
     /// <summary>
@@ -304,6 +314,16 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         => null;
 
     /// <summary>
+    /// RN-PROT-006: o comando em andamento só pode ler (o de uma conexão somente leitura, a contagem, a consulta de uma variável e a de verificação), e o texto dele
+    /// já foi conferido. É para o banco em que a segunda barreira vai no próprio comando ou na transação dele, e não serve ao comando de uma conexão comum.
+    /// </summary>
+    protected bool ReadOnlyCommand { get; private set; }
+
+    /// <summary>RN-PROT-006: a transação só de leitura aberta pelo driver, para o banco que não a abre por um comando (o Firebird). Por padrão, nenhuma.</summary>
+    protected virtual Task<DbTransaction?> BeginReadOnlyTransactionAsync(DbConnection connection, CancellationToken cancellationToken)
+        => Task.FromResult<DbTransaction?>(null);
+
+    /// <summary>
     /// Colunas: nome, se é de sistema e quantas tabelas, visões e rotinas ele tem, contadas como a lista de objetos as lista (RN-CAT-010),
     /// numa consulta só, agrupada. Já na ordem da árvore, com os de sistema por último (RN-ARVORE-004).
     /// </summary>
@@ -311,7 +331,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
     /// <summary>
     /// Parâmetros: esquema e tabela. Colunas: nome, tipo, se aceita nulo, se é da chave primária, a posição, a expressão padrão (ou nulo) e
-    /// quem gera o valor (<see cref="ColumnGeneration"/>, ou nulo), na ordem da tabela (RN-CAT-001).
+    /// quem gera o valor (<see cref="ColumnGeneration"/>, ou nulo), na ordem da tabela (RN-CAT-001). Podem vir mais três, nesta ordem: o
+    /// comentário, se a coluna é identidade (RN-CAT-012) e a collation dela, só quando não é a padrão (RN-CAT-013). Sem a da identidade, ela é
+    /// a coluna "por padrão": é a consulta de um banco em que nenhuma identidade é "sempre" e nada mais é "por padrão".
     /// </summary>
     protected abstract string ColumnsSql { get; }
 
@@ -340,6 +362,15 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// banco cria por conta própria para outra coisa.
     /// </summary>
     protected abstract string ChecksSql { get; }
+
+    /// <summary>Consulta de roles do servidor para a aba Permissões (sem parâmetros: role, is_superuser, can_login). Nula quando o banco não suporta.</summary>
+    protected virtual string? TablePermissionsRolesSql => null;
+
+    /// <summary>Consulta de privilégios concedidos na tabela (parâmetros: esquema, tabela; colunas: owner, grantee, privilege, is_grantable, grantor). Nula quando o banco não suporta.</summary>
+    protected virtual string? TablePermissionsGrantsSql => null;
+
+    /// <summary>Os privilégios padrão exibidos na grade de permissões para este banco.</summary>
+    protected virtual IReadOnlyList<string> TablePermissionPrivileges => [];
 
     /// <summary>RN-CAT-006. Parâmetros: esquema e visão. Coluna: um pedaço do texto que o banco guarda para a visão, na ordem (<see cref="JoinChunks"/>). Nenhuma linha quando ele não devolve nada.</summary>
     protected abstract string ViewDefinitionSql { get; }
@@ -375,6 +406,13 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     protected abstract string? BeginReadOnlySql { get; }
 
     /// <summary>
+    /// Comando opcional executado dentro da transação só de leitura paginada logo após o <see cref="BeginReadOnlySql"/>
+    /// (ex.: <c>SET LOCAL idle_in_transaction_session_timeout = 0</c> no PostgreSQL) para que o cursor aberto não seja derrubado
+    /// por inatividade enquanto o usuário navega pelas linhas; o ajuste vale apenas para essa transação e é desfeito ao fechar o cursor.
+    /// </summary>
+    protected virtual string? ReadOnlyIdleTimeoutSql => null;
+
+    /// <summary>
     /// O driver deste banco não lança quando o cancelamento chega durante a leitura das linhas: devolve um resultado vazio, ou só
     /// para de entregá-las (os da IBM; ele lança quando interrompe a execução). Só então o cancelamento guardado pela conexão decide
     /// o resultado: sem ele a página cortada passaria por inteira. Uma leitura (a paginada, a de catálogo, a contagem) responde que
@@ -399,6 +437,17 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
     /// <summary>Cria a conexão do driver, ainda fechada. Roda dentro do <see cref="Send{T}"/>: montar a string de conexão também pode lançar.</summary>
     protected abstract DbConnection CreateConnection();
+
+    /// <summary>Abre a conexão do driver. O banco que precisa de algo só durante a abertura (um arquivo, uma conferência) cuida disso aqui.</summary>
+    protected virtual Task OpenDriverAsync(DbConnection connection, CancellationToken cancellationToken)
+        => connection.OpenAsync(cancellationToken);
+
+    /// <summary>A versão do servidor, lida logo depois de abrir. Por padrão, a que o driver diz; o driver que não a diz pergunta ao banco.</summary>
+    protected virtual Task<string> ReadServerVersionAsync(DbConnection connection, CancellationToken cancellationToken)
+        => Task.FromResult(connection.ServerVersion);
+
+    /// <summary>RN-IMPORT-015: o comando da carga é preparado uma vez. Falso no banco cujo driver só prepara parâmetro com tamanho declarado.</summary>
+    protected virtual bool PreparesTheLoad => true;
 
     /// <summary>Tempo limite dos comandos desta sessão em segundos (0 = sem limite).</summary>
     protected virtual int CommandTimeoutSeconds => ConnectionTimeoutDefaults.CommandSeconds;
@@ -732,8 +781,8 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
                 _tunnel = await ConnectionTunnel.OpenAsync(tunnelSettings, cancellationToken);
 
             _connection = CreateConnection();
-            await _connection.OpenAsync(cancellationToken);
-            ServerVersion = _connection.ServerVersion;
+            await OpenDriverAsync(_connection, cancellationToken);
+            ServerVersion = await ReadServerVersionAsync(_connection, cancellationToken);
 
             return this;
         });
@@ -755,8 +804,12 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     public async Task<UnitResult<DatabaseFailure>> VerifyAsync(string? sql, CancellationToken cancellationToken)
         => await RunAsync(nameof(VerifyAsync), EDatabaseFailure.ConnectionFailed, async token =>
         {
+            ReadOnlyCommand = sql is not null;
             if (sql is not null)
+            {
+                await ProtectReadAsync(token);
                 await BeginReadOnlyAsync(token);
+            }
 
             var reader = await StartAsync(sql ?? PingSql, [], userCommand: false, token, userText: sql is not null);
             while (await reader.ReadAsync(token))
@@ -775,8 +828,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             return refusal;
 
         // RN-SQL-001: também sem ir ao banco. O driver que executa os comandos de um envio um por um deixaria gravado o que veio antes
-        // de um erro, e um `BEGIN` depois do primeiro comando abriria a transação que a recusa acima existe para evitar.
-        if (HasSeveralStatements(sql))
+        // de um erro, e um `BEGIN` depois do primeiro comando abriria a transação que a recusa acima existe para evitar. No PostgreSQL quem recusa é o banco,
+        // menos quando o primeiro é o `BEGIN`: o Prism não o envia, e o que vem depois do `;` se perderia com a resposta de sucesso.
+        if (HasSeveralStatements(sql) || IsTransactionControl(sql) && SqlText.HasSeveralStatements(sql, QueryDialect))
             return new DatabaseFailure(EDatabaseFailure.MultipleStatementsNotSupported, SeveralStatementsMessage);
 
         if (ManualCommit || _manualTransaction is not null || IsTransactionControl(sql))
@@ -847,7 +901,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         var replacement = CreateConnection();
         var opened = await Send(nameof(SetIsolationLevelAsync), EDatabaseFailure.ExecutionFailed, async () =>
         {
-            await replacement.OpenAsync(cancellationToken);
+            await OpenDriverAsync(replacement, cancellationToken);
             return true;
         });
         _pendingIsolationLevel = null;
@@ -961,6 +1015,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         var executed = await RunAsync(nameof(ExecuteAsync), EDatabaseFailure.ExecutionFailed, async token =>
         {
             var started = Stopwatch.GetTimestamp();
+
+            // RN-PROT-006: o modo da sessão muda antes de a transação abrir. Ela nasce com o que a sessão tem na hora, e depois de aberta nem o SQLite nem o MySQL a mudam.
+            await ApplySessionModeAsync(readOnly: false, token);
             await BeginTransactionAsync(token);
 
             if (control == ETransactionControl.Begin)
@@ -1028,7 +1085,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         // comando utilitário pode ter aberto uma; o que veio com contagem de linhas ou com um conjunto de resultados não paga a
         // conferência.
         if (executed.IsSuccess && _utilityCommand && await EndStrayTransactionAsync(afterAFailure: false))
-            return new DatabaseFailure(EDatabaseFailure.TransactionControlNotSupported, TransactionControlMessage, Executed: true);
+            return new DatabaseFailure(EDatabaseFailure.TransactionControlNotSupported, StrayTransactionMessage, Executed: true);
 
         // O comando que falhou, ou que foi cancelado enquanto devolvia as linhas, também rodou no banco. Onde ele pode ter deixado
         // uma transação aberta, ela é desfeita aqui, com a conexão viva, e o comando seguinte encontra a sessão limpa. A resposta
@@ -1073,6 +1130,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         {
             // RN-SQL-006 e RN-TX-012: contar é executar o comando de novo, como subconsulta. Dentro da transação só de leitura ele não grava outra vez;
             // com transação manual aberta no PostgreSQL, usa o ponto de salvamento da leitura para não estragar a transação se for cancelado ou falhar.
+            ReadOnlyCommand = true;
             await BeginReadOnlyAsync(token);
             if (_manualTransaction is not null && ErrorsSpoilTheTransaction)
                 await SaveAsync(ReadSavepoint, token);
@@ -1112,6 +1170,8 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         var read = await RunAsync(nameof(ReadVariableAsync), EDatabaseFailure.ExecutionFailed, async token =>
         {
             var started = Stopwatch.GetTimestamp();
+            ReadOnlyCommand = true;
+            await ProtectReadAsync(token);
             await BeginSideReadAsync(readOnlyTransaction: true, token);
 
             return await ReadFullRowsAsync(await StartUserCommandAsync(sql, parameters, token), started, maxRows, token);
@@ -1152,6 +1212,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
     public async Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainAsync(string sql, ExplainOptions options, bool readOnly, IReadOnlyList<QueryParameter>? parameters, CancellationToken cancellationToken)
     {
+        // RN-PROT-006: como no `ExecuteReadOnlyAsync`, a garantia do banco não vale dentro da transação manual.
+        if (readOnly && _manualTransaction is not null)
+            return new DatabaseFailure(EDatabaseFailure.TransactionOpen, ReadOnlyWithTransactionMessage);
+
         var built = ExecutionPlanBuilder.Build(Engine, sql, options);
         if (built.IsFailure)
             return built.Error;
@@ -1161,12 +1225,11 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
         var (explainSql, format) = built.Value;
         var started = Stopwatch.GetTimestamp();
-        var read = await RunAsync(nameof(ExplainAsync), EDatabaseFailure.ExecutionFailed, async token =>
-        {
-            await BeginSideReadAsync(readOnlyTransaction: readOnly, token);
+        var read = await ReadPlanAsync(explainSql, parameters, started, readOnly, readOnlyTransaction: readOnly || !options.Analyze, cancellationToken);
 
-            return await ReadFullRowsAsync(await StartAsync(explainSql, [], userCommand: true, token, query: parameters), started, maxRows: null, token);
-        }, cancellationToken);
+        // O MySQL e o MariaDB recusam, na transação só de leitura, até o plano de um `DELETE`, que sem `ANALYZE` não executa. Numa conexão comum ele é pedido fora dela.
+        if (!readOnly && !options.Analyze && read.IsFailure && IsWriteRefusal(read.Error))
+            read = await ReadPlanAsync(explainSql, parameters, started, readOnly, readOnlyTransaction: false, cancellationToken);
 
         if (read.IsFailure)
             return read.Error with { Position = null };
@@ -1176,6 +1239,17 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
         return ExecutionPlanBuilder.Parse(Engine, format, explainSql, ElapsedMs(started), read.Value.Value.Rows);
     }
+
+    /// <summary>O `EXPLAIN` lido até o fim. O de uma conexão somente leitura vai com a sessão no modo só de leitura do banco, como o comando dela (RN-PROT-006).</summary>
+    private Task<Result<Result<FullRows, DatabaseFailure>, DatabaseFailure>> ReadPlanAsync(string sql, IReadOnlyList<QueryParameter>? parameters, long started, bool readOnly, bool readOnlyTransaction, CancellationToken cancellationToken)
+        => RunAsync(nameof(ExplainAsync), EDatabaseFailure.ExecutionFailed, async token =>
+        {
+            ReadOnlyCommand = readOnly;
+            await ApplySessionModeAsync(readOnly, token);
+            await BeginSideReadAsync(readOnlyTransaction, token);
+
+            return await ReadFullRowsAsync(await StartAsync(sql, [], userCommand: true, token, query: parameters), started, maxRows: null, token);
+        }, cancellationToken);
 
     /// <summary>
     /// Plano de execução no Informix em 3 camadas automáticas:
@@ -1466,16 +1540,134 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         return Result.Success<IReadOnlyList<CheckConstraintInfo>, DatabaseFailure>([.. rows.Value.GroupBy(row => row.Name).Select(check => new CheckConstraintInfo(check.Key, JoinChunks([.. check.Select(row => row.Chunk)])))]);
     }
 
+    public async Task<Result<TablePermissionsInfo, DatabaseFailure>> GetTablePermissionsAsync(string schema, string table, CancellationToken cancellationToken)
+    {
+        if (TablePermissionsRolesSql is not { } rolesSql || TablePermissionsGrantsSql is not { } grantsSql)
+            return TablePermissionsInfo.Unsupported;
+
+        var rolesResult = await QueryAsync(nameof(GetTablePermissionsAsync), EDatabaseFailure.ExecutionFailed, rolesSql, [], reader => (Role: Text(reader, 0), IsSuperuser: Flag(reader, 1), CanLogin: Flag(reader, 2)), cancellationToken);
+        if (rolesResult.IsFailure)
+            return rolesResult.Error;
+
+        var grantsResult = await QueryAsync(nameof(GetTablePermissionsAsync), EDatabaseFailure.ExecutionFailed, grantsSql, [schema, table], reader => (Owner: NullableText(reader, 0), Grantee: NullableText(reader, 1), Privilege: NullableText(reader, 2), WithGrantOption: !reader.IsDBNull(3) && Flag(reader, 3), Grantor: NullableText(reader, 4)), cancellationToken);
+        if (grantsResult.IsFailure)
+            return grantsResult.Error;
+
+        var owner = grantsResult.Value.Select(row => row.Owner).FirstOrDefault(value => !string.IsNullOrEmpty(value));
+        var privilegesByRole = new Dictionary<string, Dictionary<string, (bool WithGrantOption, string? Grantor)>>(StringComparer.Ordinal);
+        var extraPrivileges = new List<string>();
+
+        foreach (var row in grantsResult.Value)
+        {
+            if (string.IsNullOrEmpty(row.Grantee) || string.IsNullOrEmpty(row.Privilege))
+                continue;
+
+            var privilege = row.Privilege.Trim().ToUpperInvariant();
+            if (!TablePermissionPrivileges.Contains(privilege, StringComparer.Ordinal) && !extraPrivileges.Contains(privilege, StringComparer.Ordinal))
+                extraPrivileges.Add(privilege);
+
+            if (!privilegesByRole.TryGetValue(row.Grantee, out var map))
+            {
+                map = new Dictionary<string, (bool WithGrantOption, string? Grantor)>(StringComparer.Ordinal);
+                privilegesByRole[row.Grantee] = map;
+            }
+
+            if (map.TryGetValue(privilege, out var existing))
+                map[privilege] = (existing.WithGrantOption || row.WithGrantOption, existing.Grantor ?? row.Grantor);
+            else
+                map[privilege] = (row.WithGrantOption, row.Grantor);
+        }
+
+        IReadOnlyList<string> availablePrivileges = [.. TablePermissionPrivileges, .. extraPrivileges];
+        var roles = new List<TableRolePermissionsInfo>(rolesResult.Value.Count + 1);
+        var seenRoles = new HashSet<string>(StringComparer.Ordinal);
+
+        // PUBLIC existe em todo banco PostgreSQL e pode receber GRANT/REVOKE.
+        if (Engine == EDatabaseEngine.PostgreSql)
+        {
+            roles.Add(BuildRoleInfo("PUBLIC", isOwner: false, isSuperuser: false, canLogin: false, privilegesByRole, availablePrivileges));
+            seenRoles.Add("PUBLIC");
+        }
+
+        foreach (var role in rolesResult.Value)
+        {
+            if (!seenRoles.Add(role.Role))
+                continue;
+
+            roles.Add(BuildRoleInfo(role.Role, string.Equals(role.Role, owner, StringComparison.Ordinal), role.IsSuperuser, role.CanLogin, privilegesByRole, availablePrivileges));
+        }
+
+        // Caso alguma role com privilégio não tenha vindo na listagem de roles (ex.: permissão restrita em pg_roles), ainda a inclui.
+        foreach (var grantee in privilegesByRole.Keys.OrderBy(name => name, StringComparer.Ordinal))
+        {
+            if (!seenRoles.Add(grantee))
+                continue;
+
+            roles.Add(BuildRoleInfo(grantee, string.Equals(grantee, owner, StringComparison.Ordinal), isSuperuser: false, canLogin: false, privilegesByRole, availablePrivileges));
+        }
+
+        return new TablePermissionsInfo(true, owner, availablePrivileges, roles);
+    }
+
+    private static TableRolePermissionsInfo BuildRoleInfo(string role, bool isOwner, bool isSuperuser, bool canLogin, Dictionary<string, Dictionary<string, (bool WithGrantOption, string? Grantor)>> privilegesByRole, IReadOnlyList<string> availablePrivileges)
+    {
+        if (!privilegesByRole.TryGetValue(role, out var map) || map.Count == 0)
+            return new TableRolePermissionsInfo(role, isOwner, isSuperuser, canLogin, []);
+
+        var ordered = availablePrivileges
+            .Where(map.ContainsKey)
+            .Select(privilege => new TablePrivilegeGrantInfo(privilege, map[privilege].WithGrantOption, map[privilege].Grantor))
+            .ToList();
+
+        return new TableRolePermissionsInfo(role, isOwner, isSuperuser, canLogin, ordered);
+    }
+
+    public async Task<Result<int, DatabaseFailure>> ApplyTablePermissionsAsync(IReadOnlyList<string> statements, CancellationToken cancellationToken)
+    {
+        var result = await RunAsync(nameof(ApplyTablePermissionsAsync), EDatabaseFailure.ExecutionFailed, async token =>
+        {
+            await ApplySessionModeAsync(readOnly: false, token);
+
+            if (ManualCommit || _manualTransaction is not null)
+            {
+                await BeginTransactionAsync(token);
+                await SaveAsync(EditSavepoint, token);
+            }
+            else
+                _editTransaction = await _connection!.BeginTransactionAsync(token);
+
+            foreach (var sql in statements)
+                await NonQueryAsync(sql, token);
+
+            if (_editTransaction is { } transaction)
+            {
+                _editTransaction = null;
+                await transaction.CommitAsync(token);
+                await transaction.DisposeAsync();
+            }
+
+            if (_savepoint == EditSavepoint)
+            {
+                _savepoint = null;
+                await ReleaseSavepointAsync(EditSavepoint, token);
+            }
+
+            return statements.Count;
+        }, cancellationToken);
+
+        return result;
+    }
+
     public async Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(string schema, string view, CancellationToken cancellationToken)
     {
         var rows = await QueryAsync(nameof(GetViewDefinitionAsync), EDatabaseFailure.ExecutionFailed, ViewDefinitionSql, [schema, view], reader => NullableText(reader, 0), cancellationToken);
         if (rows.IsFailure)
             return rows.Error;
 
-        // RN-CAT-006: o que o banco não devolve é nulo, e não um texto vazio.
-        string[] chunks = [.. rows.Value.OfType<string>()];
+        // RN-CAT-006: o que o banco não devolve é nulo, e não um texto vazio (que é como o MySQL responde à conta que não pode ler o código).
+        var text = JoinChunks([.. rows.Value.OfType<string>()]);
 
-        return new ViewDefinitionInfo(chunks.Length == 0 ? null : JoinChunks(chunks));
+        return new ViewDefinitionInfo(string.IsNullOrWhiteSpace(text) ? null : text);
     }
 
     /// <summary>RN-CAT-008: duas consultas de catálogo para o esquema inteiro, e não uma por tabela: a tela desenha o esquema com esta chamada só.</summary>
@@ -2067,7 +2259,11 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (string.IsNullOrWhiteSpace(comment))
             comment = null;
 
-        return new(Text(reader, 0), Text(reader, 1), Flag(reader, 2), Flag(reader, 3), Number(reader, 4), NullableText(reader, 5), NullableText(reader, 6), comment);
+        var generated = NullableText(reader, 6);
+        var identity = reader.FieldCount > 8 ? Flag(reader, 8) : generated == ColumnGeneration.ByDefault;
+        var collation = reader.FieldCount > 9 ? NullableText(reader, 9) : null;
+
+        return new(Text(reader, 0), Text(reader, 1), Flag(reader, 2), Flag(reader, 3), Number(reader, 4), NullableText(reader, 5), generated, comment, identity, collation);
     }
 
     private static string Text(DbDataReader reader, int ordinal)
@@ -2100,6 +2296,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     private async Task<QueryOutcome> ExecuteCommandAsync(string sql, int pageSize, bool paged, CancellationToken cancellationToken, bool readOnly = false, IReadOnlyList<QueryParameter>? parameters = null)
     {
         _utilityCommand = false;
+        ReadOnlyCommand = readOnly;
         var started = Stopwatch.GetTimestamp();
 
         // Fora de transação: o modo da sessão vale para as transações seguintes, e dentro de uma seria desfeito com ela.
@@ -2108,7 +2305,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         // ponytail: abrir e fechar a transação custa duas idas ao banco a mais por leitura. Se a rede pesar, mandar o `BEGIN` junto com o
         // comando (`DbBatch`) e fechar a transação depois de devolver a página.
         if (paged)
-            await BeginReadOnlyAsync(cancellationToken);
+            await BeginReadOnlyAsync(cancellationToken, disableIdleTimeout: !SqlText.LeadingWords(sql).First.Equals("SHOW", StringComparison.OrdinalIgnoreCase));
 
         var reader = await StartUserCommandAsync(sql, parameters, cancellationToken);
         var requested = cancellationToken;
@@ -2501,7 +2698,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (!prepared)
         {
             PrepareCommand(command);
-            await command.PrepareAsync(cancellationToken);
+            if (PreparesTheLoad)
+                await command.PrepareAsync(cancellationToken);
+
             _loadCommand = command;
         }
 
@@ -2548,7 +2747,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         // O cancelamento que chegou com o cursor aberto e parado (depois de a página anterior sair) continua valendo no "carregar
         // mais": no driver que só para de entregar linhas, esse cursor foi cortado.
         if (!continuesTheCursor)
+        {
             _canceled = false;
+            ReadOnlyCommand = false;
+        }
 
         _executed = false;
         _canceledWhileReturningRows = false;
@@ -2671,15 +2873,46 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// A marca sobe antes do envio: um `BEGIN` cancelado depois de o banco executá-lo deixaria aberta uma transação que ninguém desfaz, e
     /// a gravação seguinte cairia dentro dela. Desfazer sem ela aberta não custa nada: no PostgreSQL é só um aviso.
     /// </summary>
-    private async Task BeginReadOnlyAsync(CancellationToken cancellationToken)
+    private async Task BeginReadOnlyAsync(CancellationToken cancellationToken, bool disableIdleTimeout = false)
     {
         // O banco sem transação só de leitura: a leitura roda em auto-commit, e não há o que confirmar nem desfazer depois. Dentro da transação
         // manual a leitura roda nela (RN-TX-011): a do PostgreSQL não abre outra, e o `COMMIT` do fim da leitura confirmaria a da pessoa.
-        if (BeginReadOnlySql is not { } beginReadOnlySql || _manualTransaction is not null)
+        if (_manualTransaction is not null)
+            return;
+
+        if (ReadOnlyCommand)
+            _readTransaction = await BeginReadOnlyTransactionAsync(_connection!, cancellationToken);
+
+        if (BeginReadOnlySql is not { } beginReadOnlySql)
             return;
 
         _inTransaction = true;
+        var idleTimeoutSql = disableIdleTimeout ? ReadOnlyIdleTimeoutSql : null;
+        if (string.IsNullOrEmpty(idleTimeoutSql))
+        {
+            await NonQueryAsync(beginReadOnlySql, cancellationToken);
+            return;
+        }
+
+        if (_connection!.CanCreateBatch)
+        {
+            await using var batch = _connection.CreateBatch();
+            batch.Timeout = EffectiveCommandTimeout;
+
+            var begin = batch.CreateBatchCommand();
+            begin.CommandText = beginReadOnlySql;
+            batch.BatchCommands.Add(begin);
+
+            var setup = batch.CreateBatchCommand();
+            setup.CommandText = idleTimeoutSql;
+            batch.BatchCommands.Add(setup);
+
+            await batch.ExecuteNonQueryAsync(cancellationToken);
+            return;
+        }
+
         await NonQueryAsync(beginReadOnlySql, cancellationToken);
+        await NonQueryAsync(idleTimeoutSql, cancellationToken);
     }
 
     /// <summary>
@@ -2741,8 +2974,8 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     private static string Thousands(long value)
         => value.ToString("#,0", CultureInfo.InvariantCulture).Replace(',', CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? ',' : '.');
 
-    /// <summary>A transação em que os comandos da sessão entram: a do "Salvar" em Auto-commit e da carga, ou a do Commit manual.</summary>
-    private DbTransaction? CommandTransaction => _editTransaction ?? _manualTransaction;
+    /// <summary>A transação em que os comandos da sessão entram: a do "Salvar" em Auto-commit e da carga, a do Commit manual ou a da leitura.</summary>
+    private DbTransaction? CommandTransaction => _editTransaction ?? _manualTransaction ?? _readTransaction;
 
     /// <summary>RN-TX-002 e RN-ISOL-004: a transação manual abre no primeiro comando (ou "Salvar") da aba, já com o cursor anterior fechado, no nível da aba.</summary>
     private async Task BeginTransactionAsync(CancellationToken cancellationToken)
@@ -2815,6 +3048,13 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         await NonQueryAsync(sql, cancellationToken);
         _readOnlyMode = readOnly;
     }
+
+    /// <summary>
+    /// RN-PROT-006: a consulta de verificação e a de uma variável só leem, em qualquer conexão. No banco sem transação só de leitura (o SQLite) quem as segura é o modo
+    /// da sessão, e o comando comum que vier depois a tira dele. Nos outros a transação basta, e o modo de uma sessão que não é somente leitura não muda.
+    /// </summary>
+    private Task ProtectReadAsync(CancellationToken cancellationToken)
+        => BeginReadOnlySql is null && _manualTransaction is null ? ApplySessionModeAsync(readOnly: true, cancellationToken) : Task.CompletedTask;
 
     private async Task NonQueryAsync(string sql, CancellationToken cancellationToken)
     {
@@ -3056,6 +3296,13 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             await ReleaseSavepointAsync(ReadSavepoint, CancellationToken.None);
         }
 
+        if (_readTransaction is { } transaction)
+        {
+            await transaction.CommitAsync(CancellationToken.None);
+            await transaction.DisposeAsync();
+            _readTransaction = null;
+        }
+
         if (!_inTransaction)
             return;
 
@@ -3082,7 +3329,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         _rowPending = false;
         _cursorSql = null;
 
-        if (reader is null && command is null && !_inTransaction && _editTransaction is null && _savepoint is null)
+        if (reader is null && command is null && !_inTransaction && _editTransaction is null && _readTransaction is null && _savepoint is null)
             return;
 
         await Send(nameof(DisposeCursorAsync), EDatabaseFailure.ExecutionFailed, async () =>
@@ -3102,7 +3349,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             return true;
         });
 
-        if (!_inTransaction && _editTransaction is null)
+        if (!_inTransaction && _editTransaction is null && _readTransaction is null)
             return;
 
         // O `ROLLBACK` não passou, e a conexão continua viva: ela ficaria presa numa transação abortada, e o comando
@@ -3110,6 +3357,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         // ela não serve mais e tira a sessão do registro.
         _inTransaction = false;
         _editTransaction = null;
+        _readTransaction = null;
         await Send(nameof(DisposeCursorAsync), EDatabaseFailure.ExecutionFailed, async () =>
         {
             if (_connection is not null)
@@ -3222,6 +3470,13 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
                 connection._editTransaction = null;
 
                 return;
+            }
+
+            if (connection._readTransaction is { } read)
+            {
+                await read.RollbackAsync();
+                await read.DisposeAsync();
+                connection._readTransaction = null;
             }
 
             // RN-TX-011 e RN-EDIT-005: dentro da transação manual, o cursor abandonado e o "Salvar" que falhou voltam ao ponto de salvamento deles,

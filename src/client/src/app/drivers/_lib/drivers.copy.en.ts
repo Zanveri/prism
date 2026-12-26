@@ -52,6 +52,8 @@ export const driversCopyEn: DriversCopy = {
     license: "License",
     licenseUrl: "Official license text",
     licenseUrlHint: "Prism does not open links. Copy the address and read the text in your browser.",
+    dependencyLicense: "Also includes",
+    dependencyLicenseOf: (name: string, packages: readonly string[]) => `${packages.join(", ")}: ${name}`,
     noLicense: "The catalog did not return a license text that Prism can show (its address must start with https://), so this driver cannot be installed.",
     copyLink: "Copy link",
     size: "Download size",

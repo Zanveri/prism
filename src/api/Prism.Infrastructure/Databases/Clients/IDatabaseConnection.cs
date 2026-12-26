@@ -105,7 +105,10 @@ public interface IDatabaseConnection : IAsyncDisposable
     /// </summary>
     Task<Result<FullRows, DatabaseFailure>> ReadColumnValuesAsync(string sql, IReadOnlyList<QueryParameter> parameters, CancellationToken cancellationToken);
 
-    /// <summary>Gera o plano de execução (<c>EXPLAIN</c>) do comando informado e normaliza a saída em árvore com métricas e dicas de otimização.</summary>
+    /// <summary>
+    /// Gera o plano de execução (<c>EXPLAIN</c>) do comando informado e normaliza a saída em árvore com métricas e dicas de otimização. `readOnly`: a conexão é
+    /// somente leitura, e o plano vai na segunda barreira da sessão dela (RN-PROT-006), como um comando.
+    /// </summary>
     Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainAsync(string sql, ExplainOptions options, bool readOnly, IReadOnlyList<QueryParameter>? parameters, CancellationToken cancellationToken)
         => Task.FromResult(Result.Failure<ExecutionPlanResult, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "Plano de execução (EXPLAIN) ainda não está disponível para este banco.")));
 
@@ -144,6 +147,14 @@ public interface IDatabaseConnection : IAsyncDisposable
 
     /// <summary>RN-CAT-005: as restrições de conferência da tabela.</summary>
     Task<Result<IReadOnlyList<CheckConstraintInfo>, DatabaseFailure>> GetChecksAsync(string schema, string table, CancellationToken cancellationToken);
+
+    /// <summary>As permissões (privilégios por role) da tabela, quando o banco suporta.</summary>
+    Task<Result<TablePermissionsInfo, DatabaseFailure>> GetTablePermissionsAsync(string schema, string table, CancellationToken cancellationToken)
+        => Task.FromResult(Result.Success<TablePermissionsInfo, DatabaseFailure>(TablePermissionsInfo.Unsupported));
+
+    /// <summary>Executa os comandos GRANT/REVOKE de permissões da tabela em uma única transação.</summary>
+    Task<Result<int, DatabaseFailure>> ApplyTablePermissionsAsync(IReadOnlyList<string> statements, CancellationToken cancellationToken)
+        => Task.FromResult(Result.Failure<int, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "Permissões de tabela não estão disponíveis para este banco.")));
 
     /// <summary>RN-CAT-006: o texto que o banco guarda para a visão, ou nulo.</summary>
     Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(string schema, string view, CancellationToken cancellationToken);

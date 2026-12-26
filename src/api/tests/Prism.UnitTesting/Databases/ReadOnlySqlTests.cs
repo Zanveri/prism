@@ -4,15 +4,16 @@ using Prism.Infrastructure.Databases.Models;
 namespace Prism.UnitTesting.Databases;
 
 /// <summary>
-/// RN-PROT-005: o que é leitura numa conexão somente leitura, pelo texto, nos três dialetos. A lista é do que passa: começa (depois dos
-/// parênteses) por `SELECT`, `WITH` ou `VALUES` (no PostgreSQL também `TABLE`, `SHOW` e `EXPLAIN` sem `ANALYZE`) e não tem palavra de
-/// gravação, `INTO`, trava de linha nem próximo valor de sequência; no Db2, nem função de tabela nem `EXPLAIN`. Texto, nomes entre aspas,
-/// comentários e o `$marca$` não contam. Na dúvida, não é leitura.
+/// RN-PROT-005: o que é leitura numa conexão somente leitura, pelo texto. Aqui está o que vale igual em todos os bancos e o que é do PostgreSQL, do Db2 e do
+/// Informix; os casos de cada um dos outros estão na fixture (<see cref="ReadOnlySqlFixtureTests"/>). A lista é do que passa: começa (depois dos parênteses) por
+/// `SELECT`, `WITH` ou `VALUES`, ou pelo que o banco tem a mais (no PostgreSQL, `TABLE`, `SHOW` e `EXPLAIN` sem `ANALYZE`), e não tem palavra de gravação, `INTO`,
+/// trava de linha nem próximo valor de sequência; no Db2, nem função de tabela nem `EXPLAIN`. Texto, nomes entre aspas, comentários e o `$marca$` não contam. Na
+/// dúvida, não é leitura.
 /// </summary>
 public sealed class ReadOnlySqlTests
 {
     [Trait("ReadOnlySql", "Refusal")]
-    [Theory(DisplayName = "OK leituras passam nos três bancos")]
+    [Theory(DisplayName = "OK leituras passam em todos os bancos")]
     [InlineData("SELECT * FROM loja.pedido")]
     [InlineData("select numero from loja.pedido where status = 'aberto' order by numero")]
     [InlineData("  \n\t SELECT 1  ")]
@@ -36,9 +37,9 @@ public sealed class ReadOnlySqlTests
         Assert.All(refusals, Assert.Null);
     }
 
-    /// <summary>O que grava, ou pode gravar, em qualquer um dos três bancos.</summary>
+    /// <summary>O que grava, ou pode gravar, em qualquer um dos bancos.</summary>
     [Trait("ReadOnlySql", "Refusal")]
-    [Theory(DisplayName = "Erro o que não é leitura é recusado nos três bancos")]
+    [Theory(DisplayName = "Erro o que não é leitura é recusado em todos os bancos")]
     [InlineData("INSERT INTO loja.pedido (numero) VALUES (1)", "um INSERT não é leitura")]
     [InlineData("update loja.pedido set status = 'x'", "um UPDATE não é leitura")]
     [InlineData("DELETE FROM loja.pedido", "um DELETE não é leitura")]
@@ -75,7 +76,7 @@ public sealed class ReadOnlySqlTests
 
     /// <summary>A leitura que grava pelo caminho: o `WITH` que grava, o `SELECT ... INTO`, a trava de linha e a sequência.</summary>
     [Trait("ReadOnlySql", "Refusal")]
-    [Theory(DisplayName = "Erro a leitura que grava no caminho é recusada nos três bancos")]
+    [Theory(DisplayName = "Erro a leitura que grava no caminho é recusada em todos os bancos")]
     [InlineData("WITH apagados AS (DELETE FROM loja.pedido RETURNING *) SELECT * FROM apagados", "o comando tem um DELETE, que grava")]
     [InlineData("WITH x AS (SELECT 1) INSERT INTO loja.log SELECT * FROM x", "o comando tem um INSERT, que grava")]
     [InlineData("SELECT * INTO loja.copia FROM loja.pedido", "o SELECT ... INTO grava o resultado numa tabela")]
@@ -216,6 +217,84 @@ public sealed class ReadOnlySqlTests
     [InlineData("SELECT nextval('loja.seq')", "avançar uma sequência (NEXT VALUE FOR, NEXTVAL) não volta atrás")]
     public void VerificationRefusal_ShouldRefuse(string sql, string? reason)
         => Assert.Equal(reason, ReadOnlySql.VerificationRefusal(sql, EDatabaseEngine.PostgreSql));
+
+    /// <summary>Um banco que ainda não tem as regras escritas não cai nas de outro: nem um `SELECT 1` passa.</summary>
+    [Trait("ReadOnlySql", "Refusal")]
+    [Fact(DisplayName = "Erro no banco sem regra nada passa")]
+    public void Refusal_ShouldRefuseEverything_ForAnUnknownEngine()
+    {
+        //Arrange
+        const EDatabaseEngine unknown = (EDatabaseEngine)99;
+
+        //Act
+        var refusals = new[] { ReadOnlySql.Refusal("SELECT 1", unknown), ReadOnlySql.VerificationRefusal("SELECT 1", unknown), ReadOnlySql.ExportRefusal("SELECT 1", unknown) };
+
+        //Assert
+        Assert.All(refusals, refusal => Assert.Equal("o Prism não tem a regra do que é leitura neste banco", refusal));
+    }
+
+    [Trait("ReadOnlySql", "Refusal")]
+    [Theory(DisplayName = "Erro a recusa diz o que é daquele banco, com o nome dele")]
+    [InlineData(EDatabaseEngine.Db2, "SELECT * FROM TABLE(SYSPROC.GRAVA()) AS t", "no Db2, uma função de tabela (TABLE (...)) pode gravar sem que o comando mostre")]
+    [InlineData(EDatabaseEngine.Db2, "EXPLAIN PLAN FOR SELECT 1 FROM t", "no Db2, o EXPLAIN grava nas tabelas de explicação")]
+    [InlineData(EDatabaseEngine.Oracle, "EXPLAIN PLAN FOR SELECT 1 FROM dual", "no Oracle, o EXPLAIN PLAN grava na tabela de planos")]
+    [InlineData(EDatabaseEngine.Oracle, "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual", "no Oracle, o WITH FUNCTION traz uma rotina que pode gravar")]
+    [InlineData(EDatabaseEngine.Firebird, "SELECT * FROM grava(1)", "no Firebird, grava(...) no FROM é um procedimento, que pode gravar")]
+    [InlineData(EDatabaseEngine.Firebird, "SELECT GEN_ID(g, 1) FROM RDB$DATABASE", "o GEN_ID muda uma sequência, e isso não volta atrás")]
+    [InlineData(EDatabaseEngine.SqlServer, "SELECT 1 EXEC grava", "no SQL Server, o EXEC começa outro comando, mesmo sem ponto e vírgula antes")]
+    [InlineData(EDatabaseEngine.SqlServer, "SELECT * FROM OPENQUERY(remoto, 'SELECT 1')", "o OPENQUERY executa um comando em outro servidor, e ele pode gravar")]
+    [InlineData(EDatabaseEngine.SqlServer, "SELECT * FROM t WITH (UPDLOCK)", "o UPDLOCK trava as linhas, e é para as alterar")]
+    [InlineData(EDatabaseEngine.MariaDb, "SELECT 1 /*M! INTO OUTFILE '/tmp/x' */", "o que está num comentário /*! ... */ o banco executa")]
+    [InlineData(EDatabaseEngine.MariaDb, "EXPLAIN DELETE FROM t", "neste banco, o EXPLAIN de um comando que grava é recusado em somente leitura, mesmo sem executar o comando")]
+    [InlineData(EDatabaseEngine.SqlServer, "EXEC sp_spaceused 't', 'true'", "a rotina sp_spaceused só passa com o nome do objeto: os outros argumentos podem acertar as contagens guardadas no catálogo")]
+    [InlineData(EDatabaseEngine.Sqlite, "SELECT * FROM pragma_optimize(65538)", "um PRAGMA_OPTIMIZE não é leitura")]
+    [InlineData(EDatabaseEngine.Firebird, "SELECT RDB$PROFILER.START_SESSION('x') FROM RDB$DATABASE", "um RDB$PROFILER não é leitura")]
+    public void Refusal_ShouldNameTheEngine(EDatabaseEngine engine, string sql, string reason)
+        => Assert.Equal(reason, ReadOnlySql.Refusal(sql, engine));
+
+    /// <summary>
+    /// RN-PROT-005: o texto conferido é o que vai ao banco. O que passa como foi escrito passa também com as aspas trocadas (<see cref="SqlText.Sent"/>), e a
+    /// troca não muda mais nada na segunda vez.
+    /// </summary>
+    [Trait("ReadOnlySql", "Refusal")]
+    [Fact(DisplayName = "OK toda leitura da fixture continua sendo leitura no texto que vai ao banco")]
+    public void Refusal_ShouldHoldForTheTextThatIsSent()
+    {
+        //Arrange
+        var reads = ReadOnlySqlFixtureTests.Fixture().Where(row => (bool)row[2]!).Select(row => (Engine: (EDatabaseEngine)row[0]!, Sql: (string)row[1]!)).ToList();
+
+        //Act
+        var sent = reads.Select(read => (read.Engine, Sql: SqlText.Sent(read.Sql, ReadOnlySql.DialectOf(read.Engine)))).ToList();
+        var refused = sent.Where(read => ReadOnlySql.Refusal(read.Sql, read.Engine) is not null).ToList();
+        var changed = sent.Where(read => SqlText.Sent(read.Sql, ReadOnlySql.DialectOf(read.Engine)) != read.Sql).ToList();
+
+        //Assert
+        Assert.Empty(refused);
+        Assert.Empty(changed);
+    }
+
+    /// <summary>O texto longo custa o tamanho dele, e não o quadrado: com o quadrado, cada um destes levaria minutos.</summary>
+    [Trait("ReadOnlySql", "Refusal")]
+    [Theory(DisplayName = "OK um literal hexadecimal, um envio sem ponto e vírgula e um texto que não fecha, longos, são lidos na hora")]
+    [InlineData(EDatabaseEngine.SqlServer, "SELECT 0x", "AB")]
+    [InlineData(EDatabaseEngine.MySql, "SELECT 0x", "AB")]
+    [InlineData(EDatabaseEngine.SqlServer, "", "DELETE FROM t WHERE a = 1\n")]
+    [InlineData(EDatabaseEngine.SqlServer, "", "ALTER TABLE t ADD a INT\n")]
+    [InlineData(EDatabaseEngine.SqlServer, "SELECT ", "a€")]
+    [InlineData(EDatabaseEngine.SqlServer, "SELECT ", "$ ")]
+    [InlineData(EDatabaseEngine.Sqlite, "SELECT ", "$a(")]
+    public async Task Refusal_ShouldBeLinear(EDatabaseEngine engine, string start, string repeated)
+    {
+        //Arrange
+        var sql = start + string.Concat(Enumerable.Repeat(repeated, 200_000));
+
+        //Act
+        var read = Task.Run(() => (ReadOnlySql.Refusal(sql, engine), CommandDanger.Classify(sql, engine)));
+        var finished = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(20)));
+
+        //Assert
+        Assert.Same(read, finished);
+    }
 
     [Trait("ReadOnlySql", "Message")]
     [Fact(DisplayName = "OK a recusa diz que a conexão é somente leitura, o motivo e que nada foi ao banco")]

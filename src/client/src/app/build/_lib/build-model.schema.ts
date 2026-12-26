@@ -18,6 +18,7 @@ export const buildEngines = [
   "bigquery",
   "databricks",
 ] as const;
+/** Os bancos cujo DDL o Construir sabe gerar. Os outros nomes de `buildEngines` só existem para ler o modelo que já foi salvo com um deles. */
 export const defaultBuildEngines: readonly (typeof buildEngines)[number][] = ["postgresql", "db2", "informix"];
 export type BuildEngine = (typeof buildEngines)[number];
 

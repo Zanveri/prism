@@ -54,7 +54,7 @@ export function runInstaller(spawn: SpawnInstaller, path: string): Promise<void>
 }
 
 /**
- * Linux e macOS (RN-ATUALIZA-006): instalar pede senha de administrador ou assinatura, então o pacote conferido vai para a
+ * O macOS, as cópias portáteis e o Linux que não dá para instalar sozinho (RN-ATUALIZA-006): o pacote conferido vai para a
  * pasta de downloads do usuário, e é ele quem instala. Copia sem gravar por cima do que já estiver lá (`COPYFILE_EXCL`; se o
  * nome existe, tenta `nome (1).ext`, `nome (2).ext`…) e apaga o original. Devolve onde o arquivo ficou. `noFreeName`: a falha, no idioma da
  * abertura (`update-messages.copy.ts`), que vai à tela como causa.

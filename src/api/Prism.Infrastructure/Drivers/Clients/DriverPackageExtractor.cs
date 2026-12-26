@@ -29,7 +29,7 @@ internal static class DriverPackageExtractor
     private const int UnixSymbolicLink = 0xA000;
 
     /// <returns>Nulo quando tudo o que se esperava foi extraído; senão, o motivo da recusa (sempre `IntegrityFailed`).</returns>
-    public static DriverInstallFailure? Extract(Stream package, DriverPackage layout, string targetDirectory, CancellationToken cancellationToken, long maxExtractedBytes = MaxExtractedBytes)
+    public static DriverInstallFailure? Extract(Stream package, IDriverArchive layout, string targetDirectory, CancellationToken cancellationToken, long maxExtractedBytes = MaxExtractedBytes)
     {
         using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
 
@@ -79,11 +79,11 @@ internal static class DriverPackageExtractor
             }
         }
 
-        return targets.ContainsKey(layout.ManagedAssembly) && (layout.NativeLibrary is null || targets.ContainsKey(layout.NativeLibrary)) ? null : Refusal(Texts.Get("MissingFiles"));
+        return (layout.ManagedAssembly is null || targets.ContainsKey(layout.ManagedAssembly)) && (layout.NativeLibrary is null || targets.ContainsKey(layout.NativeLibrary)) ? null : Refusal(Texts.Get("MissingFiles"));
     }
 
     /// <summary>Para onde vai a entrada, na pasta do driver; nulo quando o catálogo não a espera (assinatura, `tools/`, o `.nuspec`).</summary>
-    private static string? TargetOf(string entryName, DriverPackage layout)
+    private static string? TargetOf(string entryName, IDriverArchive layout)
         => layout.Files.FirstOrDefault(file => string.Equals(file.From, entryName, StringComparison.Ordinal))?.To
             ?? layout.Trees.Where(tree => entryName.StartsWith(tree.From, StringComparison.Ordinal)).Select(tree => tree.To + entryName[tree.From.Length..]).FirstOrDefault();
 

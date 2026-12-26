@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
+import { CornerDownLeft, ExternalLink } from "lucide-react";
+
 import { Button, ChevronIcon, CloseIcon, Dialog, DownloadIcon, DuplicateIcon, RefreshIcon, StopIcon, useHost, useToast } from "@/components/ui";
-import { LucideCornerDownLeftIcon, LucideExternalLinkIcon } from "@/components/ui/lucide-animated-registry";
 import { openExternalEditor } from "@/lib/api/bridge";
 import { hostClipboard } from "@/lib/host/host";
 import { locale } from "@/lib/i18n";
@@ -891,7 +892,7 @@ export function ExecutionPlanPanel({ state, onRerun, onCancel, onRunEstimated, o
                     aria-label={viewerCopy.openExternal}
                     className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted transition-colors hover:bg-raised hover:text-ink disabled:pointer-events-none disabled:opacity-40"
                   >
-                    <LucideExternalLinkIcon className="h-3.5 w-3.5" />
+                    <ExternalLink width={16} height={16} strokeWidth={2} aria-hidden="true" data-icon="external-link" className="h-3.5 w-3.5 flex-none" />
                   </button>
                   <button
                     type="button"
@@ -1007,7 +1008,7 @@ export function ExecutionPlanPanel({ state, onRerun, onCancel, onRunEstimated, o
                     wordWrap ? "border-accent/40 bg-selected text-ink" : "border-border bg-background text-muted hover:text-ink",
                   )}
                 >
-                  <LucideCornerDownLeftIcon className="h-3.5 w-3.5" />
+                  <CornerDownLeft width={16} height={16} strokeWidth={2} aria-hidden="true" data-icon="corner-down-left" className="h-3.5 w-3.5 flex-none" />
                 </button>
               </div>
 

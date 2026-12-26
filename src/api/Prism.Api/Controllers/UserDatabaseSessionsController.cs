@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Prism.Application.DatabaseSessions.Features.ApplyEdits;
+using Prism.Application.DatabaseSessions.Features.ApplyTablePermissions;
 using Prism.Application.DatabaseSessions.Features.CancelQuery;
 using Prism.Application.DatabaseSessions.Features.ChangeTransactionMode;
 using Prism.Application.DatabaseSessions.Features.CheckColumnValues;
@@ -26,10 +27,12 @@ using Prism.Application.DatabaseSessions.Features.GetTableChecks;
 using Prism.Application.DatabaseSessions.Features.GetTableColumns;
 using Prism.Application.DatabaseSessions.Features.GetTableForeignKeys;
 using Prism.Application.DatabaseSessions.Features.GetTableIndexes;
+using Prism.Application.DatabaseSessions.Features.GetTablePermissions;
 using Prism.Application.DatabaseSessions.Features.GetTableReferencedBy;
 using Prism.Application.DatabaseSessions.Features.GetViewDefinition;
 using Prism.Application.DatabaseSessions.Features.OpenDatabaseSession;
 using Prism.Application.DatabaseSessions.Features.PreviewEdits;
+using Prism.Application.DatabaseSessions.Features.PreviewTablePermissions;
 using Prism.Core.Extensions;
 using Prism.Core.Mediator;
 
@@ -165,6 +168,39 @@ public sealed class UserDatabaseSessionsController(IMediator mediator) : Control
     public async Task<IActionResult> GetTableChecks(Guid id, CancellationToken cancellationToken)
     {
         var result = await mediator.Send(new GetTableChecksCommand(id, PathName(4), PathName(2)), cancellationToken);
+        if (result.IsFailure)
+            return result.ToIActionResult();
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>As permissões (roles e privilégios) da tabela (PostgreSQL).</summary>
+    [HttpGet("{id:guid}/schemas/{schema}/tables/{table}/permissions")]
+    public async Task<IActionResult> GetTablePermissions(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(new GetTablePermissionsCommand(id, PathName(4), PathName(2)), cancellationToken);
+        if (result.IsFailure)
+            return result.ToIActionResult();
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>Pré-visualiza os comandos SQL (GRANT / REVOKE) das alterações de permissões da tabela.</summary>
+    [HttpPost("{id:guid}/schemas/{schema}/tables/{table}/permissions/preview")]
+    public async Task<IActionResult> PreviewTablePermissions(Guid id, [FromBody] PreviewTablePermissionsCommand command, CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(command with { SessionID = id, Schema = PathName(5), Table = PathName(3) }, cancellationToken);
+        if (result.IsFailure)
+            return result.ToIActionResult();
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>Aplica as alterações de permissões (GRANT / REVOKE) da tabela em uma única transação.</summary>
+    [HttpPost("{id:guid}/schemas/{schema}/tables/{table}/permissions")]
+    public async Task<IActionResult> ApplyTablePermissions(Guid id, [FromBody] ApplyTablePermissionsCommand command, CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(command with { SessionID = id, Schema = PathName(4), Table = PathName(2) }, cancellationToken);
         if (result.IsFailure)
             return result.ToIActionResult();
 

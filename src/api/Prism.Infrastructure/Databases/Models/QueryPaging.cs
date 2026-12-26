@@ -16,6 +16,9 @@ public static class QueryPaging
     /// <summary>RN-SQL-017: o que a API guarda, por sessão, do valor completo das células que cortou: 256 MB (ver `FullCellValue.Bytes`).</summary>
     public const long MaxFullValueBytes = 256L * 1024 * 1024;
 
+    /// <summary>Orçamento global em memória para valores completos somando todas as sessões abertas ao mesmo tempo: 512 MB.</summary>
+    public const long MaxGlobalFullValueBytes = 512L * 1024 * 1024;
+
     /// <summary>RN-SQL-017: as células que um pedido de valores completos leva, no máximo.</summary>
     public const int MaxCellsPerRequest = 10000;
 
@@ -30,7 +33,4 @@ public static class QueryPaging
 
     /// <summary>RN-VAR-034: os valores da consulta de uma variável, no máximo, no texto da grade em UTF-8.</summary>
     public const long MaxVariableBytes = 16L * 1024 * 1024;
-
-    /// <summary>RN-SQL-007: o cursor fecha depois deste tempo sem leitura.</summary>
-    public static readonly TimeSpan CursorIdleTimeout = TimeSpan.FromMinutes(5);
 }

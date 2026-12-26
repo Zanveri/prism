@@ -1,5 +1,6 @@
-import { autocompletion, type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
-import { keywordCompletionSource, schemaCompletionSource, type SQLDialect, type SQLNamespace } from "@codemirror/lang-sql";
+import { autocompletion, CompletionContext, type Completion, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
+import { keywordCompletionSource, schemaCompletionSource, StandardSQL, type SQLDialect, type SQLNamespace } from "@codemirror/lang-sql";
+import { syntaxTree } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -8,12 +9,15 @@ import type { Engine } from "@/components/ui";
 
 import type { ObjectNames } from "./database-sessions.schema";
 import { databaseOfKey } from "./database-sessions.service";
+import { containingNames, type CatalogCompletion } from "./name-completion";
 import type { NavNode } from "./navigator-model";
 import { levelPathOf, type CachedLevel } from "./navigator-search";
+import { getSharedSchemaCompletion } from "./sql-catalog-cache";
 import { completionCopy as copy } from "./sql-completion.copy";
 import { uppercaseWords } from "./sql-keyword-case";
-import { statementUsesSchema } from "./sql-references";
-import { quoteIdentifier } from "./table-sql";
+import { analyzeAt, statementUsesSchema } from "./sql-references";
+import { nameClosings } from "./sql-statements";
+import { quoteIdentifier, quoteOpened } from "./table-sql";
 
 const postgres: Engine = 1;
 const db2: Engine = 2;
@@ -175,7 +179,7 @@ export function completionNamespace(levels: readonly CachedLevel[], engine: Engi
  * A sugestão de um nome do catálogo. `raw` é o nome como o catálogo o devolve (o rótulo) e `prefix`, o que vai antes dele no texto (o esquema, no nível de
  * cima); ficam na sugestão para a pessoa que já abriu as aspas receber a mesma coisa bem escrita (`namesSource`).
  */
-export type NameCompletion = Completion & { raw: string; prefix: string };
+export type NameCompletion = CatalogCompletion & { prefix: string };
 
 /** A sugestão de um nome, com o que ela insere (`apply`) quando é outra coisa que o nome dela: o nome entre aspas, ou com o esquema na frente. */
 function named(completion: Completion, apply: string, prefix = ""): NameCompletion {
@@ -184,9 +188,56 @@ function named(completion: Completion, apply: string, prefix = ""): NameCompleti
 
 export const sameLevels = (a: readonly CachedLevel[], b: readonly CachedLevel[]) => a.length === b.length && a.every((level, index) => level.key === b[index].key && level.nodes === b[index].nodes);
 
+/** O nome em que o cursor está, com o que vem antes dele, ponto a ponto: letras (com acento ou não), números, `_` e `$`. */
+const nameBeforeCursor = /(?:[\p{L}\p{N}_$]+\.)*[\p{L}\p{N}_$]*/u;
+/** A palavra que o `lang-sql` lê inteira: ele não começa um nome por `_` nem por número, e não aceita letra com acento nem `$`. */
+const readWhole = (word: string) => /^(?:[a-z]\w*)?$/i.test(word);
+const wordChars = /^[\p{L}\p{N}_$]*$/u;
+/** Os nós do `lang-sql` em que um nome não começa: texto, comentário, a variável com `@` e o nome entre aspas, que ele já lê inteiro. */
+const notAWord = new Set(["String", "LineComment", "BlockComment", "SpecialVar", "QuotedIdentifier"]);
+
+/**
+ * A resposta de `source` (a do `lang-sql`) para a palavra inteira do cursor. Ele divide a que não lê (`_prisma` é um sinal e `prisma`; `ação`, duas palavras), e a
+ * sugestão entraria só no lugar do último pedaço: `__prisma_migrations`. Aí ele é perguntado no começo dela, onde diz o que vale depois do ponto ou sem ele.
+ */
+function forWholeWord(source: CompletionSource, context: CompletionContext, engine: Engine | undefined, blankLines: boolean): CompletionResult | null {
+  // A fonte do `lang-sql` é síncrona.
+  const result = source(context) as CompletionResult | null;
+  const path = (context.matchBefore(nameBeforeCursor)?.text ?? "").split(".");
+  const from = context.pos - path[path.length - 1].length;
+  if (path.every(readWhole) && (result === null || result.from <= from)) return result;
+
+  const node = syntaxTree(context.state).resolveInner(context.pos, -1);
+  if ((notAWord.has(node.name) && node.from <= from) || (node.name === "Number" && !context.explicit)) return result;
+
+  // O nome de antes do ponto que ele não lê (`_interno.`) vai entre aspas, num texto à parte. O texto é lido no SQL padrão, em que a aspa dupla é sempre de nome:
+  // no do Oracle e no do MySQL do `lang-sql`, ela é de texto, e a resposta seria a lista inteira.
+  const parents = path.slice(0, -1);
+  if (!parents.every(readWhole)) {
+    const doc = parents.map((parent) => `"${parent}".`).join("");
+    const nested = source(new CompletionContext(EditorState.create({ doc, extensions: StandardSQL.extension }), doc.length, true)) as CompletionResult | null;
+    return nested === null ? null : { ...nested, from, validFor: wordChars };
+  }
+
+  const whole = source(new CompletionContext(context.state, from, true)) as CompletionResult | null;
+  if (whole === null) return null;
+  // Os apelidos (`constant`) ele também divide: valem os que o leitor do projeto acha. Depois de um ponto, também o de um nome entre aspas, não há apelido.
+  const afterDot = context.state.sliceDoc(Math.max(from - 1, 0), from) === ".";
+  const analysis = afterDot ? null : analyzeAt(context.state.doc.toString(), context.pos, engine, blankLines);
+  const aliases = new Set([analysis?.references ?? [], ...(analysis?.outerReferences ?? [])].flat().flatMap(({ aliasText }) => aliasText ?? []));
+  return { ...whole, options: [...whole.options.filter((option) => option.type !== "constant"), ...[...aliases].map((label): Completion => ({ label, type: "constant" }))], validFor: wordChars };
+}
+
+export type SharedCompletionCache = {
+  queryClient: QueryClient;
+  connectionId: () => string | null;
+  database: () => string | undefined;
+};
+
 /**
  * Os nomes da árvore, na hora de pedir a sugestão: lê o cache a cada pedido (o usuário abre nós da árvore enquanto escreve) e só refaz a
- * estrutura quando algum nível mudou. O TanStack guarda a MESMA lista enquanto o dado não muda, então comparar as listas por identidade basta.
+ * estrutura quando algum nível mudou. Quando `shared` é informado, a estrutura compilada é compartilhada entre todas as abas do mesmo banco
+ * e descartada assim que a árvore da conexão sai do cache (Desconectar, Atualizar, bloqueio).
  */
 export function namesSource(
   read: () => readonly CachedLevel[],
@@ -195,6 +246,7 @@ export function namesSource(
   readObjectNames?: () => ObjectNames | undefined,
   readSchemaCompletion?: () => SchemaCompletionMode,
   readBlankLines?: () => boolean,
+  shared?: SharedCompletionCache,
 ): CompletionSource {
   let built: {
     levels: readonly CachedLevel[];
@@ -206,10 +258,6 @@ export function namesSource(
   return (context) => {
     const levels = read();
     const objectNames = readObjectNames?.();
-    if (built === null || built.objectNames !== objectNames || !sameLevels(built.levels, levels)) {
-      built = { levels, objectNames, plain: null, qualified: null };
-    }
-
     const mode = readSchemaCompletion?.() ?? "auto";
     const qualify =
       mode === "always"
@@ -218,26 +266,49 @@ export function namesSource(
           ? false
           : statementUsesSchema(context.state.doc.toString(), context.pos, engine, readBlankLines?.() ?? false);
 
-    const source = qualify
-      ? (built.qualified ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, true) }))
-      : (built.plain ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, false) }));
+    let source: CompletionSource;
+    const connectionId = shared?.connectionId() ?? null;
+    if (shared !== undefined && connectionId !== null) {
+      built = null;
+      source = getSharedSchemaCompletion(
+        shared.queryClient,
+        connectionId,
+        shared.database(),
+        dialect,
+        engine,
+        levels,
+        objectNames,
+        qualify,
+        (qualifyTopLevel) => completionNamespace(levels, engine, objectNames, qualifyTopLevel),
+      );
+    } else if (levels.length === 0 && objectNames === undefined) {
+      built = null;
+      source = schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, qualify) });
+    } else {
+      if (built === null || built.objectNames !== objectNames || !sameLevels(built.levels, levels)) {
+        built = { levels, objectNames, plain: null, qualified: null };
+      }
+      source = qualify
+        ? (built.qualified ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, true) }))
+        : (built.plain ??= schemaCompletionSource({ dialect, schema: completionNamespace(levels, engine, objectNames, false) }));
+    }
 
-    // A fonte do `lang-sql` é síncrona.
-    const result = source(context) as CompletionResult | null;
+    const result = forWholeWord(source, context, engine, readBlankLines?.() ?? false);
     const opening = result === null ? "" : context.state.sliceDoc(result.from, result.from + 1);
-    if (result === null || (opening !== '"' && opening !== "`")) return result;
+    if (result === null || nameClosings[opening] === undefined) return result;
 
     // A pessoa já abriu as aspas: a biblioteca troca o rótulo por `"` + nome + `"` sem dobrar a aspa de dentro (`a"b` viraria `"a"b"`, e um nome com `;`
-    // sairia do nome) e deixa de lado o esquema do nível de cima. Cada sugestão volta a ser o nome como `quoteIdentifier` o escreve, com o esquema na frente quando ativo.
-    return { ...result, options: result.options.map((option) => requoted(option, engine)) };
+    // sairia do nome) e deixa de lado o esquema do nível de cima. Cada sugestão volta a ser o nome como `quoteOpened` o escreve, com o esquema na frente quando ativo.
+    return { ...result, options: result.options.map((option) => requoted(option, engine, opening)) };
   };
 }
 
-export function requoted(option: Completion, engine?: Engine): Completion {
+/** A sugestão de um nome que a pessoa já abriu com `opening`: o nome inteiro entre os delimitadores (`quoteOpened`). */
+export function requoted(option: Completion, engine: Engine | undefined, opening: string): Completion {
   const { raw, prefix } = option as Partial<NameCompletion>;
   if (raw === undefined || prefix === undefined) return option;
 
-  const label = quoteIdentifier(raw, engine);
+  const label = quoteOpened(raw, engine, opening);
   return { ...option, label, apply: prefix === "" ? undefined : prefix + label };
 }
 
@@ -252,6 +323,8 @@ type SqlCompletionOptions = {
   schemaCompletion?: () => SchemaCompletionMode;
   /** Se a linha em branco separa os comandos (RN-SQL-018), usada no modo `auto` para isolar o comando do cursor. */
   blankLines?: () => boolean;
+  /** Cache compartilhado entre abas do mesmo banco, descartado automaticamente quando a árvore da conexão sai do cache. */
+  shared?: SharedCompletionCache;
   /** As colunas de `nome.` e a junção (RN-SQL-025), que buscam no banco o que a árvore ainda não trouxe (`sql-catalog-completion.ts`); sem isto, só o que a árvore já carregou. */
   catalog?: { sources: readonly CompletionSource[]; owns: (context: CompletionContext) => boolean };
   /**
@@ -281,7 +354,11 @@ function keywordsSource(dialect: SQLDialect): CompletionSource {
 
   return (context) => {
     const start = context.matchBefore(wordBeforeCursor)?.from ?? context.pos;
-    return start > 0 && context.state.sliceDoc(start - 1, start) === "." ? null : keywords(context);
+    if (start > 0 && context.state.sliceDoc(start - 1, start) === ".") return null;
+
+    // Ela só lê letra sem acento: em `ação` sobraria o `o`, que traria `object` para depois do `açã`.
+    const result = keywords(context) as CompletionResult | null;
+    return result !== null && result.from > start ? null : result;
   };
 }
 
@@ -292,10 +369,12 @@ function keywordsSource(dialect: SQLDialect): CompletionSource {
  * pessoa descer com as setas até uma sugestão; Esc fecha a lista, e Ctrl+Espaço a abre. Sem ícones: o texto da sugestão (esquema, tabela, tipo
  * da coluna) já diz o que é, e o leitor de tela o lê.
  */
-export function sqlCompletion({ dialect, engine, levels, objectNames, schemaCompletion, blankLines, catalog, variables }: SqlCompletionOptions): Extension {
+export function sqlCompletion({ dialect, engine, levels, objectNames, schemaCompletion, blankLines, shared, catalog, variables }: SqlCompletionOptions): Extension {
   // Onde a fonte das colunas completa `nome.`, a de nomes se cala: as colunas do cache saem de lá, com o tipo, e não duas vezes.
-  const names = namesSource(levels, dialect, engine, objectNames, schemaCompletion, blankLines);
-  const sql = [keywordsSource(dialect), catalog === undefined ? names : unlessOwned(names, catalog.owns), ...(catalog?.sources ?? [])];
+  const names = namesSource(levels, dialect, engine, objectNames, schemaCompletion, blankLines, shared);
+  // Os nomes do catálogo se acham também pelo meio (RN-SQL-026); as palavras-chave, só pelo começo.
+  const catalogNames = [catalog === undefined ? names : unlessOwned(names, catalog.owns), ...(catalog?.sources ?? [])].map(containingNames);
+  const sql = [keywordsSource(dialect), ...catalogNames];
 
   return [
     autocompletion({
@@ -303,7 +382,8 @@ export function sqlCompletion({ dialect, engine, levels, objectNames, schemaComp
       // escreve em minúsculas; com a conversão para maiúsculas ligada, a palavra vira `SELECT` quando a pessoa digita o que vem depois (`sql-keyword-case.ts`).
       override: variables === undefined ? sql : [...sql.map((source) => unlessQuiet(source, variables.quietsSql)), ...variables.sources],
       selectOnOpen: false,
-      // Só o que começa com o que foi digitado: a busca aproximada traria `var_pop` e `snapshot` para `apo`, e ruído demais para quem sabe o que escreve.
+      // Só o que começa com o que foi digitado: a busca aproximada traria `var_pop` e `snapshot` para `apo`, e ruído demais para quem sabe o que escreve. O nome do
+      // catálogo que só contém o digitado passa por aqui com o rótulo cortado no trecho (`containingNames`).
       filterStrict: true,
       icons: false,
       optionClass: (completion) => (completion.type === "keyword" || completion.type === "type" ? "cm-completion-keyword" : ""),

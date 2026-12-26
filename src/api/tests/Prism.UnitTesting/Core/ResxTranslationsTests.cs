@@ -3,6 +3,7 @@ using System.Collections;
 using System.Globalization;
 using System.Reflection;
 using System.Resources;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 namespace Prism.UnitTesting.Core;
@@ -21,6 +22,10 @@ public sealed partial class ResxTranslationsTests
 
     [GeneratedRegex(@"\{(\d+)[^}]*\}")]
     private static partial Regex Placeholder();
+
+    /// <summary>A primeira classe ou o primeiro <c>record</c> de um arquivo; o <c>record struct</c> não dá nome ao recurso em SDK nenhum.</summary>
+    [GeneratedRegex(@"^(?:(?:public|internal|file|static|sealed|abstract|partial)\s+)*(class|record)\s+(?!struct\b)\w+", RegexOptions.Multiline)]
+    private static partial Regex FirstType();
 
     [Trait("Resx", "Translations")]
     [Fact(DisplayName = "OK todo .resx em português tem o inglês e o espanhol, com as mesmas chaves e os mesmos marcadores")]
@@ -62,6 +67,33 @@ public sealed partial class ResxTranslationsTests
         Assert.Contains(managers, item => item.Manager.BaseName == "Prism.Application.BuildModels.Models.BuildModelErrors");
         Assert.Empty(missing);
     }
+
+    /// <summary>
+    /// O teste acima só vê o SDK desta compilação, e eles não concordam: o 10.0.1xx passa por cima do <c>record</c> e fica com a primeira classe, e o
+    /// 10.0.4xx, o da pipeline, fica com o <c>record</c>. Num arquivo que começa por um, o <c>.resx</c> leva o nome da classe que o lê, e não o do arquivo.
+    /// </summary>
+    [Trait("Resx", "Translations")]
+    [Fact(DisplayName = "OK nenhum .resx fica ao lado de um .cs que começa por um record: o nome do recurso mudaria com o SDK")]
+    public void NoResx_ShouldSitBesideAFileThatStartsWithARecord()
+    {
+        //Arrange
+        var sources = Directory.EnumerateDirectories(ApiFolder(), "Prism.*")
+            .SelectMany(project => Directory.EnumerateFiles(project, "*.resx", SearchOption.AllDirectories))
+            .Select(resource => Path.ChangeExtension(resource, ".cs"))
+            .Where(File.Exists)
+            .ToList();
+
+        //Act
+        var problems = sources.Where(source => FirstType().Match(File.ReadAllText(source)).Groups[1].Value == "record").Select(Path.GetFileName).ToList();
+
+        //Assert
+        Assert.Contains(sources, source => Path.GetFileName(source) == "BuildModelErrors.cs");
+        Assert.Empty(problems);
+    }
+
+    /// <summary>A pasta <c>src/api</c>, a partir deste arquivo.</summary>
+    private static string ApiFolder([CallerFilePath] string file = "")
+        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "..", "..", ".."));
 
     /// <summary>O campo de um tipo do driver da IBM (que o processo dos testes de unidade não tem) não se deixa ler; nenhum deles é um ResourceManager.</summary>
     private static bool IsResourceManager(FieldInfo field)

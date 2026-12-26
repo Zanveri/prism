@@ -121,7 +121,7 @@ export function ExecutionHeader({ tab, execution, runner, place, busy, cancellin
   const chips = execution.values === null ? [] : chipsOf(execution.values);
 
   return (
-    <div className="flex flex-none flex-col gap-2 border-b border-line px-3 py-2">
+    <div className="flex flex-none flex-col gap-2 border-b border-border px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
         {place}
         {status === null ? null : <span className="text-xs text-muted">{status}</span>}
@@ -146,7 +146,7 @@ export function ExecutionHeader({ tab, execution, runner, place, busy, cancellin
       {chips.length === 0 ? null : (
         <ul aria-label={copy.values} className="flex flex-wrap gap-1.5">
           {chips.map((chip) => (
-            <li key={chip.name} title={chip.sql ? `${chip.full}\n${copy.sqlChip}` : chip.full} className="flex items-center gap-1 rounded-full border border-line bg-panel px-2 py-0.5 font-mono text-xs">
+            <li key={chip.name} title={chip.sql ? `${chip.full}\n${copy.sqlChip}` : chip.full} className="flex items-center gap-1 rounded-full border border-border bg-panel px-2 py-0.5 font-mono text-xs">
               {chip.sql ? <AlertIcon className="size-3 text-warning" aria-hidden="true" /> : null}
               {chip.text}
             </li>

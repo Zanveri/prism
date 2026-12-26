@@ -311,4 +311,102 @@ public sealed class DriverStoreTests : IDisposable
         Assert.True(probe.Installed);
         Assert.False(File.Exists(Path.Combine(InstallDirectory, "intruso.txt")));
     }
+
+    /// <summary>Uma instalação do driver que depende de um segundo pacote; `record` é o catálogo com que ela foi feita.</summary>
+    private DriverDefinition InstallWithDependency(out DriverPackage package)
+    {
+        var driver = DriverCatalog.Parse(DriverPackageFakers.CatalogJsonWithDependency(DriverPackageFakers.CreateValidPackage(), DriverPackageFakers.CreateDependencyPackage())).Find(DriverPackageFakers.DriverID)!;
+        package = driver.PackageFor(DriverPackageFakers.Platform)!;
+
+        var temporary = DriverStore.CreateTemporaryDirectory(_directory, driver);
+        Directory.CreateDirectory(Path.Combine(temporary, "nativo", "bin"));
+        foreach (var file in new[] { DriverPackageFakers.ManagedAssembly, Path.Combine("nativo", "bin", "teste.bin"), DriverPackageFakers.DependencyAssembly, DriverPackageFakers.DependencyNativeLibrary })
+            File.WriteAllBytes(Path.Combine(temporary, file), RandomNumberGenerator.GetBytes(1024));
+
+        DriverStore.Commit(_directory, driver, package, temporary, AcceptedAt);
+
+        return driver;
+    }
+
+    [Trait("DriverStore", "Commit")]
+    [Fact(DisplayName = "OK o registro guarda o pacote, a licença e os hashes de cada dependência, e a conferência a aprova")]
+    public void Commit_ThenProbe_WithDependency_ShouldBeInstalled()
+    {
+        //Arrange
+        var driver = InstallWithDependency(out var package);
+
+        //Act
+        var probe = DriverStore.Probe(_directory, driver, package);
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(InstallDirectory, DriverStore.RecordFileName)));
+
+        //Assert
+        Assert.Equal(new DriverProbe(true, false, null), probe);
+        var dependency = Assert.Single(json.RootElement.GetProperty("dependencies").EnumerateArray());
+        Assert.Equal(DriverPackageFakers.DependencyPackageID, dependency.GetProperty("packageID").GetString());
+        Assert.Equal(DriverPackageFakers.DependencyVersion, dependency.GetProperty("version").GetString());
+        Assert.Equal(DriverPackageFakers.DependencyLicenseUrl, dependency.GetProperty("license").GetProperty("url").GetString());
+        Assert.Equal(DriverStore.HashFile(Path.Combine(InstallDirectory, DriverPackageFakers.DependencyAssembly)), dependency.GetProperty("managedAssemblySha512").GetString());
+        Assert.Equal(DriverStore.HashFile(Path.Combine(InstallDirectory, DriverPackageFakers.DependencyNativeLibrary)), dependency.GetProperty("nativeLibrarySha512").GetString());
+    }
+
+    [Trait("DriverStore", "Probe")]
+    [Theory(DisplayName = "Erro arquivo de uma dependência alterado depois da instalação")]
+    [InlineData(DriverPackageFakers.DependencyAssembly)]
+    [InlineData(DriverPackageFakers.DependencyNativeLibrary)]
+    public void Probe_ShouldBeNotInstalled_WhenADependencyWasTampered(string file)
+    {
+        //Arrange
+        var driver = InstallWithDependency(out var package);
+        FlipFirstByte(Path.Combine(InstallDirectory, file));
+
+        //Act
+        var probe = DriverStore.Probe(_directory, driver, package);
+
+        //Assert
+        Assert.False(probe.Installed);
+        Assert.NotNull(probe.Refusal);
+    }
+
+    /// <summary>RN-DRIVER-010: o pacote com mais de um assembly tem o hash de cada um gravado, e o segundo também é conferido.</summary>
+    [Trait("DriverStore", "Probe")]
+    [Fact(DisplayName = "OK e Erro o outro assembly do mesmo pacote: aprovado como instalado, recusado depois de alterado")]
+    public void Probe_WithOtherAssembly_ChecksItToo()
+    {
+        //Arrange
+        var driver = DriverCatalog.Parse(DriverPackageFakers.CatalogJsonWithOtherAssembly(DriverPackageFakers.CreatePackageWithOtherAssembly())).Find(DriverPackageFakers.DriverID)!;
+        var package = driver.PackageFor(DriverPackageFakers.Platform)!;
+        var temporary = DriverStore.CreateTemporaryDirectory(_directory, driver);
+        Directory.CreateDirectory(Path.Combine(temporary, "nativo", "bin"));
+        foreach (var file in new[] { DriverPackageFakers.ManagedAssembly, Path.Combine("nativo", "bin", "teste.bin"), DriverPackageFakers.OtherAssembly })
+            File.WriteAllBytes(Path.Combine(temporary, file), RandomNumberGenerator.GetBytes(1024));
+
+        DriverStore.Commit(_directory, driver, package, temporary, AcceptedAt);
+
+        //Act
+        var installed = DriverStore.Probe(_directory, driver, package);
+        FlipFirstByte(Path.Combine(InstallDirectory, DriverPackageFakers.OtherAssembly));
+        var tampered = DriverStore.Probe(_directory, driver, package);
+
+        //Assert
+        Assert.Equal(new DriverProbe(true, false, null), installed);
+        Assert.False(tampered.Installed);
+        Assert.NotNull(tampered.Refusal);
+    }
+
+    /// <summary>Quem instalou o SQL Server ou o DuckDB antes de o catálogo trazer as dependências tem uma pasta que não abre: ela pede a instalação de novo.</summary>
+    [Trait("DriverStore", "Probe")]
+    [Fact(DisplayName = "Erro instalação feita quando o catálogo ainda não tinha as dependências")]
+    public void Probe_ShouldBeNotInstalled_WhenTheRecordHasNoDependencies()
+    {
+        //Arrange
+        Install();
+        var withDependency = Package with { Dependencies = [new DriverDependency(DriverPackageFakers.DependencyPackageID, DriverPackageFakers.DependencyVersion, DriverPackageFakers.Sha512([]), 1, Package.License, [new DriverPackageMapping("a.dll", DriverPackageFakers.DependencyAssembly)], DriverPackageFakers.DependencyAssembly)] };
+
+        //Act
+        var probe = DriverStore.Probe(_directory, _driver, withDependency);
+
+        //Assert
+        Assert.False(probe.Installed);
+        Assert.NotNull(probe.Refusal);
+    }
 }

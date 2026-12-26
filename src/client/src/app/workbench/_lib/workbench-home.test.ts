@@ -98,6 +98,16 @@ describe("workbench-home", () => {
     expect(win.some((s) => s.keys === "Ctrl+N")).toBe(true);
     expect(win.some((s) => s.keys === "Ctrl+R")).toBe(true);
     expect(mac.some((s) => s.keys === "⌘+N")).toBe(true);
+    // RN-ARQUIVO-001.
+    expect(win).toContainEqual({ label: "Abrir arquivo .sql", keys: "Ctrl+O" });
+    expect(mac).toContainEqual({ label: "Abrir arquivo .sql", keys: "⌘+O" });
+  });
+
+  it("mostra as teclas de andar entre as abas, com o Ctrl também no macOS (RN-ABAS-020 e 021)", () => {
+    for (const shortcuts of [homeShortcuts(false), homeShortcuts(true)]) {
+      expect(shortcuts).toContainEqual({ label: "Aba anterior ou seguinte", keys: "Ctrl+PageUp/PageDown" });
+      expect(shortcuts).toContainEqual({ label: "Última aba usada", keys: "Ctrl+Tab" });
+    }
   });
 
   it("pagina o histórico recente seguindo o cursor next e para assim que sai da janela de dias", async () => {

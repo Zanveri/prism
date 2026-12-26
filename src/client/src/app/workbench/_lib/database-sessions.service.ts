@@ -18,7 +18,11 @@ import {
   referencingForeignKeysSchema,
   schemaDiagramSchema,
   serverDatabasesSchema,
+  tablePermissionsAppliedSchema,
+  tablePermissionsPreviewSchema,
+  tablePermissionsSchema,
   transactionEndedSchema,
+  viewDefinitionSchema,
   type Column,
   type DatabaseObject,
   type DatabaseProperty,
@@ -31,7 +35,12 @@ import {
   type ServerDatabase,
   type TableCheck,
   type TableIndex,
+  type TablePermissionChange,
+  type TablePermissions,
+  type TablePermissionsApplied,
+  type TablePermissionsPreview,
   type TransactionEnded,
+  type ViewDefinition,
 } from "./database-sessions.schema";
 import { columnNodes, databaseNodes, foreignKeyNodes, inDatabase, indexNodes, objectNodes, schemaNodes, type DatabaseRef, type NavNode, type NavPath, type ObjectsKind } from "./navigator-model";
 import type { IsolationLevel, TransactionMode } from "./transaction";
@@ -116,6 +125,23 @@ export function getTableChecks(sessionId: string, schema: string, table: string,
   return apiRequest(prismEndpoints.userDatabaseSessionChecks(sessionId, schema, table), { schema: checksSchema, signal });
 }
 
+/** RN-CAT-006: o código da visão. */
+export function getViewDefinition(sessionId: string, schema: string, view: string, signal?: AbortSignal): Promise<ApiResult<ViewDefinition>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionViewDefinition(sessionId, schema, view), { schema: viewDefinitionSchema, signal });
+}
+
+export function getTablePermissions(sessionId: string, schema: string, table: string, signal?: AbortSignal): Promise<ApiResult<TablePermissions>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionPermissions(sessionId, schema, table), { schema: tablePermissionsSchema, signal });
+}
+
+export function previewTablePermissions(sessionId: string, schema: string, table: string, changes: readonly TablePermissionChange[]): Promise<ApiResult<TablePermissionsPreview>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionPermissionsPreview(sessionId, schema, table), { method: "POST", body: { changes }, schema: tablePermissionsPreviewSchema });
+}
+
+export function applyTablePermissions(sessionId: string, schema: string, table: string, changes: readonly TablePermissionChange[]): Promise<ApiResult<TablePermissionsApplied>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionPermissions(sessionId, schema, table), { method: "POST", body: { changes }, schema: tablePermissionsAppliedSchema });
+}
+
 /** RN-CAT-004: as chaves estrangeiras que apontam para a tabela. */
 export function getReferencedBy(sessionId: string, schema: string, table: string): Promise<ApiResult<ReferencingForeignKey[]>> {
   return apiRequest(prismEndpoints.userDatabaseSessionReferencedBy(sessionId, schema, table), { schema: referencingForeignKeysSchema });
@@ -127,6 +153,12 @@ export function getReferencedBy(sessionId: string, schema: string, table: string
  * reconectar a rede ou ao montar de novo: uma consulta que falhou espera o "Tentar de novo".
  */
 export const keepUntilRefreshed = { staleTime: Infinity, gcTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false, retryOnMount: false } as const;
+
+/**
+ * Como `keepUntilRefreshed` enquanto alguma vista estiver observando a consulta (`staleTime: Infinity`), mas com `gcTime` finito (5 minutos)
+ * para que metadados de abas já fechadas e consultas de plugins por forma de resultado não fiquem retidos indefinidamente em memória.
+ */
+export const keepUntilRefreshedOrUnused = { staleTime: Infinity, gcTime: 5 * 60_000, refetchOnWindowFocus: false, refetchOnReconnect: false, retryOnMount: false } as const;
 
 /**
  * O outro banco do servidor numa chave de consulta (RN-ARVORE-006): um objeto, que nome de esquema (texto) nunca imita. O banco da

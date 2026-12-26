@@ -9,6 +9,7 @@ const pt = {
   /** A dica do ícone da barra superior. */
   titleWithShortcut: "Configurações (Ctrl+,)",
   close: "Fechar",
+  back: "Voltar",
   closeKey: "Esc",
   navLabel: "Seções das configurações",
   numberError: (min: number, max: number) => `Use um número inteiro de ${min} a ${max}.`,
@@ -75,6 +76,8 @@ const pt = {
     },
     preview: "Prévia",
     followSystem: "Seguir o modo claro ou escuro do sistema",
+    richSqlHighlighting: "Colorir mais os textos SQL",
+    richSqlHighlightingHint: "Desativado por padrão. Quando marcado, cada tema aplica cores próprias para tabelas, colunas, funções, operadores, tipos e booleanos no editor SQL.",
     note: "O tema vale para toda a interface: editor, grades, painéis e barras de rolagem. Seguindo o sistema, vale o Prism Escuro ou o Prism Claro.",
     // RN-CONFIG-008: a fonte do app é o padrão; as outras são as instaladas neste computador.
     fonts: {
@@ -276,6 +279,13 @@ const pt = {
     nullTextError: "Use de 1 a 12 caracteres, que não sejam só espaços.",
     autoLoadMore: "Buscar mais linhas ao rolar até o fim da grade",
     autoLoadMoreHint: "A grade pede a página seguinte sozinha, uma por vez, e para se você cancelar.",
+    longCommand: {
+      label: "Avisar quando um comando demorado terminar",
+      off: "Desligado",
+      seconds: (count: number) => `${count} segundos`,
+      minutes: (count: number) => (count === 1 ? "1 minuto" : `${count} minutos`),
+      hint: "O aviso do sistema só aparece com o Prism sem foco, e nunca mostra o SQL nem os dados.",
+    },
     dataFormat: {
       title: "Formatação de tipos de dados",
       hint: "Define como cada tipo de dado aparece na grade de resultados. Por padrão, apenas booleanos usam caixinha interativa ([x] / [ ], alternável com Espaço) e os demais tipos aparecem sem formatação.",

@@ -194,6 +194,8 @@ export const buildCopyEs: BuildCopy = {
       `${table} está marcada para eliminarse, pero otra tabla que se queda en el modelo aún tiene una FK hacia ella.`,
     e14: (table: string) =>
       `${table} es una tabla existente con cambio de PK, autoincremento o esquema, que no cabe en el ALTER automático.`,
+    e15: (engine: string) =>
+      `El destino de este modelo es ${engine}, y Construir solo genera DDL para PostgreSQL, Db2 e Informix. El DDL mostrado no sirve para él.`,
     w1: (table: string) =>
       `La tabla nueva ${table} no tiene clave primaria. Sin PK, las filas duplicadas no se bloquean y las FKs no tienen a dónde apuntar.`,
     w2: (

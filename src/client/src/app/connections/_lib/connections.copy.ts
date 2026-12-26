@@ -144,6 +144,8 @@ const pt = {
     },
     ssl: {
       notice: "Todos os parâmetros SSL são opcionais. Você precisa especificar certificados SSL se eles forem requeridos pela configuração do seu servidor. As configurações nesta página sobrepõem as propriedades do driver.",
+      noticeOracle: "No Oracle, SSL é TCPS, numa porta própria (a usual é a 2484), e não na 1521. O driver confere a autoridade do certificado do servidor em todos os modos: as do arquivo somam-se às do sistema, e o arquivo precisa trazer também as intermediárias. O verify-full, que é o padrão, confere ainda o nome do servidor.",
+      noticeFirebird: "O Firebird não usa SSL nem certificados: ele cifra a ligação com o WireCrypt, sem conferir quem é o servidor. O require, que é o padrão desta aba, recusa o servidor que não cifra; o prefer cifra quando o servidor aceita; o disable conecta em claro.",
       parametersTitle: "Parâmetros",
       caCertificatePath: "Certificado CA",
       clientCertificatePath: "Certificado de cliente",

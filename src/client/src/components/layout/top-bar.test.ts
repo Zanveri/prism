@@ -24,6 +24,7 @@ const ibm: Driver = {
   version: "12.1.3",
   sizeBytes: 115343360,
   license: null,
+  dependencyLicenses: [],
   platformNote: null,
   progress: null,
   error: null,
@@ -98,14 +99,14 @@ describe("a barra superior", () => {
     expect(render()).not.toContain("data-leading");
   });
 
-  it("a barra é compacta estilo VS Code (min-h-9), com a marca animada do Prism e 'powered by Zanveri' lado a lado", () => {
+  it("a barra é compacta estilo VS Code (min-h-9), com a marca parada do Prism (RN-MARCA-009) e 'powered by Zanveri' lado a lado", () => {
     const markup = render();
     const brand = /<header[^>]*><div class="([^"]*)"><div[^>]*><svg([^>]*)>/.exec(markup);
     const attributes = Object.fromEntries([...(brand?.[2] ?? "").matchAll(/\s([\w-]+)="([^"]*)"/g)].map((match) => [match[1], match[2]]));
 
     expect(attributes).toMatchObject({ height: "20", width: String((20 * 720) / 281), viewBox: "0 34 720 281" });
-    expect(attributes.class).toContain("prism-scene");
-    expect(markup).toContain("data-light-particles");
+    expect(attributes.class).toBe("flex-none");
+    expect(markup).not.toContain("data-light-particles");
     expect(brand?.[1].split(" ")).toEqual(expect.arrayContaining(["h-7", "items-center"]));
     expect(brand?.[1]).not.toContain("flex-col");
     expect(markup).toMatch(/<header class="[^"]*\bmin-h-9\b/);

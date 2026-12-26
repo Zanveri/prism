@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection.PortableExecutable;
 
 namespace Prism.IntegrationTesting.Api;
 
@@ -7,6 +8,8 @@ namespace Prism.IntegrationTesting.Api;
 /// a pipeline faz, para as quatro plataformas da RN-ABERTO-006) e a pasta publicada não pode ter nenhum arquivo do driver da IBM: nem
 /// o assembly gerenciado, nem a árvore nativa `clidriver`, nem o executável de teste do pacote, nem os arquivos de licença dele. O
 /// driver continua referenciado, só para compilar; este teste é o que acusa a referência que voltar a copiar alguma coisa.
+/// As opções repetem as do `publishArgs` (`src/client/scripts/api-layout.mjs`), a fonte única do que a pipeline publica, e a API tem de
+/// sair pré-compilada (RN-API-006).
 ///
 /// A publicação é feita numa cópia dos fontes numa pasta temporária, para não mexer no `obj` da árvore de quem roda os testes. São
 /// quatro publicações completas, alguns minutos ao todo: `--filter "TestCategory!=Publish"` as deixa de fora.
@@ -54,12 +57,19 @@ public sealed class PublishTests
     {
         var output = Path.Combine(_copy, "publicado", runtime);
 
-        var (exitCode, log) = await RunDotnetAsync("publish", "Prism.Api", "-c", "Release", "-r", runtime, "--self-contained", "true", "-p:RestoreLockedMode=true", "--disable-build-servers", "-nologo", "-o", output);
+        var (exitCode, log) = await RunDotnetAsync("publish", "Prism.Api", "-c", "Release", "-r", runtime, "--self-contained", "true", "-p:PublishReadyToRun=true", "-p:RestoreLockedMode=true", "--disable-build-servers", "-nologo", "-o", output);
 
         Assert.That(exitCode, Is.Zero, log);
         Assert.That(File.Exists(Path.Combine(output, "Prism.Api.dll")), Is.True, "a API foi publicada");
         Assert.That(File.Exists(Path.Combine(output, "Npgsql.dll")), Is.False, "o driver do PostgreSQL é sob demanda e não vai no pacote");
         Assert.That(File.Exists(Path.Combine(output, "MySqlConnector.dll")), Is.False, "o driver do MySQL é sob demanda e não vai no pacote");
+
+        // RN-API-006: o cabeçalho nativo só existe num assembly pré-compilado.
+        foreach (var assembly in new[] { "Prism.Api.dll", "Prism.Infrastructure.dll" })
+        {
+            using var reader = new PEReader(File.OpenRead(Path.Combine(output, assembly)));
+            Assert.That(reader.PEHeaders.CorHeader!.ManagedNativeHeaderDirectory.Size, Is.GreaterThan(0), $"{assembly} não foi pré-compilado");
+        }
 
         var ibmFiles = IbmFilePatterns.SelectMany(pattern => Directory.EnumerateFileSystemEntries(output, pattern, new EnumerationOptions { RecurseSubdirectories = true, MatchCasing = MatchCasing.CaseInsensitive })).Select(path => Path.GetRelativePath(output, path)).ToArray();
         Assert.That(ibmFiles, Is.Empty, "nenhum arquivo do driver da IBM na pasta publicada");

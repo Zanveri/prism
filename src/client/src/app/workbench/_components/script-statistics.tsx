@@ -1,9 +1,11 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 
 import { locale } from "@/lib/i18n";
 import { cn } from "@/lib/utils/cn";
 
-import { commandHead, commandHint, entriesOf, scriptResultCap, scriptTotals, statisticsRange, type ScriptEntry, type ScriptEntryStatus, type ScriptRun } from "../_lib/script-run";
+import { commandHead, commandHint, entriesOf, entryAt, scriptResultCap, scriptTotals, statisticsRange, type ScriptEntry, type ScriptEntryStatus, type ScriptRun } from "../_lib/script-run";
+import { observeRenderedOffset } from "../_lib/row-measure";
 import { scriptRunCopy } from "../_lib/script-run.copy";
 import type { RunTarget } from "../_lib/use-query-runner";
 import { SentSqlButton } from "./sent-sql-button";
@@ -123,13 +125,38 @@ export const ScriptStatistics = memo(function ScriptStatistics({ run, onViewSent
   return <StatisticsTable run={useCoalescedRun(run)} onViewSent={onViewSent} />;
 });
 
+/** Limiar acima do qual a tabela final das Estatísticas virtualiza as linhas no navegador (evita milhares de `<tr>` no DOM). */
+const statisticsVirtualizeThreshold = 100;
+
 /** A tabela e os totais de um script. Memorizada: o mesmo script não a redesenha. */
 const StatisticsTable = memo(function StatisticsTable({ run, onViewSent }: { run: ScriptRun; onViewSent?: (target: RunTarget) => void }) {
   const totals = scriptTotals(run);
   const { from, to } = statisticsRange(run);
+  const count = Math.max(0, to - from);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [hasScrollHost, setHasScrollHost] = useState(false);
+
+  useEffect(() => {
+    if (scrollRef.current !== null) setHasScrollHost(true);
+  }, []);
+
+  const virtualized = hasScrollHost && count > statisticsVirtualizeThreshold;
+  // eslint-disable-next-line react-hooks/incompatible-library -- o virtualizador devolve funções que não se memorizam; nada aqui depende disso.
+  const virtualizer = useVirtualizer({
+    enabled: virtualized,
+    count,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (offset) => (entryAt(run, from + offset).error !== null ? 88 : 29),
+    overscan: 12,
+    observeElementOffset: observeRenderedOffset,
+  });
+
+  const virtualItems = virtualized ? virtualizer.getVirtualItems() : [];
+  const topPadding = virtualItems.length > 0 ? virtualItems[0].start : 0;
+  const bottomPadding = virtualItems.length > 0 ? Math.max(0, virtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end) : 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4 text-xs">
+    <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-auto p-4 text-xs">
       <table className="w-full table-fixed border-collapse text-left">
         <caption className="sr-only">{copy.caption}</caption>
         <colgroup>
@@ -160,9 +187,28 @@ const StatisticsTable = memo(function StatisticsTable({ run, onViewSent }: { run
         </thead>
         <tbody>
           {from === 0 ? null : <NoteRow text={copy.before(from)} />}
-          {entriesOf(run, from, to).map((entry, offset) => (
-            <StatisticsRow key={from + offset} entry={entry} number={from + offset + 1} current={run.current === from + offset} onViewSent={onViewSent} />
-          ))}
+          {virtualized ? (
+            <>
+              {topPadding > 0 ? (
+                <tr aria-hidden="true">
+                  <td colSpan={5} style={{ height: topPadding, padding: 0, border: 0 }} />
+                </tr>
+              ) : null}
+              {virtualItems.map((virtualRow) => {
+                const index = from + virtualRow.index;
+                return <StatisticsRow key={index} entry={entryAt(run, index)} number={index + 1} current={run.current === index} onViewSent={onViewSent} />;
+              })}
+              {bottomPadding > 0 ? (
+                <tr aria-hidden="true">
+                  <td colSpan={5} style={{ height: bottomPadding, padding: 0, border: 0 }} />
+                </tr>
+              ) : null}
+            </>
+          ) : (
+            entriesOf(run, from, to).map((entry, offset) => (
+              <StatisticsRow key={from + offset} entry={entry} number={from + offset + 1} current={run.current === from + offset} onViewSent={onViewSent} />
+            ))
+          )}
           {to === run.size ? null : <NoteRow text={copy.after(run.size - to)} />}
         </tbody>
       </table>

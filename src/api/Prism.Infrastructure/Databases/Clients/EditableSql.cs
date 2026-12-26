@@ -1,5 +1,6 @@
 using Prism.Core.Extensions;
 using Prism.Infrastructure.Databases.Models;
+using System.Globalization;
 using System.Resources;
 using System.Text;
 
@@ -357,7 +358,7 @@ internal static class EditableSql
 
         return dialect switch
         {
-            ESqlDialect.Db2 => token.Text.ToUpperInvariant(),
+            _ when dialect.UsesDb2Rules() => token.Text.ToUpperInvariant(),
             ESqlDialect.Informix => token.Text.ToLowerInvariant(),
             ESqlDialect.MySql => token.Text,
             _ => string.Create(token.Text.Length, token.Text, (characters, text) =>
@@ -369,7 +370,7 @@ internal static class EditableSql
     }
 
     private static string Quote(string name, ESqlDialect dialect)
-        => dialect == ESqlDialect.MySql
+        => dialect.QuotesNamesWithBackticks()
             ? $"`{name.Replace("`", "``", StringComparison.Ordinal)}`"
             : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
@@ -400,83 +401,65 @@ internal static class EditableSql
     }
 
     /// <summary>
-    /// O texto fora de comentário, pedaço por pedaço: a palavra (com `$` no meio, como os três bancos aceitam num nome), o identificador
-    /// entre aspas (com o conteúdo, a aspa dobrada desfeita), o texto (em qualquer forma: `'...'`, `E'...'`, `X'...'`, `U&amp;'...'` e o
-    /// `$marca$` do PostgreSQL) e cada outro caractere que não é espaço, com a posição de cada um no texto. É também o leitor do filtro
+    /// O texto fora de comentário, pedaço por pedaço: a palavra (com `$` no meio, que os bancos aceitam num nome), o identificador entre aspas (com o
+    /// conteúdo, a aspa dobrada desfeita), o texto (em qualquer forma: `'...'`, `E'...'`, `X'...'`, `U&amp;'...'`, `$marca$`) e cada outro caractere que não é
+    /// espaço, com a posição de cada um no texto. O que é comentário, texto e nome em cada banco é a tabela <see cref="SqlLexis"/>. É também o leitor do filtro
     /// do resultado (<see cref="SqlFilter"/>), que junta o filtro ao comando pelas posições, e o da leitura do somente leitura (<see cref="ReadOnlySql"/>).
     /// </summary>
-    /// <param name="asTheDriver">O comentário de bloco como o driver da IBM o lê, e não como o banco (<see cref="SqlText.SkipComment"/>): no Db2 as duas leituras divergem.</param>
+    /// <param name="asTheDriver">O comentário de bloco como o driver da IBM o lê, e não como o banco (<see cref="SqlLexis.Of"/>): no Db2 as duas leituras divergem.</param>
     internal static IEnumerable<Token> Lex(string sql, ESqlDialect dialect, bool asTheDriver = false)
+        => Lex(sql, SqlLexis.Of(dialect, asTheDriver));
+
+    /// <summary>O mesmo, com as regras de léxico dadas.</summary>
+    internal static IEnumerable<Token> Lex(string sql, SqlLexis lexis)
     {
         var position = 0;
 
+        // O sinal de moeda de fora do ASCII separa a palavra onde ele é um número; o `$` nunca começa uma, e no meio é parte do nome.
+        bool IsSignOutsideAscii(char character)
+            => lexis.CurrencySigns && character > '~' && SqlText.IsCurrencySign(character);
+
         while (position < sql.Length)
         {
-            var character = sql[position];
-            if (char.IsWhiteSpace(character))
-            {
-                position++;
-                continue;
-            }
-
-            if (SqlText.SkipComment(sql, position, dialect, asTheDriver) is var afterComment && afterComment > position)
-            {
-                position = afterComment;
-                continue;
-            }
-
             var start = position;
-            if (character == '\'')
+            if (sql[position] is ' ' or (>= '\t' and <= '\r') || (lexis.WideSpaces && char.IsWhiteSpace(sql[position])))
+                position++;
+            else if (SqlText.SpanAt(sql, position, lexis) is { Kind: not ESqlSpan.None } span)
             {
-                position = SqlText.SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.MySql);
-                yield return new Token(ETokenKind.Text, sql[start..position], string.Empty, start, position);
+                position = span.End;
+                if (span.Kind == ESqlSpan.Text)
+                    yield return new Token(ETokenKind.Text, sql[start..position], string.Empty, start, position);
+                else if (span.Kind == ESqlSpan.Name)
+                    yield return new Token(ETokenKind.Identifier, NameIn(sql, start, span), string.Empty, start, position);
             }
-            else if (character == '"')
+            else if (SqlText.IsWordCharacter(sql[position]) && !IsSignOutsideAscii(sql[position]))
             {
-                position = SqlText.SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.MySql);
-                var closed = position - 1 > start && sql[position - 1] == '"';
-                var content = sql[(start + 1)..(closed ? position - 1 : position)];
-                yield return new Token(ETokenKind.Identifier, content.Replace("\"\"", "\"", StringComparison.Ordinal), string.Empty, start, position);
-            }
-            else if (dialect == ESqlDialect.MySql && character == '`')
-            {
-                position = SqlText.SkipQuoted(sql, position, backslashEscapes: false);
-                var closed = position - 1 > start && sql[position - 1] == '`';
-                var content = sql[(start + 1)..(closed ? position - 1 : position)];
-                yield return new Token(ETokenKind.Identifier, content.Replace("``", "`", StringComparison.Ordinal), string.Empty, start, position);
-            }
-            else if (dialect == ESqlDialect.PostgreSql && character == '$' && SqlText.SkipDollarQuoted(sql, position) is var afterDollar && afterDollar > position + 1)
-            {
-                position = afterDollar;
-                yield return new Token(ETokenKind.Text, sql[start..position], string.Empty, start, position);
-            }
-            else if (SqlText.IsWordCharacter(character))
-            {
-                while (position < sql.Length && (SqlText.IsWordCharacter(sql[position]) || sql[position] == '$'))
+                while (position < sql.Length && (SqlText.IsWordCharacter(sql[position]) || sql[position] == '$') && !IsSignOutsideAscii(sql[position]))
                     position++;
 
                 var word = sql[start..position];
-
-                // O prefixo de um texto (`E'...'`, `N'...'`, `X'...'`, `B'...'`, `U&'...'`): o texto vai junto, e a barra só escapa no `E` do PostgreSQL.
-                if (word.Length == 1 && position < sql.Length && sql[position] == '\'')
-                {
-                    position = SqlText.SkipQuoted(sql, position, backslashEscapes: dialect == ESqlDialect.PostgreSql && word is "E" or "e");
-                    yield return new Token(ETokenKind.Text, sql[start..position], string.Empty, start, position);
-                }
-                else if (word is "U" or "u" && position + 1 < sql.Length && sql[position] == '&' && sql[position + 1] == '\'')
-                {
-                    position = SqlText.SkipQuoted(sql, position + 1, backslashEscapes: false);
-                    yield return new Token(ETokenKind.Text, sql[start..position], string.Empty, start, position);
-                }
-                else
-                    yield return new Token(ETokenKind.Word, word, Ascii.IsValid(word) ? word.ToUpperInvariant() : word, start, position);
+                yield return new Token(ETokenKind.Word, word, Ascii.IsValid(word) ? word.ToUpperInvariant() : word, start, position);
             }
             else
             {
-                position++;
-                yield return new Token(ETokenKind.Symbol, character.ToString(), character.ToString(), start, position);
+                var symbol = sql[position++].ToString();
+                yield return new Token(ETokenKind.Symbol, symbol, symbol, start, position);
             }
         }
+    }
+
+    /// <summary>O nome sem o que o delimita, com o fecho dobrado desfeito (`""`, ` `` `, `]]`).</summary>
+    private static string NameIn(string sql, int start, SqlSpan span)
+    {
+        var content = sql[(start + 1)..(span.Closed ? span.End - 1 : span.End)];
+        var close = sql[start] switch
+        {
+            '[' => "]",
+            '"' or '`' => sql[start].ToString(),
+            _ => null
+        };
+
+        return close is null ? content : content.Replace(close + close, close, StringComparison.Ordinal);
     }
 
     internal enum ETokenKind

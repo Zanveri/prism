@@ -150,9 +150,9 @@ describe("selectAllSql: o texto exato, nos três bancos (RN-TABELA-002)", () => 
 
 describe("quoteIdentifier: o nome de uma coluna no texto do comando", () => {
   it("entre aspas, com a aspa dobrada, e só isso", () => {
-    expect(quoteIdentifier("refugo")).toBe('"refugo"');
-    expect(quoteIdentifier('a"b')).toBe('"a""b"');
-    expect(quoteIdentifier("Meu Nome")).toBe('"Meu Nome"');
+    expect(quoteIdentifier("refugo", 1)).toBe('"refugo"');
+    expect(quoteIdentifier('a"b', 1)).toBe('"a""b"');
+    expect(quoteIdentifier("Meu Nome", 1)).toBe('"Meu Nome"');
   });
 });
 

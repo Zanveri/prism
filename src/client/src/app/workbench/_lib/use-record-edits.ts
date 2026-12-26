@@ -80,13 +80,16 @@ import {
   noEdits,
   pendingCell,
   pendingCount,
+  pushEditHistory,
   referenceOf,
   removeNewRows,
   savedResultOf,
+  undoLastEdit,
   undoWhere,
   undoWholeColumns,
   withColumnsWritten,
   withoutApplied,
+  type EditHistory,
   type EditValue,
   type PendingEdits,
   type PlannedChanges,
@@ -102,8 +105,11 @@ import { recall, remember } from "./tab-memory";
 import { nextSort, type RecordsSort } from "./table-sql";
 import { withUncommitted } from "./transaction";
 import { unsavedEdits } from "./unsaved-edits";
+import { rememberedVirtualKeysFor, rememberVirtualKey, virtualKeyConfigurableTable, virtualKeyHeadersOf, virtualKeyNeededFor } from "./virtual-key";
+import { virtualKeyCopy } from "./virtual-key.copy";
 import { wholeColumnQuestion } from "./whole-column-question";
 import { isBusyState, isPersonBusy, type LoadMoreOutcome, type QueryRunner, type RowsState, type RunnerState } from "./use-query-runner";
+import type { OpenVirtualKeyDialog } from "../_components/virtual-key-dialog";
 
 const copy = recordsCopy.edit;
 const selectionCopy = gridSelectionCopy;
@@ -463,8 +469,27 @@ const countReachedTheSession = (error: { code: string }) => !countRefusedBeforeT
 /** RN-SQL-017: as recusas com que as células pedidas ficam cortadas, sem o aviso central: o resultado mudou, a sessão caiu, a célula está fora dele. */
 const cellRefusals = ["RESULT_NOT_FOUND", "DATABASE_SESSION_NOT_FOUND", "CELLS_INVALID"];
 
-/** Quantos valores completos buscados para o painel "Valor" (`F7`) ficam lembrados na aba. */
+/** Quantos valores completos buscados para o painel "Valor" (`F7`) ficam lembrados na aba, e o teto total em bytes UTF-16 (8 MiB). */
 const fullCellValuesKept = 64;
+const fullCellValuesMaxBytes = 8 * 1024 * 1024;
+
+/** Limita o cache de valores completos tanto por quantidade de entradas quanto por orçamento em bytes (evitando reter vários CLOBs grandes por aba). */
+function withBoundedFullCellValue(prev: ReadonlyMap<string, string>, key: string, full: string): ReadonlyMap<string, string> {
+  if (prev.get(key) === full) return prev;
+  const next = new Map(prev);
+  next.delete(key);
+  next.set(key, full);
+  let totalBytes = 0;
+  for (const value of next.values()) totalBytes += value.length * 2;
+  while (next.size > 1 && (next.size > fullCellValuesKept || totalBytes > fullCellValuesMaxBytes)) {
+    const oldest = next.keys().next().value;
+    if (oldest === undefined) break;
+    const removed = next.get(oldest);
+    next.delete(oldest);
+    if (removed !== undefined) totalBytes -= removed.length * 2;
+  }
+  return next;
+}
 
 /** A chave de uma célula lida no resultado da API (`resultId:resultRow:column`), para guardar o valor completo buscado pelo painel "Valor". */
 function fullCellKeyOf(shown: RowsState | null, row: number, column: number): string | null {
@@ -545,6 +570,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
 
   const [stored, setStored] = useState(() => recall(tabId, "edits") ?? null);
   const edits: PendingEdits = stored !== null && stored.resultId === resultId ? stored.edits : noEdits;
+  const history: EditHistory = stored !== null && stored.resultId === resultId ? (stored.history ?? []) : [];
   const [answer, setAnswer] = useState<TargetAnswer | null>(null);
   const known = answer !== null && answer.resultId === resultId ? answer : null;
   const target = known?.target ?? null;
@@ -588,6 +614,9 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const menu: OpenCellMenu | null = menuState !== null && menuState.resultId === resultId ? menuState : null;
   const [preview, setPreview] = useState<EditPreview | null>(null);
   const [question, setQuestion] = useState<{ count: number; proceed: () => void; rereads: boolean } | null>(null);
+  const [virtualKeyPrompt, setVirtualKeyPrompt] = useState<{ resultId: string | null; table: number; onApplied?: () => void } | null>(null);
+  const [applyingVirtualKey, setApplyingVirtualKey] = useState(false);
+  const activeVirtualKeyPrompt = virtualKeyPrompt !== null && virtualKeyPrompt.resultId === resultId ? virtualKeyPrompt : null;
   // RN-GRADE-013: o diálogo "Filtrar por valor…" e o campo do "Personalizado", com o que cada um precisa para juntar a condição ao campo.
   const [valueFilter, setValueFilter] = useState<{ cell: GridCell; values: DistinctValue[]; rows: number; more: boolean } | null>(null);
   const [customFilter, setCustomFilter] = useState<{ cell: GridCell; operator: CompareOperator; point: { x: number; y: number }; problem: string | null } | null>(null);
@@ -604,7 +633,32 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   // RN-GRADE-023: o carregar das linhas que faltam, que a faixa mostra ("Carregando as linhas que faltam… 1.400 linhas") e deixa cancelar.
   const [loadingRest, setLoadingRest] = useState<string | null>(null);
   const [valueViewerOpen, setValueViewerOpen] = useState(false);
-  const [fullCellValues, setFullCellValues] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [fullCellCache, setFullCellCache] = useState<{ resultId: string | null; values: ReadonlyMap<string, string> }>(() => ({
+    resultId,
+    values: new Map(),
+  }));
+  if (fullCellCache.resultId !== resultId) {
+    if (resultId === null) {
+      setFullCellCache({ resultId: null, values: fullCellCache.values.size === 0 ? fullCellCache.values : new Map() });
+    } else if (fullCellCache.values.size === 0) {
+      setFullCellCache({ resultId, values: fullCellCache.values });
+    } else {
+      const keptIds = new Set<string>([resultId]);
+      const scriptState = runner.script.getState();
+      if (scriptState !== null) {
+        for (const item of scriptState.results) {
+          if (item.rows.resultId) keptIds.add(item.rows.resultId);
+        }
+      }
+      const next = new Map<string, string>();
+      for (const [entryKey, entryValue] of fullCellCache.values) {
+        const prefix = entryKey.slice(0, entryKey.indexOf(":"));
+        if (keptIds.has(prefix)) next.set(entryKey, entryValue);
+      }
+      setFullCellCache({ resultId, values: next });
+    }
+  }
+  const fullCellValues = fullCellCache.values;
   const loadingRef = useRef<AbortController | null>(null);
 
   // RN-EDIT-002: numa junção, a pendência de uma linha de uma tabela aparece em todas as linhas da grade que a mostram.
@@ -614,6 +668,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const count = pendingCount(edits);
   const columnHints = useMemo(() => columnHintsOf(target), [target]);
   const columnDescriptions = useMemo(() => (target === null ? null : target.columns.map((column) => column.comment ?? null)), [target]);
+  const columnVirtualKeys = useMemo(() => (shown === null ? null : virtualKeyHeadersOf(target, shown.columns)), [shown, target]);
   // RN-EDIT-018: a coluna inteira pendente, por coluna, o mesmo mapa enquanto as pendências não mudam (a grade o passa a todas as linhas).
   const shownColumns = shown?.columns ?? null;
   const columnPending = useMemo(() => (shownColumns === null ? null : columnPendingOf(edits, shownColumns, engine)), [edits, shownColumns, engine]);
@@ -622,9 +677,9 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const columnReadOnly = useMemo(() => (subject === "result" && target !== null ? target.columns.map((column) => !column.editable) : null), [subject, target]);
 
   // Tudo o que as ações leem depois de um `await`: o estado de agora, e não o da renderização em que a ação começou.
-  const latest = useRef({ shown, resultId, edits, target, readOnlyReason, busy, personBusy, saving, active, selection, layout, scope, building: building !== null });
+  const latest = useRef({ shown, resultId, edits, history, target, readOnlyReason, busy, personBusy, saving, active, selection, layout, scope, building: building !== null });
   useEffect(() => {
-    latest.current = { shown, resultId, edits, target, readOnlyReason, busy, personBusy, saving, active, selection, layout, scope, building: building !== null };
+    latest.current = { shown, resultId, edits, history, target, readOnlyReason, busy, personBusy, saving, active, selection, layout, scope, building: building !== null };
   });
 
   /**
@@ -665,12 +720,18 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const asking = useRef<{ resultId: string; promise: Promise<EditTarget | null> } | null>(null);
 
   const putEdits = useCallback(
-    (next: PendingEdits) => {
+    (next: PendingEdits, mode: { kind: "record" } | { kind: "replace"; history: EditHistory } | { kind: "reset" } = { kind: "record" }) => {
       const id = latest.current.resultId;
       if (id === null) return;
-      const value = { resultId: id, edits: next };
+      const nextHistory: EditHistory =
+        mode.kind === "reset"
+          ? []
+          : mode.kind === "replace"
+            ? mode.history
+            : pushEditHistory(latest.current.edits, next, latest.current.history);
+      const value = { resultId: id, edits: next, history: nextHistory };
       // A grade de agora também: a linha nova acrescentada aqui já é uma posição que a seleção acha, antes da renderização seguinte.
-      latest.current = { ...latest.current, edits: next, layout: { ...latest.current.layout, added: next.added.map((row) => row.id) } };
+      latest.current = { ...latest.current, edits: next, history: nextHistory, layout: { ...latest.current.layout, added: next.added.map((row) => row.id) } };
       remember(tabId, "edits", value);
       setStored(value);
     },
@@ -724,9 +785,15 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       const stillShown = latest.current.resultId === id;
       if (result === null) return null;
       if (result.ok) {
-        setAnswer({ resultId: id, target: result.data, readOnly: null });
-        if (stillShown) latest.current = { ...latest.current, target: result.data };
-        return result.data;
+        let resolved = result.data;
+        const remembered = rememberedVirtualKeysFor(resolved, connectionId, database);
+        if (remembered !== null) {
+          const withVirtual = await throughMutationCache(queryClient, () => editTargetOrRefuse(sessionId, id, catalogSessionId, remembered)).catch(() => null);
+          if (withVirtual !== null && withVirtual.ok) resolved = withVirtual.data;
+        }
+        setAnswer({ resultId: id, target: resolved, readOnly: null });
+        if (stillShown) latest.current = { ...latest.current, target: resolved };
+        return resolved;
       }
       // RN-PROT-002: a conexão que passou a ser somente leitura depois de o resultado chegar responde como o resultado só leitura, com o motivo da página.
       if (result.error.code === "RESULT_NOT_EDITABLE" || result.error.code === "CONNECTION_READ_ONLY") {
@@ -1142,6 +1209,65 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     void writeClipboard(numbers.join("\n"), toast, () => toast.success(selectionCopy.numbers.copied(numbers.length)));
   }, [toast, loadRest]);
 
+  /** Aplica ou remove a chave primária virtual de uma tabela sem chave real no resultado atual. */
+  const updateVirtualKey = useCallback(
+    async (tableIndex: number, columns: number[] | null, onApplied?: () => void) => {
+      const { resultId: id, target: current } = latest.current;
+      const sessionId = sessionOfShown();
+      if (id === null || sessionId === null || current === null) return;
+      const table = current.tables[tableIndex];
+      if (table === undefined) return;
+
+      const nextVirtualKeys = current.tables
+        .map((item, idx) => {
+          if (idx === tableIndex) return columns === null || columns.length === 0 ? null : { table: idx, columns };
+          return item.virtualKey === true ? { table: idx, columns: [...item.key] } : null;
+        })
+        .filter((item): item is { table: number; columns: number[] } => item !== null);
+
+      const catalogSessionId = connectionId === null ? null : (queryClient.getQueryData<DatabaseSession>(databaseSessionKey(connectionId, database))?.id ?? null);
+      setApplyingVirtualKey(true);
+      try {
+        const result = await throughMutationCache(queryClient, () => editTargetOrRefuse(sessionId, id, catalogSessionId, nextVirtualKeys)).catch(() => null);
+        if (result === null || latest.current.resultId !== id) return;
+        if (!result.ok) {
+          setBanner({ resultId: id, failure: { headline: subject === "result" ? copy.checkResultFailed : copy.checkFailed, detail: result.error.detail ?? result.error.title, origin: null, column: null, applied: 0, written: false }, failedRow: null, notice: null });
+          return;
+        }
+        const chosenNames = columns === null ? [] : columns.map((colIndex) => current.columns[colIndex]?.baseColumn).filter((name): name is string => name != null);
+        rememberVirtualKey(connectionId, database, table.schema, table.name, chosenNames);
+        setAnswer({ resultId: id, target: result.data, readOnly: null });
+        latest.current = { ...latest.current, target: result.data };
+        say(null);
+        setVirtualKeyPrompt(null);
+        if (columns !== null && columns.length > 0) onApplied?.();
+      } finally {
+        setApplyingVirtualKey(false);
+      }
+    },
+    [sessionOfShown, connectionId, database, queryClient, subject, say],
+  );
+
+  /** Abre o diálogo de chave virtual para a tabela quando ela não tem PK real e aceita chave virtual. */
+  const retryActionsRef = useRef<{
+    whenEditable?: (cell: GridCell, act: () => void, from?: string | null) => Promise<void>;
+    whenScopeEditable?: (cell: GridCell, act: (scope: OpenScope) => void, from?: string | null) => Promise<void>;
+    newRow?: () => Promise<void>;
+    removeRows?: (rows: readonly number[], from?: string | null) => Promise<void>;
+    duplicateRows?: (rows: readonly number[], from?: string | null) => Promise<void>;
+  }>({});
+
+  const promptVirtualKeyIfNeeded = useCallback(
+    (known: EditTarget | null, column: number | undefined, from: string | null, onApplied: () => void): boolean => {
+      if (latest.current.readOnlyReason !== null || latest.current.busy || latest.current.saving) return false;
+      const tableIndex = virtualKeyNeededFor(known, column);
+      if (tableIndex === null) return false;
+      setVirtualKeyPrompt({ resultId: from, table: tableIndex, onApplied });
+      return true;
+    },
+    [],
+  );
+
   /**
    * A ação que precisa da célula editável: pergunta o alvo, confere, e só então age; senão a faixa diz por quê. A recusa que não depende do alvo (a aba
    * ocupada, o resultado só leitura) sai antes, sem perguntar à API por um resultado que está para mudar. `from` é o resultado da célula (por padrão, o da
@@ -1150,20 +1276,26 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const whenEditable = useCallback(async (cell: GridCell, act: () => void, from: string | null = latest.current.resultId) => {
     if (moved(from)) return;
     const early = accessOf(cell);
-    if (!early.editable) return say(early.reason);
+    if (!early.editable) {
+      if (promptVirtualKeyIfNeeded(latest.current.target, cell.column, from, () => void retryActionsRef.current.whenEditable?.(cell, act, from))) return;
+      return say(early.reason);
+    }
     const release = hold();
     try {
       const known = await ensureTarget();
       if (moved(from)) return;
       const access = accessOf(cell, known);
-      if (!access.editable) return say(access.reason);
+      if (!access.editable) {
+        if (promptVirtualKeyIfNeeded(known, cell.column, from, () => void retryActionsRef.current.whenEditable?.(cell, act, from))) return;
+        return say(access.reason);
+      }
       if (known === null) return;
       say(null);
       act();
     } finally {
       release();
     }
-  }, [ensureTarget, accessOf, say, hold, moved]);
+  }, [ensureTarget, accessOf, say, hold, moved, promptVirtualKeyIfNeeded]);
 
   /** As linhas pela identidade (RN-GRADE-001): as ações que perguntam o alvo antes de agir as acham de novo depois, mesmo que a grade tenha mudado no meio. */
   const refsOf = useCallback((rows: readonly number[]): RowRef[] => rows.flatMap((row) => refAt(latest.current.layout, row) ?? []), []);
@@ -1201,14 +1333,20 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       if (moved(from)) return;
       const tableColumn = (known: EditTarget | null) => accessOf(cell, known, null);
       const early = tableColumn(latest.current.target);
-      if (!early.editable) return say(early.reason);
+      if (!early.editable) {
+        if (promptVirtualKeyIfNeeded(latest.current.target, cell.column, from, () => void retryActionsRef.current.whenScopeEditable?.(cell, act, from))) return;
+        return say(early.reason);
+      }
       const refs = scope.kind === "cells" ? refsOf(scope.rows) : [];
       const release = hold();
       try {
         const known = await ensureTarget();
         if (moved(from)) return;
         const access = tableColumn(known);
-        if (!access.editable) return say(access.reason);
+        if (!access.editable) {
+          if (promptVirtualKeyIfNeeded(known, cell.column, from, () => void retryActionsRef.current.whenScopeEditable?.(cell, act, from))) return;
+          return say(access.reason);
+        }
         if (known === null) return;
         const current = latest.current.shown;
         if (current === null) return;
@@ -1226,7 +1364,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
         release();
       }
     },
-    [scopeAt, whenEditable, moved, accessOf, say, refsOf, positionsOf, hold, ensureTarget, rowOf, labelOf],
+    [scopeAt, whenEditable, moved, accessOf, say, refsOf, positionsOf, hold, ensureTarget, rowOf, labelOf, promptVirtualKeyIfNeeded],
   );
 
   /**
@@ -1358,14 +1496,20 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     const from = latest.current.resultId;
     if (latest.current.building) return say(multi.applyingBusy);
     const early = newRowAccess(latest.current.readOnlyReason, latest.current.target, latest.current.saving || latest.current.busy);
-    if (!early.editable) return say(early.reason);
+    if (!early.editable) {
+      if (promptVirtualKeyIfNeeded(latest.current.target, undefined, from, () => void retryActionsRef.current.newRow?.())) return;
+      return say(early.reason);
+    }
     const release = hold();
     try {
       const known = await ensureTarget();
       if (moved(from)) return;
       const { readOnlyReason: reason, busy: running, saving: writing, shown: current } = latest.current;
       const access = newRowAccess(reason, known, writing || running);
-      if (!access.editable) return say(access.reason);
+      if (!access.editable) {
+        if (promptVirtualKeyIfNeeded(known, undefined, from, () => void retryActionsRef.current.newRow?.())) return;
+        return say(access.reason);
+      }
       if (known === null || current === null) return;
 
       const { edits: next } = addRow(latest.current.edits);
@@ -1377,7 +1521,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     } finally {
       release();
     }
-  }, [ensureTarget, putEdits, say, setActive, hold, moved]);
+  }, [ensureTarget, putEdits, say, setActive, hold, moved, promptVirtualKeyIfNeeded]);
 
   /**
    * RN-EDIT-014 e 015: "Excluir linha(s)" sobre as linhas `rows` (as da seleção): marca as lidas para exclusão, que ficam riscadas, e tira da grade as novas.
@@ -1391,7 +1535,10 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     if (moved(from) || rows.length === 0) return;
     if (latest.current.building) return say(multi.applyingBusy);
     const early = deleteRowsAccess(selectedRowsOf(latest.current.shown, latest.current.edits, rows), latest.current.readOnlyReason, latest.current.target, latest.current.saving || latest.current.busy);
-    if (!early.editable) return say(early.reason);
+    if (!early.editable) {
+      if (promptVirtualKeyIfNeeded(latest.current.target, undefined, from, () => void retryActionsRef.current.removeRows?.(rows, from))) return;
+      return say(early.reason);
+    }
     const refs = refsOf(rows);
     if (refs.length === 0) return;
     const release = hold();
@@ -1402,7 +1549,10 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       const positions = positionsOf(refs);
       if (positions.length === 0) return;
       const access = deleteRowsAccess(selectedRowsOf(current, latest.current.edits, positions), reason, known, writing || running);
-      if (!access.editable) return say(access.reason);
+      if (!access.editable) {
+        if (promptVirtualKeyIfNeeded(known, undefined, from, () => void retryActionsRef.current.removeRows?.(rows, from))) return;
+        return say(access.reason);
+      }
       if (known === null || current === null) return;
 
       const read = current.rows.length;
@@ -1429,7 +1579,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     } finally {
       release();
     }
-  }, [ensureTarget, putEdits, say, hold, moved, refsOf, positionsOf, updateSelection]);
+  }, [ensureTarget, putEdits, say, hold, moved, refsOf, positionsOf, updateSelection, promptVirtualKeyIfNeeded]);
 
   /** Cada "Duplicar linha" que busca os valores completos ganha uma vez: a busca nova cancela a anterior, que não é o "Cancelar" da pessoa. */
   const duplicating = useRef(0);
@@ -1447,7 +1597,10 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     if (moved(from) || rows.length === 0) return;
     if (latest.current.building) return say(multi.applyingBusy);
     const early = newRowAccess(latest.current.readOnlyReason, latest.current.target, latest.current.saving || latest.current.busy);
-    if (!early.editable) return say(early.reason);
+    if (!early.editable) {
+      if (promptVirtualKeyIfNeeded(latest.current.target, undefined, from, () => void retryActionsRef.current.duplicateRows?.(rows, from))) return;
+      return say(early.reason);
+    }
     const limit = duplicateRowsAccess(rows.length);
     if (!limit.editable) return say(limit.reason, "warning");
     const refs = refsOf(rows);
@@ -1457,7 +1610,10 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       if (moved(from)) return;
       const { readOnlyReason: reason, busy: running, saving: writing, shown: current, edits: pending } = latest.current;
       const access = newRowAccess(reason, known, writing || running);
-      if (!access.editable) return say(access.reason);
+      if (!access.editable) {
+        if (promptVirtualKeyIfNeeded(known, undefined, from, () => void retryActionsRef.current.duplicateRows?.(rows, from))) return;
+        return say(access.reason);
+      }
       if (known === null || current === null) return;
 
       const read = current.rows.length;
@@ -1514,7 +1670,11 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     } finally {
       release();
     }
-  }, [ensureTarget, valueAt, completeValues, putEdits, say, hold, moved, subject, refsOf, positionsOf, updateSelection]);
+  }, [ensureTarget, valueAt, completeValues, putEdits, say, hold, moved, subject, refsOf, positionsOf, updateSelection, promptVirtualKeyIfNeeded]);
+
+  useEffect(() => {
+    retryActionsRef.current = { whenEditable, whenScopeEditable, newRow, removeRows, duplicateRows };
+  }, [whenEditable, whenScopeEditable, newRow, removeRows, duplicateRows]);
 
   /** As linhas sobre as quais as ações de linha agem: as da seleção (as que têm uma célula escolhida), na ordem da grade (RN-GRADE-001). */
   const rowsNow = useCallback(() => selectedRows(latest.current.selection, latest.current.layout), []);
@@ -1574,7 +1734,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     // O recado da faixa é da última tentativa (o aviso do "Duplicar linha" fica até a próxima ação de edição, RN-EDIT-016).
     if (latest.current.saving) return say(reason ?? null);
     say(null);
-    if (next !== null) putEdits(next);
+    if (next !== null) putEdits(next, { kind: "reset" });
   }, [putEdits, say, undoPlan]);
 
   /**
@@ -1585,11 +1745,27 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     cancelBuild();
     setEditor(null);
     const hadNew = latest.current.edits.added.length > 0;
-    putEdits(noEdits);
+    putEdits(noEdits, { kind: "reset" });
     setBanner(noBanner);
     // As colunas inteiras ficam, com as linhas que ficaram (RN-GRADE-022).
     if (hadNew) updateSelection((held, grid) => afterRowsRemoved(held, grid));
   }, [setEditor, putEdits, updateSelection, cancelBuild]);
+
+  /**
+   * Ctrl+Z (Cmd+Z no macOS): desfaz a última alteração realizada na grade e, quando só resta uma
+   * alteração sobrando, descarta todas as alterações realizadas (`discard`).
+   */
+  const undoLast = useCallback(() => {
+    if (latest.current.building) return say(multi.applyingBusy);
+    if (latest.current.saving) return say(copy.readOnly(copy.reasons.busy));
+    const step = undoLastEdit(latest.current.edits, latest.current.history);
+    if (step.kind === "none") return;
+    if (step.kind === "discard") return discard();
+    const removedNew = step.edits.added.length < latest.current.edits.added.length;
+    say(null);
+    putEdits(step.edits, { kind: "replace", history: step.history });
+    if (removedNew) updateSelection((held, grid) => afterRowsRemoved(held, grid));
+  }, [discard, putEdits, say, updateSelection]);
 
   /** O aviso antes do Salvar (RN-PROT-001) em espera: um segundo Salvar não abre outro. */
   const confirming = useRef(false);
@@ -1643,7 +1819,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       const done = failure.applied + (failure.written ? 1 : 0);
       let left = done > 0 ? withoutApplied(pending, plan.origins, done) : pending;
       if (failure.whole === "uncertain") left = { ...left, columns: columnEditsOf(left).map((edit) => ({ ...edit, uncertain: true })) };
-      if (left !== pending) putEdits(left);
+      if (left !== pending) putEdits(left, { kind: "reset" });
       if (failure.whole !== undefined) {
         // A coluna inteira gravada, e por cima dela as alterações por linha gravadas depois dela (RN-EDIT-021), como a grade as mostrava.
         const written = failure.whole === "written" ? columnEditsOf(pending) : [];
@@ -1743,7 +1919,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
 
         runner.transaction.note(result.data.transaction);
         toast.success(withUncommitted(multi.saved(columns, rows, Math.max(result.data.applied - 1, 0)), runner.transaction.getState()));
-        putEdits(noEdits);
+        putEdits(noEdits, { kind: "reset" });
         setBanner(noBanner);
         const saved = savedResultOf(current, pending, current.columns.length);
         if (pending.deleted.length > 0 || pending.added.length > 0) updateSelection((held) => afterSave(held, { deleted: pending.deleted, read: current.rows.length, added: pending.added.map((row) => row.id) }));
@@ -1804,7 +1980,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       if (result.ok) {
         runner.transaction.note(result.data.transaction);
         toast.success(withUncommitted(copy.saved(result.data.applied), runner.transaction.getState()));
-        putEdits(noEdits);
+        putEdits(noEdits, { kind: "reset" });
         setBanner(noBanner);
         // RN-EDIT-009: numa junção, o valor salvo fica em todas as linhas que mostram a mesma linha da tabela.
         const saved = savedResultOf(current, isJoin(known) ? linkedCells(pending, current.rows, known) : pending, current.columns.length);
@@ -2176,7 +2352,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   // trocado) tira a pausa dela do executor. Também com mais de uma célula escolhida (RN-GRADE-001): a execução esqueceria a seleção antes do botão direito ou
   // do Ctrl+C; escolher uma célula só, ou o Esc, a liberam.
   const several = hasSeveralCells(selection, layout);
-  const gridInUse = count > 0 || editor !== null || menu !== null || valueFilter !== null || customFilter !== null || several || building !== null || saving;
+  const gridInUse = count > 0 || editor !== null || menu !== null || valueFilter !== null || customFilter !== null || activeVirtualKeyPrompt !== null || several || building !== null || saving;
   useEffect(() => {
     runner.autoRefresh.pause("editing", gridInUse || holds.current > 0);
   }, [runner, gridInUse, released]);
@@ -2239,16 +2415,9 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       if (controller.signal.aborted || !answer.ok) return;
       const full = answer.data[0];
       if (full === null || full === undefined) return;
-      setFullCellValues((prev) => {
-        if (prev.get(key) === full) return prev;
-        const next = new Map(prev);
-        next.set(key, full);
-        while (next.size > fullCellValuesKept) {
-          const oldest = next.keys().next().value;
-          if (oldest === undefined) break;
-          next.delete(oldest);
-        }
-        return next;
+      setFullCellCache((prev) => {
+        const nextValues = withBoundedFullCellValue(prev.values, key, full);
+        return nextValues === prev.values ? prev : { ...prev, values: nextValues };
       });
     });
     return () => controller.abort();
@@ -2331,6 +2500,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
           columnHints,
           columnDescriptions,
           columnReadOnly,
+          columnVirtualKeys,
           columnPending,
           onActivate: setActive,
           onEdit: openEditor,
@@ -2350,6 +2520,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
           ...(copyAs === undefined ? {} : { onCopyAdvanced: copyAdvanced }),
           onDeleteRows: deleteKey,
           onSave: saveByPerson,
+          onUndo: undoLast,
           onNewRow: () => void newRow(),
           onDuplicateRow: () => rowAction("duplicateRow"),
           onDeleteRow: () => rowAction("deleteRow"),
@@ -2414,6 +2585,21 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       building: building === null ? null : multi.applying(building.count),
       onCancelBuild: cancelBuild,
       readOnly: resultReadOnly(readOnlyReason, target),
+      virtualKey: (() => {
+        if (readOnlyReason !== null || target === null || shown === null) return null;
+        const tableIndex = virtualKeyConfigurableTable(target);
+        if (tableIndex === null) return null;
+        const table = target.tables[tableIndex];
+        const active = table.virtualKey === true;
+        const disabled = count > 0 || saving || busy !== false || applyingVirtualKey;
+        return {
+          label: active ? virtualKeyCopy.configureButton(table.key.length) : virtualKeyCopy.defineButton,
+          active,
+          disabled,
+          ...(count > 0 ? { title: virtualKeyCopy.pendingHint } : {}),
+          onClick: () => setVirtualKeyPrompt({ resultId, table: tableIndex }),
+        };
+      })(),
       notice: banner.notice,
       noticeTone: banner.tone ?? ("lock" as const),
       failure: banner.failure,
@@ -2447,7 +2633,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       customFilter === null || shown?.columns[customFilter.cell.column] === undefined
         ? null
         : ({
-            prefix: customPrefix(shown.columns[customFilter.cell.column], customFilter.operator),
+            prefix: customPrefix(filter?.engine, shown.columns[customFilter.cell.column], customFilter.operator),
             point: customFilter.point,
             problem: customFilter.problem,
             onApply: (typed) => {
@@ -2461,6 +2647,35 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
           } satisfies OpenCustomFilter),
     preview,
     closePreview: () => setPreview(null),
+    virtualKeyDialog: (() => {
+      if (activeVirtualKeyPrompt === null || target === null || shown === null) return null;
+      const table = target.tables[activeVirtualKeyPrompt.table];
+      if (table === undefined) return null;
+      const candidates = (table.virtualKeyCandidates ?? [])
+        .map((index) => {
+          const col = shown.columns[index];
+          const editCol = target.columns[index];
+          if (col === undefined) return null;
+          return {
+            index,
+            name: editCol?.baseColumn ?? col.name,
+            type: col.type,
+            nullable: editCol?.nullable ?? true,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+      if (candidates.length === 0) return null;
+      return {
+        tableName: table.name,
+        candidates,
+        initialColumns: table.virtualKey === true ? table.key : [],
+        hasActiveKey: table.virtualKey === true,
+        applying: applyingVirtualKey,
+        onApply: (columns: number[]) => void updateVirtualKey(activeVirtualKeyPrompt.table, columns, activeVirtualKeyPrompt.onApplied),
+        ...(table.virtualKey === true ? { onRemove: () => void updateVirtualKey(activeVirtualKeyPrompt.table, null) } : {}),
+        onClose: () => setVirtualKeyPrompt(null),
+      } satisfies OpenVirtualKeyDialog;
+    })(),
     question:
       question === null
         ? null

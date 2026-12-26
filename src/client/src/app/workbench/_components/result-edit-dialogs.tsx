@@ -15,6 +15,7 @@ import { GenerateSqlDialog } from "./generate-sql/generate-sql-dialog";
 import { SqlDialogConnection } from "./generate-sql/sql-dialog-connection";
 import { UnsavedEditsDialog } from "./unsaved-edits-dialog";
 import { ValueFilterDialog } from "./value-filter-dialog";
+import { VirtualKeyDialog } from "./virtual-key-dialog";
 
 /** Os itens do modelo do menu da célula como o `ContextMenu` os desenha; o item de submenu (o "Filtrar") leva os grupos dele, com os títulos. */
 function menuItemOf(item: CellMenuItem, choose: (action: CellMenuAction) => void): ContextMenuItem {
@@ -48,7 +49,7 @@ export type GridActionDialogs = { copyAs: Pick<CopyAs, "advanced" | "configure">
  *
  * Uma função, e não um componente: os elementos entram direto na árvore de quem chama (sem estado próprio), e o teste da vista os encontra.
  */
-export function resultEditDialogs(edits: Pick<RecordEdits, "menu" | "closeMenu" | "preview" | "closePreview" | "question" | "valueFilter" | "customFilter">, actions?: GridActionDialogs): ReactNode {
+export function resultEditDialogs(edits: Pick<RecordEdits, "menu" | "closeMenu" | "preview" | "closePreview" | "question" | "valueFilter" | "customFilter"> & Partial<Pick<RecordEdits, "virtualKeyDialog">>, actions?: GridActionDialogs): ReactNode {
   const choose = (action: CellMenuAction) => edits.menu?.onChoose(action);
 
   return (
@@ -67,6 +68,7 @@ export function resultEditDialogs(edits: Pick<RecordEdits, "menu" | "closeMenu" 
       {edits.customFilter === null ? null : <CustomFilterField {...edits.customFilter} />}
       {edits.preview === null ? null : <EditSqlDialog preview={edits.preview} onClose={edits.closePreview} />}
       {edits.question === null ? null : <UnsavedEditsDialog canSave {...edits.question} />}
+      {edits.virtualKeyDialog == null ? null : <VirtualKeyDialog {...edits.virtualKeyDialog} />}
       {actions?.copyAs.advanced == null ? null : <CopyAdvancedDialog {...actions.copyAs.advanced} />}
       {actions?.copyAs.configure == null ? null : <ConfigureCopyAsDialog {...actions.copyAs.configure} />}
       {actions?.generateSql.dialog == null || actions.engine === undefined ? null : (

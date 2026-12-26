@@ -46,6 +46,12 @@ describe("build-files", () => {
     expect(res.model.tables[0]?.name).toBe("item");
   });
 
+  it("o database_type de um banco que o Construir não gera não vira o destino: pergunta (RN-CONSTRUIR-059)", () => {
+    for (const type of ["MySQL", "sqlite", "SQL Server"]) {
+      expect(modelFromFile("loja.dbml", `Project loja {\n  database_type: '${type}'\n}\nTable pedido {\n  id int [pk]\n}\n`, null)).toEqual({ ok: false, needsEngine: true });
+    }
+  });
+
   it("modelFromFile com .sql sem destino devolve needsEngine", () => {
     const sql = "CREATE TABLE public.item (id bigint PRIMARY KEY);";
     const res = modelFromFile("estoque.sql", sql, null);

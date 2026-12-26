@@ -6,16 +6,17 @@ import { defaultDataFormat, formatCellValue, isCheckboxBooleanColumn, type DataF
 import { appFonts } from "@/app/settings/_lib/fonts";
 import type { GridZoom } from "@/app/settings/_lib/preferences";
 import type { ThemeId } from "@/app/settings/_lib/theme";
-import { ArrowDownIcon, ArrowsUpDownIcon, ArrowUpIcon, useHost } from "@/components/ui";
+import { ArrowDownIcon, ArrowsUpDownIcon, ArrowUpIcon, KeyIcon, useHost } from "@/components/ui";
+import type { Engine } from "@/components/ui/engine-tag";
 import { isElement } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
 import { isMacPlatform } from "@/lib/utils/platform";
 
 import { environmentAccent } from "../_lib/environment-accent";
-import { dropSlotAtX, formatDraggedColumns, identityOrder, isReordered, moveColumns, visualIndexOf } from "../_lib/grid-column-order";
+import { draggedColumnsForHeader, dropSlotAtX, formatDraggedColumns, identityOrder, isReordered, moveColumns, visualIndexOf } from "../_lib/grid-column-order";
 import { baseWidths, cellPadding, fitWidth } from "../_lib/grid-columns";
 import { movementOf, moveCell, type GridCell } from "../_lib/grid-cursor";
-import { copiesAdvanced, copiesCell, deletesRows, filterKey, rowMarkClasses, rowShortcut, savesEdits, selectsAll, selectsColumns, selectsRows, valueViewerKey, type GridEditing, type RowMark } from "../_lib/grid-editing";
+import { copiesAdvanced, copiesCell, deletesRows, filterKey, rowMarkClasses, rowShortcut, savesEdits, selectsAll, selectsColumns, selectsRows, undoesEdits, valueViewerKey, type GridEditing, type RowMark } from "../_lib/grid-editing";
 import { cellAtPoint, columnStarts, edgeScroll, pageRows, type GridBox } from "../_lib/grid-pointer";
 import { activeCell, choseWholeColumns, collapse, deleteKeyRows, dragRows, escapeCollapses, extend, extendByKey, extendColumns, extendRows, headerChosen, rowSpan, select, selectAll, selectColumn, selectRow, toggleColumn, toggleRow, wholeColumns, wholeColumnSet, wholeRows } from "../_lib/grid-selection";
 import { gridSelectionCopy } from "../_lib/grid-selection.copy";
@@ -23,6 +24,7 @@ import { monoGridText, type GridText } from "../_lib/grid-text";
 import { multiEditCopy } from "../_lib/multi-edit.copy";
 import type { EditValue } from "../_lib/record-edits";
 import { recordsCopy } from "../_lib/records.copy";
+import { virtualKeyCopy } from "../_lib/virtual-key.copy";
 import { anchorOf, gridMetrics, scrollFor, wheelZoom, zoomIn, zoomOut, type ScrollAnchor } from "../_lib/grid-zoom";
 import type { QueryColumn, QueryRow } from "../_lib/query.schema";
 import { nearEnd } from "../_lib/result-paging";
@@ -312,6 +314,8 @@ type GridHeaderCellProps = {
   mac?: boolean;
   /** RN-EDIT-018: a coluna tem uma alteração pendente em todas as linhas: um ponto no tom de atenção ao lado do nome, com a dica ("… preco = 10.00"). */
   pendingHint?: string | null;
+  /** Dica da chave primária virtual quando esta coluna faz parte da chave virtual ativa (exibe o ícone de chave no cabeçalho). */
+  virtualKeyHint?: string | null;
 };
 
 /** A seta do botão de ordenar: para cima na crescente, para baixo na decrescente, e as duas, no tom apagado, sem ordem (RN-GRADE-021). */
@@ -334,7 +338,7 @@ function SortArrow({ direction }: { direction: SortDirection | null }) {
  *
  * O nome do cabeçalho para o leitor de tela é o da coluna e o tipo (`aria-label`), e não o que se juntaria dos botões e da divisa que moram dentro dele.
  */
-export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort, choosable = false, onChoose, width = item.size, last = false, onResize, onFit, showType = true, scale = 1, description = null, hint = null, readOnlyMark = false, selected = false, whole = false, mac = false, pendingHint = null }: GridHeaderCellProps) {
+export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort, choosable = false, onChoose, width = item.size, last = false, onResize, onFit, showType = true, scale = 1, description = null, hint = null, readOnlyMark = false, selected = false, whole = false, mac = false, pendingHint = null, virtualKeyHint = null }: GridHeaderCellProps) {
   const colIdx = dataIndex ?? item.index;
   const describedBy = useId();
   // A largura de saída da coluna é medida sem o botão de ordenar (`baseWidths`, em `grid-columns.ts`). O espaço dele é sempre reservado, e quem cede os px
@@ -345,6 +349,7 @@ export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort
   const label = (
     <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
       {pendingHint === null ? null : <span aria-hidden data-column-pending className="size-[calc(6px*var(--grid-zoom))] flex-none rounded-full bg-accent" />}
+      {virtualKeyHint === null ? null : <KeyIcon aria-hidden data-virtual-key className="size-[calc(12px*var(--grid-zoom))] flex-none text-amber-500" />}
       <span className="max-w-full shrink-0 truncate">{column.name}</span>
       {/* 11 px em 100%, no zoom da grade (RN-GRADE-010). */}
       {showType || readOnlyMark ? (
@@ -355,9 +360,9 @@ export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort
   const align = column.kind === "number" ? " justify-end" : "";
   const position = { left: item.start, width: item.size };
   // O nome para o leitor de tela é o que se vê; a dica do cabeçalho diz o tipo mesmo com ele escondido.
-  const name = `${showType ? `${column.name} ${column.type}` : column.name}${readOnlyMark ? `, ${editCopy.readOnlyMark}` : ""}${pendingHint === null ? "" : `, ${multiEditCopy.headerMark}`}`;
+  const name = `${showType ? `${column.name} ${column.type}` : column.name}${virtualKeyHint === null ? "" : `, ${virtualKeyCopy.headerMark}`}${readOnlyMark ? `, ${editCopy.readOnlyMark}` : ""}${pendingHint === null ? "" : `, ${multiEditCopy.headerMark}`}`;
   const trimmedDescription = description?.trim() ? description.trim() : null;
-  const about = [`${column.name} · ${column.type}`, trimmedDescription, hint, pendingHint].filter((part) => part !== null).join("\n");
+  const about = [`${column.name} · ${column.type}`, virtualKeyHint, trimmedDescription, hint, pendingHint].filter((part) => part !== null).join("\n");
   const resizer = onResize === undefined ? null : <ColumnResizer name={column.name} width={width} zoom={scale} last={last} onResize={onResize} onFit={onFit ?? (() => {})} />;
   const direction = sort?.direction ?? null;
   const ariaSort = sort === undefined ? {} : { "aria-sort": direction === "asc" ? ("ascending" as const) : direction === "desc" ? ("descending" as const) : ("none" as const) };
@@ -434,7 +439,11 @@ export function GridHeaderCell({ column, item, dataIndex, dragging = false, sort
 
 type ResultGridProps = {
   columns: QueryColumn[];
+  /** O banco das linhas: o nome da coluna arrastada para o editor sai com o delimitador dele (crases no MySQL e no MariaDB). */
+  engine?: Engine;
   rows: QueryRow[];
+  /** Quantidade atual de linhas em `rows` (permite que `memo(ResultGrid)` reaja ao crescimento amortizado do array em `loadMore`). */
+  rowCount?: number;
   truncated: ReadonlyMap<number, ReadonlySet<number>>;
   /** RN-EDIT-009: as colunas de cada linha nova salva na aba de consulta que o banco preencheu. */
   generated?: ReadonlyMap<number, ReadonlySet<number>>;
@@ -514,15 +523,16 @@ type ColumnDragState = {
 /** Distância mínima (em px) antes de um clique no cabeçalho virar arraste de reordenação ou soltura no editor SQL. */
 const columnDragThresholdPx = 5;
 
-export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions, rows: read, truncated, generated, nullText = copy.null, onReachEnd, links, onFollow, linkable, widths: chosen = noWidths, onResize, columnOrder, onReorderColumns, showTypes = true, zoom = 100, font = appFonts.ui, onZoom, dataColors = defaultDataColors, dataFormat = defaultDataFormat, themeId = "dark", editing }: ResultGridProps) {
+export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDescriptions, rows: read, truncated, generated, nullText = copy.null, onReachEnd, links, onFollow, linkable, widths: chosen = noWidths, onResize, columnOrder, onReorderColumns, showTypes = true, zoom = 100, font = appFonts.ui, onZoom, dataColors = defaultDataColors, dataFormat = defaultDataFormat, themeId = "dark", editing }: ResultGridProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const [columnDrag, setColumnDrag] = useState<ColumnDragState | null>(null);
+  const suppressCornerClick = useRef(false);
   // As linhas que a grade desenha: com a edição, as lidas e, depois delas, as novas.
   const rows = editing?.rows ?? read;
   const gridId = useId();
   const cellIdOf = useCallback((row: number, column: number) => `${gridId}-${row}-${column}`, [gridId]);
-  // A primeira página é a que conta para a largura de saída: carregar mais não muda o que está na tela.
-  const [firstPage] = useState(read);
+  // A primeira página (até 200 linhas) é a que conta para a largura de saída: carregar mais não muda o que está na tela nem retém o array inteiro.
+  const [firstPage] = useState(() => read.slice(0, 200));
   // RN-EDIT-002: a marca "somente leitura" do cabeçalho cabe na largura de saída quando o catálogo responde (na aba de consulta).
   const readOnly = editing?.columnReadOnly ?? null;
   const marks = useMemo(() => readOnly?.map((marked) => (marked ? editCopy.readOnlyMark : null)) ?? null, [readOnly]);
@@ -749,16 +759,18 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
     draggedColumns: readonly number[],
     startPoint: { x: number; y: number },
     collapseOnClick: boolean,
+    sqlOnly = false,
   ) {
     const element = scroll.current;
     if (element === null) return;
     drag.current?.();
     const doc = element.ownerDocument;
     const view = doc.defaultView ?? window;
-    const formatted = formatDraggedColumns(columns, draggedColumns, geometry.current.order);
+    const formatted = formatDraggedColumns(columns, engine, draggedColumns, geometry.current.order);
     let dragging = false;
     let pointer = startPoint;
     let lastState: ColumnDragState | null = null;
+    const canReorder = !sqlOnly && onReorderColumns !== undefined && draggedColumns.length < columns.length;
 
     const updateDrag = () => {
       const now = geometry.current;
@@ -779,7 +791,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
       }
 
       sqlEditorDropTargets.clearAll();
-      if (onReorderColumns === undefined) {
+      if (!canReorder) {
         const next: ColumnDragState = {
           mode: "sql",
           dragged: draggedColumns,
@@ -838,21 +850,22 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
       setColumnDrag(null);
 
       if (!dragging) {
-        if (collapseOnClick && editing !== undefined) {
+        if (collapseOnClick && editing !== undefined && pressedColumn >= 0) {
           editing.onSelection((held, grid) => selectColumn(held, pressedColumn, grid));
         }
         return;
       }
 
+      if (sqlOnly) suppressCornerClick.current = true;
       const endPoint = event ? { x: event.clientX, y: event.clientY } : pointer;
       const sqlTarget = sqlEditorDropTargets.findAt(endPoint, doc);
       if (sqlTarget !== null) {
-        const textToInsert = formatDraggedColumns(columns, draggedColumns, geometry.current.order);
+        const textToInsert = formatDraggedColumns(columns, engine, draggedColumns, geometry.current.order);
         if (textToInsert !== "") sqlTarget.dropText(endPoint, textToInsert);
         return;
       }
 
-      if (lastState?.mode === "reorder" && onReorderColumns !== undefined) {
+      if (canReorder && lastState?.mode === "reorder" && onReorderColumns !== undefined) {
         const nextOrder = moveColumns(geometry.current.order, draggedColumns, lastState.slot);
         if (nextOrder !== geometry.current.order) onReorderColumns(nextOrder);
       }
@@ -918,9 +931,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
         return;
       }
 
-      const wholeChosenCols = editing.selection.shape.kind === "columns" ? editing.selection.shape.columns : null;
-      const alreadyMulti = wholeChosenCols !== null && wholeChosenCols.length > 1 && wholeChosenCols.includes(column);
-      const draggedColumns = alreadyMulti ? wholeChosenCols : [column];
+      const { dragged: draggedColumns, multi: alreadyMulti } = draggedColumnsForHeader(editing.selection, editing.layout, column);
       if (!alreadyMulti) editing.onSelection((held, grid) => selectColumn(held, column, grid));
       startColumnHeaderDrag(column, draggedColumns, { x: event.clientX, y: event.clientY }, alreadyMulti);
       return;
@@ -948,6 +959,25 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
     if (event.shiftKey) editing.onSelection((held, grid) => extend(held, cell!, grid));
     else editing.onActivate(cell!);
     startDrag((target) => editing.onSelection((held, grid) => extend(held, target, grid)), "cells", cell!);
+  }
+
+  function handleCornerMouseDown(event: MouseEvent<HTMLElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    suppressCornerClick.current = false;
+    scroll.current?.focus({ preventScroll: true });
+    if (columns.length > 0) {
+      startColumnHeaderDrag(-1, [...geometry.current.order], { x: event.clientX, y: event.clientY }, false, true);
+    }
+  }
+
+  function handleCornerClick() {
+    if (suppressCornerClick.current) {
+      suppressCornerClick.current = false;
+      return;
+    }
+    chooseAll();
   }
 
   function handleDoubleClick(event: MouseEvent<HTMLDivElement>) {
@@ -997,6 +1027,11 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
     if (savesEdits(event, editing.pending)) {
       event.preventDefault();
       editing.onSave();
+      return;
+    }
+    if (undoesEdits(event, editing.pending) && editing.onUndo !== undefined) {
+      event.preventDefault();
+      editing.onUndo();
       return;
     }
     // RN-EDIT-015: Alt+Insert adiciona, Ctrl+Alt+Insert duplica e Alt+Delete exclui as linhas da seleção, com os modificadores exatos.
@@ -1151,10 +1186,24 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
         <div role="row" aria-rowindex={1} className="sticky top-0 z-20 h-(--grid-row) w-full border-b border-border bg-raised leading-(--grid-row) font-semibold">
           <div role="columnheader" className="sticky left-0 z-10 h-full w-(--grid-gutter) border-r border-border bg-raised text-right font-medium text-subtle tabular-nums">
             {editing === undefined ? (
-              <span className="block px-2">{copy.rowNumber}</span>
+              <span
+                onMouseDown={handleCornerMouseDown}
+                className="block h-full w-full cursor-grab px-2 active:cursor-grabbing"
+              >
+                {copy.rowNumber}
+              </span>
             ) : (
               // RN-GRADE-001: o canto escolhe todas as linhas, como o Ctrl+A; fora do caminho do Tab, porque a grade tem uma parada só.
-              <button type="button" tabIndex={-1} aria-label={gridSelectionCopy.selectAll} title={gridSelectionCopy.selectAll} onMouseDown={(event) => event.preventDefault()} onClick={chooseAll} className="h-full w-full cursor-pointer px-2 text-right hover:bg-selected">
+              // Também permite arrastar direto para o editor SQL para colar todas as colunas separadas por vírgula.
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={gridSelectionCopy.selectAll}
+                title={gridSelectionCopy.selectAll}
+                onMouseDown={handleCornerMouseDown}
+                onClick={handleCornerClick}
+                className="h-full w-full cursor-pointer px-2 text-right hover:bg-selected"
+              >
                 {copy.rowNumber}
               </button>
             )}
@@ -1182,6 +1231,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, columnDescriptions
                 whole={wholeChosen && whole?.has(dataIndex) === true}
                 mac={mac}
                 pendingHint={editing?.columnPending?.get(dataIndex)?.hint ?? null}
+                virtualKeyHint={editing?.columnVirtualKeys?.[dataIndex] ?? null}
                 onResize={onResize === undefined ? undefined : (width) => onResize(dataIndex, width)}
                 // O ajuste olha TODAS as linhas carregadas, e não só a primeira página (RN-GRADE-009), e reserva o espaço do botão de ordenar.
                 onFit={onResize === undefined ? undefined : () => onResize(dataIndex, fitWidth(columns[dataIndex], dataIndex, rows, nullText, { sortable: sorting !== undefined, showType: showTypes, mark: marks?.[dataIndex] ?? null, text, dataFormat }))}

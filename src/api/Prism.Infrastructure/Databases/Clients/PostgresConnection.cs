@@ -99,7 +99,8 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
     /// <summary>
     /// RN-CAT-001. O padrão e a expressão da coluna calculada (`attgenerated`, do 12 em diante) estão em `pg_attrdef`, e saem como o
     /// `psql` os mostra (`pg_get_expr` legível). A identidade (`attidentity`, do 10 em diante) não tem padrão: o valor vem da sequência
-    /// dela. O `serial` é só um padrão (`nextval(...)`), e não é coluna gerada.
+    /// dela. O `serial` é só um padrão (`nextval(...)`), e não é coluna gerada. RN-CAT-013: a collation que vale mostrar é a que não é a do
+    /// tipo da coluna.
     /// </summary>
     protected override string ColumnsSql => $@"SELECT pg_attribute.attname AS name,
                                                      pg_catalog.format_type(pg_attribute.atttypid, pg_attribute.atttypmod) AS type,
@@ -110,7 +111,13 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
                                                      CASE WHEN pg_attribute.attidentity = 'a' OR pg_attribute.attgenerated IN ('s', 'v') THEN '{ColumnGeneration.Always}'
                                                           WHEN pg_attribute.attidentity = 'd' THEN '{ColumnGeneration.ByDefault}'
                                                       END AS generated,
-                                                     pg_catalog.col_description(pg_attribute.attrelid, pg_attribute.attnum) AS comment
+                                                     pg_catalog.col_description(pg_attribute.attrelid, pg_attribute.attnum) AS comment,
+                                                     pg_attribute.attidentity IN ('a', 'd') AS is_identity,
+                                                     (SELECT pg_collation.collname
+                                                        FROM pg_catalog.pg_collation
+                                                        JOIN pg_catalog.pg_type ON pg_type.typcollation <> pg_collation.oid
+                                                       WHERE pg_collation.oid = pg_attribute.attcollation
+                                                         AND pg_type.oid = pg_attribute.atttypid) AS collation_name
                                                 FROM pg_catalog.pg_attribute
                                                 JOIN pg_catalog.pg_class ON pg_class.oid = pg_attribute.attrelid
                                                 JOIN pg_catalog.pg_namespace ON pg_namespace.oid = pg_class.relnamespace
@@ -158,6 +165,27 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
                                                 AND pg_namespace.nspname = $1
                                                 AND pg_class.relname = $2
                                               ORDER BY pg_constraint.conname";
+
+    protected override string TablePermissionsRolesSql => @"SELECT pg_roles.rolname::text AS role_name,
+                                                                   pg_roles.rolsuper AS is_superuser,
+                                                                   pg_roles.rolcanlogin AS can_login
+                                                              FROM pg_catalog.pg_roles
+                                                             ORDER BY pg_roles.rolname";
+
+    protected override string TablePermissionsGrantsSql => @"SELECT pg_catalog.pg_get_userbyid(pg_class.relowner)::text AS owner,
+                                                                    CASE WHEN acl.grantee = 0 THEN 'PUBLIC'
+                                                                         ELSE pg_catalog.pg_get_userbyid(acl.grantee)::text
+                                                                     END AS grantee,
+                                                                    acl.privilege_type::text AS privilege_type,
+                                                                    acl.is_grantable AS is_grantable,
+                                                                    pg_catalog.pg_get_userbyid(acl.grantor)::text AS grantor
+                                                               FROM pg_catalog.pg_class
+                                                               JOIN pg_catalog.pg_namespace ON pg_namespace.oid = pg_class.relnamespace
+                                                               LEFT JOIN LATERAL pg_catalog.aclexplode(COALESCE(pg_class.relacl, pg_catalog.acldefault('r', pg_class.relowner))) AS acl ON TRUE
+                                                              WHERE pg_namespace.nspname = $1
+                                                                AND pg_class.relname = $2";
+
+    protected override IReadOnlyList<string> TablePermissionPrivileges => TablePermissionsPlanner.PostgresTablePrivileges;
 
     /// <summary>
     /// RN-CAT-006: o PostgreSQL não guarda o texto com que a visão foi criada, e sim a consulta já interpretada; o `pg_get_viewdef` a
@@ -216,6 +244,30 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
                                                  ORDER BY pg_database.datname";
 
     protected override string BeginReadOnlySql => IsolationLevels.PostgresBeginReadOnlySql(IsolationLevel);
+
+    /// <summary>
+    /// Desativa <c>idle_in_transaction_session_timeout</c> apenas para esta transação só de leitura (<c>SET LOCAL</c>),
+    /// evitando que o PostgreSQL derrube o cursor paginado aberto enquanto o usuário analisa os dados antes de rolar.
+    /// Ao terminar a leitura (<c>COMMIT</c>) ou ao executar qualquer nova query (<c>ROLLBACK</c>), a configuração da sessão volta ao normal.
+    /// </summary>
+    protected override string? ReadOnlyIdleTimeoutSql
+        => SupportsIdleInTransactionTimeout(ServerVersion) ? "SET LOCAL idle_in_transaction_session_timeout = 0" : null;
+
+    internal static bool SupportsIdleInTransactionTimeout(string? serverVersion)
+    {
+        if (string.IsNullOrWhiteSpace(serverVersion))
+            return false;
+
+        var token = serverVersion.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+        var parts = token.Split('.');
+        if (parts.Length == 0 || !int.TryParse(parts[0], out var major))
+            return false;
+
+        if (major >= 10)
+            return true;
+
+        return major == 9 && parts.Length >= 2 && int.TryParse(parts[1], out var minor) && minor >= 6;
+    }
 
     /// <summary>RN-TX-009: qualquer erro de um comando dentro da transação, também o cancelamento, a deixa inteira com erro até o Rollback.</summary>
     protected override bool ErrorsSpoilTheTransaction => true;

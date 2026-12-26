@@ -1,5 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState, type UIEvent } from "react";
+
+import { observeRenderedOffset } from "@/app/workbench/_lib/row-measure";
 import { useNavigate } from "react-router";
 
 import { locale } from "@/lib/i18n";
@@ -164,6 +167,8 @@ export function AuditSection({ anchor }: { anchor: string }) {
         limit: AUDIT_PAGE_SIZE,
       }),
     initialPageParam: undefined as number | undefined,
+    maxPages: 10,
+    gcTime: 2 * 60_000,
     getNextPageParam: (lastPage) => lastPage.next ?? undefined,
   });
 
@@ -201,6 +206,29 @@ export function AuditSection({ anchor }: { anchor: string }) {
     [entriesQuery.data],
   );
   const totalFound = entriesQuery.data?.pages[0]?.total ?? allItems.length;
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const [hasTableScrollHost, setHasTableScrollHost] = useState(false);
+
+  useEffect(() => {
+    if (tableScrollRef.current !== null) setHasTableScrollHost(true);
+  }, []);
+
+  const virtualizeTable = hasTableScrollHost && allItems.length > 80;
+  // eslint-disable-next-line react-hooks/incompatible-library -- o virtualizador devolve funções que não se memorizam; nada aqui depende disso.
+  const auditVirtualizer = useVirtualizer({
+    enabled: virtualizeTable,
+    count: allItems.length,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: () => 40,
+    overscan: 12,
+    observeElementOffset: observeRenderedOffset,
+  });
+  const virtualAuditItems = virtualizeTable ? auditVirtualizer.getVirtualItems() : [];
+  const auditTopPadding = virtualAuditItems.length > 0 ? virtualAuditItems[0].start : 0;
+  const auditBottomPadding =
+    virtualAuditItems.length > 0
+      ? Math.max(0, auditVirtualizer.getTotalSize() - virtualAuditItems[virtualAuditItems.length - 1].end)
+      : 0;
 
   const filteredConnections = useMemo(() => {
     const list = facets?.connections ?? [];
@@ -724,6 +752,7 @@ export function AuditSection({ anchor }: { anchor: string }) {
       {/* Corpo: tabela com cabeçalho fixo + painel de detalhe à direita (RN-AUDIT-012 e 013) */}
       <div className="flex min-h-[380px] flex-1 flex-wrap rounded-md border border-border bg-background">
         <div
+          ref={tableScrollRef}
           onScroll={handleTableScroll}
           className="max-h-[560px] min-w-0 flex-1 basis-[560px] overflow-auto"
         >
@@ -765,77 +794,92 @@ export function AuditSection({ anchor }: { anchor: string }) {
                   </td>
                 </tr>
               ) : (
-                allItems.map((item) => {
-                  const isSelected = selectedId === item.id;
-                  const isDeletedConnection =
-                    Boolean(item.connectionId) && deletedConnectionIds.has(item.connectionId!);
-                  return (
-                    <tr
-                      key={item.id}
-                      tabIndex={0}
-                      aria-selected={isSelected}
-                      onClick={() => setSelectedId(item.id)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          setSelectedId(item.id);
-                        }
-                      }}
-                      className={cn(
-                        "cursor-pointer border-b border-border/60 transition-colors hover:bg-selected/60",
-                        isSelected && "bg-selected shadow-[inset_2px_0_0_var(--color-postgres)]",
-                      )}
-                    >
-                      <td className="px-3 py-2 font-mono text-xs whitespace-nowrap text-body">
-                        {formatAuditDateTime(item.startedAt)}
-                      </td>
-                      <td className="px-3 py-2">
-                        <AuditLevelBadge level={item.level} />
-                      </td>
-                      <td className="min-w-[220px] px-3 py-2">
-                        <span className="font-medium text-ink">{item.action}</span>
-                        {item.summary ? (
-                          <span className="ml-1.5 text-subtle">· {item.summary}</span>
-                        ) : null}
-                      </td>
-                      <td className="px-3 py-2 whitespace-nowrap">
-                        {item.connectionName ? (
-                          <div>
-                            <span className="text-ink">{item.connectionName}</span>
-                            {isDeletedConnection ? (
-                              <span className="ml-1 text-[11px] text-subtle">
-                                {copy.filters.deletedConnectionSuffix}
-                              </span>
-                            ) : null}
-                            {item.database ? (
-                              <span className="block text-[11px] text-subtle">{item.database}</span>
-                            ) : null}
-                          </div>
-                        ) : (
-                          <span className="text-subtle">—</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2">
-                        {item.environmentName ? (
-                          <EnvironmentPill
-                            name={item.environmentName}
-                            color={
-                              item.environmentColor?.startsWith("#") ? item.environmentColor : null
-                            }
-                          />
-                        ) : (
-                          <span className="text-subtle">—</span>
-                        )}
-                      </td>
-                      <td className={cn("px-3 py-2 whitespace-nowrap", outcomeToneClass(item.outcome))}>
-                        {copy.outcomes[item.outcome]}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-xs text-muted">
-                        {formatAuditDuration(item.durationMs)}
-                      </td>
+                <>
+                  {virtualizeTable && auditTopPadding > 0 ? (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: auditTopPadding, padding: 0, border: 0 }} />
                     </tr>
-                  );
-                })
+                  ) : null}
+                  {(virtualizeTable
+                    ? virtualAuditItems.map((virtualRow) => allItems[virtualRow.index]!).filter(Boolean)
+                    : allItems
+                  ).map((item) => {
+                    const isSelected = selectedId === item.id;
+                    const isDeletedConnection =
+                      Boolean(item.connectionId) && deletedConnectionIds.has(item.connectionId!);
+                    return (
+                      <tr
+                        key={item.id}
+                        tabIndex={0}
+                        aria-selected={isSelected}
+                        onClick={() => setSelectedId(item.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            setSelectedId(item.id);
+                          }
+                        }}
+                        className={cn(
+                          "cursor-pointer border-b border-border/60 transition-colors hover:bg-selected/60",
+                          isSelected && "bg-selected shadow-[inset_2px_0_0_var(--color-postgres)]",
+                        )}
+                      >
+                        <td className="px-3 py-2 font-mono text-xs whitespace-nowrap text-body">
+                          {formatAuditDateTime(item.startedAt)}
+                        </td>
+                        <td className="px-3 py-2">
+                          <AuditLevelBadge level={item.level} />
+                        </td>
+                        <td className="min-w-[220px] px-3 py-2">
+                          <span className="font-medium text-ink">{item.action}</span>
+                          {item.summary ? (
+                            <span className="ml-1.5 text-subtle">· {item.summary}</span>
+                          ) : null}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {item.connectionName ? (
+                            <div>
+                              <span className="text-ink">{item.connectionName}</span>
+                              {isDeletedConnection ? (
+                                <span className="ml-1 text-[11px] text-subtle">
+                                  {copy.filters.deletedConnectionSuffix}
+                                </span>
+                              ) : null}
+                              {item.database ? (
+                                <span className="block text-[11px] text-subtle">{item.database}</span>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <span className="text-subtle">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          {item.environmentName ? (
+                            <EnvironmentPill
+                              name={item.environmentName}
+                              color={
+                                item.environmentColor?.startsWith("#") ? item.environmentColor : null
+                              }
+                            />
+                          ) : (
+                            <span className="text-subtle">—</span>
+                          )}
+                        </td>
+                        <td className={cn("px-3 py-2 whitespace-nowrap", outcomeToneClass(item.outcome))}>
+                          {copy.outcomes[item.outcome]}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono text-xs text-muted">
+                          {formatAuditDuration(item.durationMs)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {virtualizeTable && auditBottomPadding > 0 ? (
+                    <tr aria-hidden="true">
+                      <td colSpan={7} style={{ height: auditBottomPadding, padding: 0, border: 0 }} />
+                    </tr>
+                  ) : null}
+                </>
               )}
             </tbody>
           </table>

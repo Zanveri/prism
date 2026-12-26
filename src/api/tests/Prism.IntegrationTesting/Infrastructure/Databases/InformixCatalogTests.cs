@@ -131,6 +131,18 @@ public sealed class InformixCatalogTests : CatalogContractTests
         }));
     }
 
+    /// <summary>RN-CAT-012: a identidade do Informix é o `SERIAL` e o `BIGSERIAL`. A collation é a da localidade do banco, e não da coluna: não vem (RN-CAT-013).</summary>
+    [Test]
+    public async Task Columns_ReportTheSerialAsIdentity()
+    {
+        await using var connection = await OpenAsync();
+
+        var columns = Value(await connection.GetColumnsAsync(_owner, "padroes", CancellationToken.None));
+
+        Assert.That(columns.Where(column => column.Identity).Select(column => (column.Name, column.Generated)), Is.EqualTo(new[] { ("serie", "byDefault"), ("grande", "byDefault") }));
+        Assert.That(columns.Select(column => column.Collation), Is.All.Null);
+    }
+
     /// <summary>RN-CAT-002: o Informix só tem `ON DELETE CASCADE`; o resto é "restrict", ao excluir e ao atualizar. A chave composta e a que aponta para a própria tabela.</summary>
     [Test]
     public async Task ForeignKeys_ReportBothRules()

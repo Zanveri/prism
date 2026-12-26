@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 import { locale } from "@/lib/i18n";
 import { InstallDriverLink } from "@/app/drivers/_components/install-driver-link";
 import { appliedTheme, subscribeSystemScheme, systemPrefersLight } from "@/app/settings/_lib/theme";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import { Button, DownloadIcon, RefreshIcon, StopIcon, UndoIcon, UploadIcon } from "@/components/ui";
+import type { Engine } from "@/components/ui/engine-tag";
+import { isElement } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
 
 import type { GridZoom } from "@/app/settings/_lib/preferences";
 
 import type { ColumnLink } from "../_lib/foreign-key-links";
 import { identityOrder, isReordered, noOrdering, orderingFor, type ColumnOrdering } from "../_lib/grid-column-order";
-import type { GridEditing } from "../_lib/grid-editing";
+import { undoesEdits, type GridEditing } from "../_lib/grid-editing";
 import { noSizing, sizingFor, withWidth, type ColumnSizing } from "../_lib/grid-columns";
 import { dataExportCopy } from "../_lib/data-export/data-export.copy";
 import { dataImportCopy } from "../_lib/data-import/data-import.copy";
@@ -215,6 +217,8 @@ type ResultPanelProps = {
    * qualquer lugar em que a área esteja). Nos Registros, quem diz é `records`.
    */
   follow?: Pick<RecordsMode, "links" | "onFollow" | "linkable">;
+  /** O banco das linhas, para o nome da coluna arrastada da grade para o editor. */
+  engine?: Engine;
   /** O texto do valor nulo na grade (`results.nullText`, RN-CONFIG-005); sem ele, "NULL". */
   nullText?: string;
   /** Buscar a página seguinte ao rolar até o fim da grade (`results.autoLoadMore`, RN-CONFIG-005). Quem chama passa `onLoadMore` com identidade estável. */
@@ -278,6 +282,12 @@ type ResultPanelProps = {
   columns?: QueryColumn[];
   /** Descrições das colunas vindas do catálogo do banco (exibidas na dica do cabeçalho abaixo de nome e tipo). */
   columnDescriptions?: readonly (string | null)[] | null;
+  /** Botão para fixar o resultado atual no script ou no programa. */
+  pinControl?: ReactNode;
+  /** Rodapé exibido quando a aba ativa é um resultado fixado ("pinado"). */
+  pinnedNote?: ReactNode;
+  /** Menu de contexto ao clicar com o botão direito no título "Resultado" quando ainda não há barra de abas. */
+  onTitleContextMenu?: (point: { x: number; y: number }) => void;
 };
 
 /**
@@ -308,7 +318,7 @@ export function VariableErrorsView({ state, onGoTo }: { state: VariableErrorsSta
  * do banco como ele veio. É estado da tela, e não aviso: fica até o próximo comando (RN-AVISO-005).
  * Tudo o que vem do banco entra como texto (RN-SHELL-002).
  */
-export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, plan, onGoTo, onViewSent, kept, exporter, importer, columns: columnsOverride, columnDescriptions }: ResultPanelProps) {
+export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, collapsed = false, actions, placeControl, id, style, environmentColor, records, follow, engine, nullText, autoLoadMore = false, tabId, editing, banner, filter, autoRefresh, tabs, progress = null, statistics: scriptStatistics, variables, plan, onGoTo, onViewSent, kept, exporter, importer, columns: columnsOverride, columnDescriptions, pinControl, pinnedNote, onTitleContextMenu }: ResultPanelProps) {
   // As Estatísticas, Variáveis e Plano de execução tomam o corpo da área da mesma forma: nem grade, nem resumo das linhas na barra.
   const statistics = scriptStatistics ?? variables ?? plan;
   // O comando que a área mostra rodando ("Executando…", a grade esmaecida). A execução da atualização automática (RN-GRADE-014) não: a cada 5 s a grade
@@ -361,7 +371,8 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   const busy = isPersonBusy(state);
   const cancelling = (state.status === "running" || state.status === "rows") && state.cancelling;
   // RN-CONFIG-005: a grade só avisa que chegou ao fim; quem decide se a página seguinte pode vir é esta conta.
-  const autoLoad = kept === undefined && autoLoadArmed(state, { enabled: autoLoadMore, connected });
+  const isPinned = pinnedNote !== undefined;
+  const autoLoad = kept === undefined && !isPinned && autoLoadArmed(state, { enabled: autoLoadMore, connected });
   const loadedHint = autoLoadMore ? copy.loadedHintAuto : copy.loadedHint;
   const exportHintId = useId();
   // RN-ABAS-009: a barra da área de resultado da aba de consulta tem os botões de 24 px e o título (ou as abas do script) de 28 px; a dos Registros, a
@@ -395,18 +406,49 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   // RN-EDIT-013 e 014: a barra de edição, onde a grade tem a edição (também numa aba guardada do script, RN-SQL-023) e com a grade na tela. Depois do
   // botão, o foco volta à grade, como volta quando o botão que o tinha sai da tela; o "Editar célula" abre o campo, que o toma.
   const focusGrid = useCallback(() => section.current?.querySelector<HTMLElement>('[role="grid"]')?.focus({ preventScroll: true }), []);
-  const editBar = rows === null || editing === undefined ? null : <EditBar buttons={editing.bar.buttons} onAction={editing.bar.onAction} onDone={focusGrid} />;
+  const editBar = rows === null || editing === undefined || isPinned ? null : <EditBar buttons={editing.bar.buttons} onAction={editing.bar.onAction} onDone={focusGrid} />;
 
   // RN-AMB-002: a cor do ambiente, para os destaques de dentro (o sublinhado, o contorno da célula ativa, o foco e a rolagem da grade). Sem cor, o `style` de
   // quem chama como veio.
   const environment = environmentColorStyle(environmentColor);
   const sectionStyle = environment === undefined ? style : { ...style, ...environment };
 
+  function handleSectionKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented || editing === undefined || editing.editor !== null || editing.onUndo === undefined) return;
+    if (isElement(event.target)) {
+      const tag = event.target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (event.target as HTMLElement).isContentEditable || event.target.closest('[contenteditable="true"], .cm-editor') !== null) return;
+    }
+    if (undoesEdits(event, editing.pending)) {
+      event.preventDefault();
+      editing.onUndo();
+    }
+  }
+
   return (
     // `tabIndex={-1}`: a área recebe o foco quando o botão que o tinha sai da página (`rescueFocus`), sem entrar no Tab.
-    <section ref={section} tabIndex={-1} id={id} aria-label={records ? copy.recordsLabel(records.name) : copy.label} aria-busy={running || progress !== null} style={sectionStyle} className="flex min-h-0 flex-1 flex-col border-t border-border bg-panel">
+    <section ref={section} tabIndex={-1} id={id} aria-label={records ? copy.recordsLabel(records.name) : copy.label} aria-busy={running || progress !== null} style={sectionStyle} onKeyDown={handleSectionKeyDown} className="flex min-h-0 flex-1 flex-col border-t border-border bg-panel">
       <div className={cn("flex flex-none flex-wrap items-center gap-x-1 px-3", !records && "min-h-7", !collapsed && "border-b border-border")}>
-        {tabs === undefined ? <h2 className={cn("mr-auto flex items-center border-b-2 font-semibold text-ink", environmentAccent.border, records ? "h-9 px-2.5" : "h-7 px-2")}>{records ? copy.recordsTitle : copy.title}</h2> : <>{tabs.list}{tabs.mark}</>}
+        {tabs === undefined ? (
+          <h2
+            onContextMenu={
+              onTitleContextMenu === undefined
+                ? undefined
+                : (event) => {
+                    event.preventDefault();
+                    onTitleContextMenu({ x: event.clientX, y: event.clientY });
+                  }
+            }
+            className={cn("mr-auto flex items-center border-b-2 font-semibold text-ink", environmentAccent.border, records ? "h-9 px-2.5" : "h-7 px-2")}
+          >
+            {records ? copy.recordsTitle : copy.title}
+          </h2>
+        ) : (
+          <>
+            {tabs.list}
+            {tabs.mark}
+          </>
+        )}
         {collapsed ? (
           <span role={running || progress !== null ? "status" : undefined} className="min-w-0 truncate px-2 text-xs text-muted">
             {progress ?? statistics?.summary ?? collapsedSummary(state)}
@@ -441,7 +483,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 {rows.counting ? ` · ${copy.recounting}` : null}
               </span>
             )}
-            {connected && kept === undefined && (rows.hasMore || rows.total !== null) ? <CountButton rows={rows} busy={busy} onCount={onCount} onFocusLost={rescueFocus} size={barSize} /> : null}
+            {connected && kept === undefined && !isPinned && (rows.hasMore || rows.total !== null) ? <CountButton rows={rows} busy={busy} onCount={onCount} onFocusLost={rescueFocus} size={barSize} /> : null}
           </>
         )}
         {/* Sem resultado na tela, "Executando…" ocupa a área de resultado, logo abaixo. O script diz qual comando roda (RN-SQL-019). */}
@@ -454,7 +496,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
             {copy.running}
           </span>
         ) : null}
-        {records || kept !== undefined || statistics !== undefined ? null : (autoRefresh ?? null)}
+        {records || kept !== undefined || isPinned || statistics !== undefined ? null : (autoRefresh ?? null)}
         {/* Os controles do zoom só existem com a grade no corpo da área (as linhas, inclusive esmaecidas enquanto outro comando roda) e a área aberta. */}
         {columnsReordered && !collapsed ? (
           <Button type="button" variant="secondary" size="compact" title={copy.resetColumnOrder} aria-label={copy.resetColumnOrder} onClick={resetColumnOrder} className={cn("px-2 text-xs", controlHeight[barSize])}>
@@ -462,6 +504,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
           </Button>
         ) : null}
         {rows !== null && !collapsed ? <GridZoomControls zoom={zoom} onZoom={zoomTo} size={barSize} /> : null}
+        {records || collapsed || pinControl === undefined ? null : pinControl}
         {/* RN-VAR-018: o resultado de um comando que levou variáveis mostra o SQL enviado, com os valores. */}
         {records || onViewSent === undefined || rows?.target.sent === undefined ? null : <SentSqlButton onClick={onViewSent} />}
         {records || exporter === undefined ? null : <ExportButton exporter={exporter} hint={dataExportCopy.entry.resultHint} size="bar" />}
@@ -479,7 +522,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
         tabIndex={statistics === undefined ? undefined : 0}
         className={cn("flex min-h-0 flex-1 flex-col", collapsed && "h-0 flex-none overflow-hidden")}
       >
-        {kept !== undefined || statistics !== undefined ? null : (filter ?? null)}
+        {kept !== undefined || isPinned || statistics !== undefined ? null : (filter ?? null)}
         {statistics !== undefined ? (
           statistics.body
         ) : shown === null ? (
@@ -495,8 +538,10 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
               <div key={rows.id} ref={watchGridFocus} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <ResultGrid
                   columns={columnsOverride ?? rows.columns}
+                  engine={engine}
                   columnDescriptions={columnDescriptions}
                 rows={rows.rows}
+                rowCount={rows.rows.length}
                 truncated={rows.truncated}
                 generated={rows.generated}
                 nullText={nullText}
@@ -525,7 +570,9 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
             {/* RN-EDIT-013: no resultado de um comando, a barra de edição numa linha própria, alinhada à esquerda, entre a grade e os rodapés dela. */}
             {records || editBar === null ? null : <div className="flex flex-none items-center border-t border-border bg-panel px-3 py-1.5">{editBar}</div>}
 
-            {kept !== undefined ? (
+            {pinnedNote !== undefined ? (
+              pinnedNote
+            ) : kept !== undefined ? (
               // O botão sai da página com o foco quando o comando executado troca os resultados do script: o foco vai à grade nova (RN-SQL-006).
               <KeptResultNote busy={kept.busy} onRunAlone={kept.onRunAlone} onFocusLost={rescueFocus} note={kept.note ?? null} />
             ) : running || records ? null : rows.cursorClosed ? (
@@ -534,7 +581,10 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 <span aria-hidden className="size-2 flex-none rounded-full bg-accent" />
                 <span className="text-ink">{copy.cursorClosed}</span>
                 <span className="ml-auto">
-                  <PanelButton onClick={onRerun}>{copy.rerun}</PanelButton>
+                  <PanelButton onClick={onRerun}>
+                    <RefreshIcon />
+                    {copy.rerun}
+                  </PanelButton>
                 </span>
               </div>
             ) : rows.hasMore ? (

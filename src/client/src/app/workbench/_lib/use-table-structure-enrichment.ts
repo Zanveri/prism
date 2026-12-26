@@ -14,7 +14,7 @@ import { pluginBundlesQuery } from "@/lib/plugins/plugins.service";
 import { workbenchCopy } from "./workbench.copy";
 
 import type { Column } from "./database-sessions.schema";
-import { databaseMark, databaseSessionQuery, keepUntilRefreshed } from "./database-sessions.service";
+import { databaseMark, databaseSessionQuery, keepUntilRefreshedOrUnused } from "./database-sessions.service";
 
 export const tableEnrichmentPrefix = (connectionId: string, schema: string, table: string, database?: string) =>
   ["plugin-table-enrichment", connectionId, ...databaseMark(database), schema, table] as const;
@@ -57,7 +57,7 @@ export function useInternalTableDescription({
       return fetchInternalTableDescription(sessionId, table);
     },
     enabled: visible && enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 
   return { enabled, description: query.data ?? null };
@@ -110,7 +110,7 @@ export function useTableStructureEnrichment({
       });
     },
     enabled: visible && shouldRun && columns !== undefined,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 
   if (enrichment.data !== undefined) {

@@ -107,6 +107,16 @@ describe("as janelas do resultado não são janelas do app (RN-ABAS-004, 007 e 0
     expect(bodyFrom(main, 'app.on("before-quit"')).toContain("resultWindows.closeByHost(");
   });
 
+  it("o lugar lembrado sai da mesma conta da janela principal: minimizada, não muda; e o primeiro é o com que ela nasceu (RN-ABAS-013)", () => {
+    const adopt = bodyFrom(main, "function adoptResultWindow(");
+
+    expect(adopt).toContain("let ownPlace: SavedResultWindow = { ...plan.bounds, maximized: plan.maximized }");
+    expect(adopt).toContain("const place = placeOf(child, ownPlace, resultWindowMinimum);");
+    // Fechada minimizada, o que se grava é o último lugar dela.
+    expect(adopt).toMatch(/if \(final\) resultSaver\.close\(ownPlace\);/);
+    expect(adopt).not.toMatch(/getNormalBounds|savedPlace/);
+  });
+
   it("o fechamento é contado à janela da aba com o motivo que a lista guardou, e só depois de sair da lista", () => {
     const closed = bodyFrom(main, 'child.on("closed", () => {');
 
@@ -119,7 +129,9 @@ describe("as janelas do resultado não são janelas do app (RN-ABAS-004, 007 e 0
     const parent = bodyFrom(main, "function dialogParent(");
     expect(parent).toContain("resultWindows.find(windowId, resultWindow)");
     expect(parent).toContain("appWindows.get(windowId)");
-    expect(main).toContain("showSaveDialog(windowId, options, resultWindow)");
+    // O diálogo de salvar é um só para a exportação e o "Salvar em arquivo…" (RN-ARQUIVO-005), e a entrega das exportações usa este.
+    expect(bodyFrom(main, "async function showSaveDialog(")).toContain("dialogParent(windowId, resultWindow)");
+    expect(bodyFrom(main, "const transferDesk = createTransferDesk({")).toContain("showSaveDialog,");
     expect(main).toContain("showOpenDialog(windowId, options, resultWindow)");
   });
 });

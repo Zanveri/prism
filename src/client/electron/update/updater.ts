@@ -8,6 +8,7 @@ import { parseSums, sumRefusal } from "./checksums";
 import { downloadFile, fetchText, sha256OfFile, type HttpGet } from "./download";
 import { deliverToDownloads, runInstaller, type SpawnInstaller } from "./install";
 import { attemptFileName, takeAttempt, writeAttempt } from "./install-attempt";
+import type { InstallOutcome, PreparedInstall, SelfInstall } from "./linux-install";
 import { githubApiHeaders, maxReleasePages, packageUrl, releasesPerPage, releasesUrl, type UpdateOrigin } from "./origin";
 import { choosePackage, isPackageFile, sumsFile, type InstallFacts, type InstallFormat } from "./packages";
 import { dueForStartupCheck, readPreferences, writePreferences, type UpdatePreferences } from "./preferences";
@@ -36,6 +37,8 @@ export type UpdaterDeps = {
   now(): Date;
   log(message: string): void;
   spawn: SpawnInstaller;
+  /** Como o Prism instala a si mesmo no Linux (`createLinuxInstall`); sem isso, fora do Windows o pacote vai para a pasta de downloads. */
+  selfInstall?: SelfInstall | null;
   /**
    * Fecha o cofre e para a API, e só resolve quando o processo dela terminou. O instalador não pode achar a API viva: ele
    * desinstala a versão antiga antes de pôr a nova, e um arquivo em uso faz essa etapa abortar.
@@ -117,7 +120,7 @@ async function withRetries<T>(work: () => Promise<T>, attempts = 3, waitMs = 150
  * preferências. O que chega da tela (`unknown`) é conferido aqui: ela só diz "baixe", "instale" ou "pule" a versão que a
  * última consulta DESTE processo achou, e nunca um endereço, um caminho ou um nome de arquivo.
  */
-export function createUpdater({ origin: recordedOrigin, blocked = false, currentVersion, locale, facts, installedForAllUsers, dataDir, downloadsDir, http, now, log, spawn, stopApi, apiStopTimeoutMs = 15_000, quit, reveal, onState, onProgress }: UpdaterDeps) {
+export function createUpdater({ origin: recordedOrigin, blocked = false, currentVersion, locale, facts, installedForAllUsers, dataDir, downloadsDir, http, now, log, spawn, selfInstall = null, stopApi, apiStopTimeoutMs = 15_000, quit, reveal, onState, onProgress }: UpdaterDeps) {
   // Bloqueado é sem origem: nenhum caminho abaixo chega à rede sem ela.
   const origin = blocked ? null : recordedOrigin;
   // As frases que vão à tela (`update-messages.copy.ts`), no idioma desta abertura. O que não foi adiante DEPOIS de a API ter sido parada
@@ -146,11 +149,21 @@ export function createUpdater({ origin: recordedOrigin, blocked = false, current
   let preferences = readPreferences(preferencesFile);
   let state: UpdateState = { status: "none" };
   let found: ReleaseInfo[] = [];
-  let offer: UpdateOffer = { checkId: 0, current: currentVersion, format: null, forAllUsers: false, releases: [], omitted: 0 };
+  let offer: UpdateOffer = { checkId: 0, current: currentVersion, format: null, automatic: false, forAllUsers: false, releases: [], omitted: 0 };
   /** O modo da instalação, perguntado uma vez (`installedForAllUsers`) e só na instalação feita pelo instalador do Windows. */
   let forAllUsers: Promise<boolean> | null = null;
   const isForAllUsers = () =>
     (forAllUsers ??= facts.platform === "win32" && facts.nsisInstalled && installedForAllUsers !== undefined ? installedForAllUsers().catch(() => false) : Promise.resolve(false));
+  /**
+   * O Prism ainda instala sozinho nesta abertura? No Linux deixa de valer quando não dá para instalar sozinho, ou quando a
+   * instalação falha: daí em diante o pacote vai para a pasta de downloads, para a pessoa nunca ficar sem saída.
+   */
+  let selfInstalls = selfInstall !== null;
+  const installsItself = (format: InstallFormat | null) => format === "nsis" || (format !== null && selfInstalls);
+  function stopInstallingItself() {
+    selfInstalls = false;
+    offer = { ...offer, automatic: installsItself(offer.format) };
+  }
   let downloading: AbortController | null = null;
   /** O arquivo baixado e conferido contra as duas somas, e a soma dele: `install` confere de novo antes de usar. */
   let verified: { version: string; path: string; sha256: string; format: InstallFormat } | null = null;
@@ -231,10 +244,12 @@ export function createUpdater({ origin: recordedOrigin, blocked = false, current
       return;
     }
 
+    const format = choosePackage(releases[0].version, facts)?.format ?? null;
     offer = {
       checkId: offer.checkId + 1,
       current: currentVersion,
-      format: choosePackage(releases[0].version, facts)?.format ?? null,
+      format,
+      automatic: installsItself(format),
       forAllUsers,
       // O que vai para a tela é menos do que o processo principal guarda (`found` fica inteiro, e é dele que sai a
       // conferência): as notas com o teto de linhas, e só as somas dos pacotes conhecidos da versão. Um bloco de somas com
@@ -453,7 +468,9 @@ export function createUpdater({ origin: recordedOrigin, blocked = false, current
      * processo dela terminado o instalador roda e o app sai (se a API não terminar no prazo, nada roda; e uma tentativa seguinte
      * espera também a parada que tinha estourado o prazo, `stopApiAndWait`). Como essa parada
      * leva tempo, a soma é conferida DUAS vezes: antes dela (um arquivo ruim não custa a API) e depois dela, colada ao
-     * `runInstaller`. Os outros formatos: o pacote vai para a pasta de downloads e é mostrado ao usuário, e o app continua aberto.
+     * `runInstaller`. No Linux, quando dá (`selfInstall`), a instalação é preparada com a API ainda de pé, e é aí que o sistema pede a
+     * senha: sem a permissão, nada muda. Preparada, a API para, a versão nova entra no lugar e o Prism se reabre. Nos outros casos o
+     * pacote vai para a pasta de downloads e é mostrado ao usuário, e o app continua aberto.
      */
     async install(version: unknown): Promise<UpdateState> {
       if (state.status !== "ready" || verified === null || version !== verified.version) throw invalid();
@@ -476,19 +493,44 @@ export function createUpdater({ origin: recordedOrigin, blocked = false, current
       const refusedBefore = await refusedIfChanged();
       if (refusedBefore !== null) return refusedBefore;
 
-      if (format === "nsis") {
-        // Daqui em diante a tela não oferece mais nada: o app está saindo (ou a falha abaixo diz por que não saiu).
-        setState({ status: "installing", ...offer });
+      // Daqui em diante a tela não oferece mais nada: o app está saindo (ou a falha abaixo diz por que não saiu).
+      if (installsItself(format)) setState({ status: "installing", ...offer });
+
+      let prepared: PreparedInstall | null = null;
+      if (format !== "nsis" && selfInstall !== null && selfInstalls) {
+        const outcome = await selfInstall.prepare({ path, sha256 }).catch((error: unknown): InstallOutcome => ({ status: "unavailable", detail: messageOf(error) }));
+        if (outcome.status === "denied") {
+          log("atualização: a permissão de administrador não foi dada; nada foi instalado");
+          return fail(t.permissionDenied(currentVersion));
+        }
+        if (outcome.status === "changed") return refuseAndRemove(t.changed, path, { after: t.downloadAgain });
+        if (outcome.status === "unavailable") {
+          log(`atualização: não deu para instalar sozinho; o pacote vai para a pasta de downloads (${outcome.detail})`);
+          stopInstallingItself();
+          // A pessoa pode ter levado minutos na janela da senha: o que vai para a pasta de downloads também é conferido na hora.
+          const refused = await refusedIfChanged();
+          if (refused !== null) return refused;
+        } else prepared = outcome;
+      }
+
+      /** Desiste do que foi preparado (a cópia do AppImage, o roteiro que espera a ordem). Não conseguir limpar não muda a causa da falha. */
+      const discard = () => prepared?.discard().catch((error: unknown) => log(`atualização: o que foi preparado não foi desfeito (${messageOf(error)})`));
+
+      if (format === "nsis" || prepared !== null) {
         try {
           if (!(await settledWithin(stopApiAndWait(), apiStopTimeoutMs))) {
             log(`atualização: a API não terminou em ${apiStopTimeoutMs / 1000} s; o instalador não foi iniciado (a parada continua, e a próxima tentativa espera por ela)`);
+            await discard();
             return fail(`${t.stopTimedOut}${t.serviceIsBack}${t.packageKept}`);
           }
         } catch (error) {
           log(`atualização: a API não pôde ser parada: ${messageOf(error)}; o instalador não roda mais nesta abertura`);
+          await discard();
           return fail(`${t.stopFailed}${t.serviceIsBack}${t.reopenToUpdate}`);
         }
+      }
 
+      if (format === "nsis") {
         // A parada levou tempo (fechar o cofre, esperar o processo), e nesse tempo o arquivo pode ter sido trocado. A soma é
         // refeita aqui, e nada pode entrar entre esta conferência e o `runInstaller` logo abaixo.
         const refusedAfter = await refusedIfChanged(serviceStopped);
@@ -496,7 +538,7 @@ export function createUpdater({ origin: recordedOrigin, blocked = false, current
       }
 
       try {
-        if (format === "nsis") {
+        if (format === "nsis" || prepared !== null) {
           // A anotação que a próxima abertura lê para saber se a versão entrou (RN-INSTALA-003). Gravar é síncrono: nada roda
           // entre a conferência do arquivo, acima, e o instalador. Sem ela a atualização segue; só o aviso, se nada entrar, falta.
           try {
@@ -505,9 +547,9 @@ export function createUpdater({ origin: recordedOrigin, blocked = false, current
             log(`atualização: a anotação da instalação não foi gravada (${messageOf(error)})`);
           }
           try {
-            await runInstaller(spawn, path);
+            await (prepared === null ? runInstaller(spawn, path) : prepared.apply());
           } catch (error) {
-            // O instalador não iniciou: a anotação sai, para a próxima abertura não avisar de uma instalação que nem começou.
+            // O instalador não iniciou (ou, no Linux, não instalou): a anotação sai, para a próxima abertura não avisar do que a tela já diz.
             try {
               rmSync(attemptFile, { force: true });
             } catch (removal) {
@@ -515,7 +557,15 @@ export function createUpdater({ origin: recordedOrigin, blocked = false, current
             }
             throw error;
           }
-          log("atualização: a API terminou e o instalador iniciou; o Prism vai encerrar");
+          if (prepared !== null) {
+            // A versão nova já está no lugar: não conseguir reabrir não segura a saída.
+            try {
+              selfInstall?.reopen();
+            } catch (error) {
+              log(`atualização: a versão nova foi instalada, mas o Prism não será reaberto sozinho (${messageOf(error)})`);
+            }
+          }
+          log(`atualização: a API terminou e ${prepared === null ? "o instalador iniciou" : "a versão nova foi instalada"}; o Prism vai encerrar`);
           quit();
           return state;
         }
@@ -527,8 +577,12 @@ export function createUpdater({ origin: recordedOrigin, blocked = false, current
         // O código do erro basta: a mensagem do sistema traz o caminho do arquivo.
         const cause = (error as NodeJS.ErrnoException).code ?? messageOf(error);
         log(`atualização: a instalação falhou: ${messageOf(error)}`);
-        // O instalador não iniciou, mas a API já parou para ele: a tela diz isso e como voltar. O pacote conferido NÃO é
+        // A instalação não foi adiante, mas a API já parou para ela: a tela diz isso e como voltar. O pacote conferido NÃO é
         // apagado: "Tentar de novo" (o `download`) refaz a conferência do arquivo que ficou, em vez de baixar tudo outra vez.
+        if (prepared !== null) {
+          stopInstallingItself();
+          return fail(`${t.notInstalled(cause)}${serviceStopped}${t.keptForDownloads}`);
+        }
         return fail(format === "nsis" ? `${t.installerFailed(cause)}${serviceStopped}${t.packageKept}` : t.deliverFailed(cause));
       }
     },

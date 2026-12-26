@@ -45,6 +45,7 @@ public sealed class LogHygieneTests
     public async Task Logs_DoNotContainPasswordSqlOrTheDatabaseMessage()
     {
         var settings = await PostgresSingleton.GetSettingsAsync();
+        var drivers = await PostgresDriverSingleton.GetDirectoryAsync();
         await using var observer = await DatabaseObserver.OpenAsync(settings);
         // A conexão do teste entra no banco com um papel só dela e a senha marcada: a senha do contêiner é sorteada, e é nela que o log
         // de uma execução bem-sucedida teria de vazar para esta prova valer.
@@ -54,7 +55,7 @@ public sealed class LogHygieneTests
         try
         {
             using var parent = ApiProcess.StartParentStandIn();
-            using var api = await ApiProcess.StartAsync(parentProcessID: parent.Id);
+            using var api = await ApiProcess.StartAsync(parentProcessID: parent.Id, driversDirectory: drivers);
             await api.Client.CreateUserAsync("marina.costa", UserFakers.RandomPassword());
             var connectionID = await api.Client.CreateConnectionAsync(settings, userName: role, password: MarkedPassword);
             var sessionID = await api.Client.OpenSessionAsync(connectionID);

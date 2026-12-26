@@ -87,6 +87,18 @@ public interface IDatabaseSessionService
     /// <summary>RN-CAT-005.</summary>
     Task<Result<IReadOnlyList<CheckConstraintInfo>, DatabaseFailure>> GetChecksAsync(Guid sessionID, string schema, string table, CancellationToken cancellationToken);
 
+    /// <summary>As permissões (privilégios por role) de uma tabela, quando o banco suporta.</summary>
+    Task<Result<TablePermissionsInfo, DatabaseFailure>> GetTablePermissionsAsync(Guid sessionID, string schema, string table, CancellationToken cancellationToken)
+        => Task.FromResult(Result.Success<TablePermissionsInfo, DatabaseFailure>(TablePermissionsInfo.Unsupported));
+
+    /// <summary>Pré-visualiza os comandos GRANT/REVOKE de alteração de permissões de tabela, sem executar.</summary>
+    Result<TablePermissionsPreview, DatabaseFailure> PreviewTablePermissions(Guid sessionID, string schema, string table, IReadOnlyList<TablePermissionChange> changes)
+        => Result.Failure<TablePermissionsPreview, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "Permissões de tabela não estão disponíveis para este banco."));
+
+    /// <summary>Executa os comandos GRANT/REVOKE de alteração de permissões de tabela em uma única transação.</summary>
+    Task<Result<int, DatabaseFailure>> ApplyTablePermissionsAsync(Guid sessionID, string schema, string table, IReadOnlyList<TablePermissionChange> changes, CancellationToken cancellationToken)
+        => Task.FromResult(Result.Failure<int, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "Permissões de tabela não estão disponíveis para este banco.")));
+
     /// <summary>RN-CAT-006.</summary>
     Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(Guid sessionID, string schema, string view, CancellationToken cancellationToken);
 
@@ -181,7 +193,9 @@ public interface IDatabaseSessionService
     /// <summary>RN-VAR-035: os índices dos valores que não existem na coluna, na ordem, comparados pelo valor no tipo da coluna; as recusas são as dos valores.</summary>
     Task<Result<IReadOnlyList<int>, DatabaseFailure>> CheckColumnValuesAsync(Guid sessionID, string schema, string table, string column, IReadOnlyList<QueryParameter> values, CancellationToken cancellationToken);
 
-    /// <summary>Executa o <c>EXPLAIN</c> do comando na sessão, respeitando o modo somente leitura quando <c>ANALYZE</c> estiver ativo.</summary>
+    /// <summary>
+    /// Executa o <c>EXPLAIN</c> de um comando só na sessão. Numa conexão somente leitura o comando passa antes pela recusa da RN-PROT-002, com e sem <c>ANALYZE</c>.
+    /// </summary>
     Task<Result<ExecutionPlanResult, DatabaseFailure>> ExplainAsync(Guid sessionID, string sql, ExplainOptions options, bool readOnly, IReadOnlyList<QueryParameter> parameters, CancellationToken cancellationToken)
         => Task.FromResult(Result.Failure<ExecutionPlanResult, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "Plano de execução (EXPLAIN) ainda não está disponível para este banco.")));
 
@@ -196,6 +210,10 @@ public interface IDatabaseSessionService
     /// trocar o esquema atual da sessão (RN-SQL-024); o resultado inteiro só leitura: `ResultNotEditable`, com o motivo.
     /// </summary>
     Task<Result<EditTarget, DatabaseFailure>> GetEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, CancellationToken cancellationToken);
+
+    /// <summary>O mesmo, permitindo definir ou limpar chaves primárias virtuais para tabelas sem chave real no resultado.</summary>
+    Task<Result<EditTarget, DatabaseFailure>> GetEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, IReadOnlyList<VirtualTableKey>? virtualKeys, CancellationToken cancellationToken)
+        => GetEditTargetAsync(sessionID, resultID, catalogSessionID, cancellationToken);
 
     /// <summary>
     /// RN-GRADE-020 e RN-PROT-002: o alvo do "Gerar SQL" (e do "Copiar como" do SQL e do DbUnit) numa conexão somente leitura. É resolvido como o da edição

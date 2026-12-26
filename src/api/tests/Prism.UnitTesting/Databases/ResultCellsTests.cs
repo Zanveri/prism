@@ -126,4 +126,32 @@ public sealed class ResultCellsTests
         Assert.Equal([new[] { 0, 1 }], missing);
         Assert.Equal([null, null], values.Value);
     }
+
+    [Trait("ResultCells", "Budget")]
+    [Fact(DisplayName = "OK o orçamento global limita o total somado entre sessões e devolve bytes ao chamar Clear")]
+    public void Budget_ShouldCapAcrossSessions_AndReleaseOnClear()
+    {
+        //Arrange
+        var budget = new ResultCellsBudget(capacity: 100);
+        var first = new ResultCells(capacity: 100, budget);
+        var second = new ResultCells(capacity: 100, budget);
+
+        //Act
+        var firstMissing = first.Add(PageOf(1, (0, 1, FullCellValue.Binary(new byte[70]))));
+        var secondMissing = second.Add(PageOf(1, (0, 1, FullCellValue.Binary(new byte[40]))));
+
+        //Assert
+        Assert.Empty(firstMissing);
+        Assert.Equal([new[] { 0, 1 }], secondMissing);
+        Assert.Equal(70, budget.Used);
+
+        //Act: ao fechar/substituir a primeira sessão, o orçamento volta a ter espaço para novas sessões
+        first.Clear();
+        Assert.Equal(0, budget.Used);
+
+        var third = new ResultCells(capacity: 100, budget);
+        var thirdMissing = third.Add(PageOf(1, (0, 1, FullCellValue.Binary(new byte[40]))));
+        Assert.Empty(thirdMissing);
+        Assert.Equal(40, budget.Used);
+    }
 }

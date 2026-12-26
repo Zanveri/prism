@@ -86,6 +86,9 @@ export type SchemaCompletionMode = (typeof schemaCompletionModes)[number];
  */
 export const resultPlacePreferences = ["panel", "tab", "window"] as const;
 
+/** RN-NOTIF-004: quanto um comando tem de demorar para o sistema avisar que ele terminou, em segundos; 0 é desligado. */
+export const longCommandSteps = [0, 10, 30, 60, 300] as const;
+
 export const preferenceLimits = {
   fontSize: { min: 10, max: 24 },
   tabSize: { min: 1, max: 8 },
@@ -134,6 +137,8 @@ const fields = {
     showVariableValues: z.boolean(),
     /** O estilo de formatação SQL aplicado por `Ctrl+Shift+F`. */
     formatStyle: z.enum(sqlFormatStyles),
+    /** Colorização rica de sintaxe SQL (estilo DBeaver), específica de cada tema; só vale quando marcada em Aparência. */
+    richSqlHighlighting: z.boolean(),
   },
   results: {
     /** RN-SQL-016: quantas linhas cada busca/página traz do banco (50 a 1.000; padrão 200). */
@@ -161,6 +166,10 @@ const fields = {
     /** Tempo limite padrão (em segundos) para execução de comandos e planos (0 = sem limite, até 86.400; padrão 0). */
     commandSeconds: z.int().min(preferenceLimits.commandTimeoutSeconds.min).max(preferenceLimits.commandTimeoutSeconds.max),
   },
+  notices: {
+    /** RN-NOTIF-004: avisar quando um comando que demorou mais que isto terminar com o Prism sem foco (0 = desligado; padrão 30). */
+    longCommandSeconds: z.literal(longCommandSteps),
+  },
   security: {
     /** RN-SEG-001: bloquear o Prism depois de um tempo sem uso. */
     lockEnabled: z.boolean(),
@@ -179,6 +188,7 @@ const strict = z.object({
   results: z.object(fields.results),
   transactions: z.object(fields.transactions),
   timeouts: z.object(fields.timeouts),
+  notices: z.object(fields.notices),
   security: z.object(fields.security),
   dataColors: z.object(fields.dataColors),
   dataFormat: z.object(fields.dataFormat),
@@ -199,7 +209,7 @@ function freeze<T extends object>(value: T): T {
 
 /**
  * O padrão: o do canvas (`Configuracoes.dc.html`) onde ele diz, e o combinado com as outras frentes onde o canvas não diz
- * (as fontes que o app traz: RN-CONFIG-008; maiúsculas desligadas, bloqueio ligado em 10 minutos, "buscar mais ao rolar" desligado, o tipo no cabeçalho ligado, como a grade
+ * (as fontes que o app traz: RN-CONFIG-008; maiúsculas desligadas, bloqueio ligado em 10 minutos, "buscar mais ao rolar" ligado: RN-CONFIG-005, o tipo no cabeçalho ligado, como a grade
  * sempre o mostrou: RN-CONFIG-006, o zoom da grade em 100%: RN-GRADE-010, o resultado das abas novas no painel: RN-CONFIG-010, a linha em branco separando os comandos, como no DBeaver: RN-SQL-018, o valor das variáveis no fim da linha ligado: RN-CONFIG-004, e o navegador confortável, o do canvas: RN-NAV-011). Congelado: é o mesmo objeto para
  * todo mundo que ainda não escolheu nada. A ordem dos campos é a de `fields`.
  */
@@ -216,10 +226,12 @@ export const defaultPreferences: Preferences = freeze({
     blankLineSeparates: true,
     showVariableValues: true,
     formatStyle: "expanded",
+    richSqlHighlighting: false,
   },
-  results: { rowsPerPage: 200, nullText: "NULL", autoLoadMore: false, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
+  results: { rowsPerPage: 200, nullText: "NULL", autoLoadMore: true, showColumnTypes: true, gridZoom: 100, resultPlace: "panel" },
   transactions: { mode: "autoCommit", isolationLevel: "default" },
   timeouts: { connectSeconds: 30, commandSeconds: 0 },
+  notices: { longCommandSeconds: 30 },
   security: { lockEnabled: true, lockAfterMinutes: 10 },
   dataColors: defaultDataColors,
   dataFormat: defaultDataFormat,
@@ -258,6 +270,18 @@ function upgradeLegacy(value: Record<string, unknown>): Record<string, unknown> 
   return { ...value, editor: { fontFamily: editorFontFamily, fontSize: editorFontSize, tabSize: editorTabSize } };
 }
 
+/**
+ * A revisão do que está gravado, que toda gravação leva. Serve para mudar uma vez só o que os usuários já têm (o dono pediu, RN-CONFIG-005): o que foi
+ * gravado sem ela é de antes, e "buscar mais linhas ao rolar" é lido ligado. Quem o desliga depois grava com a revisão, e a escolha fica.
+ */
+const revision = 1;
+
+function upgradeRevision(value: Record<string, unknown>): Record<string, unknown> {
+  if (value.revision === revision) return value;
+
+  return { ...value, results: { ...(isRecord(value.results) ? value.results : {}), autoLoadMore: true } };
+}
+
 /** O que está gravado pode ser qualquer coisa (editado à mão, de uma versão antiga, cortado): nunca lança. */
 export function parsePreferences(raw: string | null): Preferences {
   if (raw === null) return defaultPreferences;
@@ -270,7 +294,7 @@ export function parsePreferences(raw: string | null): Preferences {
   }
   if (!isRecord(value)) return defaultPreferences;
 
-  const source = upgradeLegacy(value);
+  const source = upgradeRevision(upgradeLegacy(value));
   const theme = fields.theme.safeParse(source.theme);
 
   return {
@@ -280,6 +304,7 @@ export function parsePreferences(raw: string | null): Preferences {
     results: readGroup(fields.results, defaultPreferences.results, source.results),
     transactions: readGroup(fields.transactions, defaultPreferences.transactions, source.transactions),
     timeouts: readGroup(fields.timeouts, defaultPreferences.timeouts, source.timeouts),
+    notices: readGroup(fields.notices, defaultPreferences.notices, source.notices),
     security: readGroup(fields.security, defaultPreferences.security, source.security),
     dataColors: readGroup(fields.dataColors, defaultPreferences.dataColors, source.dataColors),
     dataFormat: readGroup(fields.dataFormat, defaultPreferences.dataFormat, source.dataFormat),
@@ -372,7 +397,7 @@ export function createPreferencesStore(getStorage: () => PreferencesStorage | nu
     const key = preferencesKey(userName);
     cache.set(key, merged.data);
     try {
-      storage()?.setItem(key, JSON.stringify(merged.data));
+      storage()?.setItem(key, JSON.stringify({ ...merged.data, revision }));
     } catch {
       // Cota cheia ou acesso bloqueado: a mudança vale até fechar o app.
     }

@@ -13,7 +13,8 @@ import type { Column, ForeignKey, ObjectNames, ReferencingForeignKey, TableIndex
 import { databaseSessionKey, databaseSessionQuery, objectNamesKey, objectNamesQuery, treeKey, type FetchedPath } from "./database-sessions.service";
 import { columnNodes, inDatabase, type NavNode, type TableLevelPath } from "./navigator-model";
 import type { CachedLevel } from "./navigator-search";
-import { cachedLevels, columnOptions, requoted, sameLevels, sqlName } from "./sql-completion";
+import { cachedLevels, columnOptions, requoted, sqlName } from "./sql-completion";
+import { getSharedLinkCatalog } from "./sql-catalog-cache";
 import { joinSuggestions, linksOf, onSuggestions, type LinkSuggestion, type StatementTable, type TableLink } from "./sql-join";
 import { analyzeAt, joinScope, maxAnalyzedLength, resolveQualifier, resolveReference, type Analysis, type Reference, type ResolvedReference } from "./sql-references";
 import { columnsQuery, foreignKeysQuery, referencedByQuery, structureKey } from "./table-structure.service";
@@ -74,8 +75,6 @@ type TableName = { schema: string; name: string };
 export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion {
   const { queryClient } = env;
 
-  // O catálogo (o que a árvore já carregou mais o índice de nomes do banco) só é refeito quando algum nível ou o índice muda, como no link da tabela (RN-LINK-001).
-  let catalogOf: { levels: readonly CachedLevel[]; names: ObjectNames | undefined; catalog: LinkCatalog } | null = null;
   // O comando é relido uma vez por versão do texto e posição: a fonte de nomes (`owns`) e as duas daqui perguntam o mesmo.
   let analyzed: { doc: Text; position: number; blankLines: boolean; engine: Engine | undefined; analysis: Analysis | null } | null = null;
 
@@ -85,13 +84,11 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
   };
 
   function catalog(): LinkCatalog {
-    const current = levels();
     const connectionId = env.connectionId();
-    const names = connectionId === null ? undefined : queryClient.getQueryData<ObjectNames>(objectNamesKey(connectionId, env.database()));
-    if (catalogOf === null || !sameLevels(catalogOf.levels, current) || catalogOf.names !== names) {
-      catalogOf = { levels: current, names, catalog: linkCatalog(current, names) };
-    }
-    return catalogOf.catalog;
+    if (connectionId === null) return linkCatalog([]);
+    const current = levels();
+    const names = queryClient.getQueryData<ObjectNames>(objectNamesKey(connectionId, env.database()));
+    return getSharedLinkCatalog(queryClient, connectionId, env.database(), current, names);
   }
 
   function analysisAt(context: CompletionContext): Analysis | null {
@@ -305,7 +302,7 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
     const answer = (nodes: NavNode[] | null): CompletionResult | null => {
       if (nodes === null) return null;
       const options: Completion[] = columnOptions(nodes, engine);
-      return replacing(context, from, quoted, quoted ? options.map((option) => requoted(option, engine)) : options, quoted ? validForQuoted : validForWord);
+      return replacing(context, from, quoted, quoted ? options.map((option) => requoted(option, engine, '"')) : options, quoted ? validForQuoted : validForWord);
     };
 
     const resolve = () => resolveQualifier(qualifier, analysis.references, catalog(), defaultSchemas(), analysis.outerReferences);
@@ -406,7 +403,7 @@ export function catalogCompletion(env: CatalogCompletionEnv): CatalogCompletion 
         suggestions = onSuggestions(tables[0], others, engine, uppercaseKeywords);
       }
 
-      const options: Completion[] = suggestions.map((suggestion, index) => ({ label: suggestion.label, detail: suggestion.detail, type: "class", boost: Math.max(1, 99 - index) }));
+      const options: Completion[] = suggestions.map((suggestion, index) => ({ label: suggestion.label, detail: suggestion.detail, type: "class", boost: Math.max(1, 99 - index), ...(suggestion.table === undefined ? {} : { raw: suggestion.table }) }));
       return replacing(context, asked.from, asked.quoted, options);
     };
 

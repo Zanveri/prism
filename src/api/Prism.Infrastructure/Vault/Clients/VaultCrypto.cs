@@ -1,6 +1,7 @@
 using Konscious.Security.Cryptography;
 using Prism.Infrastructure.Vault.Models;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -29,6 +30,12 @@ internal static class VaultCrypto
     public const int TagSize = 16;
 
     /// <summary>
+    /// RN-COFRE-014: a partir de quanta memória de derivação a coleta é pedida. Fica abaixo do padrão de 64 MiB da RN-COFRE-002 e acima dos 8 MiB com
+    /// que os testes derivam, que não pagam por ela.
+    /// </summary>
+    internal const int ReleaseFromKiB = 16 * 1024;
+
+    /// <summary>
     /// RN-COFRE-003: a chave do cofre é aleatória, de 256 bits. A criação da conta e a troca de senha (RN-COFRE-013) a geram aqui; o serviço a recebe pelo
     /// construtor, como a derivação, para o teste conferir o que acontece com o buffer.
     /// </summary>
@@ -38,7 +45,8 @@ internal static class VaultCrypto
     /// <summary>
     /// RN-COFRE-002: a chave que protege a chave do cofre sai da senha por Argon2id, com os parâmetros
     /// e o sal que o chamador entrega (os do cabeçalho do arquivo, para um cofre que já existe).
-    /// Quem recebe a chave a zera depois de usar.
+    /// Quem recebe a chave a zera depois de usar. A memória da derivação volta ao sistema antes de a chave
+    /// sair (RN-COFRE-014), com a senha certa ou errada: aqui não se sabe qual das duas é.
     /// </summary>
     public static byte[] DeriveKey(string password, VaultKdf kdf)
     {
@@ -51,11 +59,26 @@ internal static class VaultCrypto
         if (passwordBytes.Length == 0)
             passwordBytes = [0];
 
-        using var argon2 = new Argon2id(passwordBytes) { Salt = kdf.Salt, MemorySize = kdf.MemoryKiB, Iterations = kdf.Iterations, DegreeOfParallelism = kdf.Parallelism };
-        var key = argon2.GetBytes(KeySize);
+        var key = Compute(passwordBytes, kdf);
         CryptographicOperations.ZeroMemory(passwordBytes);
 
+        // O .NET não devolve sozinho ao sistema os blocos do Argon2id: sem esta coleta a API ficava com 166 MB depois de entrar, e com ela fica com 101.
+        if (kdf.MemoryKiB >= ReleaseFromKiB)
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+
         return key;
+    }
+
+    /// <summary>
+    /// A derivação num quadro próprio, que o compilador não pode juntar ao do <see cref="DeriveKey"/>: o `Argon2id` segura os blocos dele, e só está fora
+    /// de alcance na hora da coleta se este método já terminou.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static byte[] Compute(byte[] passwordBytes, VaultKdf kdf)
+    {
+        using var argon2 = new Argon2id(passwordBytes) { Salt = kdf.Salt, MemorySize = kdf.MemoryKiB, Iterations = kdf.Iterations, DegreeOfParallelism = kdf.Parallelism };
+
+        return argon2.GetBytes(KeySize);
     }
 
     /// <summary>

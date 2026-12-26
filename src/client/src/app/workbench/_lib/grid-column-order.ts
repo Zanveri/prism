@@ -1,4 +1,7 @@
+import type { Engine } from "@/components/ui/engine-tag";
+
 import { columnsKey } from "./grid-columns";
+import { selectedRows, type GridLayout, type GridSelection } from "./grid-selection";
 import type { QueryColumn } from "./query.schema";
 import { quoteIdentifier } from "./table-sql";
 
@@ -89,22 +92,45 @@ export function dropSlotAtX(contentX: number, starts: readonly number[], widths:
 }
 
 /**
- * Identificador SQL seguro para arrastar colunas da grade para o editor SQL (semelhante ao DBeaver).
+ * Identificador SQL seguro para arrastar colunas da grade para o editor SQL.
  * Preserva nomes simples (ex.: `ID`, `PlcAddress`, `PlcID`, `ped_nroped`) sem aspas desnecessárias,
- * e coloca entre aspas duplas nomes que contenham espaços ou caracteres especiais.
+ * e põe o delimitador do banco (aspas duplas, ou crases no MySQL e no MariaDB) nos que têm espaço ou caractere especial.
  */
 const simpleSqlIdentifier = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 
-export function formatDraggedColumnName(name: string): string {
-  return simpleSqlIdentifier.test(name) ? name : quoteIdentifier(name);
+export function formatDraggedColumnName(name: string, engine: Engine | undefined): string {
+  return simpleSqlIdentifier.test(name) ? name : quoteIdentifier(name, engine);
 }
 
 /** Junta os nomes das colunas selecionadas separados por vírgula e espaço (`col1, col2, col3`), na ordem visual. */
-export function formatDraggedColumns(columns: readonly Pick<QueryColumn, "name">[], dataIndexes: readonly number[], order?: readonly number[]): string {
+export function formatDraggedColumns(columns: readonly Pick<QueryColumn, "name">[], engine: Engine | undefined, dataIndexes: readonly number[], order?: readonly number[]): string {
   const unique = [...new Set(dataIndexes.filter((index) => index >= 0 && index < columns.length))];
   if (unique.length === 0) return "";
   if (order !== undefined && order.length === columns.length) {
     unique.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   }
-  return unique.map((index) => formatDraggedColumnName(columns[index].name)).join(", ");
+  return unique.map((index) => formatDraggedColumnName(columns[index].name, engine)).join(", ");
+}
+
+/**
+ * Decide quais colunas são arrastadas ao pressionar o cabeçalho `pressedColumn`:
+ * - Se há múltiplas colunas inteiras selecionadas contendo `pressedColumn`, arrasta todas elas.
+ * - Se a grade inteira está selecionada (clique em `#` ou Ctrl+A), arrasta TODAS as colunas da grade.
+ * - Caso contrário, arrasta apenas `pressedColumn`.
+ */
+export function draggedColumnsForHeader(
+  selection: GridSelection,
+  layout: GridLayout,
+  pressedColumn: number,
+): { dragged: readonly number[]; multi: boolean } {
+  if (selection.shape.kind === "columns" && selection.shape.columns.length > 1 && selection.shape.columns.includes(pressedColumn)) {
+    return { dragged: selection.shape.columns, multi: true };
+  }
+
+  const totalRows = layout.read + layout.added.length;
+  if (selection.shape.kind === "rows" && totalRows > 0 && layout.columns > 1 && selectedRows(selection, layout).length === totalRows) {
+    return { dragged: identityOrder(layout.columns), multi: true };
+  }
+
+  return { dragged: [pressedColumn], multi: false };
 }

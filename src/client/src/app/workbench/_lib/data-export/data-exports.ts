@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
+import type { QueryClient } from "@tanstack/react-query";
 
 import type { ToastAction } from "@/components/ui";
 import { chooseExportDestination, copyExport, currentWindowId, deliverExport, releaseExportDestination, revealExport } from "@/lib/api/bridge";
 import { focusedHost, type Host } from "@/lib/host/host";
 
+import { tellCommandFinished } from "../command-notice";
 import type { ExportSource } from "./export-source";
 import { createTransferTracker, type TrackedExport, type TrackerNotify } from "./transfer-tracker";
 import { forgetTransfer, getTransfer, listTransfers } from "./transfers.service";
@@ -20,6 +22,8 @@ const silent: TrackerNotify = { success: () => {}, warning: () => {}, error: () 
 let transferSeq = 0;
 export const nextTransferSeq = () => ++transferSeq;
 let notices: TrackerNotify = silent;
+/** O cache da área de trabalho (`connectExports`), de onde sai o nome da conexão no aviso do sistema. */
+let queryClient: QueryClient | null = null;
 
 export const exportTracker = createTransferTracker({
   getTransfer: (id) => getTransfer(id),
@@ -39,6 +43,9 @@ export const exportTracker = createTransferTracker({
     return () => clearTimeout(timer);
   },
   sequence: nextTransferSeq,
+  finished: (connectionId, end) => {
+    if (queryClient !== null) tellCommandFinished(queryClient, { tabId: null, connectionId }, end);
+  },
 });
 
 /** A área de trabalho está montada nesta janela: o cofre está aberto (`connectExports`). */
@@ -96,8 +103,9 @@ export function useTrackedExports(): readonly TrackedExport[] {
  * "Sair" até o abandono.
  * Devolve o que fazer ao desmontar (o cofre fechou): os avisos se calam, o assistente fecha e as exportações são esquecidas (os destinos, soltos).
  */
-export function connectExports(toast: TrackerNotify, others: readonly { has: (id: string) => boolean }[] = []): () => void {
+export function connectExports(toast: TrackerNotify, others: readonly { has: (id: string) => boolean }[], client: QueryClient): () => void {
   notices = toast;
+  queryClient = client;
   vaultOpen = true;
   const windowId = currentWindowId();
   if (windowId !== null) {
@@ -109,6 +117,7 @@ export function connectExports(toast: TrackerNotify, others: readonly { has: (id
   }
   return () => {
     notices = silent;
+    queryClient = null;
     vaultOpen = false;
     closeExportWizard();
     exportTracker.reset();

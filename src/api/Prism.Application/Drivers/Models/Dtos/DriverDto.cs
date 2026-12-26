@@ -18,6 +18,7 @@ public sealed record DriverDto
     public string? Version { get; init; }
     public long? SizeBytes { get; init; }
     public DriverLicense? License { get; init; }
+    public IReadOnlyList<DriverDependencyLicense> DependencyLicenses { get; init; } = [];
     public string? PlatformNote { get; init; }
     public DriverProgress? Progress { get; init; }
     public DriverErrorDto? Error { get; init; }

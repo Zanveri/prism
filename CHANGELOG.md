@@ -6,6 +6,45 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 
 ## Não lançado
 
+## [0.9.0] - 2026-12-25
+
+A 0.9.0 traz as primeiras melhorias da lista de próximas funcionalidades: arquivos `.sql`, o código das visões, andar entre as abas pelo teclado e o aviso de quando um comando demorado termina. No Linux, o Prism passa a se atualizar sozinho.
+
+### Adicionado
+
+- **Abrir e salvar arquivos `.sql`:** o Ctrl+O, ou o botão ao lado de "Scripts", abre um ou mais arquivos do computador, cada um numa aba nova, sem executar nada. O Ctrl+Alt+S, ou o botão da barra do editor, salva o texto da aba num arquivo. O Prism lê arquivos em UTF-8, UTF-16 e Windows-1252, de até 1 MB.
+- **O código da visão:** a Estrutura de uma visão mostra, em DDL, o texto que o banco guarda, com "Copiar" e "Abrir no editor".
+- **O padrão de cada coluna:** a Estrutura ganhou a coluna "Padrão", que também diz se a coluna é identidade ou gerada pelo banco. No PostgreSQL, a collation aparece quando não é a do tipo.
+- **O autocompletar acha pelo meio do nome:** quem digita `apont` recebe também `tb_apontamento`, em tabelas, visões, colunas e esquemas, no editor e no campo de filtro.
+- **Trocar de aba pelo teclado:** o Ctrl+Tab vai à última aba usada, e o Ctrl+PageUp e o Ctrl+PageDown vão às vizinhas.
+- **A janela reabre onde estava:** no mesmo lugar, no mesmo tamanho e maximizada, se você a fechou assim. Se o monitor saiu, ela abre no principal.
+- **Aviso de comando demorado:** com o Prism sem foco, o sistema avisa quando um comando, uma exportação ou uma importação de 30 segundos ou mais termina, e o clique leva à aba. O aviso não mostra o SQL nem os dados. O tempo se escolhe, ou o aviso se desliga, em Configurações › Resultados.
+
+### Alterado
+
+- **Atualização no Linux como no Windows:** o Prism baixa, instala e abre de novo sozinho na versão nova. O AppImage se troca sem pedir nada; o `deb` e o `rpm` pedem a senha de administrador na janela do sistema. Vale para as atualizações feitas a partir desta versão.
+- **"Buscar mais linhas ao rolar até o fim da grade" vem ligado:** e esta atualização o liga uma vez para todos os usuários. Quem preferir sem ele o desliga em Configurações › Resultados.
+- **Menos CPU com o Prism parado:** o logotipo da barra superior fica parado, e o da tela inicial toca a abertura uma vez e para.
+- **Menos memória depois de entrar:** a memória usada para conferir a senha volta ao sistema na hora, em vez de ficar com o Prism.
+- **Abertura mais rápida:** a tela carrega enquanto o serviço local ainda está subindo, e o serviço vai pré-compilado. O instalador cresce cerca de 6 MB.
+- **O modo Construir oferece PostgreSQL, Db2 e Informix:** são os bancos cujo DDL ele gera. Um modelo já salvo com outro banco continua abrindo, com um aviso.
+- **BigQuery e Databricks voltam a "em breve":** os drivers deles instalavam, mas não abriam uma conexão.
+- **A conexão recusa o SSL que o driver do banco não cumpre:** antes ela abria sem dizer que a opção não valia.
+
+### Corrigido
+
+- **Fechar a janela sem nenhuma conexão salva:** o botão de fechar da janela não fazia nada enquanto não houvesse uma conexão cadastrada, em qualquer sistema. Agora ele fecha o Prism.
+- **Comando `prism` no terminal (pacote `rpm`):** ele sumia a cada atualização do pacote. A correção vale a partir da atualização seguinte a esta versão.
+- **Menu "Exportar" do diagrama sem fundo:** as opções apareciam transparentes, com o desenho por trás. O mesmo defeito, em qualquer sistema, tirava o fundo do menu de abas da conexão, do diálogo de formato do Construir e dos avisos de problema do diagrama, e o realce de algumas listas.
+- **SQL Server, DuckDB e ClickHouse:** as conexões não abriam com o driver baixado pelo Prism.
+- **Lista de colunas no MySQL 8 e no Oracle:** ela falhava inteira.
+- **Filtro da grade no MySQL e no MariaDB:** o nome da coluna ia com as aspas erradas, e o filtro voltava sem linhas e sem erro. O mesmo valia para arrastar a coluna ao editor e para copiar o nome.
+- **SSL no Oracle e no Firebird:** a opção não tinha efeito, e a conexão abria sem criptografia.
+- **Somente leitura:** a proteção lê os comandos com as regras de cada banco. Em alguns, comandos que gravam passavam e leituras comuns eram recusadas.
+- **DDL da tabela:** a coluna calculada, a identidade e o padrão de texto do MySQL saem na forma que o banco aceita. No SQLite, a coluna calculada não aparecia na Estrutura.
+- **Atalhos que paravam de funcionar:** depois de abrir um diagrama ou a seção Permissões de uma tabela, o Ctrl+W, o Voltar e o Avançar deixavam de responder.
+- **Comando que começa por `BEGIN`:** o que vinha depois dele no mesmo texto era descartado, com resposta de sucesso.
+
 ## [0.8.0] - 2026-12-21
 
 A 0.8.0 reúne todas as melhorias testadas nos betas desde a 0.7.0, adiciona suporte completo a MySQL, plano de execução (`EXPLAIN`) com inspetor estilo `F7`, tempos limite configuráveis e torna os drivers de PostgreSQL e MySQL opcionais sob demanda para reduzir o tamanho do pacote.

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { chooseExportDestination, chooseImportSource, claimVerification, closeResultWindow, copyExport, currentAppZoom, deliverExport, finishVerification, importSourceStatus, focusResultWindow, onAppZoomChanged, onResultWindowClosed, onResultWindowState, onVerificationPeer, onWindowCloseRequested, readDataFolder, releaseExportDestination, releaseImportSource, requestAppZoom, requestResultWindow, resultWindowsAvailable, revealExport, setResultWindowTitle, tellResultWindowReady, transfersAvailable } from "./bridge";
+import { chooseExportDestination, chooseImportSource, claimVerification, closeResultWindow, copyExport, currentAppZoom, deliverExport, finishVerification, importSourceStatus, focusResultWindow, onAppZoomChanged, onResultWindowClosed, onResultWindowState, onVerificationPeer, onWindowCloseRequested, openSqlFiles, readDataFolder, releaseExportDestination, releaseImportSource, requestAppZoom, requestResultWindow, resultWindowsAvailable, revealExport, saveSqlFile, setResultWindowTitle, sqlFilesAvailable, tellResultWindowReady, transfersAvailable, onCommandNoticeOpened, tellCommandNotice } from "./bridge";
 
 /** A ponte com só o que a pasta de dados usa: o resto não importa aqui. */
 const bridgeAnswering = (reply: () => Promise<unknown>) => vi.stubGlobal("window", { prism: { getDataFolder: reply } });
@@ -272,6 +272,48 @@ describe("o arquivo das importações de dados (RN-IMPORT-018), do lado da tela"
   });
 });
 
+describe("abrir e salvar arquivos .sql (RN-ARQUIVO-001 a 006), do lado da tela", () => {
+  const sqlFilesWith = (sqlFiles: Record<string, unknown>) => vi.stubGlobal("window", { prism: { sqlFiles: { available: true, ...sqlFiles } } });
+
+  it("`sqlFilesAvailable`: só com a ponte do Electron", () => {
+    sqlFilesWith({});
+    expect(sqlFilesAvailable()).toBe(true);
+    for (const window of [{}, { prism: {} }, { prism: { sqlFiles: { available: false } } }]) {
+      vi.stubGlobal("window", window);
+      expect(sqlFilesAvailable()).toBe(false);
+    }
+  });
+
+  it("abrir: a resposta é conferida com o schema, o caminho a mais é jogado fora, e o que não confere é `error`", async () => {
+    sqlFilesWith({ open: async () => ({ status: "opened", files: [{ status: "read", name: "clientes", sql: "select 1", path: "/home/<nome>/clientes.sql" }, { status: "tooLarge", name: "grande.sql" }] }) });
+    expect(await openSqlFiles()).toEqual({ status: "opened", files: [{ status: "read", name: "clientes", sql: "select 1" }, { status: "tooLarge", name: "grande.sql" }] });
+
+    sqlFilesWith({ open: async () => ({ status: "canceled" }) });
+    expect(await openSqlFiles()).toEqual({ status: "canceled" });
+
+    for (const open of [async () => null, async () => ({ status: "opened", files: [{ status: "read", name: "a" }] }), async () => Promise.reject(new Error("boom"))]) {
+      sqlFilesWith({ open });
+      expect(await openSqlFiles()).toEqual({ status: "error" });
+    }
+    vi.stubGlobal("window", {});
+    expect(await openSqlFiles()).toEqual({ status: "error" });
+  });
+
+  it("salvar: o pedido vai inteiro, e a ponte que falha ou responde fora da forma é a gravação que falhou, com a frase dada", async () => {
+    const asked: unknown[] = [];
+    sqlFilesWith({ save: async (request: unknown) => (asked.push(request), { status: "saved", fileName: "a.sql" }) });
+    expect(await saveSqlFile({ name: "a", sql: "select 1" }, "não gravou")).toEqual({ status: "saved", fileName: "a.sql" });
+    expect(asked).toEqual([{ name: "a", sql: "select 1" }]);
+
+    sqlFilesWith({ save: async () => ({ status: "failed", message: "não há espaço" }) });
+    expect(await saveSqlFile({ name: "a", sql: "" }, "não gravou")).toEqual({ status: "failed", message: "não há espaço" });
+    for (const save of [async () => ({ status: "saved" }), async () => Promise.reject(new Error("boom"))]) {
+      sqlFilesWith({ save });
+      expect(await saveSqlFile({ name: "a", sql: "" }, "não gravou")).toEqual({ status: "failed", message: "não gravou" });
+    }
+  });
+});
+
 describe("a janela do resultado (RN-ABAS-013 e 017)", () => {
   const name = "prism-result-0b9f2c1e-8a4d-4f6b-9c3e-1d2a3b4c5d6e";
 
@@ -388,5 +430,40 @@ describe("a janela do resultado (RN-ABAS-013 e 017)", () => {
 
     expect(() => onResultWindowClosed(() => {})()).not.toThrow();
     expect(() => onResultWindowState(() => {})()).not.toThrow();
+  });
+});
+
+describe("o aviso de comando demorado (RN-NOTIF-001 a 003)", () => {
+  const tabId = "0b9f2c1e-8a4d-4f6b-9c3e-1d2a3b4c5d6e";
+  const notice = { tabId, outcome: "done", connectionName: "Produção", elapsedMs: 42_000, rows: { count: 3, more: false } } as const;
+
+  it("o pedido vai ao processo principal como está; a ponte que falta, ou que o recusa, não chega à tela", async () => {
+    const tell = vi.fn(async () => {});
+    vi.stubGlobal("window", { prism: { commandNotices: { tell } } });
+    tellCommandNotice(notice);
+    expect(tell).toHaveBeenCalledWith(notice);
+
+    vi.stubGlobal("window", { prism: { commandNotices: { tell: async () => Promise.reject(new Error("recusado")) } } });
+    expect(() => tellCommandNotice(notice)).not.toThrow();
+    vi.stubGlobal("window", { prism: {} });
+    expect(() => tellCommandNotice(notice)).not.toThrow();
+    vi.stubGlobal("window", {});
+    expect(() => tellCommandNotice(notice)).not.toThrow();
+  });
+
+  it("o clique no aviso diz a aba; o que não confere é ignorado, e sem a ponte ligar o ouvinte não derruba nada", () => {
+    let fire: (raw: unknown) => void = () => {};
+    vi.stubGlobal("window", { prism: { commandNotices: { onOpen: (listener: (raw: unknown) => void) => ((fire = listener), () => {}) } } });
+    const heard: unknown[] = [];
+    onCommandNoticeOpened((id) => heard.push(id));
+
+    fire({ tabId });
+    fire({ tabId: "1" });
+    fire({ tabId, sql: "select 1" });
+    fire(null);
+    expect(heard).toEqual([tabId]);
+
+    vi.stubGlobal("window", {});
+    expect(() => onCommandNoticeOpened(() => {})()).not.toThrow();
   });
 });

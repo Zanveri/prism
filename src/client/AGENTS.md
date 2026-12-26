@@ -31,7 +31,8 @@ index.html       entrada da tela, com a política de conteúdo e o script do tem
 É o layout da seção 3.3 da especificação, **não o padrão do electron-vite** (`src/main`,
 `src/preload`, `src/renderer`). Por isso `electron.vite.config.ts` declara as três entradas e a
 raiz da tela é a própria pasta. A saída vai para `out/main/main.js`, `out/preload/preload.js` e
-`out/renderer/`.
+`out/renderer/`. Só a tela vai minificada (RN-SHELL-003), com os avisos `@license` das bibliotecas
+(`output.comments`); o `main` e o `preload` não, para o log de erro continuar legível.
 
 ## Comandos
 
@@ -192,6 +193,17 @@ uninstall": `ELECTRON_EXEC_PATH=<outra cópia>/node_modules/electron/dist/electr
   desconhecido, respondem `missing`. A janela que recarrega, cai ou fecha solta os dela; a saída e o reinício, todos. O log leva só o `fileId`, o
   tamanho e a duração. A tela confere cada resposta com o mesmo schema (`chooseImportSource`, `importSourceStatus`, `releaseImportSource`, em
   `lib/api/bridge.ts`), e a ponte de desenvolvimento responde que importar só funciona no app.
+- **Abrir e salvar arquivos .sql** (RN-ARQUIVO-001 a 007; `electron/sql-files.ts`, sem Electron, com teste em pastas
+  temporárias de verdade). `prism:sql-file-open` não recebe nada: abre o diálogo (vários arquivos) e responde, por
+  arquivo, `read { name, sql }`, `tooLarge`, `notText` ou `unreadable`. `prism:sql-file-save` (`{ name, sql }`, conferido
+  por `sql-file-messages.ts`) abre o diálogo de salvar e grava num `.prism-<id>.part` ao lado, renomeado no fim. O `.part`
+  que vai substituir um arquivo nasce 0600 e ganha a permissão do antigo só depois de inteiro. O `chmod` que falha (pendrive,
+  pasta de rede) não impede salvar: fica o 0600, e o log diz o código. O destino é o de `fileToWrite`: segue o atalho também
+  quando o arquivo dele não existe, e nunca troca o atalho por um arquivo. Nenhum
+  caminho na ida nem na volta, nem no log. A codificação é de `decodeSqlText`: a marca manda; sem ela, UTF-8 válido ou
+  Windows-1252, pela tabela escrita no arquivo. O limite é o `fitsSavedSqlLimit`. A recusa da pasta de dados
+  (`insideDataDir`) e a frase da falha (`writeFailure`) são as de `transfer-desk.ts`; os textos, a parte `sqlFile` de
+  `file-transfer.copy.ts`.
 - **A procura e a cópia do DBeaver** (RN-DBEAVER-004 a 006; `electron/dbeaver-source.ts`, sem Electron, com teste em pastas temporárias de verdade e uma
   pasta pessoal falsa; as mensagens em `electron/dbeaver-messages.ts`, `zod` dos dois lados). **O processo principal é o dono de todo caminho, e não lê o
   conteúdo dos arquivos: só os copia**; quem os lê e decifra as senhas é a API, pelo `sourceId`. `prism:dbeaver-source` recebe só `{ mode: "find" | "choose" }`
@@ -236,6 +248,25 @@ uninstall": `ELECTRON_EXEC_PATH=<outra cópia>/node_modules/electron/dist/electr
   e `[prism] fechamento do cofre: …`.
 - A primeira partida depois de mudar a API compila o projeto em `.api-dev/`, e o `dotnet build` da solução
   não adianta essa compilação. Se passar de 30 s, a tela mostra o erro com "Reiniciar".
+- **O lugar da janela principal** (RN-JANELA-002 a 004; `main-window.ts`, sem Electron, com teste): `main-window.json` ao
+  lado do `result-window.json`, na mesma forma, com a leitura, a troca de arquivo e o ritmo de `result-window-file.ts` e as
+  contas de `result-window-place.ts` (só o mínimo é outro, `appWindowMinimum`). `placeMainWindow` diz onde reabrir, e
+  `placeToRemember` o que lembrar: nulo minimizada, em tela cheia ou cobrindo o monitor sem estar maximizada. No Linux, o
+  `getNormalBounds()` da janela maximizada pode ser o tamanho maximizado (maximizada pelo atalho do sistema, aberta assim, ou
+  de volta de minimizada): por isso `beforeMaximized` recebe o último lugar lembrado,
+  que no `main.ts` começa como o lugar com que a janela nasceu. A janela do resultado passa pela mesma conta (`placeOf`), com o mínimo dela. O `main.ts` só
+  ouve a janela depois de ela aparecer, e na saída do app a ordem de fechamento das janelas não conta.
+- **O aviso de comando demorado** (RN-NOTIF-001 a 004). A tela conta o fim por `prism:command-notice`, e o clique volta por
+  `prism:command-notice-open` com o id da aba. `command-notice.ts` (sem Electron, com teste) vê o foco e escreve a frase;
+  o `main.ts` só cria a `Notification` e segura as últimas 20 (solta, o clique não chega).
+  - O schema (`command-notice-messages.ts`) é `.strict()` e não tem campo para SQL, mensagem do banco nem dado: o aviso
+    aparece na tela de bloqueio do sistema. Não acrescente um.
+  - No Windows, o aviso só aparece porque `app.setAppUserModelId` é igual ao `appId` do electron-builder (há teste).
+  - Na tela, quem termina chama `tellCommandFinished` (`workbench/_lib/command-notice.ts`), que compara com a preferência
+    `notices.longCommandSeconds` e procura o nome da conexão (nulo com o cofre bloqueado). Chamam: o executor da aba
+    (`onFinished`), `transfer-tracker.ts` e `load-tracker.ts` (`finished`). O clique é do `CommandNotices` (`routes.tsx`).
+  - No executor, `awaitedSince` é o relógio da espera. Um fim novo de comando da pessoa tem de chamar `finished(...)`, senão
+    ele não avisa; a execução automática e o que a pessoa cancelou nunca avisam.
 
 ## Política de conteúdo (RN-SHELL-001)
 
@@ -282,7 +313,10 @@ img-src 'self' data:; font-src 'self'`, no `index.html`. Consequências que não
   pela posição no arquivo (`:nth-child`, com a lista do que é cada posição no comentário), e as partículas de luz ficam num `<svg>` à parte,
   por cima, seguindo `lightPaths` (de `prism-mark.tsx`, que tira os pontos do próprio desenho). Mudou a ordem dos elementos de
   `assets/prism-logo.svg`, mude as posições nas duas. Tudo fica dentro de `prefers-reduced-motion: no-preference`, e as partículas somem
-  com `motion-reduce:hidden`: com "reduzir movimento" a ilustração fica parada e inteira. A barra, o bloqueio e o splash não se animam.
+  com `motion-reduce:hidden`: com "reduzir movimento" a ilustração fica parada e inteira. A barra, o bloqueio e o splash não se animam. A
+  tela inicial usa `PrismMark` com `opening` (`.prism-opening`, RN-MARCA-010): a abertura do login, uma vez, sem o repouso e sem
+  partículas. Fora do login, nenhuma animação da marca pode ser sem fim (`infinite`): ela redesenha a janela a cada quadro, e com o app
+  parado isso custava 43% de um núcleo.
 - Ids de filtro e gradiente: fixos nos `.svg` e no `splash.html` (cada um é uma página só);
   `useId()` no `PrismMark`, que aparece mais de uma vez na mesma tela.
 - `pnpm icons` roda o `scripts/make-icons.mjs` **dentro do Electron**: cada tamanho é o SVG numa
@@ -301,10 +335,16 @@ img-src 'self' data:; font-src 'self'`, no `index.html`. Consequências que não
   de 512 px é também o `<link rel="icon">` do `index.html`.
 - `app.setAppUserModelId("com.zanveri.prism")` agrupa a barra de tarefas e fixa o ícone.
 - **Abertura:** `startUp` (`startup.ts`, sem Electron, testado com dependências falsas) mostra o
-  splash, passo `api`, inicia a API; pronta ou não, passo `ui` e cria a janela principal
-  escondida; quando ela está pronta, mostra e fecha o splash. Se a API falha, o caminho é o mesmo e
-  a tela de abertura (`ApiGate`) mostra o erro com "Reiniciar". A janela principal também se mostra
-  se a página falhar ao carregar, para o splash não ficar para sempre.
+  splash, passo `api`, inicia a API e, sem esperar por ela, cria a janela principal escondida, que
+  carrega enquanto a API sobe (RN-MARCA-011); a API pronta ou não, passo `ui`; quando a tela também
+  está pronta, mostra a janela e fecha o splash. A API começa antes da janela porque a tela pergunta
+  por ela assim que carrega, e `describeApi` responde "não está em execução" enquanto `api` é `null`.
+  Se a API falha, o caminho é o mesmo e a tela de abertura (`ApiGate`) mostra o erro com "Reiniciar".
+  A janela principal também se mostra se a página falhar ao carregar, para o splash não ficar para
+  sempre. Fechar o splash no meio chama `quit()`: a janela escondida já existe, e o
+  `window-all-closed` não dispararia. Em `main.ts`, `opening` é a promessa da abertura inteira: quem
+  depende de a janela estar à vista espera por ela (`prism:update-notice` e `second-instance`), e
+  nada mais mostra nem foca a janela antes disso.
 - **O splash é uma página estática** (`splash.html`, embutida no `main.js` por `?raw` e aberta
   como `data:`): sem script, sem preload, sem token, política `default-src 'none'; style-src
   'unsafe-inline'; img-src 'self' data:`. O texto, a posição e a barra de cada passo são CSS que o
@@ -1133,9 +1173,14 @@ desenvolvimento, como no pacote, o Ctrl+W sem quem o trate não faz nada.
   só age se o foco se PERDEU, e então vai ao mesmo lugar em que estava (`regionOf`: a faixa, o conteúdo de uma aba, fora das abas): faixa -> a aba ativa na faixa; conteúdo ->
   a entrada da aba ativa; sem aba nenhuma -> o navegador; fora das abas -> nada. Bloqueado (diálogo, menu ou lista que TOMOU o foco, cofre bloqueado, outra tela à mostra) ou prometido
   por outra regra (`resultFocus.pending`: o F6 e a troca do lugar do resultado, RN-ABAS-014) -> nada. **A lista de sugestões do CodeMirror não bloqueia** (`popupTakesFocus`, que é o
-  `popupOpen` sem o `listbox` dentro de um `.cm-tooltip`): ela é do editor que perde o foco e só fecha quando ele o perde de verdade, mas ainda está no `body` quando o Ctrl+clique no nome de
+  `popupOpen` sem a lista do `.cm-tooltip`): ela é do editor que perde o foco e só fecha quando ele o perde de verdade, mas ainda está no `body` quando o Ctrl+clique no nome de
   uma tabela, logo depois de digitar, esconde o painel do editor; contada como popup, ela bloqueava o foco da aba nova (visto sob Xvfb: a aba abria e o foco caía no `body`). O `popupOpen`
-  dos atalhos da janela (o Ctrl+W, o Alt+←/→) continua contando todas as listas.
+  dos atalhos da janela (o Ctrl+W, o Alt+←/→) conta também a de sugestões do editor.
+- **O que é "aberto"** (`popup`, em `tab-focus.ts`, um seletor só para o foco e para os atalhos): o diálogo modal, o `role=menu` e quem diz ter algo aberto (o `combobox`, ou o
+  botão com `aria-haspopup`, com `aria-expanded="true"`), e só se está à mostra (`checkVisibility`). O papel `listbox` sozinho NÃO conta: a lista de papéis das Permissões faz parte
+  da tela, e contada ela parava os atalhos da janela inteira. O menu Exportar do diagrama, que fica na página fechado, fazia o mesmo. Lista nova que abre por cima da tela: ponha
+  `aria-expanded` em quem a abre. Atalho novo da janela: pergunte a `popupOpen` ou a `modalOpen`, sem seletor próprio. Teste com `lib/testing/static-page.ts`, que responde pela
+  marcação de verdade do componente.
 - **A entrada de cada aba** (`tabEntries`, registro de módulo; cada painel registra a sua e diz COMO se foca, a área das abas decide QUANDO): a de consulta é o editor SQL
   (`QueryTabPanel`; o cursor fica onde estava), ou o resultado (`focusResultIn(slot)`) com o editor escondido (o resultado maximizado, inerte) ou a aba do resultado ativa; a de
   tabela é o campo "Filtro e ordem dos registros" na vista Registros (`FilterField` expõe `ref` com `focus()`, que leva o cursor ao fim: `focusAtEnd`; ali o Ctrl+Espaço
@@ -1163,7 +1208,7 @@ desenvolvimento, como no pacote, o Ctrl+W sem quem o trate não faz nada.
   texto, título e sessão, e o foco que a pessoa soltou clicando no vazio da janela não é puxado de volta ao editor quando uma consulta termina. A volta da tela (as Configurações por
   baixo) não conta: o foco perdido por ela é do `WorkbenchSlot`.
 - **A última região** (`lastRegion`): um `focusin` no `document`, na CAPTURA, guarda a região do que recebeu o foco (`regionOf`; `data-tab-strip` na faixa, `data-tab-content` no
-  painel de cada aba e no da aba do resultado). Diálogos, menus e listas (`aria-modal`, `role=menu`, `role=listbox`) NÃO contam: o diálogo que fecha devolve o foco a quem o tinha, e a
+  painel de cada aba e no da aba do resultado). Diálogos, menus e listas abertos (o seletor `popup`) NÃO contam: o diálogo que fecha devolve o foco a quem o tinha, e a
   região de antes tem de continuar valendo. `isLost` é nulo, `body`, desligado da página, ou `checkVisibility() === false` (o painel que acabou de ficar `hidden`: o Chromium só
   limpa o foco numa tarefa seguinte, e a decisão é tomada antes; nos testes o elemento de mentira precisa dessa função).
 - **O Ctrl+W** (`closeActive()` extraído; o `section` e um ouvinte `keydown` da `window`, na bolha): vale em TODA a janela da área de trabalho, como no DBeaver: com o foco na faixa,
@@ -1183,7 +1228,7 @@ desenvolvimento, como no pacote, o Ctrl+W sem quem o trate não faz nada.
   `getElementById`, o `querySelector`, os ouvintes de `document` e `window`, `keyEvent`/`press` para a bolha da tecla): os testes da área das abas (`workbench-tabs.*.test.ts`, que
   precisam dela por causa do `focusin` e do `keydown`) a instalam com `vi.stubGlobal`. `workbench-tabs.focus.test.ts` prova a causa do pedido 6 (dois Ctrl+W com o foco caindo
   no `body` fecham as duas abas) e a fila de fechar; `tab-focus.test.ts` é a tabela da decisão.
-- **O que ficou fora** (spec, "Fica para depois"): trocar de aba por Ctrl+Tab e Ctrl+PageUp/PageDown (não existem; o Ctrl+Shift+PageUp/PageDown MOVEM a aba) e levar o foco ao
+- **O que ficou fora** (spec, "Fica para depois"): levar o foco ao
   conteúdo no clique na faixa e no Voltar/Avançar (mudaria a RN-ABAS-018). Segurar o Enter na linha da tabela fazia a repetição do teclado cair no filtro, que aplicava e
   executava de novo (34 consultas em 2 s, vistas sob Xvfb): o campo ignora o Enter que o teclado repete (`isHeldEnter`, `ignoreHeldEnter`). Segurar o Enter na linha de um script
   ainda deixa a repetição cair no editor, que insere linhas em branco. Logo depois de abrir, o Ctrl+Espaço do filtro só sugere as palavras: as colunas vêm do resultado carregado (`columns` de `RecordsView`),
@@ -1195,6 +1240,9 @@ desenvolvimento, como no pacote, o Ctrl+W sem quem o trate não faz nada.
   foco ao editor. No `pnpm dev` a conferência registra que a tecla foi tratada (`defaultPrevented`): sem isso o menu padrão fecha a janela (também com um diálogo aberto ou o campo de edição de
   uma célula, onde a tecla não é tratada de propósito), e a prova final é no `dist:dir`. Ao conferir o app construído com `electron-vite preview`, matar o `electron` e não só o
   `electron-vite` (o filho sobrevive ao pai, segura a porta de depuração e serve o pacote velho), e conferir qual `assets/index-*.js` a página carregou.
+- **Andar entre as abas pelo teclado** (RN-ABAS-020 e 021): `_lib/tab-walk.ts` lê a tecla e faz a conta, e `use-tab-walk.ts` a liga à janela. As duas ordens são das entradas de `stripEntries`, com a aba do resultado. A ordem de uso fica parada até o `keyup` do Ctrl ou o `blur` da janela.
+- São dois ouvintes de `keydown`: a captura anota se havia algo aberto (`popupTakesFocus`) e a bolha age. Só na bolha não bastaria: o `Select` fecha a lista dele com o próprio Tab.
+- O foco: quem anda pela faixa fica na faixa; de qualquer outro lugar, `tabFocus.request` o leva à entrada da aba, como no abrir por gesto.
 
 ## Abas que voltam na próxima entrada (RN-ABAS-006)
 
@@ -1337,8 +1385,8 @@ rolagem, a seleção e as larguras sairiam junto.
   Prism pediu, `user` nos outros casos (o X da barra, Alt+F4, Cmd+W). Só `user` volta o resultado ao painel.
 - **O lugar** (`result-window-file.ts`, `result-window-place.ts`, sem Electron, com teste): `result-window.json` ao lado do `zoom.json` (contrato,
   RN-VERSAO-002; `{x, y, width, height, maximized}`, arquivo ilegível vale "como se não existisse"), gravado de uma vez, no máximo a cada 500 ms (e na hora
-  ao fechar). A primeira abre 960×600 no centro do monitor da janela da aba; depois o lembrado (o tamanho sem maximizar, `getNormalBounds()`); o lugar que não
-  está em monitor nenhum vira o centro; outra janela do resultado no mesmo lugar desloca 32 px (a cascata volta ao primeiro lugar quando sairia da área útil);
+  ao fechar). A primeira abre 960×600 no centro do monitor da janela da aba; depois o lembrado (`placeToRemember`, a conta da janela principal); o lugar entra
+  no monitor com o maior pedaço da barra de título (`areaOfTitleBar`, a mesma da janela principal), e sem um pedaço dela em monitor nenhum vira o centro; outra janela do resultado no mesmo lugar desloca 32 px (a cascata volta ao primeiro lugar quando sairia da área útil);
   levada pelo arraste, abre onde a aba foi solta (`at`, que só vale onde o processo principal não lê o ponteiro: o Wayland).
 - **Os diálogos do sistema** do resultado (o destino do "Exportar dados", o arquivo do "Importar…") levam o nome da janela (`resultWindow` nos schemas de
   `transfer-messages.ts`); `dialogParent` prende o diálogo a ela, e com nome desconhecido ou de outra janela da aba, à janela da aba.
@@ -1379,7 +1427,7 @@ rolagem, a seleção e as larguras sairiam junto.
 - **Os avisos e a atividade**: os toasts vão para a janela com o foco (a pilha na janela do resultado fica 12 px acima da borda); o aviso do bloqueio por
   inatividade aparece também nela (`IdleWarning inResultWindow`, 12 px abaixo da borda de cima) e o que a pessoa faz nela conta como atividade
   (`resultHostRegistry.each` em `use-idle-lock.ts`).
-- **As teclas**: a raiz (`ResultHost`), só na janela do resultado, trata o Ctrl+W ("Voltar para o painel", `windowKeyAction`) e não deixa o Ctrl+Shift+PageUp e
+- **As teclas**: a raiz (`ResultHost`), só na janela do resultado, trata o Ctrl+W ("Voltar para o painel", `windowKeyAction`) e não deixa o Ctrl+PageUp e PageDown, o Ctrl+Tab, o Ctrl+Shift+PageUp e
   PageDown, o Ctrl+9, o Ctrl+B, o Ctrl+Shift+E e o Ctrl+, subirem pela árvore do React até a aba e a faixa. O F5, o F6, o Alt+X e o Ctrl+S sobem até a aba de
   consulta. O F6 do editor traz a janela do resultado; o dela traz a da aba (`focusOpener`), com a consulta ativa e o foco no editor. "Voltar para o painel" é
   um botão com texto na ponta direita da barra (`BackToPanelButton`); um link usado na janela traz a da aba à frente.
@@ -1491,6 +1539,13 @@ caracteres, sem caractere de controle, único sem diferenciar maiúsculas; o SQL
   API (`run` avisa e, sem resultado na tela, diz por quê), a poda da conexão excluída não tira a aba, a barra de status diz "Sem conexão", e gravar por cima
   mantém o lugar antigo (o `PATCH` sem `connectionID`). **O editor segue o banco da aba com ele montado** (a gramática, o separador de comandos, as maiúsculas e o
   completar, por compartimentos): a aba que recebe uma conexão de outro banco não recria o editor, e o texto e o desfazer ficam.
+- **Arquivos .sql** (`_lib/sql-files.ts`, sem React; textos em `sql-files.copy.ts`). O Ctrl+O é ouvido em `page.tsx`, com
+  o Ctrl+N, e o botão mora no título da seção Scripts; os dois usam `useOpenSqlFiles`, que abre cada arquivo por
+  `openQueryTab(null, sql, undefined, nome)`: o quarto argumento é o nome da aba e não gasta um número das consultas. O
+  texto entra com `\n`, como o editor o guarda. "Salvar em arquivo…" é o Ctrl+Alt+S do painel da aba e um botão da barra
+  do editor (`onSaveToFile`). O Ctrl+Shift+S é o "Salvar como" do script: não o troque. No Windows e no Linux a tecla
+  vale pelo caractere (`key`), para o AltGr+S que escreve uma letra continuar escrevendo; no macOS, pela posição
+  (`code`). Salvar em arquivo nunca chama `setTabScript`: a mudança não salva do script continua marcada.
 
 ## Pastas de scripts (RN-SCRIPT-007 a 010)
 
@@ -2040,7 +2095,10 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
     dois nomes de restrição ou de índice é o fim deles. Para a quebra cair entre as palavras, e não no meio de uma (`academic_pe` / `riod_systems`), o texto ganha um
     `<wbr>` depois de cada `_` e `.` (`breakableParts`, pura; o `<wbr>` não é caractere, e copiar ou ler dá o nome inteiro); o `anywhere` fica como último recurso. O DDL
     quebra as linhas (`whitespace-pre-wrap`): o botão copia o texto, e não a quebra. As células de uma palavra só e de largura conhecida (o número, "sim" e "não", a marca
-    de chave) não quebram.
+    de chave) não quebram. A coluna "Padrão" é a exceção: corta em duas linhas (`line-clamp-2`) e leva o texto inteiro no `title`. O que ela
+    diz sai de `columnFill` (`_lib/table-structure.ts`, RN-CAT-012). O padrão nulo é o `defaultExpression`, o mesmo do DDL: `NULL`, `(NULL)` e
+    `NULL::tipo` são não ter padrão. Um padrão comprido não tira a largura do nome nem do tipo: as células dos dois guardam a da maior palavra delas
+    (`wordWidth`), a partir de `@2xl` de painel e sem colunas de plugin, que disputariam o mesmo espaço.
   - **Painel estreito: a lista vira uma faixa no topo** da Estrutura. É consulta de CONTÊINER do Tailwind (`@container` na raiz e `@4xl:` = 56 rem = 896 px de largura DELA,
     e não da janela). Medido numa tabela de 16 colunas, 4 chaves estrangeiras (nomes de até 55 caracteres) e 7 índices: com a lista ao lado em 1024x700 e o navegador em
     320 px o painel ficava com 504 px, e as linhas das chaves chegavam a 77 px (três linhas) e, na composta, a 116 px (cinco linhas: a quebra nos `_` aproveita mal uma
@@ -2064,7 +2122,17 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   único das colunas da chave primária é o dela e não se repete). Só com as três listas na mão: uma que falhou, ou que ainda carrega, deixa o
   DDL de fora, e a seção diz por quê. **Não é o DDL do banco** (padrões, restrições de conferência e opções de armazenamento não aparecem), e
   a primeira linha do texto diz isso, para a cópia não ser tomada pelo original; o botão copia. Os nomes seguem a regra única das aspas; no
-  Informix o nome da restrição vem depois da definição. Para uma visão o texto diz `CREATE TABLE` (a aba não carrega o tipo do objeto).
+  Informix o nome da restrição vem depois da definição.
+  A coluna que o banco numera ou calcula sai na forma dele (`generatedPart`, RN-CAT-007), nunca como `DEFAULT`; a que não se sabe escrever
+  sai só com o tipo e entra na linha de comentário `generatedLine`. O nome no comentário perde a quebra de linha, que acabaria o comentário.
+  Uma visão não tem DDL aproximado: a seção mostra o código do banco (RN-CAT-011, `viewDefinitionQuery`, nível `definition` da família da
+  Estrutura), no `SqlViewer`. A consulta só liga com a seção DDL à vista e o tipo diferente de `table`. Por estar desligada fora da seção, o
+  `refetchQueries` não a alcança: o `refreshStructure` a marca como velha antes (`refetchType: "none"`), e a seção a pede ao aparecer. O
+  `lost()` dos três Atualizar conta só o erro do que ele refaz: no `refreshStructure`, o das consultas que não estão desligadas; no
+  `refreshSchema` e no `refreshDatabase`, o das ativas. O erro de uma lista que ninguém mostra ficaria no cache, e cada Atualizar abriria outra
+  sessão. Com o
+  tipo `unknown`, quem decide é a resposta (`ddlState`): com código é visão; nulo ou erro cai no `CREATE TABLE` com o aviso. Por isso a
+  consulta é `silent`.
 - **Diagrama** (RN-TABELA-004): SVG à mão, sem dependência. A geometria é função pura (`layoutDiagram`, em `_lib/table-diagram.ts`):
   a tabela no centro, até 12 vizinhas (`maxNeighbors`, com o aviso do que ficou de fora) em duas colunas e uma linha ortogonal por
   chave, do meio da coluna de origem ao meio da coluna referenciada. **A ordem dos corredores** (as linhas que sobem e as que
@@ -3459,7 +3527,7 @@ processo principal leva o arquivo pronto ao destino que a pessoa escolheu (ver "
   janelas e de todos os tipos (`transfersInProgress`: as exportações que rodam e as prontas não entregues, e as importações e as cópias que rodam; pela
   conexão, as em que ela é a da origem ou a do destino), e só com a área de trabalho montada e o cofre aberto: fora disso, nenhuma, sem pedir (o pedido com
   o cofre bloqueado esperaria o desbloqueio). "Sair" (`top-bar.tsx`) pergunta antes, com "Continuar exportando" (ou importando, copiando, transferindo) no
-  foco e no Esc; o reinício do serviço (o diálogo e a faixa, `useDriverActions`) e a instalação que encerra o Prism (só o instalador do Windows,
+  foco e no Esc; o reinício do serviço (o diálogo e a faixa, `useDriverActions`) e a instalação que encerra o Prism (`automatic`,
   `update-dialog.tsx`) põem a frase no aviso que já existe (`canceledAheadNote`, com a conta de `useTransfersAhead`, relida a cada 3 s enquanto o aviso está
   na tela). Com só exportações, os textos são os de antes (`exitQuestion` cai nos de `dataExportCopy.exits`). Confirmada a saída, `cancelForExit` lê a
   lista de novo, cancela as das outras janelas pelo `DELETE` e as desta pelos acompanhamentos (o das exportações solta os destinos), e só então a saída
@@ -3706,7 +3774,7 @@ fechar não apaga as abas.
   (`sql-catalog-completion.ts`, logo abaixo), são de outro módulo. Depois de `esquema.` saem as tabelas; depois de
   `tabela.` ou de um apelido, as colunas com o tipo; as tabelas de qualquer esquema carregado aparecem também sem o esquema (o `public` do
   PostgreSQL sem ele, os outros com `esquema.`). A lista abre sem nada escolhido (`selectOnOpen: false`: Enter e Tab seguem como eram),
-  filtra por prefixo, Esc a fecha e Ctrl+Espaço a abre. **Depois de um ponto não entra palavra-chave nenhuma** (`keywordsSource`): a fonte de
+  filtra pelo começo e, nos nomes do catálogo, também pelo meio (abaixo), Esc a fecha e Ctrl+Espaço a abre. **Depois de um ponto não entra palavra-chave nenhuma** (`keywordsSource`): a fonte de
   palavras-chave do `lang-sql` só se cala com o cursor encostado no ponto, e com uma letra depois dele (`pedidos.i`) a lista misturava as
   colunas com `if`, `ignore`… e repetia `id`, que o dialeto do PostgreSQL conta como palavra-chave. O ponto que conta é o que encosta na palavra
   em que o cursor está. O teste roda as fontes que a extensão de verdade entrega à biblioteca (o `override`, anotado com `autocompletion`
@@ -3717,6 +3785,11 @@ fechar não apaga as abas.
   PostgreSQL, as "reservadas" e as "reservadas, podem ser função ou tipo" (`verbose`, `freeze`, `isnull`…): o teste as confere contra o que um
   PostgreSQL 18 devolve em `pg_get_keywords()`, categorias R e T; ao subir de versão do PostgreSQL, rode a consulta de novo. Db2 e Informix usam
   as palavras-chave do SQL padrão.
+- **Achar o nome pelo meio** (RN-SQL-026; `_lib/name-completion.ts`): o filtro da biblioteca (`filterStrict`) só deixa passar o que COMEÇA pelo digitado. `containingNames` embrulha a fonte: a sugestão com `raw` (o nome sem aspas) que só contém o digitado vai com o `label` cortado no trecho que casou, o nome inteiro em `displayLabel` e `sortText`, e o grupo no `boost`. O `update` filtra a lista aberta a cada tecla, sem perguntar à fonte de novo.
+- **A palavra inteira** (`forWholeWord`, em `_lib/sql-completion.ts`): o leitor do `lang-sql` não começa um nome por `_` nem por número, e não aceita letra com acento nem `$`; para ele `_prisma` é um sinal e `prisma`, e a sugestão entrava só no lugar do último pedaço. Quando ele não lê a palavra inteira, a fonte é perguntada no COMEÇO dela. O nome antes do ponto que ele não lê vai entre aspas num texto à parte, e os apelidos saem de `analyzeAt`. Fonte nova apoiada na árvore do `lang-sql`: confira o `from` com `_x`, `ação` e `v$x`.
+- Fonte nova de nomes do catálogo: passe `raw` e embrulhe com `containingNames`. Sem `raw`, vale só o começo (palavras-chave, apelidos).
+- A sugestão escolhida com a seta só continua escolhida se for o MESMO objeto: por isso as variantes ficam num `WeakMap`.
+- Teste com `lib/testing/completion-list.ts`: ele roda o filtro e a ordem de verdade da biblioteca, sem DOM.
 - **As colunas de `nome.` e a junção** (RN-CONFIG-004 e RN-SQL-025; pedido do dono em 2026-10-24): as duas únicas coisas que o autocompletar busca no banco,
   em três módulos puros e uma fonte fina. `_lib/sql-references.ts` lê o comando do cursor (`statementAt` + `sqlTokens`, o leitor do projeto, então texto,
   comentário e `$tag$` nunca são nome): `analyzeAt` devolve as tabelas e os apelidos do `FROM`/`JOIN`/`UPDATE`/`INTO` **do nível do cursor** (a subconsulta
@@ -3789,7 +3862,9 @@ fechar não apaga as abas.
 - **Densidade do navegador** (RN-NAV-011), em Aparência, ao lado do zoom: dois botões de opção, "Confortável" (o padrão, o desenho do canvas) e
   "Compacta", em `ui.navigatorDensity`. As medidas são do navegador (ver "Navegador: clique, menu e busca").
 - **Resultados** (RN-CONFIG-005; `results-section.tsx`): o texto do valor nulo na grade (de 1 a 12 caracteres, que não sejam só espaços nem
-  tenham caractere de controle ou de direção de texto) e "buscar mais linhas ao rolar até o fim" (`autoLoadMore`, desligado de saída).
+  tenham caractere de controle ou de direção de texto) e "buscar mais linhas ao rolar até o fim" (`autoLoadMore`, ligado de saída). O que
+  foi gravado sem `revision` (antes da mudança do padrão) é lido com ele ligado, uma vez para cada usuário: toda gravação leva a revisão, e quem o
+  desliga depois fica com ele desligado (`upgradeRevision`, em `preferences.ts`; o próximo padrão que tiver de valer para todos sobe esse número).
   Com ele ligado a grade pede a página seguinte sozinha (`autoLoadArmed`, em `result-paging.ts`): uma por vez, com linhas na tela, mais a
   ler e nada em andamento (página, contagem, comando ou cancelamento), e o cursor fechado é o fim; com a atualização automática do resultado
   ligada, a aba o desliga (RN-GRADE-014). "Linhas por busca" depende da API
@@ -3970,7 +4045,8 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   e pré-lançamento são ignorados antes de virar comparação, pasta ou endereço), `origin.ts` (a origem e os ÚNICOS construtores de
   endereço), `packages.ts` (a lista de pacotes e a escolha pela instalação em uso), `releases.ts` (lê o JSON das releases campo a
   campo), `checksums.ts` (as somas das notas e do `SHA256SUMS`), `download.ts` (prazo, tetos, redirecionamento, soma do que gravou),
-  `preferences.ts`, `install.ts`, `updater.ts` (o estado e a ordem das coisas; confere tudo o que chega da tela), `update-state.ts` (só
+  `preferences.ts`, `install.ts` (o instalador do Windows e a pasta de downloads), `linux-install.ts` (a instalação sozinha no Linux),
+  `updater.ts` (o estado e a ordem das coisas; confere tudo o que chega da tela), `update-state.ts` (só
   tipos: é o que a tela importa, porque `updater.ts` traz consigo módulos do Node e um `.mjs`, que o `tsconfig.json` da tela não aceita),
   `http.fake.ts` (o transporte de mentira dos testes) e `net-transport.ts`, **o único que importa o Electron** e por isso sem teste de
   unidade (conferido por sonda e de ponta a ponta).
@@ -4051,12 +4127,39 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   "Reiniciar", e, quando o instalador não iniciou, que o pacote continua guardado (ele NÃO é apagado: "Tentar de novo" o confere de
   novo, sem baixar). Em `installing`, `check` responde `busy` e `skipVersion` é recusado (`isBusy`): nada troca a oferta por baixo de
   uma instalação em andamento. Os argumentos são os mesmos nos dois modos do instalador (só do usuário ou para todos; ver "O instalador do
-  Windows", abaixo): o modo vem do registro, e a anotação `update-attempt.json` é gravada logo antes do `spawn` (RN-INSTALA-003). **Os outros formatos** são copiados para a pasta de downloads (sem
-  gravar por cima de nada) e mostrados no gerenciador de arquivos, e a tela diz o que fazer por formato; o app continua aberto.
+  Windows", abaixo): o modo vem do registro, e a anotação `update-attempt.json` é gravada logo antes do `spawn` (RN-INSTALA-003). **Onde o
+  Prism não instala sozinho** (macOS, zip portátil, `tar.gz` e o Linux sem condições, abaixo) o pacote é copiado para a pasta de downloads (sem
+  gravar por cima de nada) e mostrado no gerenciador de arquivos, e a tela diz o que fazer por formato; o app continua aberto. Quem
+  decide é o processo principal, e a tela lê `automatic` na oferta: não deduza do formato.
   O formato é o da instalação em uso (`choosePackage`, pura e testada): no Windows, o instalador se o desinstalador está ao lado do
   executável (`Uninstall <executável>`, que o instalador deixa), senão o **zip portátil** (o instalador criaria OUTRA instalação);
-  AppImage se a variável `APPIMAGE` existe; em `/opt/`, `deb` se o dpkg tem o pacote (`/var/lib/dpkg/info/prism.list`), senão `rpm`
-  se há `rpm`; senão `tar.gz`; macOS, o `dmg` da arquitetura.
+  AppImage se o app roda de um (`runningAppImage`); em `/opt/Prism/`, onde os dois pacotes instalam, `deb` se o dpkg tem o pacote (`/var/lib/dpkg/info/prism.list`), senão `rpm`
+  se há `rpm`; senão `tar.gz`, também o descompactado em outra pasta de `/opt` (instalar o pacote criaria OUTRA instalação); macOS, o `dmg` da arquitetura.
+- **Instalar sozinho no Linux (`linux-install.ts`, RN-ATUALIZA-006).** `createLinuxInstall` devolve como instalar nesta máquina, ou
+  `null` (e aí é a pasta de downloads). São duas etapas, para a API só parar depois da permissão: `prepare` deixa tudo pronto sem mudar
+  nada; o `updater.ts` para a API, com o mesmo prazo do Windows; `apply` instala; `reopen` deixa um `/bin/sh` desanexado esperando
+  este processo terminar (a trava de instância única) para abrir o Prism com os mesmos argumentos. Ele não pode segurar o antigo: os
+  arquivos que o Chromium deixa os filhos herdarem viram `/dev/null` (`inherited-files.ts`), e os caminhos do AppImage antigo saem das
+  variáveis (`reopenEnv`). As transferências em andamento só são canceladas depois da permissão, pelo fechamento do cofre em `stopApi`;
+  no Windows, onde mandar instalar já é a confirmação, a tela as cancela antes (`cancelsTransfersFirst`).
+  - **AppImage:** copia o arquivo novo para a mesma pasta (`.<nome>.novo`), confere a soma na cópia e troca por `rename`. O nome fica o
+    mesmo, ainda que traga a versão antiga: é o caminho dos atalhos. Pasta sem permissão de gravação: `null`. A cópia que sobrou de uma
+    instalação interrompida sai na abertura seguinte. O AppImage em uso só é
+    `APPIMAGE` se o executável está dentro de `APPDIR` (`runningAppImage`): o Prism instalado, aberto de um terminal que é um AppImage,
+    herda a variável DELE, e gravaria por cima do programa errado.
+  - **`deb` e `rpm`:** um só `pkexec` com um roteiro de `sh` (`packageScript`), para a senha ser pedida uma vez. O roteiro copia o pacote
+    para uma pasta que só o administrador abre e confere a soma NA CÓPIA (o arquivo da pasta de dados é da pessoa, e qualquer programa
+    dela o trocaria entre a conferência e a instalação), diz "pronto", espera a ordem pela entrada e instala. Nada da linha de comando
+    vem da rede: só o caminho, a soma conferida e o formato, como argumentos, nunca dentro do texto do roteiro. O `umask` do roteiro é o de
+    sempre (022): com um fechado, o `dnf` deixa os arquivos dele ilegíveis para quem não é administrador.
+  - **O `rpm` tem o próprio `afterRemove`** (`build/linux/after-remove-rpm.sh`): o do electron-builder apaga o comando `prism` a cada
+    atualização, porque no `rpm` a versão antiga sai depois de a nova entrar.
+  - **O que o `pkexec` responde:** 126, a janela da senha fechada: nada muda. 127 com "Not authorized", a senha errada até o fim (há
+    janelas que só dão três chances) ou uma regra do sistema que nunca deixa, sem distinção: na primeira vez vale como a permissão não dada;
+    na segunda, como sistema que não consegue. O resto (sem agente de senha na sessão, por exemplo) vai para a pasta de downloads.
+  - **Falhou depois de a API parar:** a causa do gerenciador (`packageCause`) vai para a tela, a anotação é apagada e, até reabrir, o
+    pacote passa a ir para a pasta de downloads (`stopInstallingItself`), para a pessoa nunca ficar presa numa instalação que não anda.
+  - **Os testes** usam arquivos e processos de verdade, com o `pkexec`, o `apt-get` e o `rpm` de mentira no `PATH`.
 - **A rede é o `net.request` do Electron** (`net-transport.ts`), numa sessão só do atualizador (`session.fromPartition("prism-update")`,
   em memória), e não o `fetch` do Node nem o `net.fetch`. Motivos, todos medidos: o `net.fetch` com `redirect: "manual"` falha com
   "Redirect was cancelled" sem dizer para onde era, então não dá para conferir o destino; o `fetch` do Node não usa o proxy nem os
@@ -4093,7 +4196,7 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   foco a "Depois" a cada mudança de estado, e a devolução do fim. Não há DOM no vitest: o uso nos três lugares é conferido de ponta a
   ponta (`document.activeElement` ao abrir, depois de Enter e de Espaço, e com um `[role=dialog]` posto por cima). (3) A linha de confiança (RN-ATUALIZA-009) e
   o aviso do que "Atualizar agora" vai fazer ficam no **cabeçalho** do diálogo (`description`), que não rola: depois das notas, com
-  notas longas, ficavam fora da vista. (4) Só o instalador do Windows segue sozinho do download para a instalação
+  notas longas, ficavam fora da vista. (4) Onde o Prism instala sozinho (`automatic`), ele segue do download para a instalação
   (`installsRightAway`); nos formatos entregues na pasta de downloads o diálogo para em `ready` e espera o clique em "Mostrar na
   pasta de downloads".
 - **As notas (RN-ATUALIZA-004)** passam por `release-notes.tsx`, o interpretador do projeto: título, lista, parágrafo, ênfase e código,
@@ -4152,8 +4255,8 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
 
 - `build:api -- <identificador>` (`scripts/publish-api.mjs`; `win-x64`, `linux-x64`, `osx-arm64` ou `osx-x64`, sem argumento o da
   máquina, desconhecido falha com a lista dos válidos) roda `dotnet publish ../api/Prism.Api -c Release -r <identificador>
-  --self-contained true -p:Version=<versão do package.json> -o resources/api` com `--artifacts-path .api-publish` (fora do git):
-  `bin` e `obj` dele não se misturam com os de `dotnet build` e `dotnet test` da solução (MSB3021), como no `.api-dev` do
+  --self-contained true -p:PublishReadyToRun=true -p:Version=<versão do package.json> -o resources/api` (pré-compilada, RN-API-006)
+  com `--artifacts-path .api-publish` (fora do git): `bin` e `obj` dele não se misturam com os de `dotnet build` e `dotnet test` da solução (MSB3021), como no `.api-dev` do
   `pnpm dev`. A API recebe a versão do app (RN-VERSAO-003): nenhum `.csproj` a declara. Apaga `resources/api` antes. Há uma API
   só em `resources/api`: a do identificador que foi publicado por último. **Efeito colateral conhecido:** o restore com `-r`
   acrescenta o alvo vazio `"net10.0/<identificador>": {}` aos quatro `packages.lock.json` de `src/api` (há
@@ -4199,10 +4302,12 @@ passa endereço, caminho nem nome de arquivo ao processo principal.
   `*.staticwebassets.endpoints.json`), o ícone da janela de cada plataforma (`icon.ico` no Windows, `icon.png` no Linux) e os
   avisos de licença, em `resources/` (RN-ABERTO-001; o `nsis` não ganha tela de licença, só os arquivos): `LICENSE` e `NOTICE` da
   raiz do repositório; `licenses/ibm-plex-sans/LICENSE` e `licenses/ibm-plex-mono/LICENSE` (as fontes vão dentro do app, e a
-  SIL OFL 1.1 pede o texto junto; os dois textos diferem); `licenses/dotnet/LICENSE.txt` e `ThirdPartyNotices.txt` (o runtime do
+  SIL OFL 1.1 pede o texto junto; os dois textos diferem); `licenses/tailwindcss/LICENSE` (o aviso dele mora no CSS, e a
+  minificação o apaga); `licenses/class-variance-authority`, `licenses/clsx` e `licenses/tailwind-merge` (o aviso está num comentário
+  comum, sem `@license`, e sai do JavaScript do mesmo jeito: uma biblioteca nova da tela assim entra em `screenLicenses`); `licenses/dotnet/LICENSE.txt` e `ThirdPartyNotices.txt` (o runtime do
   .NET vai junto da API autocontida). Todos copiados como estão, sem editar. Os caminhos estão no `electron-builder.yml` e em
-  `scripts/licenses.mjs`, e um teste confere que batem. O `dist` **falha** se o `LICENSE`, o `NOTICE` ou o de uma fonte
-  não existem (o electron-builder só avisaria e geraria um pacote sem licença). Os do .NET moram na raiz da instalação do
+  `scripts/licenses.mjs`, e um teste confere que batem. O `dist` **falha** se o `LICENSE`, o `NOTICE`, o de uma fonte ou um de
+  `screenLicenses` não existe (o electron-builder só avisaria e geraria um pacote sem licença). Os do .NET moram na raiz da instalação do
   `dotnet` (achada por `dotnet --list-sdks`): o `build:api` os copia para `resources/licenses/dotnet` (fora do git) e o `dist`,
   se não os acha lá, tenta de novo; sem `dotnet`, avisa e o pacote sai sem eles. **Quem leva a API de um job a outro precisa levar
   `resources/licenses/dotnet` junto de `resources/api`.** Os avisos de terceiros do Electron (`LICENSE.electron.txt` e

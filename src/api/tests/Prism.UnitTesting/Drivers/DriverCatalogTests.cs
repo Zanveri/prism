@@ -54,7 +54,10 @@ public sealed class DriverCatalogTests
         Assert.Equal(EDriverKind.Downloadable, drivers[3].Kind);
         Assert.Equal([EDatabaseEngine.MySql], drivers[3].Engines);
         Assert.Equal("MySqlConnector", drivers[3].Vendor);
-        Assert.All(drivers.Where(driver => driver.ID != "sqlite"), driver =>
+
+        // O BigQuery e o Databricks pedem um ODBC do sistema e dados que o formulário não tem: o Prism ainda não conecta neles.
+        Assert.All(drivers.Where(driver => driver.ID is "bigquery" or "databricks"), driver => Assert.Equal(EDriverKind.ComingSoon, driver.Kind));
+        Assert.All(drivers.Where(driver => driver.ID is not ("sqlite" or "bigquery" or "databricks")), driver =>
         {
             Assert.Equal(EDriverKind.Downloadable, driver.Kind);
             Assert.NotEmpty(driver.Engines!);
@@ -83,6 +86,30 @@ public sealed class DriverCatalogTests
         Assert.Equal("clidriver/lib/libdb2.dylib", ibm.PackageFor("osx-arm64")!.NativeLibrary);
         Assert.Null(ibm.PackageFor("win-x64")!.Note);
         Assert.Contains("libxml2", ibm.PackageFor("linux-x64")!.Note);
+    }
+
+    /// <summary>
+    /// O nome do assembly é o que a conexão procura (`DriverTypeOf`), e cada pacote diz o que há nele para carregar: foi um pacote sem as
+    /// dependências, ou com outro nome de assembly, que deixou estes três sem abrir.
+    /// </summary>
+    [Trait("DriverCatalog", "LoadDefault")]
+    [Theory(DisplayName = "OK o SQL Server, o DuckDB e o ClickHouse trazem as dependências em cada plataforma")]
+    [InlineData("sql-server", "Microsoft.Data.SqlClient.dll", "Microsoft.Data.SqlClient.Internal.Logging.dll")]
+    [InlineData("duckdb", "DuckDB.NET.Data.dll", "DuckDB.NET.Bindings.dll")]
+    [InlineData("clickhouse", "ClickHouse.Driver.dll", "NodaTime.dll")]
+    public void LoadDefault_DriversWithDependencies_BringThem(string driverID, string managedAssembly, string dependencyAssembly)
+    {
+        //Act
+        var packages = Catalog.Find(driverID)!.Packages!;
+
+        //Assert
+        Assert.Equal(["linux-x64", "osx-arm64", "win-x64"], packages.Keys.Order());
+        Assert.All(packages.Values, package =>
+        {
+            Assert.Equal(managedAssembly, package.ManagedAssembly);
+            Assert.Contains(package.Dependencies!, dependency => dependency.ManagedAssembly == dependencyAssembly);
+            Assert.All(package.Archives(), archive => Assert.Equal(archive.Files.Select(file => file.To).Order(), archive.Assemblies().Concat(archive.NativeLibrary is { } native ? [native] : []).Order()));
+        });
     }
 
     /// <summary>RN-DRIVER-002 e 003: versão exata, SHA-512 do arquivo do pacote, tamanho, e a licença pelo nome e pelo endereço oficial, que é `https://`.</summary>
@@ -342,6 +369,83 @@ public sealed class DriverCatalogTests
     }
 
     /// <summary>Um campo escrito errado não pode ser ignorado em silêncio: o catálogo é a única fonte do que a API baixa.</summary>
+    private static JsonNode TestDependency(JsonNode catalog)
+        => TestPackage(catalog)["dependencies"]![0]!;
+
+    private static Exception? ParseChangedDependency(Action<JsonNode> change)
+    {
+        var node = JsonNode.Parse(DriverPackageFakers.CatalogJsonWithDependency(DriverPackageFakers.CreateValidPackage(), DriverPackageFakers.CreateDependencyPackage()))!;
+        change(node);
+
+        return Record.Exception(() => DriverCatalog.Parse(node.ToJsonString()));
+    }
+
+    [Trait("DriverCatalog", "Parse")]
+    [Fact(DisplayName = "OK driver com dependência: o tamanho é o do download inteiro")]
+    public void Parse_ShouldBeOK_WhenPackageHasDependencies()
+    {
+        //Arrange
+        var package = DriverPackageFakers.CreateValidPackage();
+        var dependency = DriverPackageFakers.CreateDependencyPackage();
+
+        //Act
+        var parsed = DriverCatalog.Parse(DriverPackageFakers.CatalogJsonWithDependency(package, dependency)).Find(DriverPackageFakers.DriverID)!.PackageFor(DriverPackageFakers.Platform)!;
+
+        //Assert
+        Assert.Equal([DriverPackageFakers.PackageID, DriverPackageFakers.DependencyPackageID], parsed.Archives().Select(archive => archive.ID));
+        Assert.Equal(package.LongLength + dependency.LongLength, parsed.TotalBytes());
+    }
+
+    [Trait("DriverCatalog", "Parse")]
+    [Fact(DisplayName = "Erro dependência com versão que é um caminho, hash curto, sem tamanho ou sem nada para carregar")]
+    public void Parse_ShouldBeError_WhenDependencyIsOutOfShape()
+    {
+        //Act & Assert
+        Assert.IsType<InvalidOperationException>(ParseChangedDependency(catalog => TestDependency(catalog)["version"] = "../1.0.0"));
+        Assert.IsType<InvalidOperationException>(ParseChangedDependency(catalog => TestDependency(catalog)["sha512"] = "AAAA"));
+        Assert.IsType<InvalidOperationException>(ParseChangedDependency(catalog => TestDependency(catalog)["sizeBytes"] = 0));
+        Assert.IsType<InvalidOperationException>(ParseChangedDependency(catalog => TestDependency(catalog)["files"]![0]!["to"] = "../fora.dll"));
+        Assert.IsType<InvalidOperationException>(ParseChangedDependency(catalog =>
+        {
+            TestDependency(catalog)["managedAssembly"] = null;
+            TestDependency(catalog)["nativeLibrary"] = null;
+        }));
+        Assert.Null(ParseChangedDependency(catalog => TestDependency(catalog)["managedAssembly"] = null));
+    }
+
+    [Trait("DriverCatalog", "Parse")]
+    [Fact(DisplayName = "Erro dependência que grava por cima de um arquivo do driver")]
+    public void Parse_ShouldBeError_WhenDependencySharesATarget()
+    {
+        //Act
+        var exception = ParseChangedDependency(catalog => TestDependency(catalog)["files"]![0]!["to"] = DriverPackageFakers.ManagedAssembly.ToUpperInvariant());
+
+        //Assert
+        Assert.IsType<InvalidOperationException>(exception);
+    }
+
+    /// <summary>O .NET carrega um assembly de cada nome por processo: dois drivers com versões diferentes do mesmo não convivem.</summary>
+    [Trait("DriverCatalog", "Parse")]
+    [Fact(DisplayName = "Erro o mesmo assembly vindo de pacotes diferentes em dois drivers")]
+    public void Parse_ShouldBeError_WhenTwoDriversBringDifferentVersionsOfAnAssembly()
+    {
+        //Arrange
+        static Action<JsonNode> OtherDriverWith(byte seed)
+            => catalog =>
+            {
+                var other = catalog["drivers"]![2]!["packages"]!;
+                var copy = TestPackage(catalog).DeepClone();
+                if (seed != 0)
+                    copy["dependencies"]![0]!["sha512"] = DriverPackageFakers.Sha512([seed]);
+
+                other[DriverPackageFakers.Platform] = copy;
+            };
+
+        //Act & Assert
+        Assert.Null(ParseChangedDependency(OtherDriverWith(0)));
+        Assert.Contains(DriverPackageFakers.DependencyAssembly, Assert.IsType<InvalidOperationException>(ParseChangedDependency(OtherDriverWith(1))).Message);
+    }
+
     [Trait("DriverCatalog", "Parse")]
     [Fact(DisplayName = "Erro campo desconhecido")]
     public void Parse_ShouldBeError_WhenFieldIsUnknown()

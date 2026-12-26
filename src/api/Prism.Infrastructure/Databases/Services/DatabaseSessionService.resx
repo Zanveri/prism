@@ -66,6 +66,9 @@
   <data name="VariableSeveralStatementsMessage" xml:space="preserve">
     <value>A consulta de uma variável é um comando só, e o texto tem mais de um; nada foi executado.</value>
   </data>
+  <data name="ExplainSeveralStatementsMessage" xml:space="preserve">
+    <value>O Explicar vale para um comando só, e o texto tem mais de um; nada foi executado.</value>
+  </data>
   <data name="VariableQueryNotRead" xml:space="preserve">
     <value>A consulta de uma variável tem de ser uma leitura: {0}.</value>
   </data>
@@ -74,5 +77,8 @@
   </data>
   <data name="NotAReadShortEnding" xml:space="preserve">
     <value> não é</value>
+  </data>
+  <data name="PermissionsNotSupported" xml:space="preserve">
+    <value>Permissões de tabela estão disponíveis apenas para PostgreSQL.</value>
   </data>
 </root>

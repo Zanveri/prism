@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Engine } from "@/components/ui";
 
-import type { Column, ForeignKey, TableCheck, TableIndex } from "../../_lib/database-sessions.schema";
+import type { Column, ForeignKey, TableCheck, TableIndex, TablePermissions, ViewDefinition } from "../../_lib/database-sessions.schema";
+import type { NavNode } from "../../_lib/navigator-model";
 import { structureSections, type StructureSection } from "../../_lib/structure-sections";
 
 // A vista Estrutura com os ganchos do React simulados (`createHookRuntime`, em `lib/testing/react-hooks.ts`: o vitest deste projeto não tem DOM). O que se confere
@@ -18,8 +19,10 @@ const rt = await vi.hoisted(async () => {
   return {
     ...createHookRuntime(),
     /** O catálogo: o que cada consulta devolve (`undefined` enquanto não chegou) e o que a vista pediu a `useQuery` em cada renderização. */
-    catalog: { columns: undefined as Column[] | undefined, foreignKeys: undefined as ForeignKey[] | undefined, indexes: undefined as TableIndex[] | undefined, checks: undefined as TableCheck[] | undefined },
-    asked: [] as { queryKey: readonly unknown[]; enabled?: boolean }[],
+    catalog: { columns: undefined as Column[] | undefined, foreignKeys: undefined as ForeignKey[] | undefined, indexes: undefined as TableIndex[] | undefined, checks: undefined as TableCheck[] | undefined, permissions: undefined as TablePermissions | undefined, definition: undefined as ViewDefinition | undefined },
+    /** O que a árvore da conexão já carregou do esquema: é por ela que a vista sabe se o objeto é tabela ou visão. */
+    tree: { tables: undefined as NavNode[] | undefined, views: undefined as NavNode[] | undefined },
+    asked: [] as { queryKey: readonly unknown[]; enabled?: boolean; meta?: { silent?: boolean } }[],
     queryClient: {},
     toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
   };
@@ -30,7 +33,8 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     rt.asked.push(options);
-    const level = options.queryKey[0] === "table-structure" ? (options.queryKey[4] as "columns" | "foreignKeys" | "indexes" | "checks") : null;
+    const level = options.queryKey[0] === "table-structure" ? (options.queryKey[4] as "columns" | "foreignKeys" | "indexes" | "checks" | "permissions" | "definition") : null;
+    if (options.queryKey[0] === "tree") return { data: options.queryKey.includes("views") ? rt.tree.views : rt.tree.tables, error: null, isError: false, isFetching: false };
     return { data: level === null ? undefined : rt.catalog[level], error: null, isError: false, isFetching: false };
   },
   useQueryClient: () => rt.queryClient,
@@ -46,7 +50,7 @@ import { StructureView } from "./structure-view";
 /** PostgreSQL, como a API numera os bancos. */
 const pg: Engine = 1;
 
-type Over = { tabId?: string; visible?: boolean };
+type Over = { tabId?: string; visible?: boolean; database?: string; onOpenQuery?: ComponentProps<typeof StructureView>["onOpenQuery"] };
 
 /** A vista de `loja.pedidos` na conexão `c1`, à vista, na aba `t1` (salvo o que `over` disser). */
 function mount(over: Over = {}) {
@@ -74,6 +78,10 @@ beforeEach(() => {
   rt.catalog.foreignKeys = undefined;
   rt.catalog.indexes = undefined;
   rt.catalog.checks = undefined;
+  rt.catalog.permissions = undefined;
+  rt.catalog.definition = undefined;
+  rt.tree.tables = undefined;
+  rt.tree.views = undefined;
   rt.asked.length = 0;
   // A memória das abas é de módulo: cada teste começa sem nada lembrado.
   forgetExcept(new Set());
@@ -141,7 +149,8 @@ describe("StructureView: a seção da lista lateral (RN-TABELA-009)", () => {
 });
 
 describe("StructureView: escolher a seção não mexe nas consultas", () => {
-  const levelsAsked = () => rt.asked.filter((options) => options.queryKey[0] === "table-structure").map((options) => ({ level: options.queryKey[4], enabled: options.enabled }));
+  // O código da visão é a exceção: ele só se pede com a seção DDL à vista (abaixo).
+  const levelsAsked = () => rt.asked.filter((options) => options.queryKey[0] === "table-structure" && options.queryKey[4] !== "definition").map((options) => ({ level: options.queryKey[4], enabled: options.enabled }));
 
   it.each(structureSections)("com %s à frente as três listas do catálogo são pedidas: a contagem das entradas e o DDL dependem das três", (section) => {
     remember("t1", "structure", section);
@@ -149,7 +158,7 @@ describe("StructureView: escolher a seção não mexe nas consultas", () => {
     mount().show();
 
     const asked = levelsAsked();
-    expect([...new Set(asked.map((options) => options.level))].sort()).toEqual(["checks", "columns", "foreignKeys", "indexes"]);
+    expect([...new Set(asked.map((options) => options.level))].sort()).toEqual(["checks", "columns", "foreignKeys", "indexes", "permissions"]);
     expect(asked.every((options) => options.enabled === true)).toBe(true);
   });
 
@@ -160,6 +169,53 @@ describe("StructureView: escolher a seção não mexe nas consultas", () => {
 
     expect(levelsAsked().length).toBeGreaterThan(0);
     expect(levelsAsked().every((options) => options.enabled === false)).toBe(true);
+  });
+});
+
+describe("StructureView: o código da visão (RN-CAT-011)", () => {
+  const node = (kind: "table" | "view"): NavNode => ({ kind, label: "pedidos" }) as NavNode;
+  const definitionAsked = () => rt.asked.filter((options) => options.queryKey[0] === "table-structure" && options.queryKey[4] === "definition").at(-1)!;
+
+  it("só é pedido com a seção DDL à vista, e a falha aparece na seção, sem aviso", () => {
+    rt.tree.views = [node("view")];
+    const view = mount();
+
+    for (const section of structureSections) {
+      view.choose(section);
+      expect(definitionAsked().enabled, section).toBe(section === "ddl");
+    }
+    expect(definitionAsked().meta).toEqual({ silent: true });
+
+    view.show({ visible: false });
+    expect(definitionAsked().enabled).toBe(false);
+  });
+
+  it("de uma tabela não se pede; de um objeto que a árvore ainda não mostrou, sim: é a resposta que diz se é uma visão", () => {
+    rt.tree.tables = [node("table")];
+    mount().choose("ddl");
+    expect(definitionAsked().enabled).toBe(false);
+    rt.unmount();
+
+    rt.tree.tables = undefined;
+    mount().show();
+    expect(definitionAsked().enabled).toBe(true);
+  });
+
+  it("chega à seção com o banco da conexão, e o 'Abrir no editor' leva o texto como veio, a conexão e o banco da aba", () => {
+    rt.tree.views = [node("view")];
+    const onOpenQuery = vi.fn();
+    const view = mount({ database: undefined, onOpenQuery });
+    expect(view.choose("ddl").ddl).toEqual({ kind: "view", level: { kind: "loading" } });
+
+    rt.catalog.definition = { definition: " SELECT id\n   FROM pedidos;" };
+    const shown = view.show();
+    expect(shown.ddl).toEqual({ kind: "viewCode", text: " SELECT id\n   FROM pedidos;", engine: 1 });
+
+    shown.onOpenInEditor!(" SELECT id\n   FROM pedidos;");
+    expect(onOpenQuery).toHaveBeenCalledExactlyOnceWith("c1", " SELECT id\n   FROM pedidos;", undefined);
+
+    rt.catalog.definition = { definition: null };
+    expect(view.show().ddl).toEqual({ kind: "view", level: { kind: "empty" } });
   });
 });
 

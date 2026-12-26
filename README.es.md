@@ -32,10 +32,10 @@ tu sistema:
 | --- | --- | --- |
 | Windows x64 | `Prism-<versión>-win-x64.exe` | el instalador (recomendado): pide administrador para instalar para todos los usuarios; si lo niegas, instala solo para ti. Se actualiza desde dentro de la app, y la instalación para todos pide administrador en cada actualización |
 | Windows x64 | `Prism-<versión>-win-x64.zip` | la copia portátil, sin instalación; cada actualización es una descarga nueva |
-| Linux x64 | `Prism-<versión>-linux-x86_64.AppImage` | funciona en la mayoría de las distribuciones, sin instalar |
-| Linux x64 | `Prism-<versión>-linux-amd64.deb` | Debian, Ubuntu y derivadas |
-| Linux x64 | `Prism-<versión>-linux-x86_64.rpm` | Fedora, RHEL, openSUSE y derivadas |
-| Linux x64 | `Prism-<versión>-linux-x64.tar.gz` | la carpeta de la aplicación, para descomprimir |
+| Linux x64 | `Prism-<versión>-linux-x86_64.AppImage` | funciona en la mayoría de las distribuciones, sin instalar; se actualiza desde dentro de la app |
+| Linux x64 | `Prism-<versión>-linux-amd64.deb` | Debian, Ubuntu, Linux Mint y derivadas; se actualiza desde dentro de la app, con la contraseña de administrador |
+| Linux x64 | `Prism-<versión>-linux-x86_64.rpm` | Fedora, RHEL, openSUSE y derivadas; se actualiza desde dentro de la app, con la contraseña de administrador |
+| Linux x64 | `Prism-<versión>-linux-x64.tar.gz` | la carpeta de la aplicación, para descomprimir; cada actualización es una descarga nueva |
 | macOS Apple Silicon | `Prism-<versión>-mac-arm64.dmg` y `….zip` | los Mac con procesador M |
 | macOS Intel | `Prism-<versión>-mac-x64.dmg` y `….zip` | los Mac con procesador Intel |
 

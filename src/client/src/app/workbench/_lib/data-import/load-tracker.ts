@@ -3,6 +3,7 @@ import type { ApiResult } from "@/lib/api/prism-api";
 
 import { formatFileSize } from "../data-export/transfer-tracker";
 import { isLoadPhase, type LoadPhase, type Transfer } from "../data-export/transfers.schema";
+import type { FinishedCommand } from "../use-query-runner";
 import { dataImportCopy } from "./data-import.copy";
 import type { ImportFormat } from "./imports.schema";
 
@@ -68,6 +69,8 @@ export type LoadTrackerDeps = {
   markImported(table: LoadTable): void;
   /** A ordem entre as transferências da janela (as exportações também): a barra mostra a mais antiga. */
   sequence(): number;
+  /** RN-NOTIF-001: a importação ou a cópia terminou, bem ou com erro; `connectionId` é a da tabela que recebe. A que a pessoa cancelou não chega aqui. */
+  finished(connectionId: string, end: FinishedCommand): void;
 };
 
 export const loadPollMs = 1000;
@@ -248,6 +251,8 @@ export function createLoadTracker(deps: LoadTrackerDeps) {
   const failures = new Map<string, number>();
   /** As entradas cujo cancelamento a pessoa pediu: o fim `done` delas é o do cancelamento que chegou tarde. */
   const cancelWanted = new Set<string>();
+  /** Quando cada uma começou, até o fim dela ser contado (`finished`). */
+  const startedAt = new Map<string, number>();
   let unschedule: (() => void) | null = null;
 
   function publish(next: readonly TrackedLoad[]) {
@@ -267,6 +272,7 @@ export function createLoadTracker(deps: LoadTrackerDeps) {
     inFlight.delete(id);
     failures.delete(id);
     cancelWanted.delete(id);
+    startedAt.delete(id);
     if (find(id) !== null) publish(entries.filter((entry) => entry.id !== id));
   }
 
@@ -298,6 +304,14 @@ export function createLoadTracker(deps: LoadTrackerDeps) {
     }
   }
 
+  /** RN-NOTIF-001: o fim, uma vez só. */
+  function tellFinished({ id, table }: TrackedLoad, outcome: FinishedCommand["outcome"], rows: number | null = null) {
+    const since = startedAt.get(id);
+    startedAt.delete(id);
+    if (since === undefined || cancelWanted.has(id)) return;
+    deps.finished(table.connectionId, { outcome, elapsedMs: performance.now() - since, rows: rows === null ? null : { count: rows, more: false } });
+  }
+
   const openAction = (entry: TrackedLoad): ToastAction => ({ label: t.openRecords, run: () => deps.openRecords(entry.table) });
 
   /** O fim lido (o `done`, `failed` ou `canceled` da API): o aviso, a nota dos Registros e, na falha, a entrada "Ver o erro". O trabalho é esquecido. */
@@ -313,12 +327,14 @@ export function createLoadTracker(deps: LoadTrackerDeps) {
         const { notes, warning } = successNotes(transfer.summary ?? null, transfer.summary?.emptied ?? entry.empty);
         const title = wanted ? (copy ? t.lateCopy(entry.sourceName, table, rows) : t.lateImport(table, rows)) : copy ? t.copied(rows, entry.sourceName, table) : t.imported(rows, table);
         deps.notify[warning ? "warning" : "success"](title, notes.length === 0 ? undefined : notes.join(" "), openAction(entry));
+        tellFinished(entry, "done", rows);
         remove(entry.id);
         break;
       }
       case "failed": {
         const { description, failure } = failureDescription(entry, transfer);
         deps.notify.error(copy ? t.failedCopy(entry.sourceName, table) : t.failedImport(table), description);
+        tellFinished(entry, "error");
         cancelWanted.delete(entry.id);
         failures.delete(entry.id);
         patch(entry.id, { stage: "failed", failure, phase: isLoadPhase(transfer.phase) ? transfer.phase : entry.phase, rows: transfer.rows, committed: transfer.committed ?? entry.committed });
@@ -351,6 +367,7 @@ export function createLoadTracker(deps: LoadTrackerDeps) {
         // Abandonado, ou a API reiniciou: o que ficou na tabela, a tela não sabe.
         deps.markImported(entry.table);
         deps.notify.warning(entry.kind === "copy" ? t.lostCopy(entry.sourceName, tableName(entry)) : t.lostImport(tableName(entry)));
+        tellFinished(entry, "error");
         remove(id);
         return;
       }
@@ -421,6 +438,7 @@ export function createLoadTracker(deps: LoadTrackerDeps) {
     snapshot: () => entries,
     /** Uma importação ou cópia aceita pela API (o 202): entra na barra, e a consulta começa. */
     start(added: NewLoad) {
+      startedAt.set(added.id, performance.now());
       publish([...entries, { ...added, seq: deps.sequence(), stage: "running", phase: null, rows: 0, committed: null, total: null, bytes: 0, size: null, failure: null }]);
     },
     /** A pergunta do "Cancelar", quando ela vale (`cancelQuestionOf`); sem ela, a tela chama `confirmCancel` direto. */
@@ -466,6 +484,7 @@ export function createLoadTracker(deps: LoadTrackerDeps) {
       inFlight.clear();
       failures.clear();
       cancelWanted.clear();
+      startedAt.clear();
       entries = [];
       for (const listener of listeners) listener();
     },

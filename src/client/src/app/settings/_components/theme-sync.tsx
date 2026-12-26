@@ -1,6 +1,7 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 
-import { applyTheme } from "../_lib/theme";
+import { applyRichSyntax } from "../_lib/rich-syntax";
+import { appliedTheme, applyTheme, subscribeSystemScheme, systemPrefersLight } from "../_lib/theme";
 import { usePreferences } from "../_lib/use-preferences";
 
 /**
@@ -14,10 +15,15 @@ import { usePreferences } from "../_lib/use-preferences";
 export function ThemeSync() {
   const { preferences, signedIn } = usePreferences();
   const mode = preferences.theme;
+  const richSql = preferences.editor.richSqlHighlighting;
+  const systemIsLight = useSyncExternalStore(subscribeSystemScheme, systemPrefersLight, () => false);
+  const concrete = appliedTheme(mode, systemIsLight);
 
   useLayoutEffect(() => {
-    if (signedIn) applyTheme(mode);
-  }, [signedIn, mode]);
+    if (!signedIn) return;
+    applyTheme(mode);
+    applyRichSyntax(richSql, concrete);
+  }, [signedIn, mode, richSql, concrete]);
 
   return null;
 }

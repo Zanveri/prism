@@ -65,6 +65,22 @@ public sealed class LaunchTokenTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
         Assert.That(response.Headers.GetValues("Access-Control-Allow-Origin"), Is.EqualTo(new[] { ApiHost.AllowedOrigin }));
         Assert.That(response.Headers.GetValues("Access-Control-Allow-Headers"), Has.Some.Contain("authorization"));
+        Assert.That(response.Headers.GetValues("Access-Control-Max-Age"), Is.EqualTo(new[] { "7200" }));
+    }
+
+    [Test]
+    public async Task Preflight_FromOtherOrigin_HasNoCorsHeaders()
+    {
+        await using var host = await ApiHost.StartAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/api/user/folders");
+        request.Headers.Add("Origin", "https://outro-site.example");
+        request.Headers.Add("Access-Control-Request-Method", "GET");
+        request.Headers.Add("Access-Control-Request-Headers", "authorization");
+
+        var response = await host.ClientWithoutToken.SendAsync(request);
+
+        Assert.That(response.Headers.Contains("Access-Control-Allow-Origin"), Is.False);
+        Assert.That(response.Headers.Contains("Access-Control-Max-Age"), Is.False);
     }
 
     [Test]

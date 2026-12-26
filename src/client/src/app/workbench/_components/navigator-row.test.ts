@@ -393,3 +393,28 @@ describe("a fonte da linha é a da interface, em todo nó (RN-CONFIG-008, seçã
     if (node.detail !== undefined) expect(markup).toMatch(new RegExp(`<span class="[^"]*text-subtle[^"]*">${node.detail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</span>`));
   });
 });
+
+describe("arrastar e soltar na linha do navegador", () => {
+  const folderNode: NavNode = { key: navKey({ type: "folder", id: "f1" }), kind: "folder", label: "Produção", depth: 0, hasChildren: true };
+
+  it("destaca o alvo 'inside' com anel na linha da pasta e 'before'/'after' com faixa de inserção", () => {
+    expect(render(folderNode, { dropPosition: "inside" })).toContain("ring-accent");
+    expect(render(folderNode, { dropPosition: "before" })).toContain("top-0");
+    expect(render(folderNode, { dropPosition: "after" })).toContain("bottom-0");
+  });
+
+  it("encaminha dragEnter, dragOver e drop para a linha", () => {
+    const onDragOver = vi.fn();
+    const onDrop = vi.fn();
+    const props: NavigatorRowProps = { node: folderNode, index: 0, open: false, tabbable: true, selected: false, draggable: true, onDragOver, onDrop, onSelect: noop, onToggle: noop, onRetry: noop, onRefresh: noop, onNewQuery: noop, onDisconnect: noop, onOpenTable: noop, onContextMenu: () => true, onKeyDown: noop };
+    const row = elementsOf(NavigatorRow(props))[0];
+    const event = { preventDefault: vi.fn() };
+
+    (row.props.onDragEnter as (e: unknown) => void)(event);
+    (row.props.onDragOver as (e: unknown) => void)(event);
+    (row.props.onDrop as (e: unknown) => void)(event);
+
+    expect(onDragOver).toHaveBeenCalledTimes(2);
+    expect(onDrop).toHaveBeenCalledExactlyOnceWith(event, folderNode);
+  });
+});

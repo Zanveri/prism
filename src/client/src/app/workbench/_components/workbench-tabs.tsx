@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
@@ -32,6 +32,7 @@ import { serializeTab } from "../_lib/tab-transfer";
 import type { TableRef } from "../_lib/table-diagram";
 import { unsavedEdits, unsavedQuestion } from "../_lib/unsaved-edits";
 import { isBusyState } from "../_lib/use-query-runner";
+import { useTabWalk } from "../_lib/use-tab-walk";
 import { useWorkbenchOnScreen } from "../_lib/use-workbench-on-screen";
 import { useWorkbench } from "../_lib/workbench-state";
 import { isDatabaseTab, isSchemaTab, isTableTab, type ResultPlace, type SchemaView, type TableView } from "../_lib/workbench-model";
@@ -75,13 +76,15 @@ function ResultTabPanel({ tabId, label, hidden }: { tabId: string; label: string
  * página): o `section` abaixo trata o que nasce dentro dele, e um ouvinte da janela, o resto. O app empacotado não tem menu no Windows e no Linux, então nada
  * mais responde a esse atalho; no macOS o menu do app não tem "Fechar janela". Os diálogos e o menu de contexto ficam fora desta árvore de teclado (o menu para
  * a propagação), e a tela de bloqueio é um diálogo por cima de tudo: nenhum fecha aba por engano. Depois de fechar, o foco vai à aba que ficou ativa (RN-ABAS-019).
+ * Também em toda a janela, Ctrl+PageUp, Ctrl+PageDown e Ctrl+Tab trocam de aba (`useTabWalk`, RN-ABAS-020 e 021).
  *
  * As abas mudam de lugar (RN-ABAS-001: arrastando, ou Ctrl+Shift+PageUp e PageDown na ativa) e passam para outra janela (RN-ABAS-002, 003 e 010: pelo
  * menu da aba; soltando-a em qualquer lugar que não seja uma faixa, dentro ou fora da janela, numa janela nova; ou soltando-a sobre outra janela, que a
  * recebe). A aba com comando em andamento não muda de janela, e a dos Registros com alterações não salvas pergunta antes se salva ou descarta. Fechar a
- * janela fecha as abas dela, com as perguntas de "Fechar todas" (RN-ABAS-004).
+ * janela fecha as abas dela, com as perguntas de "Fechar todas" (RN-ABAS-004): é daqui que sai a resposta ao pedido do processo principal, e por isso esta área
+ * fica montada enquanto a área de trabalho existir. `empty`: o que mostrar sem aba nenhuma, no lugar da tela inicial (o primeiro uso, RN-NAV-007).
  */
-export function WorkbenchTabs() {
+export function WorkbenchTabs({ empty }: { empty?: ReactNode } = {}) {
   const { tabs, activeTabId, resultActive, showEntry, setResultPlace, setActiveTab, closeTab, updateTab, setTableView, openTableTab, setSchemaView, openSchemaTab, setDatabaseView, openQueryTab, runnerOf, reorderTab, shiftTab, detachTab, releaseWindow, markScriptEdited, switchConnection, switchDatabase, disconnectLog, holdForWindowClose, releaseWindowClose } = useWorkbench();
   const toast = useToast();
   // RN-ABAS-008: o nome curto das abas (o do painel da aba do resultado também).
@@ -100,6 +103,8 @@ export function WorkbenchTabs() {
 
   // Uma aba só está À VISTA se for a ativa e a área de trabalho for a tela mostrada (RN-SEG-001): a escondida não fala com o banco.
   const onScreen = useWorkbenchOnScreen();
+  // RN-ABAS-020 e 021: Ctrl+PageUp, Ctrl+PageDown e Ctrl+Tab trocam de aba.
+  useTabWalk(onScreen);
 
   // RN-ABAS-010: o arraste da aba desta janela, que a faixa começa e marca, o véu marca, e o fim do arraste lê. A área das abas é onde o véu põe a frase.
   const [drag] = useState(() => createTabDragSession());
@@ -696,7 +701,7 @@ export function WorkbenchTabs() {
 
         {tabs.length === 0 ? (
           // RN-ABAS-003: a janela sem abas recebe a aba de outra janela pelo véu, e mostra a tela inicial com conexões, scripts, atalhos e atividade recente.
-          <WorkbenchHome connections={connections.data ?? []} scripts={scripts.data ?? []} environmentOf={environmentOf} />
+          (empty ?? <WorkbenchHome connections={connections.data ?? []} scripts={scripts.data ?? []} environmentOf={environmentOf} />)
         ) : (
           tabs.map((tab) => {
             const selected = tab.id === activeTabId;

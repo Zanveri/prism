@@ -18,8 +18,10 @@ import {
   getSchemaDiagram,
   getSchemas,
   getTableChecks,
+  getTablePermissions,
+  getViewDefinition,
   isSessionLost,
-  keepUntilRefreshed,
+  keepUntilRefreshedOrUnused,
   reopenDatabaseSession,
 } from "./database-sessions.service";
 import type { NavPath, ObjectsKind } from "./navigator-model";
@@ -37,7 +39,7 @@ import type { NavPath, ObjectsKind } from "./navigator-model";
  * A tabela de outro banco do servidor (RN-ARVORE-006) vem pela sessão da árvore daquele banco, e a chave leva a marca dele
  * (`databaseMark`) logo depois da conexão; as do banco da conexão são as de sempre.
  */
-export type StructureLevel = "columns" | "indexes" | "foreignKeys" | "referencedBy" | "checks";
+export type StructureLevel = "columns" | "indexes" | "foreignKeys" | "referencedBy" | "checks" | "permissions" | "definition";
 
 export const structureKey = (connectionId: string, schema: string, table: string, level: StructureLevel, database?: string) => ["table-structure", connectionId, ...databaseMark(database), schema, table, level] as const;
 
@@ -108,7 +110,7 @@ function structureQuery<T>(level: StructureLevel, connectionId: string, schema: 
       return unwrap(await fetchLevel(id, schema, table));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 
@@ -119,6 +121,11 @@ export const indexesQuery = (connectionId: string, schema: string, table: string
 export const foreignKeysQuery = (connectionId: string, schema: string, table: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("foreignKeys", connectionId, schema, table, queryClient, enabled, getForeignKeys, database);
 
 export const checksQuery = (connectionId: string, schema: string, table: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("checks", connectionId, schema, table, queryClient, enabled, getTableChecks, database);
+
+export const permissionsQuery = (connectionId: string, schema: string, table: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("permissions", connectionId, schema, table, queryClient, enabled, getTablePermissions, database);
+
+/** RN-CAT-011: o código da visão, na família da Estrutura. Só se pede com a seção DDL à vista (`enabled`). */
+export const viewDefinitionQuery = (connectionId: string, schema: string, view: string, queryClient: QueryClient, enabled = true, database?: string) => structureQuery("definition", connectionId, schema, view, queryClient, enabled, getViewDefinition, database);
 
 /**
  * RN-CAT-004 e RN-SQL-025: as chaves estrangeiras de outras tabelas que apontam para esta. Mesma família de chaves da Estrutura (`structureKey`, nível
@@ -135,7 +142,7 @@ export function schemaDiagramQuery(connectionId: string, schema: string, queryCl
       return unwrap(await getSchemaDiagram(id, schema));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 
@@ -148,7 +155,7 @@ export function schemaObjectsQuery(connectionId: string, schema: string, kind: O
       return unwrap(await getObjects(id, schema, kind));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 
@@ -161,7 +168,7 @@ export function databaseSchemasQuery(connectionId: string, queryClient: QueryCli
       return unwrap(await getSchemas(id));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 
@@ -174,7 +181,7 @@ export function databasePropertiesQuery(connectionId: string, queryClient: Query
       return unwrap(await getDatabaseProperties(id));
     },
     enabled,
-    ...keepUntilRefreshed,
+    ...keepUntilRefreshedOrUnused,
   });
 }
 
@@ -208,13 +215,17 @@ export async function refreshStructure(queryClient: QueryClient, connectionId: s
   forgetFailedLists(queryClient, connectionId);
   const keys = tables.map((table) => structurePrefix(connectionId, table.schema, table.name, database));
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
-  const lost = () => keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey }).some((query) => isSessionLost(query.state.error)));
+  // Só conta o erro do que o `refetchQueries` refaz: o da consulta desligada (o código da visão com a seção escondida) ficaria, e cada "Atualizar" abriria outra sessão.
+  const lost = () => keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey }).some((query) => !query.isDisabled() && isSessionLost(query.state.error)));
   const refetch = () =>
     Promise.all([
       ...keys.map((queryKey) => queryClient.refetchQueries({ queryKey })),
       ...tables.map((table) => queryClient.refetchQueries({ queryKey: ["plugin-table-enrichment", connectionId, ...databaseMark(database), table.schema, table.name] })),
       ...tables.map((table) => queryClient.refetchQueries({ queryKey: ["internal-table-description", connectionId, ...databaseMark(database), table.name.trim().toLowerCase()] })),
     ]);
+
+  // RN-CAT-011: o código da visão com a seção escondida não se refaz (a consulta está desligada). Fica velho, e a seção o pede de novo quando aparecer.
+  for (const table of tables) void queryClient.invalidateQueries({ queryKey: structureKey(connectionId, table.schema, table.name, "definition", database), refetchType: "none" });
 
   const before = sessionId();
   let reopened = lost();
@@ -237,7 +248,8 @@ export async function refreshSchema(queryClient: QueryClient, connectionId: stri
   forgetFailedLists(queryClient, connectionId);
   const queryKey = schemaPrefix(connectionId, schema, database);
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
-  const lost = () => queryClient.getQueryCache().findAll({ queryKey }).some((query) => isSessionLost(query.state.error));
+  // `active`, como o que o `invalidateQueries` refaz: o erro da lista que ninguém mostra ficaria, e cada "Atualizar" abriria outra sessão.
+  const lost = () => queryClient.getQueryCache().findAll({ queryKey, type: "active" }).some((query) => isSessionLost(query.state.error));
   const invalidate = () => queryClient.invalidateQueries({ queryKey });
 
   const before = sessionId();
@@ -260,11 +272,12 @@ export async function refreshDatabase(queryClient: QueryClient, connectionId: st
   forgetFailedLists(queryClient, connectionId);
   const scopes = structureScopes({ type: "database", connectionId, ...(database === undefined ? {} : { database }) });
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
+  // `active`, como em `refreshSchema`.
   const lost = () =>
     scopes.some((scope) =>
       queryClient
         .getQueryCache()
-        .findAll({ queryKey: scope.queryKey, predicate: scope.predicate })
+        .findAll({ queryKey: scope.queryKey, predicate: scope.predicate, type: "active" })
         .some((query) => isSessionLost(query.state.error)),
     );
   const invalidate = () => Promise.all(scopes.map((scope) => queryClient.invalidateQueries({ queryKey: scope.queryKey, predicate: scope.predicate })));

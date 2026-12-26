@@ -35,6 +35,10 @@ const pt = {
     stopTimedOut: "O serviço do Prism não encerrou a tempo, e por isso o instalador não foi iniciado.",
     stopFailed: "O serviço do Prism não encerrou, e por isso o instalador não foi iniciado.",
     installerFailed: (cause: string) => `Não foi possível iniciar o instalador (${cause}).`,
+    /** O Linux (`linux-install.ts`): a senha que não foi dada, e a instalação que não foi adiante depois de a API ter parado. */
+    permissionDenied: (current: string) => `A permissão de administrador não foi dada, e nada mudou: o Prism continua na versão ${current}.`,
+    notInstalled: (cause: string) => `A versão nova não foi instalada (${cause}).`,
+    keptForDownloads: ' O pacote baixado continua guardado: "Tentar de novo" o deixa na sua pasta de downloads, para você instalar.',
     deliverFailed: (cause: string) => `Não foi possível deixar o pacote na pasta de downloads (${cause}).`,
   },
 

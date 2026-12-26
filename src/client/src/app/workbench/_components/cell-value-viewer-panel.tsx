@@ -1,7 +1,8 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
+import { CornerDownLeft, ExternalLink } from "lucide-react";
+
 import { CloseIcon, DownloadIcon, DuplicateIcon, PencilIcon, Select, UploadIcon, useHost, useToast } from "@/components/ui";
-import { LucideCornerDownLeftIcon, LucideExternalLinkIcon } from "@/components/ui/lucide-animated-registry";
 import { openExternalEditor } from "@/lib/api/bridge";
 import { hostClipboard } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
@@ -45,11 +46,11 @@ const RESIZE_KEY_STEP = 16;
 const clampViewerWidth = (width: number) => Math.min(MAX_VIEWER_WIDTH, Math.max(MIN_VIEWER_WIDTH, Math.round(width)));
 
 function ExternalEditorIcon({ className }: { className?: string }) {
-  return <LucideExternalLinkIcon className={className} />;
+  return <ExternalLink width={16} height={16} strokeWidth={2} aria-hidden="true" data-icon="external-link" className={cn("flex-none", className)} />;
 }
 
 function WordWrapIcon({ className }: { className?: string }) {
-  return <LucideCornerDownLeftIcon className={className} />;
+  return <CornerDownLeft width={16} height={16} strokeWidth={2} aria-hidden="true" data-icon="corner-down-left" className={cn("flex-none", className)} />;
 }
 
 type CellValueViewerPanelProps = {
@@ -222,6 +223,7 @@ export function CellValueViewerPanel({ state, nullText = "NULL" }: CellValueView
     state.onCommitValue(valueToCommit);
     setDraftState(null);
     setEditingCellKey(null);
+    panelRef.current?.focus({ preventScroll: true });
   }
 
   function handleRevert() {
@@ -239,6 +241,7 @@ export function CellValueViewerPanel({ state, nullText = "NULL" }: CellValueView
   return (
     <aside
       ref={panelRef}
+      tabIndex={-1}
       aria-label={copy.title}
       data-testid="cell-value-viewer-panel"
       style={{ width }}

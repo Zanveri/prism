@@ -200,6 +200,8 @@ const pt = {
       `${table} está marcada para excluir, mas outra tabela que fica no modelo ainda tem FK para ela.`,
     e14: (table: string) =>
       `${table} é uma tabela existente com alteração de PK, auto-incremento ou esquema, que não cabe no ALTER automático.`,
+    e15: (engine: string) =>
+      `O destino deste modelo é ${engine}, e o Construir só gera DDL para PostgreSQL, Db2 e Informix. O DDL mostrado não serve para ele.`,
     w1: (table: string) =>
       `A tabela nova ${table} está sem chave primária. Sem PK, linhas duplicadas não são barradas e FKs não têm onde apontar.`,
     w2: (

@@ -5,6 +5,7 @@ using Prism.Application.Common.Protections;
 using Prism.Application.Connections.Domain;
 using Prism.Application.Connections.Features.UpdateConnection;
 using Prism.Application.Connections.Models;
+using Prism.Application.Connections.Models.Dtos;
 using Prism.Application.Connections.Queries;
 using Prism.Application.Connections.Repositories;
 using Prism.Application.Folders.Models;
@@ -68,6 +69,45 @@ public sealed class UpdateConnectionHandlerTests
         _connectionRepository.Verify(r => r.Update(updated, null, null, cancellationToken), Times.Once);
         _connectionQueries.VerifyNoOtherCalls();
         _connectionRepository.VerifyNoOtherCalls();
+    }
+
+    /// <summary>RN-REDE-009: renomear e mover mandam a conexão inteira, e a gravada antes da regra não fica presa.</summary>
+    [Trait("UpdateConnectionHandler", "UpdateConnectionCommand")]
+    [Theory(DisplayName = "O SSL que o banco não cumpre: a gravada antes da regra ainda muda de nome, e a que o muda é recusada")]
+    [InlineData("nome", true)]
+    [InlineData("modo", false)]
+    [InlineData("host", false)]
+    [InlineData("banco", false)]
+    [InlineData("tunel", false)]
+    [InlineData("motor", false)]
+    public async Task Handle_SslOfTheEngine(string change, bool accepted)
+    {
+        //Arrange
+        var cancellationToken = new CancellationToken();
+        var stored = VaultFakers.CreateConnection(engine: EDatabaseEngine.Oracle, host: "ora.local", database: "erp") with { Ssl = new ConnectionSslSettings(SslMode: "prefer") };
+        if (change == "motor")
+            stored = stored with { Engine = EDatabaseEngine.PostgreSql };
+        var command = ConnectionFakers.ReturnUpdateConnectionCommandValid(iD: stored.ID, name: "Novo Nome", engine: EDatabaseEngine.Oracle, host: change == "host" ? "ora2.local" : " ora.local ", database: change == "banco" ? "erp2" : "erp") with
+        {
+            Ssl = new ConnectionSslSettings(SslMode: change == "modo" ? "allow" : " PREFER "),
+            Proxy = change == "tunel" ? new ConnectionProxyInputDto { Host = "socks.local", Port = 1080 } : null
+        };
+        _connectionQueries.Setup(q => q.GetRecordByID(stored.ID, cancellationToken)).ReturnsAsync(Found(stored));
+        _connectionRepository.Setup(r => r.Update(It.IsAny<Connection>(), null, null, cancellationToken)).ReturnsAsync(Result.Success<EffectiveProtections, ApiErrorDto>(NoProtections));
+        var handler = new UpdateConnectionHandler(_connectionQueries.Object, _connectionRepository.Object, _timeProvider);
+
+        //Act
+        var result = await handler.Handle(command, cancellationToken);
+
+        //Assert
+        Assert.Equal(accepted, result.IsSuccess);
+        _connectionRepository.Verify(r => r.Update(It.IsAny<Connection>(), null, null, cancellationToken), accepted ? Times.Once : Times.Never);
+        if (!accepted)
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, result.Error.StatusCode);
+            Assert.Equal("CONNECTION_INVALID", result.Error.Type);
+            Assert.Equal(["CONNECTION_INVALID"], ((Dictionary<string, string[]>)result.Error.Extensions["errorCodes"]!)["Ssl"]);
+        }
     }
 
     [Trait("UpdateConnectionHandler", "UpdateConnectionCommand")]

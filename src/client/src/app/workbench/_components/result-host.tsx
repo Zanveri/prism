@@ -79,6 +79,13 @@ type ResultHostProps = {
  *   Ctrl+B, o Ctrl+Shift+E e o Ctrl+,) subirem pela árvore do React até a aba e a faixa da janela da aba (`workbench-tabs.tsx`). Na aba do resultado elas seguem
  *   para a faixa, que as trata como a RN-ABAS-012 diz.
  */
+/** Remove da memória qualquer elemento que saiu da árvore do `ResultHost` (por exemplo, uma grade antiga após nova execução). */
+export function pruneDetachedScrolls(host: ParentNode, positions: Map<Element, { top: number; left: number }>): void {
+  for (const element of positions.keys()) {
+    if (!element.isConnected || !host.contains(element)) positions.delete(element);
+  }
+}
+
 export function ResultHost({ tabId, slot, onBack, onLink, children }: ResultHostProps) {
   const [host] = useState(() => {
     const element = document.createElement("div");
@@ -97,18 +104,23 @@ export function ResultHost({ tabId, slot, onBack, onLink, children }: ResultHost
 
   /** Devolve a rolagem e leva o foco pedido, quando a raiz tem caixa. */
   const settle = useEffectEvent(() => {
-    if (!hasBox(host)) return;
     const held = scrolls.current;
+    if (!hasBox(host)) {
+      if (held.positions.size > 0) pruneDetachedScrolls(host, held.positions);
+      return;
+    }
     if (held.pending) {
       held.pending = false;
       for (const [element, { top, left }] of held.positions) {
-        if (!host.contains(element)) {
+        if (!element.isConnected || !host.contains(element)) {
           held.positions.delete(element);
           continue;
         }
         if (element.scrollTop !== top) element.scrollTop = top;
         if (element.scrollLeft !== left) element.scrollLeft = left;
       }
+    } else if (held.positions.size > 0) {
+      pruneDetachedScrolls(host, held.positions);
     }
     const target = resultFocus.take(tabId, ["result", "placeButton"]);
     if (target === "result" || target === "placeButton") focusResultIn(host, target);
@@ -118,7 +130,11 @@ export function ResultHost({ tabId, slot, onBack, onLink, children }: ResultHost
     // O `nodeType`, e não o `instanceof Element` desta janela: a raiz pode estar no documento de outra (RN-ABAS-017).
     const remember = (event: Event) => {
       const element = event.target as Element | null;
-      if (element?.nodeType === 1) scrolls.current.positions.set(element, { top: element.scrollTop, left: element.scrollLeft });
+      if (element?.nodeType === 1) {
+        const positions = scrolls.current.positions;
+        if (!positions.has(element) && positions.size > 0) pruneDetachedScrolls(host, positions);
+        positions.set(element, { top: element.scrollTop, left: element.scrollLeft });
+      }
     };
     // O `ResizeObserver` é o da janela do documento onde a raiz está, e é refeito quando ele muda (RN-ABAS-017): o de outra janela não avisaria o tamanho.
     const view = page.defaultView ?? window;
@@ -130,8 +146,14 @@ export function ResultHost({ tabId, slot, onBack, onLink, children }: ResultHost
       observer.disconnect();
     };
   }, [host, page]);
-  // Sair de verdade (a aba fechou): a raiz sai da página onde estiver.
-  useEffect(() => () => host.remove(), [host]);
+  // Sair de verdade (a aba fechou): a raiz sai da página onde estiver e larga todas as referências DOM guardadas.
+  useEffect(
+    () => () => {
+      scrolls.current.positions.clear();
+      host.remove();
+    },
+    [host],
+  );
 
   // O lugar mudou: a raiz vai para ele (o `appendChild` a tira de onde estava), e a rolagem volta assim que ela tiver caixa. Antes de sair de um documento (a troca
   // de lugar, ou a janela do resultado que fechou) o campo de edição que tem o foco é confirmado (RN-ABAS-011): o Ctrl+W na janela do resultado e o fechar pelo

@@ -109,6 +109,8 @@ export type GridEditing = {
   columnDescriptions?: readonly (string | null)[] | null;
   /** As colunas que não se editam, marcadas no cabeçalho ("somente leitura", como no canvas): só na aba de consulta, com o catálogo respondido. */
   columnReadOnly?: readonly boolean[] | null;
+  /** Colunas que compõem a chave primária virtual ativa: exibe ícone de chave no cabeçalho e dica com a lista de colunas. */
+  columnVirtualKeys?: readonly (string | null)[] | null;
   /**
    * RN-EDIT-018: as alterações da coluna inteira pendentes, por coluna (o valor e a dica do cabeçalho): a grade desenha a célula daquela coluna em cada linha
    * lida com o valor novo e o lido riscado ao lado, e o cabeçalho ganha a marca. O MESMO mapa enquanto as pendências não mudam; nulo sem nenhuma.
@@ -146,6 +148,8 @@ export type GridEditing = {
   onDeleteRows: () => void;
   /** Ctrl+S com o foco na grade. */
   onSave: () => void;
+  /** Ctrl+Z (Cmd+Z no macOS) com o foco na grade: desfaz a última alteração pendente (e descarta tudo ao desfazer a última sobrando). */
+  onUndo?: () => void;
   /** Alt+Insert com o foco na grade (RN-EDIT-015). */
   onNewRow: () => void;
   /** Ctrl+Alt+Insert com o foco na grade: duplica as linhas da seleção (RN-EDIT-015 e 016). */
@@ -177,6 +181,14 @@ export function savesEdits(event: { key: string; ctrlKey: boolean; metaKey: bool
 }
 
 type KeyEvent = { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean };
+
+/**
+ * Ctrl+Z (Cmd+Z no macOS) com o foco na grade desfaz a última alteração pendente (sem Shift nem Alt).
+ * Sem nenhuma pendência, a tecla segue normalmente.
+ */
+export function undoesEdits(event: KeyEvent, pending: number): boolean {
+  return pending > 0 && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z";
+}
 
 /**
  * RN-GRADE-002: Ctrl+C (Cmd+C) com o foco na grade copia a seleção. Com Shift é o copiar avançado (RN-GRADE-003, `copiesAdvanced`), e com Alt não é cópia:

@@ -36,8 +36,56 @@
   <data name="Db2ExplainMessage" xml:space="preserve">
     <value>in Db2, EXPLAIN writes to the explain tables</value>
   </data>
+  <data name="OracleExplainMessage" xml:space="preserve">
+    <value>in Oracle, EXPLAIN PLAN writes to the plan table</value>
+  </data>
+  <data name="OracleRoutineMessage" xml:space="preserve">
+    <value>in Oracle, WITH {0} brings a routine that can write</value>
+  </data>
+  <data name="ProcedureMessage" xml:space="preserve">
+    <value>in Firebird, {0}(...) in the FROM is a procedure, which can write</value>
+  </data>
+  <data name="ProcedureArgumentMessage" xml:space="preserve">
+    <value>the {0} procedure only passes with arguments written in the statement itself: quoted texts and numbers</value>
+  </data>
+  <data name="SpaceUsedMessage" xml:space="preserve">
+    <value>the sp_spaceused procedure only passes with the object name: its other arguments can correct the counts kept in the catalog</value>
+  </data>
+  <data name="OraclePackageMessage" xml:space="preserve">
+    <value>in Oracle, {0} is not among the routines of the database packages that are known to only read</value>
+  </data>
+  <data name="ChainedMessage" xml:space="preserve">
+    <value>in SQL Server, {0} starts another statement, even without a semicolon before it</value>
+  </data>
+  <data name="RemoteMessage" xml:space="preserve">
+    <value>{0} runs a statement on another server, and it can write</value>
+  </data>
+  <data name="ScriptMessage" xml:space="preserve">
+    <value>USING with a text runs a program on the server</value>
+  </data>
+  <data name="LockWordMessage" xml:space="preserve">
+    <value>{0} locks the rows, and is for changing them</value>
+  </data>
+  <data name="SequenceWordMessage" xml:space="preserve">
+    <value>{0} changes a sequence, and that cannot be undone</value>
+  </data>
+  <data name="ExecutableCommentMessage" xml:space="preserve">
+    <value>the database runs what is inside a /*! ... */ comment</value>
+  </data>
+  <data name="UnclosedMessage" xml:space="preserve">
+    <value>there is a text, a quoted name or a comment that is not closed</value>
+  </data>
+  <data name="OddCharacterMessage" xml:space="preserve">
+    <value>there is an invisible or unusual character (a space, a punctuation mark, a curly quote), which each database reads in its own way</value>
+  </data>
+  <data name="UnknownEngineMessage" xml:space="preserve">
+    <value>Prism has no rule for what a read is in this database</value>
+  </data>
   <data name="ExplainAnalyzeMessage" xml:space="preserve">
     <value>EXPLAIN ANALYZE runs the statement</value>
+  </data>
+  <data name="ExplainWriteMessage" xml:space="preserve">
+    <value>in this database, EXPLAIN of a statement that writes is refused in read-only mode, even without running the statement</value>
   </data>
   <data name="SeveralStatementsMessage" xml:space="preserve">
     <value>the text has more than one statement</value>

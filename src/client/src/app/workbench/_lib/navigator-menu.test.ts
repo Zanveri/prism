@@ -212,6 +212,16 @@ describe("menuFor: tabela e visão (RN-MENU-001 e RN-TABELA-001)", () => {
     }
   });
 
+  it("no MySQL e no MariaDB o nome qualificado vai entre crases, como o 'Gerar SELECT' o escreve", () => {
+    const [node] = objectNodes("c1", "loja", "tables", [{ name: "Notas Fiscais", kind: "table" }]);
+
+    for (const engine of [5, 6] as const) {
+      const action = byId(menuFor(node, { ...idle, engine }), "copyQualifiedName")?.action;
+      expect(action).toEqual({ type: "copy", text: "`loja`.`Notas Fiscais`" });
+      expect(selectAllSql(engine, "loja", "Notas Fiscais")).toBe("SELECT * FROM `loja`.`Notas Fiscais`");
+    }
+  });
+
   it("'Copiar nome' continua copiando o nome cru, sem aspas", () => {
     const [node] = objectNodes("c1", "vendas", "tables", [{ name: "Notas Fiscais", kind: "table" }]);
 

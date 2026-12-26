@@ -46,7 +46,7 @@ const focus = vi.fn();
 beforeEach(() => {
   fake = fakeWindow();
   vi.stubGlobal("window", fake);
-  vi.stubGlobal("document", { querySelector: () => null, getElementById: (id: string) => ({ id, focus }) });
+  vi.stubGlobal("document", { querySelectorAll: () => [], getElementById: (id: string) => ({ id, focus }) });
   vi.stubGlobal("navigator", { platform: "Win32" });
   Object.assign(world, { tabs: [], activeTabId: null, pathname: "/workbench" });
   vi.clearAllMocks();
@@ -174,7 +174,7 @@ describe("useTabHistory: ligado à área de trabalho (RN-ABAS-018)", () => {
     show(["a", "b"], "a");
     show(["a", "b"], "b");
     let menuOpen = true;
-    vi.stubGlobal("document", { querySelector: () => (menuOpen ? {} : null), getElementById: (id: string) => ({ id, focus }) });
+    vi.stubGlobal("document", { querySelectorAll: () => (menuOpen ? [{}] : []), getElementById: (id: string) => ({ id, focus }) });
 
     // O aperto vê o menu; o menu fecha antes de o botão ser solto.
     fake.fire("pointerdown", { button: 3 });
@@ -204,7 +204,7 @@ describe("useTabHistory: ligado à área de trabalho (RN-ABAS-018)", () => {
   it("um menu ou uma lista aberta segura a tecla", () => {
     show(["a", "b"], "a");
     show(["a", "b"], "b");
-    vi.stubGlobal("document", { querySelector: () => ({}), getElementById: () => null });
+    vi.stubGlobal("document", { querySelectorAll: () => [{}], getElementById: () => null });
 
     const event = keyDown("ArrowLeft", { altKey: true });
 

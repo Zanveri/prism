@@ -103,6 +103,17 @@ describe("os canais entre a tela e o processo principal", () => {
     expect(preload).not.toMatch(/require\(|process\.env|shell\.|fs\./);
   });
 
+  it("abrir e salvar arquivos .sql (RN-ARQUIVO-001 e 005): dois pedidos, sem dígito no nome, cada um confere a origem e passa ao `sqlFiles` o número da janela; abrir não recebe nada da tela, e nenhum leva caminho", () => {
+    expect(channelsOf(main, "ipcMain.handle").filter((channel) => channel.startsWith("prism:sql-file-"))).toEqual(["prism:sql-file-open", "prism:sql-file-save"]);
+    expect(main).toMatch(/ipcMain\.handle\("prism:sql-file-open", \(event\) => \{\s*assertFromApp\(event\);\s*return sqlFiles\.open\(windowIdOf\(event\.sender\)\);\s*\}\);/);
+    expect(main).toMatch(/ipcMain\.handle\("prism:sql-file-save", \(event, request: unknown\) => \{\s*assertFromApp\(event\);\s*return sqlFiles\.save\(windowIdOf\(event\.sender\), request\);\s*\}\);/);
+    expect(preload).toMatch(/open: \(\) => ipcRenderer\.invoke\("prism:sql-file-open"\)/);
+    expect(preload).toMatch(/save: \(request\) => ipcRenderer\.invoke\("prism:sql-file-save", request\)/);
+    // Vários arquivos de uma vez, e só arquivos; e, ao salvar, o sistema pergunta antes de substituir também no Linux.
+    expect(main).toMatch(/properties: \["openFile", "multiSelections"\]/);
+    expect(preload).not.toMatch(/require\(|process\.env|shell\.|fs\./);
+  });
+
   it("a procura e a cópia do DBeaver (RN-DBEAVER-006): dois pedidos, sem dígito no nome, cada um confere a origem e passa ao `dbeaverSource` com o número da janela; nenhum devolve aviso nem leva caminho", () => {
     const dbeaverChannels = channelsOf(main, "ipcMain.handle").filter((channel) => channel.startsWith("prism:dbeaver-"));
 
@@ -129,5 +140,13 @@ describe("os canais entre a tela e o processo principal", () => {
     expect(verificationChannels).toEqual(["prism:verification-claim", "prism:verification-finish"]);
     expect(handlers.sort()).toEqual(verificationChannels);
     expect(channelsOf(hub, "window.send")).toContain("prism:verification-peer");
+  });
+
+  it("o aviso da atualização que não foi instalada espera a abertura terminar (RN-MARCA-011)", () => {
+    expect(main).toMatch(/ipcMain\.handle\("prism:update-notice", async \(event\) => \{\s*const current = updates\(event\);\s*await opening;\s*return current\.takeNotice\(\);\s*\}\);/);
+  });
+
+  it("abrir o Prism de novo durante a abertura só leva à janela depois que ela apareceu (RN-MARCA-011)", () => {
+    expect(main).toMatch(/app\.on\("second-instance", \(\) => \{\s*void opening\.then\(\(\) => \{/);
   });
 });

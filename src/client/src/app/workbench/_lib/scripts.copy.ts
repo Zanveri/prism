@@ -110,8 +110,8 @@ const pt = {
   noConnection: {
     title: "Esta aba não tem conexão",
     description: "A conexão em que o script foi salvo não existe mais. Escolha outra para executá-lo.",
-    // RN-ABAS-006: a aba de consulta que voltou na entrada sem a conexão dela, que foi excluída.
-    descriptionTab: "A conexão desta aba não existe mais. Escolha outra para executar.",
+    // A aba que nunca teve conexão (o Ctrl+N, o arquivo .sql aberto, RN-ARQUIVO-002) e a que voltou na entrada sem a dela, que foi excluída (RN-ABAS-006).
+    descriptionTab: "Esta aba está sem conexão. Escolha uma para executar.",
     // RN-SCRIPT-005: o script genérico abriu com mais de uma conexão conectada, ou com nenhuma.
     descriptionGeneric: "Script genérico: escolha a conexão em que ele vai rodar.",
     connectedMark: "conectada",

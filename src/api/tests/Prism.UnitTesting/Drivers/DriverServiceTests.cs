@@ -50,6 +50,30 @@ public sealed class DriverServiceTests
             })
             .Returns(_download.Task);
 
+    /// <summary>RN-DRIVER-003: quem aceita vê também a licença do que vem junto; a que é a mesma do driver não se repete.</summary>
+    [Trait("DriverService", "List")]
+    [Fact(DisplayName = "OK a lista traz o tamanho do download inteiro e a licença diferente de uma dependência, com os pacotes dela")]
+    public void List_WithDependencies_BringsTheWholeSizeAndTheOtherLicenses()
+    {
+        //Arrange
+        var dependency = DriverPackageFakers.CreateDependencyPackage();
+        var package = DriverPackageFakers.CreateValidPackage();
+        var catalog = DriverCatalog.Parse(DriverPackageFakers.CatalogJsonWithDependency(package, dependency));
+        var driver = catalog.Find(DriverPackageFakers.DriverID)!;
+        var layout = driver.PackageFor(DriverPackageFakers.Platform)!;
+        var sameLicense = layout.Dependencies![0] with { ID = "Outro.Pacote", License = layout.License };
+        var withBoth = driver with { Packages = new Dictionary<string, DriverPackage> { [DriverPackageFakers.Platform] = layout with { Dependencies = [layout.Dependencies[0], sameLicense] } } };
+
+        //Act
+        var listed = new DriverService(new DriverCatalog([withBoth]), new DriverSettings("pasta-que-o-servico-nao-toca", new Uri("https://servidor.exemplo.test/"), DriverPackageFakers.Platform), _client.Object, _timeProvider).List().Single();
+
+        //Assert
+        Assert.Equal(package.LongLength + (2 * dependency.LongLength), listed.SizeBytes);
+        var license = Assert.Single(listed.DependencyLicenses);
+        Assert.Equal((DriverPackageFakers.DependencyLicenseName, DriverPackageFakers.DependencyLicenseUrl), (license.Name, license.Url));
+        Assert.Equal([DriverPackageFakers.DependencyPackageID], license.Packages);
+    }
+
     private static DriverInfo TestDriver(DriverService service)
         => service.List().Single(driver => driver.ID == DriverPackageFakers.DriverID);
 

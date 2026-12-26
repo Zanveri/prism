@@ -20,6 +20,7 @@ import {
   structureKey,
   structurePrefix,
   structureScopes,
+  viewDefinitionQuery,
 } from "./table-structure.service";
 
 const fakes = vi.hoisted(() => ({
@@ -28,6 +29,7 @@ const fakes = vi.hoisted(() => ({
   getIndexes: vi.fn(),
   getForeignKeys: vi.fn(),
   getReferencedBy: vi.fn(),
+  getViewDefinition: vi.fn(),
   getSchemaDiagram: vi.fn(),
   getObjects: vi.fn(),
   getSchemas: vi.fn(),
@@ -49,6 +51,7 @@ vi.mock("./database-sessions.service", async (importOriginal) => {
     getIndexes: fakes.getIndexes,
     getForeignKeys: fakes.getForeignKeys,
     getReferencedBy: fakes.getReferencedBy,
+    getViewDefinition: fakes.getViewDefinition,
     getSchemaDiagram: fakes.getSchemaDiagram,
     getObjects: fakes.getObjects,
     getSchemas: fakes.getSchemas,
@@ -144,6 +147,18 @@ describe("as consultas de catálogo da Estrutura e do Diagrama (RN-TABELA-003 e 
     expect(await queryClient.fetchQuery(referencedByQuery(connection, "s", "t", queryClient))).toEqual(referencing);
     expect(fakes.getReferencedBy).toHaveBeenCalledWith("sessao-1", "s", "t");
     expect(queryClient.getQueryData(structureKey(connection, "s", "t", "referencedBy"))).toEqual(referencing);
+  });
+
+  it("o código da visão (RN-CAT-011): a rota da definição pela sessão da árvore, no cache da Estrutura; nulo também é resposta", async () => {
+    fakes.getViewDefinition.mockImplementation(() => ok({ definition: "SELECT 1;" }));
+
+    expect(await queryClient.fetchQuery(viewDefinitionQuery(connection, "s", "v", queryClient))).toEqual({ definition: "SELECT 1;" });
+    expect(fakes.getViewDefinition).toHaveBeenCalledWith("sessao-1", "s", "v");
+    expect(queryClient.getQueryData(structureKey(connection, "s", "v", "definition"))).toEqual({ definition: "SELECT 1;" });
+
+    fakes.getViewDefinition.mockImplementation(() => ok({ definition: null }));
+    expect(await queryClient.fetchQuery(viewDefinitionQuery(connection, "s", "outra", queryClient, true, "vendas"))).toEqual({ definition: null });
+    expect(fakes.openSession).toHaveBeenLastCalledWith(connection, "vendas");
   });
 
   it("'Atualizar' a tabela refaz também as chaves que apontam para ela, e uma lista guardada não vai à API de novo", async () => {

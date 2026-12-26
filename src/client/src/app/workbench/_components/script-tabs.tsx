@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button, useHost } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
@@ -31,6 +31,12 @@ type ScriptTabsProps = {
    * ("Salvar" ou "Descartar"), o foco vai à escolhida pelo teclado.
    */
   onChoose: (tab: ScriptTab) => boolean | void;
+  /** Abas de resultados fixados ("pinados") exibidas junto das abas do script. */
+  pinnedTabs?: ReactNode;
+  /** Quando verdadeiro, uma aba fixada está selecionada (nenhuma aba do script fica marcada como ativa). */
+  pinnedSelected?: boolean;
+  /** Menu de contexto ao clicar com o botão direito numa aba de resultado do script (para fixar). */
+  onResultContextMenu?: (entry: number, point: { x: number; y: number }) => void;
 };
 
 /**
@@ -41,7 +47,7 @@ type ScriptTabsProps = {
  * As abas dos resultados rolam na horizontal quando não cabem, e a escolhida é sempre trazida à vista: a do último comando, que vem à frente sozinha no fim,
  * ficava fora da faixa com umas oito abas. "Estatísticas" fica fixa na ponta direita, fora da rolagem, sempre ao alcance.
  */
-export function ScriptTabs({ run, shown, idPrefix, panelId, variables = false, onChoose }: ScriptTabsProps) {
+export function ScriptTabs({ run, shown, idPrefix, panelId, variables = false, onChoose, pinnedTabs, pinnedSelected = false, onResultContextMenu }: ScriptTabsProps) {
   const list = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   // RN-ABAS-017: a faixa pode estar na página da janela do resultado, e o `ResizeObserver` é o da janela dela (e recriado quando a página muda).
@@ -99,7 +105,7 @@ export function ScriptTabs({ run, shown, idPrefix, panelId, variables = false, o
   }
 
   const tab = (item: ScriptTab) => {
-    const selected = item === shown;
+    const selected = !pinnedSelected && item === shown;
     const fixed = item === "statistics" || item === "variables";
     const label = item === "statistics" ? copy.statistics : item === "variables" ? copy.variables : copy.result(item + 1, commandHead(entryAt(run, item).target));
     return (
@@ -114,6 +120,14 @@ export function ScriptTabs({ run, shown, idPrefix, panelId, variables = false, o
         tabIndex={selected ? 0 : -1}
         title={fixed ? undefined : commandHint(entryAt(run, item).target.sql)}
         onClick={() => choose(item)}
+        onContextMenu={
+          fixed || onResultContextMenu === undefined
+            ? undefined
+            : (event) => {
+                event.preventDefault();
+                onResultContextMenu(item, { x: event.clientX, y: event.clientY });
+              }
+        }
         className={cn("flex h-7 max-w-64 flex-none cursor-pointer items-center border-b-2 px-2 whitespace-nowrap", selected ? `${environmentAccent.border} font-semibold text-ink` : "border-transparent text-muted hover:text-ink")}
       >
         <span className="truncate">{label}</span>
@@ -125,7 +139,7 @@ export function ScriptTabs({ run, shown, idPrefix, panelId, variables = false, o
     <div ref={list} role="tablist" aria-label={copy.label} onKeyDown={onKeyDown} className="mr-auto flex min-w-0 flex-1">
       {/* `relative`: a posição de cada aba (`offsetLeft`) é contada a partir daqui, como a rolagem. */}
       <div ref={scroller} className="relative flex min-w-0 overflow-x-auto [scrollbar-width:thin]">
-        {tabs.filter((item) => item !== "statistics" && item !== "variables").map(tab)}
+        {pinnedTabs === undefined ? tabs.filter((item) => item !== "statistics" && item !== "variables").map(tab) : [pinnedTabs, ...tabs.filter((item) => item !== "statistics" && item !== "variables").map(tab)]}
       </div>
       {variables ? (
         <>
@@ -151,13 +165,19 @@ type ResultTabsProps = {
   /** Mostra a aba "Plano de execução" quando há um plano gerado ou em andamento. */
   showPlan?: boolean;
   onChoose: (tab: PlainResultTab) => void;
+  /** Abas de resultados fixados ("pinados") exibidas junto da aba "Resultado". */
+  pinnedTabs?: ReactNode;
+  /** Quando verdadeiro, uma aba fixada está à frente (nenhuma aba padrão fica selecionada). */
+  pinnedSelected?: boolean;
+  /** Menu de contexto ao clicar com o botão direito na aba "Resultado" (para fixar no script ou no programa). */
+  onResultContextMenu?: (point: { x: number; y: number }) => void;
 };
 
 /**
- * RN-VAR-024: sem script, mas com variáveis avaliadas ou plano de execução aberto, a área ganha abas ("Resultado", "Variáveis" e/ou "Plano de execução"),
+ * RN-VAR-024: sem script, mas com variáveis avaliadas, plano de execução ou abas fixadas, a área ganha abas ("Resultado", abas fixadas, "Variáveis" e/ou "Plano de execução"),
  * no lugar do título "Resultado". É uma lista de abas: só a escolhida entra no Tab, e as setas, Home e End escolhem a outra.
  */
-export function ResultTabs({ shown, idPrefix, panelId, showVariables = true, showPlan = false, onChoose }: ResultTabsProps) {
+export function ResultTabs({ shown, idPrefix, panelId, showVariables = true, showPlan = false, onChoose, pinnedTabs, pinnedSelected = false, onResultContextMenu }: ResultTabsProps) {
   const list = useRef<HTMLDivElement>(null);
   const items: PlainResultTab[] = ["result", ...(showVariables ? (["variables"] as const) : []), ...(showPlan ? (["plan"] as const) : [])];
 
@@ -173,9 +193,10 @@ export function ResultTabs({ shown, idPrefix, panelId, showVariables = true, sho
     item === "result" ? variablesPanelCopy.result : item === "variables" ? variablesPanelCopy.tab : executionPlanCopy.tab;
 
   return (
-    <div ref={list} role="tablist" aria-label={variablesPanelCopy.tabsLabel} onKeyDown={onKeyDown} className="mr-auto flex min-w-0 flex-1">
+    <div ref={list} role="tablist" aria-label={variablesPanelCopy.tabsLabel} onKeyDown={onKeyDown} className="mr-auto flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:thin]">
+      {pinnedTabs}
       {items.map((item) => {
-        const selected = item === shown;
+        const selected = !pinnedSelected && item === shown;
         return (
           <button
             key={item}
@@ -187,6 +208,14 @@ export function ResultTabs({ shown, idPrefix, panelId, showVariables = true, sho
             aria-controls={panelId}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChoose(item)}
+            onContextMenu={
+              item !== "result" || onResultContextMenu === undefined
+                ? undefined
+                : (event) => {
+                    event.preventDefault();
+                    onResultContextMenu({ x: event.clientX, y: event.clientY });
+                  }
+            }
             className={cn("flex h-7 flex-none cursor-pointer items-center border-b-2 px-2 whitespace-nowrap", selected ? `${environmentAccent.border} font-semibold text-ink` : "border-transparent text-muted hover:text-ink")}
           >
             {labelOf(item)}

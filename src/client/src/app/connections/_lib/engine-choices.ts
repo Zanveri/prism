@@ -1,5 +1,6 @@
 import { knownEngines, progressPercent } from "@/app/drivers/_lib/drivers.model";
 import type { Driver } from "@/app/drivers/_lib/drivers.schema";
+import { engineBrands } from "@/assets/databases/database-logos";
 import type { Engine } from "@/components/ui";
 
 import { connectionsCopy } from "./connections.copy";
@@ -63,19 +64,23 @@ function choice(key: string, engine: Engine | null, label: string, driver: Drive
 }
 
 /**
- * A lista de bancos do formulário de conexão (RN-NAV-005), como a escolha do DBeaver: os bancos que o Prism conecta, na ordem de sempre,
+ * A lista de bancos do formulário de conexão (RN-NAV-005): os bancos que o Prism conecta, na ordem de sempre,
  * cada um com o estado do driver que o atende no catálogo (`GET api/user/drivers`, `engines`: 1 PostgreSQL, 2 Db2, 3 Informix), e depois os
  * "em breve" do catálogo. O embutido, o instalado, o que falta (e pode ser baixado ali mesmo), o que baixa e o que falhou podem ser
  * escolhidos: uma conexão pode ser salva sem o driver instalado. O sem driver para a plataforma e o "em breve" aparecem desabilitados, com o
  * motivo.
+ *
+ * O banco que a tela conhece e o catálogo dá como "em breve" (o BigQuery e o Databricks) aparece uma vez só, no lugar dele, desabilitado.
  *
  * Sem a lista (a caminho, ou falhou) os três bancos continuam escolhíveis, sem estado. Um driver de um banco que a tela não conhece (a API
  * mais nova que a tela) entra como "em breve": a tela não sabe criar a conexão dele.
  */
 export function engineChoices(drivers: readonly Driver[] | undefined): EngineChoice[] {
   const list = drivers ?? [];
-  const engines = engineOptions.map((option) => choice(`engine:${option.value}`, option.value, option.label, list.find((driver) => driver.engines.includes(option.value)) ?? null));
-  const others = list.filter((driver) => knownEngines(driver).length === 0).map((driver) => ({ ...choice(`driver:${driver.id}`, null, driver.name, driver), state: "comingSoon" as const, stateLabel: copy.states.comingSoon, disabled: true, reason: copy.comingSoonReason }));
+  const driverOf = (engine: Engine) => list.find((driver) => driver.engines.includes(engine)) ?? list.find((driver) => driver.state === "comingSoon" && driver.id === engineBrands[engine]) ?? null;
+  const engines = engineOptions.map((option) => choice(`engine:${option.value}`, option.value, option.label, driverOf(option.value)));
+  const listed = new Set(engines.map((entry) => entry.driver?.id));
+  const others = list.filter((driver) => knownEngines(driver).length === 0 && !listed.has(driver.id)).map((driver) => ({ ...choice(`driver:${driver.id}`, null, driver.name, driver), state: "comingSoon" as const, stateLabel: copy.states.comingSoon, disabled: true, reason: copy.comingSoonReason }));
 
   return [...engines, ...others];
 }

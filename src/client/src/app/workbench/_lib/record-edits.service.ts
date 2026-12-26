@@ -12,6 +12,7 @@ import {
   type EditsApplied,
   type EditTarget,
   type SqlTarget,
+  type VirtualTableKey,
   type WholeColumnCount,
 } from "./record-edits.schema";
 
@@ -40,8 +41,12 @@ const countRefusals = [...saveRefusals, "TRANSACTION_FAILED"];
  * RN-EDIT-002, 003 e 010: o que se edita no resultado da página, perguntado na primeira tentativa de editar. `catalogSessionId` é a
  * sessão da árvore da mesma conexão, que a API usa para o catálogo quando ela existe; sem ela, a API abre uma conexão à parte.
  */
-export async function editTargetOrRefuse(sessionId: string, resultId: string, catalogSessionId: string | null): Promise<ApiResult<EditTarget>> {
-  const body = catalogSessionId === null ? { resultID: resultId } : { resultID: resultId, catalogSessionID: catalogSessionId };
+export async function editTargetOrRefuse(sessionId: string, resultId: string, catalogSessionId: string | null, virtualKeys?: readonly VirtualTableKey[]): Promise<ApiResult<EditTarget>> {
+  const body = {
+    resultID: resultId,
+    ...(catalogSessionId === null ? {} : { catalogSessionID: catalogSessionId }),
+    ...(virtualKeys === undefined ? {} : { virtualKeys }),
+  };
   return allowRefusal(await apiRequest(prismEndpoints.userDatabaseSessionQueriesEditTarget(sessionId), { method: "POST", body, schema: editTargetSchema }), ...targetRefusals);
 }
 

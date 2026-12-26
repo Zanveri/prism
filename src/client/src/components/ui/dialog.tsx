@@ -192,7 +192,7 @@ export function Dialog({ open, title, icon, description, size = "md", pending = 
           {icon === undefined ? null : descriptionBlock}
         </div>
         {children === undefined || children === null ? null : <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">{children}</div>}
-        {footer === undefined ? null : <div className="flex flex-wrap justify-end gap-3 px-6 pb-6">{footer}</div>}
+        {footer === undefined ? null : <div className="flex flex-none flex-wrap items-center justify-end gap-3 rounded-b-xl border-t border-border bg-raised px-6 py-5">{footer}</div>}
       </div>
     </div>
     </HostProvider>

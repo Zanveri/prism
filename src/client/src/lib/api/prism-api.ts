@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import type { PrismBridge } from "../../../electron/preload";
 import { locale } from "@/lib/i18n";
 
 import { apiErrorSchema } from "./api-error.schema";
@@ -55,6 +56,40 @@ export function allowRefusal<T>(result: ApiResult<T>, ...codes: string[]): ApiRe
 
 const vaultLockedListeners = new Set<() => void>();
 
+type ApiConfig = { baseUrl: string; token: string };
+
+/**
+ * Cache de `{ baseUrl, token }` por instância da ponte: evita um round-trip de IPC do Electron a cada `apiRequest`.
+ * Limpa sozinho quando a API sai (`onApiExit`), quando a ponte rejeita, em erro de rede (não abortado), em 401
+ * `AUTHENTICATION_REQUIRED` ou quando o `ApiGate` pede reinício (`clearApiConfigCache`).
+ */
+let configCache = new WeakMap<PrismBridge, Promise<ApiConfig>>();
+const exitSubscribed = new WeakSet<PrismBridge>();
+
+/** Descarta o endereço e o token guardados em memória, para a próxima chamada pedir os novos à ponte. */
+export function clearApiConfigCache(): void {
+  configCache = new WeakMap();
+}
+
+function readApiConfig(bridge: PrismBridge): Promise<ApiConfig> {
+  const cached = configCache.get(bridge);
+  if (cached !== undefined) return cached;
+
+  if (!exitSubscribed.has(bridge) && typeof bridge.onApiExit === "function") {
+    exitSubscribed.add(bridge);
+    bridge.onApiExit(() => {
+      configCache.delete(bridge);
+    });
+  }
+
+  const pending = bridge.getApiConfig();
+  configCache.set(bridge, pending);
+  void pending.catch(() => {
+    if (configCache.get(bridge) === pending) configCache.delete(bridge);
+  });
+  return pending;
+}
+
 /** Avisa quando a API responde 401 `VAULT_LOCKED` (RN-API-005): o cofre fechou e a tela volta ao login. */
 export function onVaultLocked(listener: () => void): () => void {
   vaultLockedListeners.add(listener);
@@ -91,9 +126,12 @@ export async function apiRequest<T = void>(path: string, options: ApiRequestOpti
 
   let response: Response;
   let payload: unknown;
+  let bridge: PrismBridge | undefined;
+  let configPromise: Promise<ApiConfig> | undefined;
   try {
-    // O endereço e o token são pedidos à ponte a cada chamada: reiniciar a API troca os dois.
-    const { baseUrl, token } = await getBridge().getApiConfig();
+    bridge = getBridge();
+    configPromise = readApiConfig(bridge);
+    const { baseUrl, token } = await configPromise;
     response = await fetch(`${baseUrl}/${path}`, {
       method,
       // O idioma do Prism, não o do sistema (que o Electron mandaria): a API escreve as mensagens nele.
@@ -103,7 +141,8 @@ export async function apiRequest<T = void>(path: string, options: ApiRequestOpti
     });
     payload = await readJson(response);
   } catch {
-    // Pedido cancelado pelo `signal` também cai aqui; quem cancelou não lê o resultado.
+    // Pedido cancelado pelo `signal` também cai aqui; só descartamos o cache quando não foi cancelamento local.
+    if (!signal?.aborted && bridge !== undefined && configPromise !== undefined && configCache.get(bridge) === configPromise) configCache.delete(bridge);
     return failure(0, "NETWORK_ERROR", apiCopy.noResponse);
   }
 
@@ -112,6 +151,8 @@ export async function apiRequest<T = void>(path: string, options: ApiRequestOpti
     if (!problem.success) return responseInvalid(response.status);
 
     const { type, title, detail, errors } = problem.data;
+    // Se a API recusou o token de lançamento, o cache pode estar com um token de uma execução anterior.
+    if (response.status === 401 && type === "AUTHENTICATION_REQUIRED" && bridge !== undefined && configCache.get(bridge) === configPromise) configCache.delete(bridge);
     // Com o Prism bloqueado o cofre fechou de propósito (um pedido que já estava a caminho): voltar ao login apagaria as abas.
     if (response.status === 401 && type === "VAULT_LOCKED" && !vaultLock.isLocked()) for (const listener of vaultLockedListeners) listener();
 
@@ -126,11 +167,11 @@ export async function apiRequest<T = void>(path: string, options: ApiRequestOpti
 }
 
 async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (text === "") return undefined;
+  if (response.status === 204 || response.headers.get("content-length") === "0") return undefined;
 
+  // `response.json()` decodifica direto do buffer nativo sem materializar uma string UTF-16 gigante no heap JS.
   try {
-    return JSON.parse(text) as unknown;
+    return (await response.json()) as unknown;
   } catch {
     return undefined;
   }

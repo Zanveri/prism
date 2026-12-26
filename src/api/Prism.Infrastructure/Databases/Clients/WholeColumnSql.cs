@@ -313,12 +313,16 @@ internal static class WholeColumnSql
         var countDerived = $"(\n{counted.Text}\n) AS {qAlias}";
         var updateDerived = $"(\n{updated.Text}\n) AS {qAlias}";
         var count = $"SELECT COUNT(*) FROM {countDerived}";
-        var keys = shape.Table.Key.Select(position => (Base: EditPlanner.Quote(shape.Target.Columns[position].BaseColumn!, shape.Dialect), Output: $"{qAlias}.{EditPlanner.Quote(shape.Columns[position].Name, shape.Dialect)}")).ToList();
+        var keys = shape.Table.Key.Select(position => (Base: EditPlanner.Quote(shape.Target.Columns[position].BaseColumn!, shape.Dialect), Output: $"{qAlias}.{EditPlanner.Quote(shape.Columns[position].Name, shape.Dialect)}", Nullable: shape.Table.VirtualKey && shape.Target.Columns[position].Nullable)).ToList();
 
-        if (keys.Count == 1)
+        if (keys.Count == 1 && !keys[0].Nullable)
             return new StatementSet(count, $"UPDATE {shape.Name} SET {assignments}\nWHERE {keys[0].Base} IN (SELECT {keys[0].Output} FROM {updateDerived})", counted.Values, updated.Values, counted.Unwritten, updated.Unwritten);
 
-        return new StatementSet(count, $"UPDATE {shape.Name} AS {uAlias} SET {assignments}\nWHERE EXISTS (SELECT 1 FROM {updateDerived} WHERE {string.Join(" AND ", keys.Select(key => $"{key.Output} = {uAlias}.{key.Base}"))})", counted.Values, updated.Values, counted.Unwritten, updated.Unwritten);
+        var keyMatches = keys.Select(key => key.Nullable
+            ? $"({key.Output} = {uAlias}.{key.Base} OR ({key.Output} IS NULL AND {uAlias}.{key.Base} IS NULL))"
+            : $"{key.Output} = {uAlias}.{key.Base}");
+
+        return new StatementSet(count, $"UPDATE {shape.Name} AS {uAlias} SET {assignments}\nWHERE EXISTS (SELECT 1 FROM {updateDerived} WHERE {string.Join(" AND ", keyMatches)})", counted.Values, updated.Values, counted.Unwritten, updated.Unwritten);
     }
 
     /// <summary>

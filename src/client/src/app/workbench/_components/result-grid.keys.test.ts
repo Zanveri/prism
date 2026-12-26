@@ -21,8 +21,8 @@ const columns = [
 ];
 const layout: GridLayout = { read: 3, added: [], columns: 2 };
 
-function editingWith(selection: GridSelection) {
-  const calls = { deleteRows: vi.fn(), deleteRow: vi.fn(), edit: vi.fn(), toggleBoolean: vi.fn(), toggleValueViewer: vi.fn() };
+function editingWith(selection: GridSelection, pending = 0) {
+  const calls = { deleteRows: vi.fn(), deleteRow: vi.fn(), edit: vi.fn(), toggleBoolean: vi.fn(), toggleValueViewer: vi.fn(), undo: vi.fn() };
   const editing = {
     rows: [["1", "Ana"], ["2", "Bia"], ["3", "Caio"]],
     selection,
@@ -30,7 +30,7 @@ function editingWith(selection: GridSelection) {
     onSelection: vi.fn(),
     onSelecting: vi.fn(),
     status: null,
-    pending: 0,
+    pending,
     marks: new Map(),
     active: { row: 1, column: 1 },
     editor: null,
@@ -49,6 +49,7 @@ function editingWith(selection: GridSelection) {
     onCopy: vi.fn(),
     onDeleteRows: calls.deleteRows,
     onSave: vi.fn(),
+    onUndo: calls.undo,
     onNewRow: vi.fn(),
     onDuplicateRow: vi.fn(),
     onDeleteRow: calls.deleteRow,
@@ -185,5 +186,28 @@ describe("abrir o campo de edição pela grade (RN-EDIT-001)", () => {
     expect(event.preventDefault).toHaveBeenCalled();
     expect(calls.toggleBoolean).toHaveBeenCalledExactlyOnceWith({ row: 1, column: 1 });
     expect(calls.edit).not.toHaveBeenCalled();
+  });
+
+  it("Ctrl+Z (ou Cmd+Z) com pendências chama onUndo e impede a propagação; sem pendências ou com Shift/Alt não faz nada", () => {
+    const withPending = editingWith(cell(1, 1), 2);
+    const view = mount(withPending.editing);
+
+    const ctrlZ = view.key({ key: "z", ctrlKey: true });
+    expect(ctrlZ.preventDefault).toHaveBeenCalled();
+    expect(withPending.calls.undo).toHaveBeenCalledTimes(1);
+
+    const cmdZ = view.key({ key: "Z", metaKey: true });
+    expect(cmdZ.preventDefault).toHaveBeenCalled();
+    expect(withPending.calls.undo).toHaveBeenCalledTimes(2);
+
+    const shiftZ = view.key({ key: "z", ctrlKey: true, shiftKey: true });
+    expect(shiftZ.preventDefault).not.toHaveBeenCalled();
+    expect(withPending.calls.undo).toHaveBeenCalledTimes(2);
+
+    const noPending = editingWith(cell(1, 1), 0);
+    const cleanView = mount(noPending.editing);
+    const ignored = cleanView.key({ key: "z", ctrlKey: true });
+    expect(ignored.preventDefault).not.toHaveBeenCalled();
+    expect(noPending.calls.undo).not.toHaveBeenCalled();
   });
 });

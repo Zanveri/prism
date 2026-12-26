@@ -181,13 +181,14 @@ const sessionQueues = new Map<string, Promise<unknown>>();
 function enqueueSessionTask<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
   const prev = sessionQueues.get(sessionId) ?? Promise.resolve();
   const next = prev.then(task, task);
-  sessionQueues.set(
-    sessionId,
-    next.then(
-      () => undefined,
-      () => undefined,
-    ),
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
   );
+  sessionQueues.set(sessionId, tail);
+  void tail.then(() => {
+    if (sessionQueues.get(sessionId) === tail) sessionQueues.delete(sessionId);
+  });
   return next;
 }
 

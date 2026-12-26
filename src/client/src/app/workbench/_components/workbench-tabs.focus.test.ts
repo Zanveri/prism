@@ -799,7 +799,8 @@ describe("o Ctrl+W vale em toda a janela da área de trabalho (RN-ABAS-001 e 019
   });
 
   it("ao desmontar (sair do cofre) os ouvintes saem, e o do foco é de captura", () => {
-    expect(page.listenerCount("window", "keydown")).toBe(1);
+    // O do Ctrl+W e os dois de andar entre as abas (`useTabWalk`).
+    expect(page.listenerCount("window", "keydown")).toBe(3);
     expect(page.listenerCount("document", "focusin")).toBe(1);
     expect(page.capturing("focusin")).toBe(true);
 
@@ -807,5 +808,36 @@ describe("o Ctrl+W vale em toda a janela da área de trabalho (RN-ABAS-001 e 019
 
     expect(page.listenerCount("window", "keydown")).toBe(0);
     expect(page.listenerCount("document", "focusin")).toBe(0);
+  });
+});
+
+describe("andar entre as abas pelo teclado vale em toda a janela da área de trabalho (RN-ABAS-020 e 021)", () => {
+  it.each([
+    ["Ctrl+PageDown", { key: "PageDown", ctrlKey: true }],
+    ["Ctrl+Tab", { key: "Tab", ctrlKey: true }],
+  ])("%s com o foco no navegador troca de aba, e o foco entra nela", (_name, key) => {
+    show(["a", "b"], "a");
+    const enter = entryOf("b");
+    rt.workbench.showEntry.mockImplementationOnce(() => show(["a", "b"], "b"));
+    render();
+    page.focus(page.element({ id: "linha-da-arvore" }));
+
+    const event = page.key(key);
+    render();
+
+    expect(rt.workbench.showEntry).toHaveBeenCalledExactlyOnceWith("b", "query");
+    expect(enter).toHaveBeenCalledOnce();
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+  });
+
+  it("com o foco na faixa, ele continua na faixa, na aba nova", () => {
+    show(["a", "b"], "a");
+    render();
+    const tabB = page.element({ id: "aba-b", inside: [strip] });
+    page.focus(page.element({ id: "aba-a", inside: [strip] }));
+
+    page.key({ key: "PageDown", ctrlKey: true });
+
+    expect(page.active()).toBe(tabB);
   });
 });

@@ -1,7 +1,7 @@
 import type { Engine } from "@/components/ui";
 
 import { isReservedWord } from "./sql-completion";
-import { sqlTokens, statementAt, unclosedConstruct, type SqlToken } from "./sql-statements";
+import { nameClosings, sqlTokens, statementAt, unclosedConstruct, type SqlToken } from "./sql-statements";
 import { isDot, isName, nameOf, type LinkCatalog } from "./table-links";
 
 /**
@@ -236,7 +236,7 @@ export function analyzeAt(sql: string, position: number, engine: Engine | undefi
   if (partial === null) return null;
 
   // A palavra do cursor sai do texto (e a aspa que fecha, se a pessoa já a tem): o que ela escreve não é tabela nem fecha o texto.
-  const closing = partial.quoted && text[cursor] === '"' ? 1 : 0;
+  const closing = partial.quoted && text[cursor] === nameClosings[text[partial.from]] ? 1 : 0;
   const blank = text.slice(0, partial.from) + " ".repeat(cursor + closing - partial.from) + text.slice(cursor + closing);
   const tokens = sqlTokens(blank, engine);
   const closes = parenthesesOf(tokens);

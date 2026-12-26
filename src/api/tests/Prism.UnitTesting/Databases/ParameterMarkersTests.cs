@@ -37,6 +37,15 @@ public sealed class ParameterMarkersTests
             "postgresql" => ESqlDialect.PostgreSql,
             "db2" => ESqlDialect.Db2,
             "informix" => ESqlDialect.Informix,
+            "sqlite" => ESqlDialect.Sqlite,
+            "mysql" or "mariadb" => ESqlDialect.MySql,
+            "sqlserver" => ESqlDialect.SqlServer,
+            "oracle" => ESqlDialect.Oracle,
+            "firebird" => ESqlDialect.Firebird,
+            "duckdb" => ESqlDialect.DuckDb,
+            "clickhouse" => ESqlDialect.ClickHouse,
+            "bigquery" => ESqlDialect.BigQuery,
+            "databricks" => ESqlDialect.Databricks,
             _ => throw new ArgumentOutOfRangeException(nameof(engine))
         };
 
@@ -65,14 +74,14 @@ public sealed class ParameterMarkersTests
     }
 
     [Trait("ParameterMarkers", "Count")]
-    [Fact(DisplayName = "OK o fixture tem casos dos três bancos")]
-    public void Fixture_ShouldCoverTheThreeEngines()
+    [Fact(DisplayName = "OK o fixture tem casos de todos os bancos")]
+    public void Fixture_ShouldCoverEveryEngine()
     {
         //Act
         var engines = Fixture().Select(row => (string)row[1]!).Distinct().Order().ToArray();
 
         //Assert
-        Assert.Equal(["db2", "informix", "postgresql"], engines);
+        Assert.Equal(["bigquery", "clickhouse", "databricks", "db2", "duckdb", "firebird", "informix", "mariadb", "mysql", "oracle", "postgresql", "sqlite", "sqlserver"], engines);
         Assert.True(Fixture().Count() >= 120);
     }
 

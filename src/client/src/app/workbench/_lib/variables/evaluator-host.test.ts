@@ -217,4 +217,32 @@ describe("EvaluatorHost", () => {
     worker.deliver({ id: worker.requests[0]?.id as number, kind: "start", index: 0, name: "a" });
     expect(calls).toEqual([5000, 250]);
   });
+
+  test("idleMilliseconds encerra o Worker ocioso após o prazo e abre outro sob demanda no pedido seguinte", async () => {
+    const clock = fakeTimers();
+    const workers: FakeWorker[] = [];
+    const host = new EvaluatorHost({
+      createWorker: () => workers[workers.push(new FakeWorker(true)) - 1] as FakeWorker,
+      timers: clock.timers,
+      idleMilliseconds: 10_000,
+    });
+
+    const first = await host.evaluate(request());
+    expect(first.kind).toBe("done");
+    expect(host.open).toBe(true);
+    expect(workers[0]?.terminated).toBe(false);
+
+    clock.advance(9_999);
+    expect(host.open).toBe(true);
+
+    clock.advance(1);
+    expect(host.open).toBe(false);
+    expect(workers[0]?.terminated).toBe(true);
+
+    const second = await host.evaluate(request());
+    expect(second.kind).toBe("done");
+    expect(workers).toHaveLength(2);
+    expect(host.open).toBe(true);
+    host.dispose();
+  });
 });

@@ -1,7 +1,7 @@
 {
-  "rule": "RN-VAR-017 e 032: os marcadores de parâmetro que já estão no texto do comando (`$n` no PostgreSQL, `?` no Db2 e no Informix), fora de texto, de nome entre aspas, de comentário e de $tag$. A tela (a troca pelos marcadores) e a API (a conferência dos params) leem este arquivo e têm de contar igual.",
+  "rule": "RN-VAR-017 e 032: os marcadores de parâmetro que já estão no texto do comando (`$n` no PostgreSQL, `?` nos outros bancos), fora de texto, de nome entre aspas, de comentário e de $tag$. A tela (a troca pelos marcadores) e a API (a conferência dos params) leem este arquivo e têm de contar igual.",
   "notes": [
-    "engine: postgresql, db2 ou informix.",
+    "engine: postgresql, db2, informix, sqlite, mysql, mariadb, sqlserver, oracle, firebird, duckdb, clickhouse, bigquery ou databricks.",
     "text: o texto do comando, como a tela o monta ou a API o recebe.",
     "count: quantos marcadores o texto tem.",
     "numbers: só no PostgreSQL, o número de cada $n na ordem do texto."
@@ -914,6 +914,138 @@
       "engine": "informix",
       "text": "SELECT 1 FROM systables",
       "count": 0
+    },
+    {
+      "name": "sqlite: nomes entre colchetes e crases",
+      "engine": "sqlite",
+      "text": "SELECT [a?'] , `b?` FROM t WHERE c = ? AND d = ?",
+      "count": 2
+    },
+    {
+      "name": "sqlite: o comentário de bloco não aninha",
+      "engine": "sqlite",
+      "text": "SELECT 1 /* a /* b ? */ + ? -- ? */",
+      "count": 1
+    },
+    {
+      "name": "mysql: cerquilha e dois hifens com espaço são comentário",
+      "engine": "mysql",
+      "text": "SELECT ? # ?\n, ? -- ?\n, ?",
+      "count": 3
+    },
+    {
+      "name": "mysql: dois hifens sem espaço são uma conta",
+      "engine": "mysql",
+      "text": "SELECT 5--?",
+      "count": 1
+    },
+    {
+      "name": "mysql: a barra invertida segura a aspa",
+      "engine": "mysql",
+      "text": "SELECT 'it\\'s ?', \"a\\\"?\", `b?`, ?",
+      "count": 1
+    },
+    {
+      "name": "mysql: o comentário executável é código",
+      "engine": "mysql",
+      "text": "SELECT 1 /*!50000 + ? */",
+      "count": 1
+    },
+    {
+      "name": "mariadb: o comentário executável próprio é código",
+      "engine": "mariadb",
+      "text": "SELECT 1 /*M!100100 + ? */ + ?",
+      "count": 2
+    },
+    {
+      "name": "sqlserver: nome entre colchetes com o fecho dobrado",
+      "engine": "sqlserver",
+      "text": "SELECT [a]]?'], ? FROM t",
+      "count": 1
+    },
+    {
+      "name": "sqlserver: o retorno de carro acaba o comentário, e o de bloco aninha",
+      "engine": "sqlserver",
+      "text": "SELECT 1 -- ?\r, ? /* a /* ? */ ? */",
+      "count": 1
+    },
+    {
+      "name": "oracle: texto q com aspa dentro",
+      "engine": "oracle",
+      "text": "SELECT q'[it's ?]', nq'{?'?}', q'!?'!', ? FROM dual",
+      "count": 1
+    },
+    {
+      "name": "firebird: texto q com aspa dentro",
+      "engine": "firebird",
+      "text": "SELECT q'(it's ?)', ? FROM RDB$DATABASE",
+      "count": 1
+    },
+    {
+      "name": "duckdb: texto com cifrões e texto E",
+      "engine": "duckdb",
+      "text": "SELECT $$it's ?$$, $a$?$a$, E'\\'?', ?",
+      "count": 1
+    },
+    {
+      "name": "duckdb: o comentário de bloco aninha",
+      "engine": "duckdb",
+      "text": "SELECT 1 /* a /* ? */ ? */ + ?",
+      "count": 1
+    },
+    {
+      "name": "clickhouse: a barra invertida segura a aspa no texto e no nome",
+      "engine": "clickhouse",
+      "text": "SELECT 'a\\'?', `b\\`?`, \"c\\\"?\", ?",
+      "count": 1
+    },
+    {
+      "name": "clickhouse: cerquilha com espaço é comentário",
+      "engine": "clickhouse",
+      "text": "SELECT ? # ?\n, ?",
+      "count": 2
+    },
+    {
+      "name": "bigquery: aspas triplas, texto cru e nome entre crases",
+      "engine": "bigquery",
+      "text": "SELECT '''a'?''', \"\"\"b\"?\"\"\", r'\\', `d.t?`, ? # ?",
+      "count": 1
+    },
+    {
+      "name": "databricks: texto cru, barra invertida e nome entre crases",
+      "engine": "databricks",
+      "text": "SELECT 'a\\'?', r'\\', `b?`, ? /* a /* ? */ ? */",
+      "count": 1
+    },
+    {
+      "name": "sqlserver: o traço do expoente não abre comentário, e o de depois de um número inteiro abre",
+      "engine": "sqlserver",
+      "text": "SELECT 1e--?, 1.5e--?\nFROM t -- ?\nWHERE a = 1--?",
+      "count": 2
+    },
+    {
+      "name": "mysql: o */ de fora de um comentário executável é uma multiplicação e um comentário",
+      "engine": "mysql",
+      "text": "SELECT 2 */* ? */ ?",
+      "count": 1
+    },
+    {
+      "name": "postgresql: a parte de baixo do texto E tem o mesmo escape",
+      "engine": "postgresql",
+      "text": "SELECT E'a'\n'\\'$1', $2",
+      "count": 1
+    },
+    {
+      "name": "duckdb: a parte de baixo do texto E tem o mesmo escape",
+      "engine": "duckdb",
+      "text": "SELECT E'a' -- c\n'\\'?', ?",
+      "count": 1
+    },
+    {
+      "name": "sqlserver: os dois traços colados ao sinal de moeda não abrem comentário, e os de depois do número abrem",
+      "engine": "sqlserver",
+      "text": "SELECT $--?\nFROM t WHERE a = $1--?",
+      "count": 1
     }
   ]
 }

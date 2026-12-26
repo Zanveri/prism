@@ -24,6 +24,10 @@ export function connectionEngineNumber(engine: BuildEngine): Engine {
   return ((index >= 0 ? index + 1 : 1) as Engine);
 }
 
+/**
+ * Os bancos que o Construir oferece (RN-CONSTRUIR-055): os que têm o DDL escrito aqui (PostgreSQL, Db2 e Informix) e o driver instalado. Um driver
+ * instalado de outro banco não basta: o gerador cairia na sintaxe do PostgreSQL. Sem driver de nenhum dos três, a escolha são os três.
+ */
 export function installedBuildEngines(drivers: readonly Driver[] | undefined): BuildEngine[] {
   if (!drivers || drivers.length === 0) {
     return [...defaultBuildEngines];
@@ -39,10 +43,8 @@ export function installedBuildEngines(drivers: readonly Driver[] | undefined): B
       }
     }
   }
-  if (installedSet.size === 0) {
-    return [...defaultBuildEngines];
-  }
-  return buildEngines.filter((engine) => installedSet.has(engine));
+  const offered = defaultBuildEngines.filter((engine) => installedSet.has(engine));
+  return offered.length === 0 ? [...defaultBuildEngines] : offered;
 }
 
 export function supportedConnections(

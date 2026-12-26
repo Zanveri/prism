@@ -1,10 +1,17 @@
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// O editor só de leitura do realce é um CodeMirror, que só existe no navegador: aqui ele é um bloco com o que recebeu.
+vi.mock("../generate-sql/sql-viewer", () => ({
+  SqlViewer: ({ text, engine, label, autoFocus, maxHeight }: { text: string; engine: number; label: string; autoFocus?: boolean; maxHeight?: string }) =>
+    createElement("code", { "aria-label": label, "data-engine": engine, "data-autofocus": String(autoFocus), "data-max-height": maxHeight }, text),
+}));
 
 import { navItem } from "@/components/ui";
 import { stripTags } from "@/lib/testing/text";
 
+import type { Column } from "../../_lib/database-sessions.schema";
 import type { StructureSection } from "../../_lib/structure-sections";
 import { structureSections } from "../../_lib/structure-sections";
 import type { DdlState } from "../../_lib/table-ddl";
@@ -161,16 +168,56 @@ describe("a seção escolhida ocupa o painel sozinha: as outras não são desenh
 });
 
 describe("a seção Colunas (RN-TABELA-003)", () => {
-  it("nome, tipo, se aceita nulo, e as marcas PK e FK; a API não devolve o padrão, e a tela não finge a coluna", () => {
+  it("nome, tipo, se aceita nulo, o padrão e as marcas PK e FK", () => {
     const markup = render();
 
     expect(markup).toMatch(/<h3[^>]*>Colunas<\/h3>/);
     expect(markup).toContain(">Aceita nulo<");
     expect(markup).toContain(">Chave<");
-    expect(markup).not.toContain("Padrão");
-    expect(markup).toMatch(/<td[^>]*>id<\/td><td[^>]*>bigint<\/td><td[^>]*>não<\/td><td[^>]*><span[^>]*><span[^>]*>PK<\/span><\/span><\/td>/);
+    expect([...markup.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((match) => match[1])).toEqual(["#", "Nome", "Tipo", "Aceita nulo", "Padrão", "Chave"]);
+    expect(markup).toMatch(/<td[^>]*>id<\/td><td[^>]*>bigint<\/td><td[^>]*>não<\/td><td[^>]*><\/td><td[^>]*><span[^>]*><span[^>]*>PK<\/span><\/span><\/td>/);
     expect(markup).toMatch(/<td[^>]*>ordem_id<\/td>[^]*?<span[^>]*>FK<\/span>/);
     expect(markup).toMatch(/<td[^>]*>observacao<\/td><td[^>]*>text<\/td><td[^>]*>sim<\/td>/);
+  });
+
+  /** As células "Padrão" da tabela destas colunas, na ordem: a marcação de cada uma. */
+  function fillCells(over: Partial<Column>[]) {
+    const rows = structureColumns(over.map((column, index) => ({ name: `c${index}`, type: "integer", isNullable: true, isPrimaryKey: false, position: index + 1, ...column })), []);
+    const markup = renderToStaticMarkup(createElement(StructureSections, { ...propsOf(), columns: { view: ready, rows } }));
+    return [...markup.matchAll(/<tr[^>]*data-column-name[^>]*>([^]*?)<\/tr>/g)].map((row) => [...row[1].matchAll(/<td[^>]*>([^]*?)<\/td>/g)].map((cell) => cell[1])[4]);
+  }
+
+  it("a coluna Padrão diz o padrão, a identidade ou a expressão da coluna gerada, e nada quando não há (RN-CAT-012)", () => {
+    const cells = fillCells([
+      { defaultValue: "42", generated: null, identity: false },
+      { defaultValue: null, generated: "always", identity: true },
+      { defaultValue: null, generated: "byDefault", identity: true },
+      { defaultValue: "qtd * preco", generated: "always", identity: false },
+      { defaultValue: null, generated: "always", identity: false },
+      { defaultValue: null, generated: null, identity: false },
+    ]);
+
+    expect(cells.map(stripTags)).toEqual(["42", "Identidade (sempre)", "Identidade", "Gerada: qtd * preco", "Gerada pelo banco", ""]);
+    expect(cells[5]).toBe("");
+  });
+
+  it("o padrão comprido é cortado, e a dica do app leva o texto inteiro; a da identidade explica o que o banco faz", () => {
+    const long = `'${"x".repeat(400)}'::character varying`;
+    const [cut, always, byDefault] = fillCells([{ defaultValue: long }, { generated: "always", identity: true }, { generated: "byDefault", identity: true }]);
+
+    expect(cut).toMatch(/class="[^"]*line-clamp-2/);
+    expect(attributes(cut).title).toBe(long.replaceAll("'", "&#x27;"));
+    expect(attributes(always).title).toBe("O banco numera a linha e não aceita outro valor.");
+    expect(attributes(byDefault).title).toBe("O banco numera a linha quando o valor não vem.");
+  });
+
+  it("a collation que não é a padrão fica embaixo do tipo; sem ela, só o tipo (RN-CAT-013)", () => {
+    const rows = structureColumns([{ name: "nome", type: "text", isNullable: true, isPrimaryKey: false, position: 1, collation: "C" }, { name: "obs", type: "text", isNullable: true, isPrimaryKey: false, position: 2, collation: null }], []);
+    const markup = renderToStaticMarkup(createElement(StructureSections, { ...propsOf(), columns: { view: ready, rows } }));
+
+    expect(markup.match(/Collation: /g)).toHaveLength(1);
+    expect(stripTags(/<td[^>]*>nome<\/td>(<td[^>]*>[^]*?<\/td>)/.exec(markup)![1])).toBe("textCollation: C");
+    expect(markup).toMatch(/<td[^>]*>obs<\/td><td[^>]*>text<\/td>/);
   });
 
   it("quando o banco suporta comentários de coluna, mostra a coluna Descrição depois de Chave com o texto do catálogo", () => {
@@ -360,6 +407,25 @@ describe("a tabela da seção usa a largura toda: nada de barra horizontal, e o 
     }
   });
 
+  it("um padrão comprido não quebra o nome nem o tipo no meio de uma palavra: num painel que comporta, a célula guarda a largura da maior palavra, com teto", () => {
+    const wide = structureColumns(
+      [
+        { name: "tx_descricao", type: "character varying(200)", isNullable: false, isPrimaryKey: false, position: 1, defaultValue: "'um valor padrão bem comprido para a coluna'" },
+        { name: "x".repeat(60), type: `enum('${"a".repeat(60)}')`, isNullable: true, isPrimaryKey: false, position: 2 },
+      ],
+      [],
+    );
+    const draw = (enrichment?: { extraColumns: { key: string; label: string }[]; columnValues: Record<string, Record<string, string>> }) =>
+      [...renderToStaticMarkup(createElement(StructureSections, { ...propsOf(), columns: { view: ready, rows: wide }, enrichment })).matchAll(/<td([^>]*)>/g)].map((match) => match[1]).filter((attrs) => attrs.includes("--word"));
+
+    // "descricao" (9), "varying(200)" (12) e os tetos de 16 e 14, mais os 2rem do espaço dos lados.
+    expect(draw().map((attrs) => /--word:([^";]*)/.exec(attrs)?.[1])).toEqual(["9ch", "12ch", "16ch", "14ch"]);
+    // Só a partir de 42rem de painel: num mais estreito, a tabela cabe primeiro, e a palavra quebra.
+    for (const attrs of draw()) expect(attrs).toContain("@2xl:min-w-[calc(var(--word)+2rem)]");
+    // As colunas de um plugin disputam a mesma largura: com elas, tudo quebra como antes.
+    expect(draw({ extraColumns: [{ key: "nota", label: "Nota" }], columnValues: {} })).toEqual([]);
+  });
+
   it("os nomes ganham um ponto de quebra depois de cada `_` e de cada `.`: a linha cai entre as palavras do nome, e o texto é o mesmo", () => {
     const foreignKeysMarkup = renderLongRaw("foreignKeys");
 
@@ -472,15 +538,6 @@ describe("a seção DDL aproximado (RN-TABELA-008)", () => {
     expect(markup).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Copiar o DDL aproximado"|<button[^>]*aria-label="Copiar o DDL aproximado"[^>]*disabled=""/);
   });
 
-  it("uma visão: o aviso de que o Prism não monta o DDL de visões no lugar do CREATE TABLE errado, e o botão apagado", () => {
-    const markup = ddlSection({ kind: "view" });
-
-    expect(markup).not.toContain("<pre");
-    expect(markup).not.toContain("&quot;producao&quot;.&quot;apontamento&quot;");
-    expect(markup).toContain("O Prism não monta o DDL de visões");
-    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Copiar o DDL aproximado"|<button[^>]*aria-label="Copiar o DDL aproximado"[^>]*disabled=""/);
-  });
-
   it("sem saber se é tabela ou visão: o texto sai, e a seção diz que pode ser uma visão (o aviso fica fora do texto copiado, que leva a dele)", () => {
     const markup = ddlSection({ kind: "ready", text: ddlText, maybeView: true });
 
@@ -506,5 +563,59 @@ describe("a seção DDL aproximado (RN-TABELA-008)", () => {
 
     expect(markup).toContain("&lt;b&gt;x&lt;/b&gt;");
     expect(markup).not.toContain("<b>x</b>");
+  });
+});
+
+describe("a seção DDL de uma visão: o código que o banco guarda (RN-CAT-011)", () => {
+  const code = " SELECT id\n   FROM pedidos;";
+  const loadedCode: DdlState = { kind: "viewCode", text: code, engine: 1 };
+  const opened: string[] = [];
+  const viewSection = (ddl: DdlState) => withoutBreaks(renderToStaticMarkup(createElement(StructureSections, { ...propsOf({ section: "ddl", ddl }), onOpenInEditor: (sql: string) => opened.push(sql) })));
+  const buttonOf = (markup: string, label: string) => new RegExp(`<button([^>]*)>${label}</button>`).exec(markup)?.[1];
+
+  it("o título, o texto como veio com o realce do banco, sem tomar o foco nem rolar sozinho, e nada de DDL aproximado", () => {
+    const markup = viewSection(loadedCode);
+
+    expect(markup).toMatch(/<h3[^>]*>Código da visão<\/h3>/);
+    expect(markup).toMatch(/<code aria-label="Código da visão" data-engine="1" data-autofocus="false" data-max-height="none"> SELECT id\n {3}FROM pedidos;<\/code>/);
+    expect(markup).toContain("É o texto que o banco devolve.");
+    expect(markup).not.toContain("aproximado");
+    expect(markup).not.toContain("CREATE TABLE");
+  });
+
+  it("os botões de copiar e de abrir no editor ficam no cabeçalho da seção, habilitados com o texto na mão", () => {
+    const markup = viewSection(loadedCode);
+
+    expect(buttonOf(markup, "Copiar")).toContain('aria-label="Copiar o código da visão"');
+    expect(buttonOf(markup, "Copiar")).not.toContain('disabled=""');
+    expect(buttonOf(markup, "Abrir no editor")).not.toContain('disabled=""');
+    expect(panelOf(markup).indexOf("Abrir no editor")).toBeLessThan(panelOf(markup).indexOf("overflow-y-auto"));
+    // Uma tabela não tem código para abrir.
+    expect(viewSection(ready_ddl)).not.toContain("Abrir no editor");
+  });
+
+  it("carregando: diz que carrega, com os dois botões apagados", () => {
+    const markup = viewSection({ kind: "view", level: loading });
+
+    expect(markup).toMatch(/<p[^>]*role="status"[^>]*>Carregando…<\/p>/);
+    expect(buttonOf(markup, "Copiar")).toContain('disabled=""');
+    expect(buttonOf(markup, "Abrir no editor")).toContain('disabled=""');
+    expect(markup).not.toContain("<code");
+  });
+
+  it("falhou: a mensagem do banco, como veio, e 'Tentar de novo'", () => {
+    const markup = viewSection({ kind: "view", level: { kind: "error", message: "permission denied for table <x>", sessionLost: false } });
+
+    expect(markup).toContain("permission denied for table &lt;x&gt;");
+    expect(markup.match(/Tentar de novo/g)).toHaveLength(1);
+    expect(markup).not.toContain("<code");
+  });
+
+  it("o banco não devolveu o código: a seção diz isso e os dois motivos possíveis", () => {
+    const markup = viewSection({ kind: "view", level: { kind: "empty" } });
+
+    expect(markup).toContain("O banco não devolveu o código desta visão.");
+    expect(markup).toContain("A visão pode não existir mais, ou a conta desta conexão não pode ler o código dela.");
+    expect(buttonOf(markup, "Abrir no editor")).toContain('disabled=""');
   });
 });

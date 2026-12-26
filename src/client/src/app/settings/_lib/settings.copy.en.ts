@@ -4,6 +4,7 @@ export const settingsCopyEn: SettingsCopy = {
   title: "Settings",
   titleWithShortcut: "Settings (Ctrl+,)",
   close: "Close",
+  back: "Back",
   closeKey: "Esc",
   navLabel: "Settings sections",
   numberError: (min: number, max: number) => `Use a whole number from ${min} to ${max}.`,
@@ -67,6 +68,8 @@ export const settingsCopyEn: SettingsCopy = {
     },
     preview: "Preview",
     followSystem: "Follow the system light or dark mode",
+    richSqlHighlighting: "Colorize more SQL text",
+    richSqlHighlightingHint: "Off by default. When enabled, each theme applies its own colors for tables, columns, functions, operators, types and booleans in the SQL editor.",
     note: "The theme applies to the whole interface: editor, grids, panels and scroll bars. When following the system, Prism Dark or Prism Light is used.",
     fonts: {
       ui: "Interface font",
@@ -255,6 +258,13 @@ export const settingsCopyEn: SettingsCopy = {
     nullTextError: "Use from 1 to 12 characters that are not only spaces.",
     autoLoadMore: "Fetch more rows when scrolling to the end of the grid",
     autoLoadMoreHint: "The grid requests the next page by itself, one at a time, and stops if you cancel.",
+    longCommand: {
+      label: "Notify me when a long command finishes",
+      off: "Off",
+      seconds: (count) => `${count} seconds`,
+      minutes: (count) => (count === 1 ? "1 minute" : `${count} minutes`),
+      hint: "The system notification only appears when Prism is not in focus, and never shows the SQL or the data.",
+    },
     dataFormat: {
       title: "Data type formatting",
       hint: "Controls how each data type is displayed in the result grid. By default, only booleans use an interactive checkbox ([x] / [ ], toggled with Space) and all other types are shown unformatted.",

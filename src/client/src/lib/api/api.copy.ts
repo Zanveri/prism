@@ -14,6 +14,7 @@ const pt = {
     export: "Exportar só funciona no app do Prism.",
     import: "Importar só funciona no app do Prism.",
     dbeaver: "Importar do DBeaver só funciona no app do Prism.",
+    sqlFile: "Abrir e salvar arquivos só funciona no app do Prism.",
   },
 } as const;
 

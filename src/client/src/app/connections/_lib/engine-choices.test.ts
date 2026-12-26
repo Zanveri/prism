@@ -7,7 +7,7 @@ import { choiceOf, engineChoices, type EngineChoice } from "./engine-choices";
 const license = { name: "Licença", url: "https://exemplo.local/licenca" };
 
 function driver(id: string, overrides: Partial<Driver> = {}): Driver {
-  return { id, name: id, vendor: "Fabricante", engines: [], state: "available", version: "1.0.0", sizeBytes: 1048576, license, platformNote: null, progress: null, error: null, restartRequired: false, ...overrides };
+  return { id, name: id, vendor: "Fabricante", engines: [], state: "available", version: "1.0.0", sizeBytes: 1048576, license, dependencyLicenses: [], platformNote: null, progress: null, error: null, restartRequired: false, ...overrides };
 }
 
 /** O catálogo desta entrega (RN-DRIVER-002), como a API o devolve hoje nesta árvore: o PostgreSQL embutido, os doze para baixar e os "em breve". */
@@ -87,6 +87,15 @@ describe("engineChoices: a lista de bancos do formulário, montada do catálogo 
 
     expect([db2.state, db2.stateLabel, db2.disabled, db2.reason]).toEqual(["unavailable", "Sem driver para esta plataforma", true, "A IBM não publica este driver para esta plataforma."]);
     expect(engineChoices([postgres, { ...ibm, state: "unavailable" }])[1].reason).toBe("O fabricante não publica o driver deste banco para esta plataforma.");
+  });
+
+  it("o banco que a tela conhece e o catálogo dá como 'em breve' aparece uma vez só, no lugar dele, desabilitado", () => {
+    const later = [driver("bigquery", { name: "Google BigQuery", state: "comingSoon", version: null, license: null, sizeBytes: null }), ...soon];
+    const choices = engineChoices([postgres, ibm, ...downloadable.filter((item) => item.id !== "bigquery"), ...later]);
+
+    expect(summary(choices).filter(([label]) => label === "Google BigQuery")).toEqual([["Google BigQuery", "comingSoon", "Em breve", true]]);
+    expect(choices.map((choice) => choice.label).slice(-3)).toEqual(["Google BigQuery", "Databricks", "Snowflake"]);
+    expect(choices.find((choice) => choice.engine === 12)?.reason).toBe("O Prism ainda não conecta neste banco.");
   });
 
   it("o 'em breve' diz por que não pode ser escolhido", () => {

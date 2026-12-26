@@ -18,7 +18,7 @@ public sealed class CommandDangerTests
         Assert.Equal((EJournalLevel.Info, "Leitura.", "SELECT"), CommandDanger.Classify("SELECT * FROM pedido WHERE status = 'DELETE'", EDatabaseEngine.PostgreSql));
     }
 
-    [Theory(DisplayName = "Classify deve concordar com a fixture de ouro levels.json nos três bancos (RN-AUDIT-008)")]
+    [Theory(DisplayName = "Classify deve concordar com a fixture de ouro levels.json em cada banco (RN-AUDIT-008)")]
     [MemberData(nameof(GoldenCases))]
     public void MatchesGoldenFixture(string name, string sql, EDatabaseEngine engine, EJournalLevel expectedLevel, string expectedReason, string expectedAction)
     {
@@ -48,6 +48,16 @@ public sealed class CommandDangerTests
             "postgresql" => EDatabaseEngine.PostgreSql,
             "db2" => EDatabaseEngine.Db2,
             "informix" => EDatabaseEngine.Informix,
+            "sqlite" => EDatabaseEngine.Sqlite,
+            "mysql" => EDatabaseEngine.MySql,
+            "mariadb" => EDatabaseEngine.MariaDb,
+            "sqlserver" => EDatabaseEngine.SqlServer,
+            "oracle" => EDatabaseEngine.Oracle,
+            "firebird" => EDatabaseEngine.Firebird,
+            "duckdb" => EDatabaseEngine.DuckDb,
+            "clickhouse" => EDatabaseEngine.ClickHouse,
+            "bigquery" => EDatabaseEngine.BigQuery,
+            "databricks" => EDatabaseEngine.Databricks,
             _ => throw new InvalidOperationException($"Banco desconhecido na fixture: {engine}.")
         };
 

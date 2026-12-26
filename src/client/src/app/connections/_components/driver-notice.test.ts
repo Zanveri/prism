@@ -9,7 +9,7 @@ import { engineChoices, type EngineChoice } from "../_lib/engine-choices";
 import { DriverNotice, type DriverNoticeActions } from "./driver-notice";
 
 const license = { name: "Licença", url: "https://exemplo.local/licenca" };
-const ibm: Driver = { id: "ibm-data-server", name: "IBM Data Server", vendor: "IBM", engines: [2, 3], state: "available", version: "12.1.3", sizeBytes: 1, license, platformNote: null, progress: null, error: null, restartRequired: false };
+const ibm: Driver = { id: "ibm-data-server", name: "IBM Data Server", vendor: "IBM", engines: [2, 3], state: "available", version: "12.1.3", sizeBytes: 1, license, dependencyLicenses: [], platformNote: null, progress: null, error: null, restartRequired: false };
 const postgres: Driver = { ...ibm, id: "postgresql", name: "PostgreSQL", engines: [1], state: "bundled", license: null };
 
 /** A entrada do Db2 com o driver da IBM no estado dado. */

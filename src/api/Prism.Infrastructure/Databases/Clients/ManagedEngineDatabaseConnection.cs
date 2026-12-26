@@ -1,3 +1,4 @@
+using Prism.Core.Extensions;
 using Prism.Infrastructure.Databases.Models;
 using System.Data;
 using System.Data.Common;
@@ -23,7 +24,43 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
 
     protected override ESqlDialect QueryDialect => ReadOnlySql.DialectOf(engine);
 
-    protected override string? BeginReadOnlySql => null;
+    /// <summary>
+    /// RN-PROT-006: a transação só de leitura do banco. A do MariaDB vale para toda leitura, como a do MySQL. A do DuckDB só entra no comando que só pode ler: ela
+    /// recusa também o plano de um `DELETE`, que a conexão comum pede. O SQLite tem o modo da sessão, o Firebird, a transação do driver, e o ClickHouse, o ajuste do
+    /// comando. O SQL Server, o Oracle, o BigQuery e o Databricks não têm nenhuma, e ficam com a recusa pelo texto.
+    /// </summary>
+    protected override string? BeginReadOnlySql => engine switch
+    {
+        EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => "START TRANSACTION READ ONLY",
+        EDatabaseEngine.DuckDb when ReadOnlyCommand => "BEGIN TRANSACTION READ ONLY",
+        _ => null
+    };
+
+    protected override string? SessionModeSql(bool readOnly)
+        => engine switch
+        {
+            EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => readOnly ? "SET SESSION TRANSACTION READ ONLY" : "SET SESSION TRANSACTION READ WRITE",
+            EDatabaseEngine.Sqlite => readOnly ? "PRAGMA query_only = 1" : "PRAGMA query_only = 0",
+            _ => null
+        };
+
+    /// <summary>O driver do Firebird abre a transação pela própria opção dele; o tipo só existe no driver baixado, e por isso vem por reflexão.</summary>
+    protected override async Task<DbTransaction?> BeginReadOnlyTransactionAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (engine != EDatabaseEngine.Firebird)
+            return null;
+
+        var driver = connection.GetType();
+        var optionsType = driver.Assembly.GetType($"{driver.Namespace}.FbTransactionOptions", throwOnError: true)!;
+        var behavior = optionsType.GetProperty("TransactionBehavior")!;
+        var options = Activator.CreateInstance(optionsType)!;
+        behavior.SetValue(options, Enum.Parse(Nullable.GetUnderlyingType(behavior.PropertyType) ?? behavior.PropertyType, "Read, ReadCommitted, RecVersion, Wait"));
+
+        var begun = (Task)driver.GetMethod("BeginTransactionAsync", [optionsType, typeof(CancellationToken)])!.Invoke(connection, [options, cancellationToken])!;
+        await begun;
+
+        return (DbTransaction)begun.GetType().GetProperty(nameof(Task<object>.Result))!.GetValue(begun)!;
+    }
 
     /// <summary>RN-TX-013: os motores analíticos não têm transação, e o driver deles recusa a do ADO.NET.</summary>
     protected override bool HasTransactions => engine is not (EDatabaseEngine.ClickHouse or EDatabaseEngine.BigQuery or EDatabaseEngine.Databricks);
@@ -66,7 +103,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                             GROUP BY ROUTINE_SCHEMA) AS r ON r.ROUTINE_SCHEMA = s.SCHEMA_NAME
                                                                ORDER BY is_system, s.SCHEMA_NAME",
         EDatabaseEngine.SqlServer => @"SELECT s.name AS schema_name,
-                                              CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db_%' THEN 1 ELSE 0 END AS is_system,
+                                              CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db[_]%' THEN 1 ELSE 0 END AS is_system,
                                               COALESCE(SUM(CASE WHEN o.type = 'U' THEN 1 ELSE 0 END), 0) AS tables,
                                               COALESCE(SUM(CASE WHEN o.type = 'V' THEN 1 ELSE 0 END), 0) AS views,
                                               COALESCE(SUM(CASE WHEN o.type IN ('P', 'FN', 'IF', 'TF') THEN 1 ELSE 0 END), 0) AS routines
@@ -101,8 +138,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                          ORDER BY is_system, d.name",
         _ => @"SELECT s.schema_name AS schema_name,
                       CASE WHEN LOWER(s.schema_name) IN ('information_schema', 'pg_catalog', 'sys') THEN 1 ELSE 0 END AS is_system,
-                      COALESCE(t.tables, 0) AS tables,
-                      COALESCE(t.views, 0) AS views,
+                      CAST(COALESCE(t.tables, 0) AS BIGINT) AS tables,
+                      CAST(COALESCE(t.views, 0) AS BIGINT) AS views,
                       0 AS routines
                  FROM information_schema.schemata AS s
                  LEFT JOIN (SELECT table_schema,
@@ -115,14 +152,16 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
 
     protected override string ColumnsSql => engine switch
     {
-        EDatabaseEngine.Sqlite => @"SELECT p.name AS column_name,
+        // `table_info` esconde a coluna calculada; `table_xinfo` a traz com `hidden` 2 (virtual) ou 3 (guardada). A `hidden` 1 é a coluna interna de uma tabela virtual.
+        EDatabaseEngine.Sqlite => $@"SELECT p.name AS column_name,
                                            COALESCE(NULLIF(p.type, ''), 'ANY') AS column_type,
                                            CASE WHEN p.""notnull"" = 0 THEN 1 ELSE 0 END AS is_nullable,
                                            CASE WHEN p.pk > 0 THEN 1 ELSE 0 END AS is_primary_key,
                                            p.cid + 1 AS column_position,
                                            p.dflt_value AS default_value,
-                                           CAST(NULL AS TEXT) AS generated
-                                      FROM pragma_table_info((SELECT name FROM sqlite_master WHERE 'main' = ? AND name = ?)) AS p
+                                           CASE WHEN p.hidden IN (2, 3) THEN '{ColumnGeneration.Always}' END AS generated
+                                      FROM pragma_table_xinfo((SELECT name FROM sqlite_master WHERE 'main' = ? AND name = ?)) AS p
+                                     WHERE p.hidden <> 1
                                      ORDER BY p.cid",
         EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => $@"SELECT COLUMN_NAME AS column_name,
                                                                       COLUMN_TYPE AS column_type,
@@ -130,9 +169,9 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                       CASE COLUMN_KEY WHEN 'PRI' THEN 1 ELSE 0 END AS is_primary_key,
                                                                       ORDINAL_POSITION AS column_position,
                                                                       COLUMN_DEFAULT AS default_value,
-                                                                      CASE WHEN EXTRA LIKE '%GENERATED%' THEN '{ColumnGeneration.Always}'
+                                                                      CASE WHEN EXTRA LIKE '% GENERATED%' THEN '{ColumnGeneration.Always}'
                                                                            WHEN EXTRA LIKE '%auto_increment%' THEN '{ColumnGeneration.ByDefault}'
-                                                                       END AS generated, NULLIF(COLUMN_COMMENT, '') AS comment
+                                                                       END AS generated_by, NULLIF(COLUMN_COMMENT, '') AS column_comment
                                                                  FROM information_schema.COLUMNS
                                                                 WHERE TABLE_SCHEMA = ?
                                                                   AND TABLE_NAME = ?
@@ -145,7 +184,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                    JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
                                                                   WHERE i.object_id = c.object_id AND i.is_primary_key = 1 AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS is_primary_key,
                                                c.column_id AS column_position,
-                                               dc.definition AS default_value,
+                                               COALESCE(dc.definition, (SELECT cc.definition FROM sys.computed_columns AS cc WHERE cc.object_id = c.object_id AND cc.column_id = c.column_id)) AS default_value,
                                                CASE WHEN c.is_computed = 1 THEN '{ColumnGeneration.Always}'
                                                     WHEN c.is_identity = 1 THEN '{ColumnGeneration.ByDefault}'
                                                 END AS generated, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment
@@ -165,12 +204,20 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                 JOIN ALL_CONS_COLUMNS cols ON cols.OWNER = cons.OWNER AND cols.CONSTRAINT_NAME = cons.CONSTRAINT_NAME
                                                                WHERE cons.OWNER = c.OWNER AND cons.TABLE_NAME = c.TABLE_NAME AND cons.CONSTRAINT_TYPE = 'P' AND cols.COLUMN_NAME = c.COLUMN_NAME) THEN 1 ELSE 0 END AS is_primary_key,
                                             c.COLUMN_ID AS column_position,
-                                            CAST(NULL AS VARCHAR2(1)) AS default_value,
-                                            CASE WHEN c.VIRTUAL_COLUMN = 'YES' THEN '{ColumnGeneration.Always}' END AS generated, (SELECT cc.COMMENTS FROM ALL_COL_COMMENTS cc WHERE cc.OWNER = c.OWNER AND cc.TABLE_NAME = c.TABLE_NAME AND cc.COLUMN_NAME = c.COLUMN_NAME) AS comment
-                                       FROM ALL_TAB_COLUMNS c
+                                            c.DATA_DEFAULT AS default_value,
+                                            CASE WHEN c.VIRTUAL_COLUMN = 'YES' THEN '{ColumnGeneration.Always}'
+                                                 WHEN c.IDENTITY_COLUMN = 'YES' THEN (SELECT CASE i.GENERATION_TYPE WHEN 'ALWAYS' THEN '{ColumnGeneration.Always}' ELSE '{ColumnGeneration.ByDefault}' END
+                                                                                        FROM ALL_TAB_IDENTITY_COLS i
+                                                                                       WHERE i.OWNER = c.OWNER AND i.TABLE_NAME = c.TABLE_NAME AND i.COLUMN_NAME = c.COLUMN_NAME)
+                                             END AS generated_by,
+                                            (SELECT cc.COMMENTS FROM ALL_COL_COMMENTS cc WHERE cc.OWNER = c.OWNER AND cc.TABLE_NAME = c.TABLE_NAME AND cc.COLUMN_NAME = c.COLUMN_NAME) AS column_comment,
+                                            CASE c.IDENTITY_COLUMN WHEN 'YES' THEN 1 ELSE 0 END AS is_identity
+                                       FROM ALL_TAB_COLS c
                                       WHERE c.OWNER = ?
                                         AND c.TABLE_NAME = ?
+                                        AND c.HIDDEN_COLUMN = 'NO'
                                       ORDER BY c.COLUMN_ID",
+        // `RDB$IDENTITY_TYPE` é 0 na identidade "sempre", que só existe do Firebird 4 em diante, e 1 na "por padrão".
         EDatabaseEngine.Firebird => $@"SELECT TRIM(rf.RDB$FIELD_NAME) AS column_name,
                                               CASE f.RDB$FIELD_TYPE
                                                    WHEN 7 THEN 'SMALLINT'
@@ -195,26 +242,44 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                    AND rc.RDB$CONSTRAINT_TYPE = 'PRIMARY KEY'
                                                                    AND s.RDB$FIELD_NAME = rf.RDB$FIELD_NAME) THEN 1 ELSE 0 END AS is_primary_key,
                                               rf.RDB$FIELD_POSITION + 1 AS column_position,
-                                              CAST(NULL AS VARCHAR(1)) AS default_value,
-                                              CASE WHEN f.RDB$COMPUTED_BLR IS NOT NULL THEN '{ColumnGeneration.Always}'
-                                                   WHEN rf.RDB$IDENTITY_TYPE IS NOT NULL THEN '{ColumnGeneration.ByDefault}'
-                                               END AS generated, rf.RDB$DESCRIPTION AS comment
+                                              COALESCE(TRIM(SUBSTRING(COALESCE(rf.RDB$DEFAULT_SOURCE, f.RDB$DEFAULT_SOURCE) FROM 8)), f.RDB$COMPUTED_SOURCE) AS default_value,
+                                              TRIM(CASE WHEN f.RDB$COMPUTED_BLR IS NOT NULL THEN '{ColumnGeneration.Always}'
+                                                        WHEN rf.RDB$IDENTITY_TYPE = 0 THEN '{ColumnGeneration.Always}'
+                                                        WHEN rf.RDB$IDENTITY_TYPE IS NOT NULL THEN '{ColumnGeneration.ByDefault}'
+                                                    END) AS generated, rf.RDB$DESCRIPTION AS comment,
+                                              CASE WHEN rf.RDB$IDENTITY_TYPE IS NULL THEN 0 ELSE 1 END AS is_identity
                                          FROM RDB$RELATION_FIELDS rf
                                          JOIN RDB$FIELDS f ON f.RDB$FIELD_NAME = rf.RDB$FIELD_SOURCE
                                         WHERE 'PUBLIC' = ?
                                           AND TRIM(rf.RDB$RELATION_NAME) = ?
                                         ORDER BY rf.RDB$FIELD_POSITION",
-        EDatabaseEngine.ClickHouse => @"SELECT name AS column_name,
+        EDatabaseEngine.ClickHouse => $@"SELECT name AS column_name,
                                                type AS column_type,
                                                CASE WHEN type LIKE 'Nullable(%' THEN 1 ELSE 0 END AS is_nullable,
                                                is_in_primary_key AS is_primary_key,
                                                position AS column_position,
                                                NULLIF(default_expression, '') AS default_value,
-                                               CAST(NULL AS Nullable(String)) AS generated, NULLIF(comment, '') AS comment
+                                               CASE WHEN default_kind IN ('MATERIALIZED', 'ALIAS') THEN '{ColumnGeneration.Always}' END AS generated, NULLIF(comment, '') AS comment
                                           FROM system.columns
                                          WHERE database = ?
                                            AND table = ?
                                          ORDER BY position",
+        // O DuckDB põe a expressão da coluna calculada no lugar do padrão, e nenhuma coluna do catálogo separa as duas: quem separa é o texto da tabela, que ele mesmo
+        // escreve (`nome TIPO GENERATED ALWAYS AS(...)`, com o nome entre aspas só quando precisa).
+        EDatabaseEngine.DuckDb => $@"SELECT c.column_name AS column_name,
+                                            c.data_type AS column_type,
+                                            CASE c.is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
+                                            0 AS is_primary_key,
+                                            c.ordinal_position AS column_position,
+                                            c.column_default AS default_value,
+                                            CASE WHEN regexp_matches(t.sql, '[( ](' || regexp_escape(c.column_name) || '|' || regexp_escape('""' || replace(c.column_name, '""', '""""') || '""') || ') '
+                                                                            || regexp_escape(c.data_type) || ' GENERATED ALWAYS AS[(]') THEN '{ColumnGeneration.Always}'
+                                             END AS generated
+                                       FROM information_schema.columns AS c
+                                       LEFT JOIN duckdb_tables() AS t ON t.database_name = c.table_catalog AND t.schema_name = c.table_schema AND t.table_name = c.table_name
+                                      WHERE c.table_schema = ?
+                                        AND c.table_name = ?
+                                      ORDER BY c.ordinal_position",
         _ => @"SELECT column_name AS column_name,
                       data_type AS column_type,
                       CASE is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
@@ -361,7 +426,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                           AND o.name = ?",
         EDatabaseEngine.Oracle => "SELECT TEXT AS definition FROM ALL_VIEWS WHERE OWNER = ? AND VIEW_NAME = ?",
         EDatabaseEngine.Firebird => "SELECT RDB$VIEW_SOURCE AS definition FROM RDB$RELATIONS WHERE 'PUBLIC' = ? AND TRIM(RDB$RELATION_NAME) = ? AND RDB$VIEW_BLR IS NOT NULL",
-        EDatabaseEngine.ClickHouse => "SELECT create_table_query AS definition FROM system.tables WHERE database = ? AND name = ?",
+        EDatabaseEngine.ClickHouse => "SELECT create_table_query AS definition FROM system.tables WHERE database = ? AND name = ? AND engine IN ('View', 'MaterializedView')",
         _ => "SELECT view_definition AS definition FROM information_schema.views WHERE table_schema = ? AND table_name = ?"
     };
 
@@ -373,9 +438,10 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                            CASE WHEN p.""notnull"" = 0 THEN 1 ELSE 0 END AS is_nullable,
                                            CASE WHEN p.pk > 0 THEN 1 ELSE 0 END AS is_primary_key
                                       FROM sqlite_master AS m
-                                      JOIN pragma_table_info(m.name) AS p
+                                      JOIN pragma_table_xinfo(m.name) AS p
                                      WHERE 'main' = ?
                                        AND m.type = 'table'
+                                       AND p.hidden <> 1
                                        AND m.name NOT LIKE 'sqlite_%'
                                      ORDER BY m.name, p.cid",
         EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => @"SELECT c.TABLE_NAME AS table_name,
@@ -472,6 +538,15 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                              FROM RDB$RELATIONS
                                             WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0
                                               AND TRIM(RDB$RELATION_NAME) = ?", [table.Name]),
+            // O ClickHouse não tem transação, e a edição e a carga dependem dela para desfazer o que falha: nenhuma tabela dele se edita pela grade.
+            EDatabaseEngine.ClickHouse => ($@"SELECT table_schema,
+                                                     table_name,
+                                                     CASE table_type WHEN 'VIEW' THEN 'view' ELSE 'other' END,
+                                                     CAST(NULL AS Nullable(Int64)),
+                                                     0
+                                                FROM information_schema.tables
+                                               WHERE table_schema = {(table.Schema is null ? "currentDatabase()" : "?")}
+                                                 AND table_name = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
             _ => ($@"SELECT table_schema,
                             table_name,
                             CASE table_type WHEN 'BASE TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' ELSE 'other' END,
@@ -757,7 +832,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                     LIMIT {rows}",
             EDatabaseEngine.SqlServer => $@"SELECT TOP ({rows})
                                                    s.name AS schema_name,
-                                                   CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db_%' THEN 1 ELSE 0 END AS is_system,
+                                                   CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db[_]%' THEN 1 ELSE 0 END AS is_system,
                                                    o.name AS object_name,
                                                    CASE WHEN o.type = 'V' THEN 'view' ELSE 'table' END AS object_kind
                                               FROM sys.objects AS o
@@ -807,6 +882,34 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
     protected override bool IsTransactionControl(string sql)
         => SqlText.IsTransactionControl(sql, QueryDialect);
 
+    /// <summary>
+    /// RN-SESSAO-005: o lote do SQL Server abre e fecha transação por dentro (`BEGIN TRAN UPDATE ... COMMIT`), e o que não a fecha a deixaria aberta sem ninguém
+    /// saber: o `COMMIT` seguinte da pessoa não acharia transação nenhuma, e a gravação se perderia com a sessão. Custa uma ida ao banco por comando que grava. O
+    /// lote que falha no meio, numa tabela que não existe, por exemplo, também a deixa.
+    /// </summary>
+    protected override bool MayHaveOpenedATransaction(bool returnedRows, int recordsAffected)
+        => engine == EDatabaseEngine.SqlServer || base.MayHaveOpenedATransaction(returnedRows, recordsAffected);
+
+    protected override bool MayLeaveATransactionOpenWhenItFails => engine == EDatabaseEngine.SqlServer;
+
+    protected override string StrayTransactionMessage => engine == EDatabaseEngine.SqlServer ? Texts.Get("OpenBatchMessage") : base.StrayTransactionMessage;
+
+    protected override async Task<ETransactionProbe> ProbeTransactionAsync(DbConnection connection)
+    {
+        if (engine != EDatabaseEngine.SqlServer)
+            return ETransactionProbe.Idle;
+
+        var open = false;
+        var passed = await TryAsync(nameof(ProbeTransactionAsync), async () =>
+        {
+            await using var probe = connection.CreateCommand();
+            probe.CommandText = "SELECT @@TRANCOUNT";
+            open = await probe.ExecuteScalarAsync() is > 0;
+        });
+
+        return !passed ? ETransactionProbe.Failed : open ? ETransactionProbe.InTransaction : ETransactionProbe.Idle;
+    }
+
     protected override bool HasSeveralStatements(string sql)
         => SqlText.HasSeveralStatements(sql, QueryDialect);
 
@@ -814,10 +917,16 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         => SqlText.IsSingleRead(sql, QueryDialect);
 
     protected override bool IsWriteRefusal(DatabaseFailure failure)
-        => false;
+        => engine is EDatabaseEngine.MySql or EDatabaseEngine.MariaDb && failure.SqlState is "25006" or "25001";
 
     protected override void ConfigureUserCommand(DbCommand command)
-        => command.CommandText = SqlText.RewriteDoubleQuotedLiterals(SqlText.Statement(command.CommandText, QueryDialect), QueryDialect);
+    {
+        command.CommandText = SqlText.Sent(command.CommandText, QueryDialect);
+
+        // RN-PROT-006: com `readonly = 2` o ClickHouse recusa a gravação do comando e deixa os ajustes que o próprio driver manda.
+        if (engine == EDatabaseEngine.ClickHouse && ReadOnlyCommand && command.GetType().GetProperty("CustomSettings")?.GetValue(command) is IDictionary<string, object> custom)
+            custom["readonly"] = 2;
+    }
 
     protected override string QuotedName(string name)
         => engine is EDatabaseEngine.MySql or EDatabaseEngine.MariaDb or EDatabaseEngine.ClickHouse or EDatabaseEngine.BigQuery or EDatabaseEngine.Databricks
@@ -854,6 +963,10 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         if (tokenOf is null)
             return;
 
+        // O Oracle guarda o código da visão e o padrão da coluna em colunas LONG, e o driver as devolve vazias quando não se diz quanto ler (-1 é tudo).
+        if (engine == EDatabaseEngine.Oracle)
+            command.GetType().GetProperty("InitialLONGFetchSize")?.SetValue(command, -1);
+
         var markers = ParameterMarkers.Find(command.CommandText, QueryDialect);
         if (markers.Count > 0)
             command.CommandText = ParameterMarkers.Rewrite(command.CommandText, markers, tokenOf);
@@ -862,7 +975,10 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         {
             command.Parameters[i].ParameterName = engine switch
             {
-                EDatabaseEngine.Sqlite or EDatabaseEngine.DuckDb => $"${i + 1}",
+                EDatabaseEngine.Sqlite => $"${i + 1}",
+
+                // O DuckDB guarda o nome do parâmetro sem o `$` do texto.
+                EDatabaseEngine.DuckDb => (i + 1).ToString(CultureInfo.InvariantCulture),
                 EDatabaseEngine.SqlServer => $"@p{i + 1}",
                 EDatabaseEngine.Oracle or EDatabaseEngine.ClickHouse => $"p{i + 1}",
                 _ => command.Parameters[i].ParameterName
@@ -870,7 +986,67 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         }
     }
 
+    /// <summary>O driver do ClickHouse fala HTTP e não diz a versão do servidor (`ServerVersion` lança): quem diz é o banco.</summary>
+    protected override async Task<string> ReadServerVersionAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (engine != EDatabaseEngine.ClickHouse)
+            return await base.ReadServerVersionAsync(connection, cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT version()";
+
+        return Convert.ToString(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture) ?? string.Empty;
+    }
+
+    /// <summary>O `SqlCommand` recusa preparar um texto ou um binário sem tamanho declarado, e o da carga muda a cada linha.</summary>
+    protected override bool PreparesTheLoad => engine != EDatabaseEngine.SqlServer;
+
+    /// <summary>RN-IMPORT-015: o SQL Server aceita até 2.100 parâmetros num comando.</summary>
+    protected override int RowsPerLoadCommand(int columns)
+        => engine == EDatabaseEngine.SqlServer ? Math.Clamp(2_000 / Math.Max(1, columns), 1, 500) : base.RowsPerLoadCommand(columns);
+
     protected override ConnectionSettings? TunnelSettings => settings;
+
+    /// <summary>RN-DRIVER-002: o banco "em breve" pode ter uma conexão gravada de antes, e ela diz isso em vez de falhar pelo driver que falta.</summary>
+    protected override string? SettingsRefusal
+        => engine switch
+        {
+            EDatabaseEngine.BigQuery => Texts.Get("EngineNotConnectedYet", "Google BigQuery"),
+            EDatabaseEngine.Databricks => Texts.Get("EngineNotConnectedYet", "Databricks"),
+
+            // RN-REDE-009: a conexão gravada antes da regra não passou pelo formulário, e hoje abriria em claro.
+            _ => SslRules.Refusal(engine, settings.Ssl, settings.Host, settings.Database, settings.Ssh is not null || settings.Proxy is not null)
+        };
+
+    /// <summary>
+    /// RN-REDE-009: no Oracle, os certificados existem como carteira só enquanto a conexão abre. No Firebird que exige cifra, o servidor é
+    /// perguntado antes de a senha sair e conferido depois de abrir.
+    /// </summary>
+    protected override async Task OpenDriverAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        using var wallet = engine == EDatabaseEngine.Oracle && settings.Ssl is { } ssl && SslRules.ModeOf(ssl) != "disable" ? OracleWallet.Create(ssl) : null;
+        if (wallet is not null)
+            connection.ConnectionString = BuildConnectionString(wallet.Location);
+
+        if (RequiresFirebirdEncryption && !await SpeaksAnEncryptingProtocolAsync(cancellationToken))
+            throw new SslFailureException(Texts.Get("FirebirdNotEncrypted"));
+
+        await base.OpenDriverAsync(connection, cancellationToken);
+
+        if (RequiresFirebirdEncryption && !FirebirdWireCrypt.IsEncrypted(connection.ServerVersion))
+            throw new SslFailureException(Texts.Get("FirebirdNotEncrypted"));
+    }
+
+    private bool RequiresFirebirdEncryption
+        => engine == EDatabaseEngine.Firebird && settings.Ssl is { } ssl && SslRules.ModeOf(ssl) is "" or "require";
+
+    private async Task<bool> SpeaksAnEncryptingProtocolAsync(CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(ConnectTimeoutSeconds));
+
+        return await FirebirdWireCrypt.SpeaksAnEncryptingProtocolAsync(EffectiveHost, EffectivePort, settings.Database, timeout.Token);
+    }
 
     protected override DbConnection CreateConnection()
     {
@@ -885,10 +1061,26 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
     {
         var sqlState = (exception as DbException ?? exception.InnerException as DbException)?.SqlState is { Length: > 0 } state ? state : null;
 
-        return new DatabaseFailure(kind, CauseText(exception), sqlState);
+        return new DatabaseFailure(kind, engine == EDatabaseEngine.Oracle ? OracleCauseText(exception) : CauseText(exception), sqlState);
     }
 
-    internal string BuildConnectionString()
+    /// <summary>
+    /// O driver do Oracle embrulha a falha da ligação mais de uma vez, e as de fora só dizem que ela não abriu (ORA-50201). O que a pessoa
+    /// precisa saber (o nome do servidor que não confere, a autoridade desconhecida, a porta fechada) está nas de dentro: vão todas, de
+    /// fora para dentro, sem repetir.
+    /// </summary>
+    internal static string OracleCauseText(Exception exception)
+    {
+        List<string> messages = [];
+        for (var cause = exception; cause is not null; cause = cause.InnerException)
+            if (cause.Message is { Length: > 0 } message && !messages.Exists(said => said.Contains(message, StringComparison.Ordinal)))
+                messages.Add(message);
+
+        return string.Join(": ", messages);
+    }
+
+    /// <param name="walletLocation">A pasta da carteira do Oracle com os certificados da aba SSL, que só existe durante a abertura.</param>
+    internal string BuildConnectionString(string? walletLocation = null)
     {
         var builder = new DbConnectionStringBuilder();
         var host = EffectiveHost;
@@ -930,11 +1122,13 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                 break;
 
             case EDatabaseEngine.Oracle:
-                builder["Data Source"] = $"//{host}:{port}/{settings.Database}";
+                builder["Data Source"] = OracleDataSource(host, port);
                 builder["User Id"] = settings.UserName;
                 builder["Password"] = settings.Password;
                 builder["Pooling"] = false;
                 builder["Connection Timeout"] = ConnectTimeoutSeconds;
+                if (walletLocation is not null)
+                    builder["Wallet_Location"] = walletLocation;
                 break;
 
             case EDatabaseEngine.Firebird:
@@ -991,6 +1185,20 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         return builder.ConnectionString;
     }
 
+    /// <summary>
+    /// RN-REDE-009: TCPS é outro protocolo, noutra porta. A conferência do nome do servidor vai sempre escrita: sem ela, um `sqlnet.ora` da
+    /// máquina a desligaria. A autoridade do certificado o driver confere em todos os modos.
+    /// </summary>
+    private string OracleDataSource(string host, int port)
+    {
+        if (settings.Ssl is not { } ssl || SslRules.ModeOf(ssl) == "disable")
+            return $"//{host}:{port}/{settings.Database}";
+
+        var checksTheName = SslRules.ModeOf(ssl) is "" or "verify-full";
+
+        return $"tcps://{host}:{port}/{settings.Database}?ssl_server_dn_match={(checksTheName ? "true" : "false")}";
+    }
+
     private static void ApplySsl(DbConnectionStringBuilder builder, EDatabaseEngine engine, ConnectionSslSettings? ssl)
     {
         if (ssl is null)
@@ -1026,6 +1234,23 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
             case EDatabaseEngine.ClickHouse:
                 builder["Protocol"] = string.Equals(ssl.SslMode, "disable", StringComparison.OrdinalIgnoreCase) ? "http" : "https";
                 break;
+
+            case EDatabaseEngine.Firebird:
+                builder["WireCrypt"] = SslRules.ModeOf(ssl) switch
+                {
+                    "disable" => "Disabled",
+                    "allow" or "prefer" => "Enabled",
+                    _ => "Required"
+                };
+                break;
+
+            // O protocolo já diz, na `OracleDataSource`.
+            case EDatabaseEngine.Oracle:
+                break;
+
+            // As regras recusam antes o banco sem SSL. Quem chegar aqui não pode abrir em claro achando que está protegido.
+            default:
+                throw new SslFailureException(Texts.Get("SslNotApplied", engine));
         }
     }
 

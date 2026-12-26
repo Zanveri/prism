@@ -25,6 +25,9 @@ files:
 # caminhos e o `dist` os confere antes de empacotar):
 #   LICENSE e NOTICE do projeto, da raiz do repositório;
 #   `licenses/ibm-plex-*/LICENSE`: as fontes vão dentro do app e a SIL OFL 1.1 pede o texto junto de cada cópia;
+#   `licenses/tailwindcss/LICENSE`: o CSS dele vai dentro do app, e a minificação apaga o aviso que ele traz (RN-SHELL-003);
+#   `licenses/class-variance-authority`, `licenses/clsx` e `licenses/tailwind-merge`: bibliotecas da tela cujo aviso está num
+#   comentário comum, que a minificação também apaga;
 #   `licenses/dotnet/`: `LICENSE.txt` e `ThirdPartyNotices.txt` do .NET, cujo runtime vai junto da API autocontida. O `build:api`
 #   os traz da instalação do `dotnet` para `resources/licenses/dotnet` (fora do git).
 extraResources:
@@ -43,6 +46,14 @@ extraResources:
     to: licenses/ibm-plex-sans/LICENSE
   - from: node_modules/@fontsource/ibm-plex-mono/LICENSE
     to: licenses/ibm-plex-mono/LICENSE
+  - from: node_modules/tailwindcss/LICENSE
+    to: licenses/tailwindcss/LICENSE
+  - from: node_modules/class-variance-authority/LICENSE
+    to: licenses/class-variance-authority/LICENSE
+  - from: node_modules/clsx/license
+    to: licenses/clsx/LICENSE
+  - from: node_modules/tailwind-merge/LICENSE.md
+    to: licenses/tailwind-merge/LICENSE.md
   - from: resources/licenses/dotnet
     to: licenses/dotnet
 
@@ -112,6 +123,8 @@ deb:
 rpm:
   packageName: prism
   packageCategory: Development/Tools
+  # O modelo do electron-builder apaga o comando `prism` a cada atualização; o motivo está no próprio arquivo.
+  afterRemove: build/linux/after-remove-rpm.sh
   depends: [gtk3, libnotify, nss, libXScrnSaver, "(libXtst or libXtst6)", xdg-utils, at-spi2-core, "(libuuid or libuuid1)", "(mesa-libgbm or libgbm1)", "(alsa-lib or libasound2)"]
 
 # macOS: `dmg` e `zip`, para Apple Silicon e Intel. Sem `arch` nos alvos de propósito: a arquitetura vem do `--arm64` ou do

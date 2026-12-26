@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { AlertIcon, Button, LockIcon } from "@/components/ui";
+import { AlertIcon, Button, KeyIcon, LockIcon } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
 import { dataImportCopy } from "../_lib/data-import/data-import.copy";
@@ -80,6 +80,8 @@ type EditsBannerProps = {
    * pelas alterações não salvas, RN-EDIT-007). Nulo (ou ausente) sem a nota.
    */
   onImportedRefresh?: (() => void) | null;
+  /** Botão para definir ou ajustar a chave primária virtual quando a tabela não tem PK real. */
+  virtualKey?: { label: string; active: boolean; disabled: boolean; title?: string; onClick: () => void } | null;
   onViewSql: () => void;
   onDiscard: () => void;
   onSave: () => void;
@@ -111,11 +113,12 @@ export function EditsBanner({
   savingSince = null,
   onCancelSave,
   onImportedRefresh = null,
+  virtualKey = null,
   onViewSql,
   onDiscard,
   onSave,
 }: EditsBannerProps) {
-  if (pending === 0 && failure === null && readOnly === null && notice === null && !fetching && !copying && loading === null && onImportedRefresh === null && building === null && !counting) return null;
+  if (pending === 0 && failure === null && readOnly === null && notice === null && !fetching && !copying && loading === null && onImportedRefresh === null && building === null && !counting && virtualKey === null) return null;
   // Os botões das pendências esperam: o "Salvar" (da contagem à resposta) e a montagem de um grupo de células.
   const waiting = saving || counting || asking || building !== null;
   const waitingTitle = building !== null ? multiEditCopy.applyingBusy : undefined;
@@ -193,11 +196,29 @@ export function EditsBanner({
           {failure.detail === null ? null : <pre className="font-mono break-words whitespace-pre-wrap text-ink">{failure.detail}</pre>}
         </div>
       )}
-      {readOnly === null && notice === null ? null : (
-        <p role="status" className={cn("flex items-center gap-1.5", notice !== null && noticeTone === "warning" ? "text-ink" : "text-muted")}>
-          {notice !== null && noticeTone === "warning" ? <AlertIcon aria-hidden className="size-3.5 flex-none text-accent" /> : <LockIcon aria-hidden className="size-3.5 flex-none" />}
-          <span>{notice ?? readOnly}</span>
-        </p>
+      {readOnly === null && notice === null && virtualKey === null ? null : (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {readOnly === null && notice === null ? null : (
+            <p role="status" className={cn("flex items-center gap-1.5", notice !== null && noticeTone === "warning" ? "text-ink" : "text-muted")}>
+              {notice !== null && noticeTone === "warning" ? <AlertIcon aria-hidden className="size-3.5 flex-none text-accent" /> : <LockIcon aria-hidden className="size-3.5 flex-none" />}
+              <span>{notice ?? readOnly}</span>
+            </p>
+          )}
+          {virtualKey === null ? null : (
+            <Button
+              type="button"
+              variant="secondary"
+              size="compact"
+              disabled={virtualKey.disabled}
+              title={virtualKey.title}
+              onClick={virtualKey.onClick}
+              className={cn("h-6 gap-1.5 px-2 text-[11px]", readOnly !== null || notice !== null ? "ml-auto" : "", virtualKey.active && "border-amber-500/40 text-amber-600 dark:text-amber-400")}
+            >
+              <KeyIcon className="size-3 text-amber-500" />
+              {virtualKey.label}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

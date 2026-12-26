@@ -31,6 +31,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// <summary>RN-SQL-010: o comando que esperava o fim de uma verificação (RN-VERIF-002) e foi cancelado antes de ir ao banco.</summary>
     private static string CanceledBeforeItRanMessage => Texts.Get(nameof(CanceledBeforeItRanMessage));
 
+    /// <summary>O "Explicar" é de um comando só: o `EXPLAIN` só alcança o primeiro.</summary>
+    private static string ExplainSeveralStatementsMessage => Texts.Get(nameof(ExplainSeveralStatementsMessage));
+
     /// <summary>RN-VAR-034: a consulta de uma variável é um comando só.</summary>
     private static string VariableSeveralStatementsMessage => Texts.Get(nameof(VariableSeveralStatementsMessage));
 
@@ -42,6 +45,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     internal const int ObjectNamesLimit = 50_000;
 
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
+    private readonly ResultCellsBudget _cellsBudget = new();
 
     /// <summary>
     /// Conferir a geração do cofre e registrar a sessão são uma coisa só diante do fechamento do cofre, que tira as sessões do registro
@@ -80,7 +84,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         // RN-TX-013: a aba sabe, ao abrir a sessão, se o Commit manual existe no banco. A consulta que falha não o tira: o banco diz depois, no comando.
         var available = await opened.Value.TransactionsAvailableAsync(cancellationToken);
         var session = new Session(new DatabaseSessionInfo(Guid.CreateVersion7(), connectionID, settings.Engine, settings.Database, opened.Value.ServerVersion, available.IsFailure || available.Value, opened.Value.FirstUseHostKey), settings, opened.Value, vaultGeneration);
-        session.IdleTimer = _timeProvider.CreateTimer(_ => OnCursorIdle(session), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
 
         if (!Register(session))
         {
@@ -221,6 +224,36 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     public Task<Result<IReadOnlyList<CheckConstraintInfo>, DatabaseFailure>> GetChecksAsync(Guid sessionID, string schema, string table, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetChecksAsync), waitsForTurn: true, session => session.Connection.GetChecksAsync(schema, table, cancellationToken), cancellationToken);
 
+    public Task<Result<TablePermissionsInfo, DatabaseFailure>> GetTablePermissionsAsync(Guid sessionID, string schema, string table, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(GetTablePermissionsAsync), waitsForTurn: true, session => session.Connection.GetTablePermissionsAsync(schema, table, cancellationToken), cancellationToken);
+
+    public Result<TablePermissionsPreview, DatabaseFailure> PreviewTablePermissions(Guid sessionID, string schema, string table, IReadOnlyList<TablePermissionChange> changes)
+    {
+        if (!_sessions.TryGetValue(sessionID, out var session) || session.Closed)
+            return SessionNotFound();
+
+        if (session.Info.Engine != EDatabaseEngine.PostgreSql)
+            return new DatabaseFailure(EDatabaseFailure.ExecutionFailed, Texts.Get("PermissionsNotSupported"));
+
+        return TablePermissionsPlanner.BuildPostgres(schema, table, changes).Map(statements => new TablePermissionsPreview(statements));
+    }
+
+    public Task<Result<int, DatabaseFailure>> ApplyTablePermissionsAsync(Guid sessionID, string schema, string table, IReadOnlyList<TablePermissionChange> changes, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(ApplyTablePermissionsAsync), waitsForTurn: true, async session =>
+        {
+            if (session.Info.Engine != EDatabaseEngine.PostgreSql)
+                return new DatabaseFailure(EDatabaseFailure.ExecutionFailed, Texts.Get("PermissionsNotSupported"));
+
+            if (session.Connection.Transaction == ETransactionState.Failed)
+                return TransactionFailed(session);
+
+            var planned = TablePermissionsPlanner.BuildPostgres(schema, table, changes);
+            if (planned.IsFailure)
+                return planned.Error;
+
+            return await InTheTransactionAsync(session, applied => applied.IsSuccess, () => session.Connection.ApplyTablePermissionsAsync(planned.Value, cancellationToken));
+        }, cancellationToken);
+
     public Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(Guid sessionID, string schema, string view, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetViewDefinitionAsync), waitsForTurn: true, session => session.Connection.GetViewDefinitionAsync(schema, view, cancellationToken), cancellationToken);
 
@@ -338,7 +371,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
                 : EditableSql.Read(sent, dialect);
             // RN-EXPORT-001 e 002: exportar executa o comando de novo, numa conexão à parte; só vale para a leitura só, pelo comando montado, que não gravou.
             var read = page.TotalRows is null && ReadOnlySql.ExportRefusal(sent, session.Info.Engine) is null;
-            var result = new ResultState(source, page.Columns, session.SchemaChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters);
+            var result = new ResultState(source, page.Columns, session.SchemaChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget);
             var withoutFullValue = result.Cells.Add(page);
             ReplaceResult(session, result);
 
@@ -469,8 +502,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             var dialect = DialectOf(session);
             sql = SqlText.RewriteDoubleQuotedLiterals(sql, dialect);
 
-            if (SqlText.HasSeveralStatements(sql, dialect))
-                return new DatabaseFailure(EDatabaseFailure.MultipleStatementsNotSupported, VariableSeveralStatementsMessage);
+            // O EXPLAIN só alcança o primeiro comando: o que viesse depois do `;` seria executado.
+            if (ReadOnlySql.HasSeveralStatements(sql, session.Info.Engine))
+                return new DatabaseFailure(EDatabaseFailure.MultipleStatementsNotSupported, ExplainSeveralStatementsMessage);
 
             if (SqlText.IsTransactionControl(sql, dialect))
                 return new DatabaseFailure(EDatabaseFailure.TransactionControlNotSupported, "Comandos de controle de transação não têm plano de execução.");
@@ -478,13 +512,14 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             if (QueryParameterRules.Refusal(sql, session.Info.Engine, parameters, "params") is { } invalid)
                 return invalid;
 
-            if (readOnly && options.Analyze && ReadOnlySql.Refusal(sql, session.Info.Engine) is { } reason)
+            // RN-PROT-002: com e sem ANALYZE, porque é o texto que diz se o EXPLAIN alcança tudo o que o banco vai ler.
+            if (readOnly && ReadOnlySql.Refusal(sql, session.Info.Engine) is { } reason)
                 return new DatabaseFailure(EDatabaseFailure.ConnectionReadOnly, ReadOnlySql.Message(reason));
 
             return await InTheTransactionAsync(
                 session,
                 _ => false,
-                () => session.Connection.ExplainAsync(sql, options, readOnly || !options.Analyze, parameters, cancellationToken));
+                () => session.Connection.ExplainAsync(sql, options, readOnly, parameters, cancellationToken));
         }, cancellationToken);
 
     public string? FilterRefusal(Guid sessionID, string? filter)
@@ -605,7 +640,10 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         return UnitResult.Success<DatabaseFailure>();
     }
 
-    public async Task<Result<EditTarget, DatabaseFailure>> GetEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, CancellationToken cancellationToken)
+    public Task<Result<EditTarget, DatabaseFailure>> GetEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, CancellationToken cancellationToken)
+        => GetEditTargetAsync(sessionID, resultID, catalogSessionID, virtualKeys: null, cancellationToken);
+
+    public async Task<Result<EditTarget, DatabaseFailure>> GetEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, IReadOnlyList<VirtualTableKey>? virtualKeys, CancellationToken cancellationToken)
     {
         if (!_sessions.TryGetValue(sessionID, out var session))
             return SessionNotFound();
@@ -614,7 +652,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (result.IsFailure)
             return result.Error;
 
-        return await TargetOfAsync(session, result.Value, catalogSessionID, keep: true, cancellationToken);
+        return await TargetOfAsync(session, result.Value, catalogSessionID, keep: true, virtualKeys, cancellationToken);
     }
 
     public async Task<Result<EditTarget, DatabaseFailure>> GetReadOnlyEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, string reason, CancellationToken cancellationToken)
@@ -626,7 +664,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (result.IsFailure)
             return result.Error;
 
-        return (await TargetOfAsync(session, result.Value, catalogSessionID, keep: false, cancellationToken)).Map(target => EditTargetResolver.ReadOnly(target, reason));
+        return (await TargetOfAsync(session, result.Value, catalogSessionID, keep: false, virtualKeys: null, cancellationToken)).Map(target => EditTargetResolver.ReadOnly(target, reason));
     }
 
     public async Task<Result<EditPreview, DatabaseFailure>> PreviewEditsAsync(Guid sessionID, Guid resultID, IReadOnlyList<EditChange> changes, CancellationToken cancellationToken)
@@ -643,7 +681,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             return whole.Error;
 
         var result = found.Value;
-        var target = await TargetOfAsync(session, result, catalogSessionID: null, keep: true, cancellationToken);
+        var target = await TargetOfAsync(session, result, catalogSessionID: null, keep: true, virtualKeys: null, cancellationToken);
         if (target.IsFailure)
             return target.Error;
 
@@ -699,7 +737,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             // RN-TX-003: no Commit manual, o "Salvar" que deu certo conta um comando.
             var saved = await InTheTransactionAsync(session, applied => applied.IsSuccess, () => session.Connection.ApplyEditsAsync(tables, expected.Value.OneAtATime, whole.Value is not null, catalogs =>
             {
-                var now = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs);
+                var now = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs, result.VirtualKeys);
                 if (now.IsFailure || !EditTargetResolver.Same(expected.Value, now.Value))
                     return Result.Failure<EditPlan, DatabaseFailure>(TableChanged(expected.Value, now));
 
@@ -746,7 +784,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             // RN-TX-012: no Commit manual a contagem roda na transação da aba e vê o que ela gravou.
             return await InTheTransactionAsync(session, _ => false, () => session.Connection.CountWholeColumnAsync(TablesOf(result), catalogs =>
             {
-                var now = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs);
+                var now = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs, result.VirtualKeys);
                 if (now.IsFailure || !EditTargetResolver.Same(expected.Value, now.Value))
                     return Result.Failure<WholeColumnPlan, DatabaseFailure>(TableChanged(expected.Value, now));
 
@@ -912,9 +950,12 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (described.IsFailure)
             return described.Error;
 
-        var resolved = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, described.Value);
+        var resolved = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, described.Value, result.VirtualKeys);
         if (resolved.IsSuccess)
+        {
+            result.Catalogs = described.Value;
             result.Target = resolved.Value;
+        }
 
         return resolved;
     }
@@ -1027,9 +1068,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// RN-EDIT-010: o alvo da edição de um resultado, consultado uma vez e guardado com ele. O resultado inteiro só leitura responde
     /// sem ir ao banco. Sem `keep` (o "Gerar SQL" numa conexão somente leitura, RN-GRADE-020), o alvo consultado não fica guardado; o que já estava, serve.
     /// </summary>
-    private async Task<Result<EditTarget, DatabaseFailure>> TargetOfAsync(Session session, ResultState result, Guid? catalogSessionID, bool keep, CancellationToken cancellationToken)
+    private async Task<Result<EditTarget, DatabaseFailure>> TargetOfAsync(Session session, ResultState result, Guid? catalogSessionID, bool keep, IReadOnlyList<VirtualTableKey>? virtualKeys, CancellationToken cancellationToken)
     {
-        if (result.Target is { } known)
+        if (virtualKeys is null && result.Target is { } known)
             return known;
 
         var dialect = DialectOf(session);
@@ -1037,12 +1078,41 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             return EditTargetResolver.Resolve(dialect, result.Source, result.Columns, null);
 
         var started = _timeProvider.GetTimestamp();
-        var catalog = await DescribeElsewhereAsync(session, TablesOf(result), catalogSessionID, cancellationToken);
-        var target = catalog.IsFailure ? catalog.Error : EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalog.Value);
+        IReadOnlyList<EditCatalogTable?> catalogs;
+        if (result.Catalogs is { } cachedCatalogs)
+        {
+            catalogs = cachedCatalogs;
+        }
+        else
+        {
+            var described = await DescribeElsewhereAsync(session, TablesOf(result), catalogSessionID, cancellationToken);
+            if (described.IsFailure)
+            {
+                Log(session, nameof(GetEditTargetAsync), started, described);
+                return described.Error;
+            }
+
+            catalogs = described.Value;
+            if (keep)
+                result.Catalogs = catalogs;
+        }
+
+        var activeVirtualKeys = virtualKeys is null
+            ? result.VirtualKeys
+            : virtualKeys.Count == 0
+                ? null
+                : virtualKeys;
+
+        var target = EditTargetResolver.Resolve(dialect, result.Source, result.Columns, catalogs, activeVirtualKeys);
         Log(session, nameof(GetEditTargetAsync), started, target);
 
         if (keep && target.IsSuccess)
+        {
+            if (virtualKeys is not null)
+                result.VirtualKeys = activeVirtualKeys;
+
             result.Target = target.Value;
+        }
 
         return target;
     }
@@ -1073,15 +1143,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         return limited.IsFailure ? limited.Error : await connection.DescribeEditTablesAsync(tables, describing.Token);
     }
 
-    /// <summary>RN-SQL-007: a operação leu uma página e deixou o cursor aberto, porque há mais linhas. É a única leitura que o temporizador conta.</summary>
-    private static bool LeftTheCursorOpen(object? value)
-        => value switch
-        {
-            QueryPage page => page.HasMore,
-            QueryOutcome outcome => outcome.Page?.HasMore ?? false,
-            _ => false
-        };
-
     /// <summary>As linhas lidas ou afetadas, para o log (RN-LOG-001).</summary>
     private static long CountRows(object? value)
         => value switch
@@ -1110,7 +1171,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     private static async Task ReleaseAsync(Session session)
     {
         session.Close();
-        session.IdleTimer.Dispose();
         await session.Connection.DisposeAsync();
     }
 
@@ -1180,7 +1240,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             {
                 if (_timeProvider.GetElapsedTime(started) >= CloseTimeout)
                 {
-                    session.IdleTimer.Dispose();
                     _ = Task.Run(() => session.Connection.DisposeAsync().AsTask());
                     _logger.Warning("Sessão {SessionID}: o comando não parou em {Seconds} s, e a conexão foi abandonada.", session.Info.ID, CloseTimeout.TotalSeconds);
 
@@ -1214,77 +1273,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         }
 
         _logger.Information("Sessão {SessionID} fechada.", session.Info.ID);
-    }
-
-    /// <summary>RN-SQL-007: cinco minutos sem leitura. Se há um comando rodando na sessão, é ele quem rearma ou fecha o cursor ao terminar.</summary>
-    private void OnCursorIdle(Session session)
-    {
-        if (session.Turn.Wait(0))
-            _ = CloseIdleCursorAsync(session);
-    }
-
-    private async Task CloseIdleCursorAsync(Session session)
-    {
-        using var turnEnd = new TurnEnd(session.Turn);
-
-        // O aviso pode chegar atrasado: depois de uma operação que fechou o cursor (sem cursor vigiado, não há o que fechar) ou de uma
-        // página que acabou de rearmar o temporizador (quem decide é a hora dessa leitura).
-        if (session.Closed || !session.CursorOpen)
-            return;
-
-        await CloseCursorIfIdleAsync(session);
-        await RemoveIfClosedAsync(session);
-    }
-
-    /// <summary>
-    /// RN-SQL-007, com a vez da sessão tomada e o cursor vigiado aberto: quem decide é a hora da última leitura, e não a do aviso nem a
-    /// da operação que acabou. O aviso pode chegar adiantado uns milissegundos em relação a esse relógio: antes da hora, o temporizador
-    /// volta a contar o que falta (sem isso, o aviso adiantado deixava o cursor aberto até a sessão fechar). Passada a hora, o cursor fecha.
-    /// </summary>
-    private async Task CloseCursorIfIdleAsync(Session session)
-    {
-        var idle = _timeProvider.GetElapsedTime(session.LastReadAt);
-        if (idle < QueryPaging.CursorIdleTimeout)
-        {
-            session.IdleTimer.Change(QueryPaging.CursorIdleTimeout - idle, Timeout.InfiniteTimeSpan);
-
-            return;
-        }
-
-        session.CursorOpen = false;
-        await session.Connection.CloseCursorAsync();
-        _logger.Information("Sessão {SessionID}: cursor fechado por tempo sem leitura.", session.Info.ID);
-    }
-
-    /// <summary>
-    /// RN-SQL-007, com a vez da sessão tomada, no fim de cada operação. Só a página que deixa o cursor aberto é leitura: o temporizador
-    /// recomeça a contar dela. Se a operação não leu e o cursor vigiado continua aberto na conexão, ela não chegou a ele (a recusa
-    /// antes de ir ao banco: a da conexão somente leitura, RN-PROT-002, o filtro, o controle de transação, mais de um comando; e
-    /// qualquer outra que venha a existir), e o prazo continua o da última leitura. Ele é conferido aqui, e não só deixado como estava:
-    /// o aviso que chegou enquanto esta operação tinha a vez desistiu, contando com ela (<see cref="OnCursorIdle"/>), e, se o prazo já
-    /// passou, o cursor fecha agora. O resto fechou o cursor (todo comando que vai ao banco fecha o anterior antes de ser enviado, e a
-    /// falha, o cancelamento e a queda da conexão também), e o temporizador para.
-    /// </summary>
-    private async Task WatchCursorAsync<T>(Session session, Result<T, DatabaseFailure> result)
-    {
-        if (result.IsSuccess && LeftTheCursorOpen(result.Value))
-        {
-            session.LastReadAt = _timeProvider.GetTimestamp();
-            session.CursorOpen = true;
-            session.IdleTimer.Change(QueryPaging.CursorIdleTimeout, Timeout.InfiniteTimeSpan);
-
-            return;
-        }
-
-        if (session.CursorOpen && session.Connection.HasOpenCursor)
-        {
-            await CloseCursorIfIdleAsync(session);
-
-            return;
-        }
-
-        session.CursorOpen = false;
-        session.IdleTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>
@@ -1359,7 +1347,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         var started = _timeProvider.GetTimestamp();
         var result = await work(session);
         Log(session, operation, started, result);
-        await WatchCursorAsync(session, result);
 
         // A tela recebe a resposta desta chamada (o erro do banco, quando a conexão caiu no meio dela); a seguinte já não encontra a sessão.
         await RemoveIfClosedAsync(session);
@@ -1437,17 +1424,6 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         /// <summary>A vez na conexão: um comando por vez.</summary>
         public SemaphoreSlim Turn { get; } = new(1, 1);
 
-        public ITimer IdleTimer { get; set; } = null!;
-
-        /// <summary>
-        /// O instante da última página que deixou o cursor aberto, pelo relógio do registro (RN-SQL-007). Os cinco minutos contam dele: a
-        /// operação que não leu (uma recusa antes de ir ao banco) não o muda.
-        /// </summary>
-        public long LastReadAt { get; set; }
-
-        /// <summary>Há um cursor aberto, que o temporizador da RN-SQL-007 vigia: uma página o abriu, e nenhuma operação depois dela o fechou.</summary>
-        public bool CursorOpen { get; set; }
-
         /// <summary>
         /// A sessão não atende mais ninguém, e a contagem em andamento para. O cancelamento roda em outra thread: ele fala com o banco, e
         /// quem chama pode ser a thread que fechou o cofre.
@@ -1478,7 +1454,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// <paramref name="source"/>: o alvo do "Gerar SQL" nela (RN-GRADE-020) e o da edição, quando ela deixa de ser somente leitura, saem dele. Quem recusa
     /// a edição na conexão somente leitura é a rota, pela opção de agora.
     /// </param>
-    private sealed class ResultState(ResultSource source, IReadOnlyList<QueryColumn> columns, int schemaChanges, EFilterApplied? filterApplied = null, bool read = false, string? readOnlyReason = null, string? sql = null, IReadOnlyList<QueryParameter>? parameters = null)
+    private sealed class ResultState(ResultSource source, IReadOnlyList<QueryColumn> columns, int schemaChanges, EFilterApplied? filterApplied = null, bool read = false, string? readOnlyReason = null, string? sql = null, IReadOnlyList<QueryParameter>? parameters = null, ResultCellsBudget? cellsBudget = null)
     {
         public bool Read => read;
 
@@ -1497,14 +1473,28 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         public int SchemaChanges => schemaChanges;
 
         private volatile EditTarget? _target;
+        private volatile IReadOnlyList<EditCatalogTable?>? _catalogs;
+        private volatile IReadOnlyList<VirtualTableKey>? _virtualKeys;
 
         public Guid ID { get; } = Guid.CreateVersion7();
 
-        public ResultCells Cells { get; } = new();
+        public ResultCells Cells { get; } = new(budget: cellsBudget);
 
         public ResultSource Source => source;
 
         public IReadOnlyList<QueryColumn> Columns => columns;
+
+        public IReadOnlyList<EditCatalogTable?>? Catalogs
+        {
+            get => _catalogs;
+            set => _catalogs = value;
+        }
+
+        public IReadOnlyList<VirtualTableKey>? VirtualKeys
+        {
+            get => _virtualKeys;
+            set => _virtualKeys = value;
+        }
 
         public ResultEditability Editability { get; } = (readOnlyReason ?? source.Reason) is { } reason ? ResultEditability.ReadOnly(reason) : ResultEditability.Unknown;
 

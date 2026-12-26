@@ -11,6 +11,7 @@ namespace Prism.Infrastructure.Journal.Services;
 internal sealed class JournalService : IJournalService, IDisposable
 {
     private const int MaxBatchSize = 200;
+    private const int MaxPendingWorks = 32_768;
     private static readonly TimeSpan FlushTimeoutOnLock = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RetentionCheckInterval = TimeSpan.FromHours(24);
 
@@ -59,7 +60,7 @@ internal sealed class JournalService : IJournalService, IDisposable
         var id = Interlocked.Increment(ref _nextId);
         session.InFlight[id] = (session.Generation, effectiveStart.StartedAt);
 
-        if (!session.Channel.Writer.TryWrite(new JournalWork.Write(new JournalBatchItem.Insert(id, session.Generation, effectiveStart))))
+        if (!TryEnqueue(session, new JournalWork.Write(new JournalBatchItem.Insert(id, session.Generation, effectiveStart))))
         {
             session.InFlight.TryRemove(id, out _);
 
@@ -85,7 +86,7 @@ internal sealed class JournalService : IJournalService, IDisposable
         var durationMs = end.DurationMs ?? Math.Max(0L, (long)(endedAt - inFlight.StartedAt).TotalMilliseconds);
         var effectiveEnd = end with { EndedAt = endedAt, DurationMs = durationMs };
 
-        session.Channel.Writer.TryWrite(new JournalWork.Write(new JournalBatchItem.Update(id, session.Generation, effectiveEnd)));
+        TryEnqueue(session, new JournalWork.Write(new JournalBatchItem.Update(id, session.Generation, effectiveEnd)));
     }
 
     public void AddRows(long id, long addedRows)
@@ -97,7 +98,7 @@ internal sealed class JournalService : IJournalService, IDisposable
         if (session is null || !session.AcceptingWrites || !_vaultService.IsUnlocked || _vaultService.Generation != session.Generation)
             return;
 
-        session.Channel.Writer.TryWrite(new JournalWork.Write(new JournalBatchItem.AddRows(id, session.Generation, addedRows)));
+        TryEnqueue(session, new JournalWork.Write(new JournalBatchItem.AddRows(id, session.Generation, addedRows)));
     }
 
     public void Record(JournalEntryStart start, JournalEntryEnd end)
@@ -113,7 +114,7 @@ internal sealed class JournalService : IJournalService, IDisposable
         var effectiveEnd = end with { EndedAt = endedAt, DurationMs = durationMs };
 
         var id = Interlocked.Increment(ref _nextId);
-        session.Channel.Writer.TryWrite(new JournalWork.Write(new JournalBatchItem.InsertCompleted(id, session.Generation, effectiveStart, effectiveEnd)));
+        TryEnqueue(session, new JournalWork.Write(new JournalBatchItem.InsertCompleted(id, session.Generation, effectiveStart, effectiveEnd)));
     }
 
     public Task<Result<JournalPage, EJournalError>> QueryAsync(JournalQuery query, CancellationToken cancellationToken = default)
@@ -456,13 +457,38 @@ internal sealed class JournalService : IJournalService, IDisposable
         }
     }
 
+    private static bool TryEnqueue(JournalSession session, JournalWork work)
+    {
+        if (session.Channel.Writer.TryWrite(work))
+            return true;
+
+        // Contrapressão leve quando o canal limitado atinge `MaxPendingWorks`: evita acumular centenas de milhares de comandos em RAM sem descartar registros.
+        while (session.AcceptingWrites && !session.Closed)
+        {
+            var waitTask = session.Channel.Writer.WaitToWriteAsync();
+            var canWrite = waitTask.IsCompletedSuccessfully ? waitTask.Result : waitTask.AsTask().GetAwaiter().GetResult();
+            if (!canWrite)
+                return false;
+
+            if (session.Channel.Writer.TryWrite(work))
+                return true;
+        }
+
+        return false;
+    }
+
     private static async Task FlushSessionAsync(JournalSession session, CancellationToken cancellationToken)
     {
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (session.Channel.Writer.TryWrite(new JournalWork.Flush(tcs)))
+        try
         {
+            await session.Channel.Writer.WriteAsync(new JournalWork.Flush(tcs), cancellationToken);
             await tcs.Task.WaitAsync(cancellationToken);
             return;
+        }
+        catch (ChannelClosedException)
+        {
+            // Canal já fechado durante o bloqueio do cofre: aguarda a conclusão do escritor abaixo.
         }
 
         if (session.WriterTask is not null)
@@ -486,7 +512,7 @@ internal sealed class JournalService : IJournalService, IDisposable
 
         public long Generation { get; } = generation;
 
-        public Channel<JournalWork> Channel { get; } = System.Threading.Channels.Channel.CreateUnbounded<JournalWork>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+        public Channel<JournalWork> Channel { get; } = System.Threading.Channels.Channel.CreateBounded<JournalWork>(new BoundedChannelOptions(MaxPendingWorks) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.Wait });
 
         public ConcurrentDictionary<long, (long Generation, DateTimeOffset StartedAt)> InFlight { get; } = new();
 

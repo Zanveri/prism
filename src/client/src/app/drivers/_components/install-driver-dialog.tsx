@@ -1,11 +1,11 @@
-import { useState, useSyncExternalStore } from "react";
+import { Fragment, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Button, Dialog, FormMessage, PackageIcon, useToast } from "@/components/ui";
 
 import { driversCopy } from "../_lib/drivers.copy";
 import { formatMegabytes } from "../_lib/drivers.model";
-import type { Driver } from "../_lib/drivers.schema";
+import { hasReadableLicenses, type Driver } from "../_lib/drivers.schema";
 import { createInstallFlow } from "../_lib/install-driver-flow";
 
 const copy = driversCopy.install;
@@ -23,8 +23,8 @@ type InstallDriverDialogViewProps = {
 };
 
 /**
- * O que o diálogo mostra (item C): o fabricante, a licença, o endereço do texto oficial dela, o tamanho e o
- * aviso do reinício. **O endereço é só texto**: o app não abre navegador nem navega para fora (RN-SHELL-001),
+ * O que o diálogo mostra (item C): o fabricante, a licença, o endereço do texto oficial dela, as licenças diferentes
+ * dos pacotes que vêm junto, o tamanho e o aviso do reinício. **O endereço é só texto**: o app não abre navegador nem navega para fora (RN-SHELL-001),
  * então não há `<a>`, `href`, `window.open` nem ponte nova no preload; a pessoa seleciona o texto ou usa
  * "Copiar link" e lê no navegador dela. O botão só é liberado com o aceite marcado (RN-DRIVER-003), e nunca sem a
  * licença (o catálogo a trouxe, em `https://`): não se aceita o que não se pode ler. Depois de uma recusa ele fica
@@ -34,7 +34,8 @@ type InstallDriverDialogViewProps = {
  */
 export function InstallDriverDialogView({ driver, accepted, pending, refusal, onAcceptedChange, onConfirm, onCopyLink, onClose }: InstallDriverDialogViewProps) {
   const { license } = driver;
-  const canConfirm = accepted && license !== null && !pending && refusal === null;
+  const readable = hasReadableLicenses(driver);
+  const canConfirm = accepted && readable && !pending && refusal === null;
 
   return (
     <Dialog
@@ -77,11 +78,24 @@ export function InstallDriverDialogView({ driver, accepted, pending, refusal, on
             </>
           )}
 
+          {/* RN-DRIVER-003: o que vem junto do driver com outra licença também é aceito aqui, então também se lê aqui. */}
+          {driver.dependencyLicenses.map((item) =>
+            item === null ? null : (
+              <Fragment key={item.url}>
+                <dt className="text-muted">{copy.dependencyLicense}</dt>
+                <dd className="flex min-w-0 flex-col items-start gap-1.5">
+                  <span className="break-words text-ink">{copy.dependencyLicenseOf(item.name, item.packages)}</span>
+                  <span className="rounded-md border border-border bg-panel px-2.5 py-1.5 font-mono text-sm break-all text-ink select-text">{item.url}</span>
+                </dd>
+              </Fragment>
+            ),
+          )}
+
           <dt className="text-muted">{copy.size}</dt>
           <dd className="text-ink">{driver.sizeBytes === null ? "—" : formatMegabytes(driver.sizeBytes)}</dd>
         </dl>
 
-        {license === null ? <FormMessage tone="error">{copy.noLicense}</FormMessage> : null}
+        {readable ? null : <FormMessage tone="error">{copy.noLicense}</FormMessage>}
 
         <FormMessage tone="warning">{copy.restartNotice}</FormMessage>
 
