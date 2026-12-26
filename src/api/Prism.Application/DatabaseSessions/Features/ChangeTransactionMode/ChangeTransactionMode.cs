@@ -23,7 +23,7 @@ public sealed record ChangeTransactionModeCommand : IRequest<Result<DatabaseSess
 
 internal sealed class ChangeTransactionModeHandler(IDatabaseSessionService databaseSessionService) : IRequestHandler<ChangeTransactionModeCommand, Result<DatabaseSessionDto, ApiErrorDto>>
 {
-    /// <summary>Os textos, no idioma do pedido: <c>ChangeTransactionMode.resx</c> (português) e as traduções ao lado.</summary>
+    /// <summary>Os textos, no idioma do pedido: <c>ChangeTransactionModeHandler.resx</c> (português) e as traduções ao lado.</summary>
     private static readonly ResourceManager Texts = new(typeof(ChangeTransactionModeHandler));
 
     public async Task<Result<DatabaseSessionDto, ApiErrorDto>> Handle(ChangeTransactionModeCommand request, CancellationToken cancellationToken)
