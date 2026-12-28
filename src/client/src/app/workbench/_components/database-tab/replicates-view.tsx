@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { AlertIcon, Button, DuplicateIcon, RefreshIcon, useToast } from "@/components/ui";
+import { Button, DuplicateIcon, RefreshIcon, useToast } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
 import { noticeOf } from "../../_lib/navigator-replicates";
-import { conflictText, dateText, filterReplicates, frequencyText, isReplicateActive, kindText, modeText, replicatesOfDatabase, scopeText, serversText, stateText, tablesText, tableText } from "../../_lib/replicates";
+import { conflictText, dateText, filterReplicates, frequencyText, kindText, modeText, replicatesOfDatabase, scopeText, serversText, tablesText, tableText } from "../../_lib/replicates";
 import { replicatesCopy as copy } from "../../_lib/replicates.copy";
 import type { Replicate, ReplicateParticipant, ReplicatesInfo } from "../../_lib/replicates.schema";
 import { useRefreshSlot, type RefreshSlot } from "../../_lib/tab-refresh";
@@ -13,20 +13,9 @@ import { levelView } from "../../_lib/table-structure";
 import { refreshReplicates, replicatesQuery } from "../../_lib/table-structure.service";
 import { workbenchCopy } from "../../_lib/workbench.copy";
 import { SqlViewer } from "../generate-sql/sql-viewer";
+import { ReplicateState } from "../replicate-state";
 
 const tabCopy = workbenchCopy.databaseTab;
-
-/** O estado, com um sinal quando pede atenção (RN-REPL-005): a cor sozinha não diz nada a quem não a distingue. */
-export function ReplicateState({ state }: { state: string | null }) {
-  if (isReplicateActive(state)) return <span>{stateText(state)}</span>;
-
-  return (
-    <span className="inline-flex items-center gap-1 font-medium text-accent">
-      <AlertIcon className="flex-none" />
-      {stateText(state)}
-    </span>
-  );
-}
 
 /** Os replicates do banco ou do servidor inteiro. */
 export type ReplicatesScope = "database" | "server";
