@@ -49,6 +49,8 @@ export const replicatesInfoSchema = z.object({
   configured: z.boolean(),
   /** Falso: o banco da sessão não tem log, e o Informix não deixa ler a replicação a partir dele (RN-REPL-004). */
   databaseLogged: z.boolean(),
+  /** Falso: a replicação está parada, e o que se vê é a definição. Nulo: o banco não disse. */
+  running: z.boolean().nullable(),
   server: text,
   replicates: z.array(replicateSchema),
 });

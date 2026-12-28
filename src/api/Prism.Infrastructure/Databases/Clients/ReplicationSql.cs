@@ -9,9 +9,9 @@ namespace Prism.Infrastructure.Databases.Clients;
 /// Pelo nome: identificador, nome, estado, se é mestre, de quem é sombra, regra de conflito, segunda regra, rotina, tipo da frequência, dias, horas,
 /// minutos, escopo, se grava a transação recusada, se grava a linha recusada, se dispara os gatilhos e se envia a linha inteira.
 /// </param>
-/// <param name="Participants">Nome do replicate, servidor, estado, modo, se aplica como o dono da tabela, banco, dono e tabela, pelo servidor.</param>
-/// <param name="Server">O grupo deste servidor.</param>
+/// <param name="Participants">Da definição, que existe também com a replicação parada: nome do replicate, servidor, estado, modo, se aplica como o dono da tabela, banco, dono e tabela, pelo servidor.</param>
+/// <param name="Servers">Os grupos que a replicação tem no ar: o nome e se é o deste servidor (0 ou 1). Parada, não há nenhum.</param>
 /// <param name="Dates">Identificador do replicate, criação e alteração, como texto.</param>
 /// <param name="Selects">Identificador do replicate, servidor e um pedaço do `SELECT` do participante, na ordem dos pedaços.</param>
 /// <param name="Sets">Nome do replicate e nome do conjunto, pelo conjunto.</param>
-internal sealed record ReplicationSql(string Status, string Replicates, string Participants, string Server, string Dates, string Selects, string Sets);
+internal sealed record ReplicationSql(string Status, string Replicates, string Participants, string Servers, string Dates, string Selects, string Sets);

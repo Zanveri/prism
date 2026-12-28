@@ -14,7 +14,7 @@ namespace Prism.UnitTesting.Databases;
 public sealed partial class AdoDatabaseConnectionTests
 {
     /// <summary>As consultas de um servidor com replicação, na ordem em que vão ao banco.</summary>
-    private static readonly string[] AllReplicationQueries = ["REPL STATUS", "REPL LIST", "REPL PARTICIPANTS", "REPL SERVER", "REPL DATES", "REPL SELECTS", "REPL SETS"];
+    private static readonly string[] AllReplicationQueries = ["REPL STATUS", "REPL LIST", "REPL PARTICIPANTS", "REPL SERVERS", "REPL DATES", "REPL SELECTS", "REPL SETS"];
 
     private async Task<IDatabaseConnection> OpenReplicatingAsync()
         => (await new ReplicatingConnection(_driver.Object, BeginProbe, () => _probeRoundTrip()).OpenAsync(CancellationToken.None)).Value;
@@ -34,7 +34,7 @@ public sealed partial class AdoDatabaseConnectionTests
             ["r_cliente", "g_matriz", "Active", "P", 1, "matriz", "loja", "cliente"],
             ["r_sombra", "g_matriz", "Inactive", "P", 0, "matriz", "loja", "cliente"]
         ];
-        _catalog["REPL SERVER"] = [["g_matriz"]];
+        _catalog["REPL SERVERS"] = [["g_filial", 0], ["g_matriz", 1]];
         _catalog["REPL DATES"] = [[65537, "2026-12-28 09:30:00", "2026-12-28 10:15:20"], [65538, "2026-12-28 11:00:00", null]];
         _catalog["REPL SELECTS"] = [[65537, "g_filial", "select id from"], [65537, "g_filial", " cliente"], [65537, "g_matriz", "select * from cliente"]];
         _catalog["REPL SETS"] = [["r_cliente", "diario"], ["r_cliente", "vendas"]];
@@ -56,6 +56,7 @@ public sealed partial class AdoDatabaseConnectionTests
         Assert.True(read.IsSuccess, read.IsFailure ? read.Error.Message : null);
         Assert.True(read.Value.Configured);
         Assert.True(read.Value.DatabaseLogged);
+        Assert.True(read.Value.Running);
         Assert.Equal("g_matriz", read.Value.Server);
         Assert.Equal(["r_cliente", "r_sombra"], read.Value.Replicates.Select(replicate => replicate.Name));
 
@@ -126,7 +127,7 @@ public sealed partial class AdoDatabaseConnectionTests
     {
         //Arrange
         SetUpReplicates();
-        _commandFailure = sql => sql is "REPL SERVER" or "REPL DATES" or "REPL SELECTS" or "REPL SETS" ? new FakeDatabaseException("No SELECT permission for repdef.") : null;
+        _commandFailure = sql => sql is "REPL SERVERS" or "REPL DATES" or "REPL SELECTS" or "REPL SETS" ? new FakeDatabaseException("No SELECT permission for repdef.") : null;
         var connection = await OpenReplicatingAsync();
 
         //Act
@@ -135,10 +136,31 @@ public sealed partial class AdoDatabaseConnectionTests
         //Assert
         Assert.True(read.IsSuccess, read.IsFailure ? read.Error.Message : null);
         Assert.Null(read.Value.Server);
+        Assert.Null(read.Value.Running);
         Assert.Equal(["r_cliente", "r_sombra"], read.Value.Replicates.Select(replicate => replicate.Name));
         Assert.All(read.Value.Replicates, replicate => Assert.Equal((null, null, null), (replicate.CreatedAt, replicate.ModifiedAt, replicate.Sets)));
         Assert.All(read.Value.Replicates.SelectMany(replicate => replicate.Participants), participant => Assert.Null(participant.Select));
         Assert.Equal(AllReplicationQueries, _sent);
+    }
+
+    /// <summary>RN-REPL-001: com a replicação parada não há servidor no ar, mas os replicates e os participantes continuam definidos.</summary>
+    [Trait("AdoDatabaseConnection", "GetReplicatesAsync")]
+    [Fact(DisplayName = "OK a replicação parada diz que está parada, com os replicates e os participantes")]
+    public async Task GetReplicates_ShouldSayTheReplicationIsStopped()
+    {
+        //Arrange
+        SetUpReplicates();
+        _catalog["REPL SERVERS"] = [];
+        var connection = await OpenReplicatingAsync();
+
+        //Act
+        var read = await connection.GetReplicatesAsync(CancellationToken.None);
+
+        //Assert
+        Assert.True(read.IsSuccess, read.IsFailure ? read.Error.Message : null);
+        Assert.False(read.Value.Running);
+        Assert.Null(read.Value.Server);
+        Assert.Equal([2, 1], read.Value.Replicates.Select(replicate => replicate.Participants.Count));
     }
 
     /// <summary>RN-REPL-003: a lista e os participantes são a resposta: recusados, a mensagem do banco chega à tela como veio.</summary>
@@ -211,6 +233,6 @@ public sealed partial class AdoDatabaseConnectionTests
     /// <summary>O banco de mentira com replicação, como o Informix.</summary>
     private sealed class ReplicatingConnection(DbConnection driver, Func<Exception?> beginProbe, Func<Exception?> probeRoundTrip) : FakeEngineConnection(driver, beginProbe, probeRoundTrip, Logger.None)
     {
-        protected override ReplicationSql? ReplicationSql => new("REPL STATUS", "REPL LIST", "REPL PARTICIPANTS", "REPL SERVER", "REPL DATES", "REPL SELECTS", "REPL SETS");
+        protected override ReplicationSql? ReplicationSql => new("REPL STATUS", "REPL LIST", "REPL PARTICIPANTS", "REPL SERVERS", "REPL DATES", "REPL SELECTS", "REPL SETS");
     }
 }

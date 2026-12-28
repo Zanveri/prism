@@ -32,6 +32,7 @@ public sealed class InformixReplicatesTests
     private ReplicatesInfo _before = null!;
     private ReplicatesInfo _beforeAsReader = null!;
     private ReplicatesInfo _replicates = null!;
+    private ReplicatesInfo _stopped = null!;
 
     private static string Script
     {
@@ -82,6 +83,22 @@ cdr suspend replicate --connect=informix r_horario";
         await TestContext.Progress.WriteLineAsync($"replicação ligada e replicates criados em {Stopwatch.GetElapsedTime(started).TotalSeconds:0.0} s");
 
         _replicates = Value(await ReadAsync(_settings));
+
+        // Parada só depois da leitura, e ligada de novo: as outras provas a querem no ar.
+        await InformixSingleton.PauseReplicationAsync();
+        _stopped = Value(await ReadAsync(_reader));
+        await InformixSingleton.ResumeReplicationAsync();
+    }
+
+    /// <summary>RN-REPL-001: com a replicação parada, a resposta diz isso, e os replicates continuam com os participantes e o `SELECT` deles, que a visão `syscdrpart` já não mostra.</summary>
+    [Test]
+    public void AStoppedReplication_StillReportsTheDefinition()
+    {
+        Assert.That(_replicates.Running, Is.True);
+        Assert.That(_stopped.Running, Is.False);
+        Assert.That(_stopped.Server, Is.Null);
+        Assert.That(JsonSerializer.Serialize(_stopped.Replicates.Select(replicate => replicate.Participants)), Is.EqualTo(JsonSerializer.Serialize(_replicates.Replicates.Select(replicate => replicate.Participants))));
+        Assert.That(_stopped.Replicates.SelectMany(replicate => replicate.Participants), Is.Not.Empty);
     }
 
     /// <summary>RN-REPL-001: antes de o servidor entrar numa replicação, as visões dela nem existem: a resposta diz isso, e não é erro, também para uma conta comum.</summary>
@@ -175,7 +192,7 @@ cdr suspend replicate --connect=informix r_horario";
     /// <summary>RN-REPL-004: do banco sem log o servidor recusa a leitura da replicação (-569): a resposta diz que o banco não tem log.</summary>
     [Test]
     public async Task FromADatabaseWithoutLog_SaysSo()
-        => Assert.That(JsonSerializer.Serialize(Value(await ReadAsync(await InformixSingleton.GetUnloggedSettingsAsync()))), Is.EqualTo(JsonSerializer.Serialize(new ReplicatesInfo(true, false, null, []))));
+        => Assert.That(JsonSerializer.Serialize(Value(await ReadAsync(await InformixSingleton.GetUnloggedSettingsAsync()))), Is.EqualTo(JsonSerializer.Serialize(new ReplicatesInfo(true, false, null, null, []))));
 
     /// <summary>RN-REPL-003: de um banco em outra localidade (UTF-8) a lista vem igual.</summary>
     [Test]

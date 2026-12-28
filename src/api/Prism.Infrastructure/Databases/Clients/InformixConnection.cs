@@ -368,11 +368,15 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                                                                           WHERE name = DBINFO('dbname')) AS properties
                                                                   ORDER BY properties.position"];
 
+    /// <summary>O grupo do participante, pela lista de servidores da definição; sem ele nela, o número do servidor.</summary>
+    private const string ParticipantServer = "TRIM(NVL(hosts.groupname, participants.servid || ''))";
+
     /// <summary>
     /// RN-REPL-001 a 004: os replicates da replicação (Enterprise Replication), das visões de `sysmaster` que toda conta lê. Elas só existem depois
     /// que o servidor entra numa replicação, e num banco sem log a leitura delas é recusada (erro -569): por isso a primeira pergunta, que lê só
     /// `sysdatabases` e `systables`, diz as duas coisas antes. Os nomes vêm completados com espaços (`TRIM`), e os replicates `_ifx_` são os que
-    /// o Informix cria para si. As datas e o `SELECT` do participante só existem em `syscdr`; o `SELECT` pode ter milhares de caracteres e vem em
+    /// o Informix cria para si. Os participantes vêm da definição, em `syscdr`: a visão `syscdrpart` só mostra os dos
+    /// servidores no ar, e com a replicação parada ela vem vazia. As datas e o `SELECT` também só existem em `syscdr`; o `SELECT` pode ter milhares de caracteres e vem em
     /// pedaços, porque o driver corta um `LVARCHAR` comprido.
     /// </summary>
     protected override ReplicationSql? ReplicationSql { get; } = new(
@@ -392,20 +396,23 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                          FROM sysmaster:syscdrrepl AS replicates
                         WHERE {IsNotInternal("replicates.replname")}
                         ORDER BY 2",
-        Participants: $@"SELECT TRIM(participants.replname) AS replicate_name, TRIM(participants.servername) AS server_name, TRIM(participants.partstate) AS participant_state,
-                                TRIM(participants.partmode) AS participant_mode, participants.usetabowner,
-                                TRIM(participants.dbsname) AS database_name, TRIM(participants.owner) AS owner_name, TRIM(participants.tabname) AS table_name
-                           FROM sysmaster:syscdrpart AS participants
-                          WHERE {IsNotInternal("participants.replname")}
+        Participants: $@"SELECT TRIM(definitions.repname) AS replicate_name, {ParticipantServer} AS server_name, TRIM(states.txt) AS participant_state,
+                                TRIM(participants.partmode) AS participant_mode, CASE WHEN BITAND(participants.flags, 4) = 4 THEN 1 ELSE 0 END AS as_table_owner,
+                                TRIM(participants.db) AS database_name, TRIM(participants.owner) AS owner_name, TRIM(participants.table) AS table_name
+                           FROM syscdr:partdef AS participants
+                           JOIN syscdr:repdef AS definitions ON definitions.repid = participants.repid
+                           LEFT JOIN syscdr:hostdef AS hosts ON hosts.servid = participants.servid
+                           LEFT JOIN sysmaster:flags_text AS states ON states.tabname = 'cdrstate' AND states.flags = participants.partstate
+                          WHERE {IsNotInternal("definitions.repname")}
                           ORDER BY 1, 2",
-        Server: "SELECT TRIM(servers.servername) AS server_name FROM sysmaster:syscdrserver AS servers WHERE servers.connstate = 'L'",
+        Servers: "SELECT TRIM(servers.servername) AS server_name, CASE WHEN servers.connstate = 'L' THEN 1 ELSE 0 END AS is_local FROM sysmaster:syscdrserver AS servers",
         Dates: $@"SELECT definitions.repid, TO_CHAR(definitions.create_time, '%Y-%m-%d %H:%M:%S') AS created_at, TO_CHAR(definitions.modify_time, '%Y-%m-%d %H:%M:%S') AS modified_at
                     FROM syscdr:repdef AS definitions
                    WHERE {IsNotInternal("definitions.repname")}",
-        Selects: $@"SELECT participants.repid, TRIM(servers.servername) AS server_name, SUBSTR(participants.selecstmt, pieces.piece * {SelectPieceCharacters} + 1, {SelectPieceCharacters}) AS select_piece, pieces.piece
+        Selects: $@"SELECT participants.repid, {ParticipantServer} AS server_name, SUBSTR(participants.selecstmt, pieces.piece * {SelectPieceCharacters} + 1, {SelectPieceCharacters}) AS select_piece, pieces.piece
                       FROM syscdr:partdef AS participants
                       JOIN syscdr:repdef AS definitions ON definitions.repid = participants.repid
-                      JOIN sysmaster:syscdrserver AS servers ON servers.servid = participants.servid
+                      LEFT JOIN syscdr:hostdef AS hosts ON hosts.servid = participants.servid
                       JOIN TABLE(SET{{{string.Join(", ", Enumerable.Range(0, SelectPieces))}}}) AS pieces(piece) ON pieces.piece * {SelectPieceCharacters} < LENGTH(participants.selecstmt)
                      WHERE {IsNotInternal("definitions.repname")}
                      ORDER BY 1, 2, 4",

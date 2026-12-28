@@ -177,7 +177,7 @@ public abstract class IbmDatabaseSessionsTests
         Assert.That(Names(diagram.GetProperty("tables")), Is.SupersetOf(new[] { Name("cliente"), Name("pedido"), "O'Brien \"x\"" }));
         Assert.That(Names(diagram.GetProperty("foreignKeys")), Is.EqualTo(new[] { Name("fk_pedido_cliente") }));
         Assert.That(properties.GetArrayLength(), Is.GreaterThan(1));
-        Assert.That(replicates.GetRawText(), hasReplicates ? Is.EqualTo("""{"configured":false,"databaseLogged":true,"server":null,"replicates":[]}""") : Does.Contain("SQL_EXECUTION_FAILED"));
+        Assert.That(replicates.GetRawText(), hasReplicates ? Is.EqualTo("""{"configured":false,"databaseLogged":true,"running":null,"server":null,"replicates":[]}""") : Does.Contain("SQL_EXECUTION_FAILED"));
         Assert.That(objectNames.EnumerateObject().Select(property => property.Name), Is.EqualTo(new[] { "schemas", "truncated" }));
         Assert.That(objectNames.GetProperty("truncated").GetBoolean(), Is.False);
         Assert.That(objectNames.GetProperty("schemas").EnumerateArray().Select(item => item.EnumerateObject().Select(property => property.Name)), Is.All.EqualTo(new[] { "name", "isSystem", "tables", "views" }));

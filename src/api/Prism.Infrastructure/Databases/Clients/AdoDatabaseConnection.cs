@@ -1810,7 +1810,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             return ReplicatesInfo.NotConfigured;
 
         if (!status.Value[0].Logged)
-            return new ReplicatesInfo(true, false, null, []);
+            return new ReplicatesInfo(true, false, null, null, []);
 
         var replicates = await QueryAsync(nameof(GetReplicatesAsync), EDatabaseFailure.ExecutionFailed, sql.Replicates, [], ReadReplicate, cancellationToken);
         if (replicates.IsFailure)
@@ -1820,7 +1820,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (participants.IsFailure)
             return participants.Error;
 
-        var servers = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Server, reader => FilledText(reader, 0), cancellationToken);
+        var servers = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Servers, reader => (Name: FilledText(reader, 0), Local: Flag(reader, 1)), cancellationToken);
         if (servers.IsFailure)
             return servers.Error;
 
@@ -1841,7 +1841,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         var setsByReplicate = sets.Value?.ToLookup(row => row.Replicate, row => row.Set, StringComparer.Ordinal);
         var participantsByReplicate = participants.Value.ToLookup(row => row.Replicate, row => row.Participant, StringComparer.Ordinal);
 
-        return new ReplicatesInfo(true, true, servers.Value?.FirstOrDefault(), [.. replicates.Value.Select(replicate => replicate with
+        return new ReplicatesInfo(true, true, servers.Value is null ? null : servers.Value.Count > 0, servers.Value?.FirstOrDefault(row => row.Local).Name, [.. replicates.Value.Select(replicate => replicate with
         {
             CreatedAt = datesByID?.GetValueOrDefault(replicate.ID).Created,
             ModifiedAt = datesByID?.GetValueOrDefault(replicate.ID).Modified,

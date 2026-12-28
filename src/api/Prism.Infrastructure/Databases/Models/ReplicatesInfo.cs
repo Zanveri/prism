@@ -6,11 +6,12 @@ namespace Prism.Infrastructure.Databases.Models;
 /// </summary>
 /// <param name="Configured">Se o servidor usa replicação. Sem ela não há o que ler, e isso não é erro.</param>
 /// <param name="DatabaseLogged">RN-REPL-004: se o banco da sessão tem log. Sem log ele não participa de replicação, e o servidor recusa a leitura a partir dele.</param>
+/// <param name="Running">RN-REPL-001: se a replicação está no ar. Parada, o que se lê é a definição, e nada é enviado; nulo quando o banco não o diz a esta conta.</param>
 /// <param name="Server">O grupo com que este servidor participa da replicação; nulo quando o banco não o diz a esta conta.</param>
 /// <param name="Replicates">Os do servidor inteiro, pelo nome; os que o próprio Informix cria para si (`_ifx_`) não entram.</param>
-public sealed record ReplicatesInfo(bool Configured, bool DatabaseLogged, string? Server, IReadOnlyList<ReplicateInfo> Replicates)
+public sealed record ReplicatesInfo(bool Configured, bool DatabaseLogged, bool? Running, string? Server, IReadOnlyList<ReplicateInfo> Replicates)
 {
-    public static readonly ReplicatesInfo NotConfigured = new(false, true, null, []);
+    public static readonly ReplicatesInfo NotConfigured = new(false, true, null, null, []);
 }
 
 /// <param name="State">Como o banco o escreve (`Active`, `Inactive`, `Suspend`...).</param>

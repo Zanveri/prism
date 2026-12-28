@@ -87,7 +87,7 @@ const replicate = (name: string, state: string, database: string) => ({
   ...{ ats: false, ris: false, fireTriggers: false, fullRow: true, createdAt: null, modifiedAt: null, sets: null },
   participants: [{ server: "g_matriz", state, mode: "P", asTableOwner: false, database, owner: "dono", table: "cliente", select: null }],
 });
-const info = { configured: true, databaseLogged: true, server: "g_matriz", replicates: [replicate("r_cliente", "Active", "loja"), replicate("r_filial", "Suspend", "filial")] };
+const info = { configured: true, databaseLogged: true, running: true, server: "g_matriz", replicates: [replicate("r_cliente", "Active", "loja"), replicate("r_filial", "Suspend", "filial")] };
 
 const databaseKey = (id: string, database?: string) => navKey({ type: "database", connectionId: id, ...inDatabase(database) });
 const groupKey = (id: string, database?: string) => navKey({ type: "replicates", connectionId: id, ...inDatabase(database) });

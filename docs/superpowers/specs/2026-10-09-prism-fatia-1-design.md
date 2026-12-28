@@ -13803,11 +13803,15 @@ aparecia como se fosse solta.
 só no Informix. É só ver: nada se cria, se inicia, se para nem se suspende.
 
 - **RN-REPL-001.** `GET api/user/database-sessions/{id}/replicates` devolve
-  `{ configured, databaseLogged, server, replicates }`: se o servidor usa replicação, se o banco da sessão tem log, o nome
-  do grupo deste servidor nela e a lista dos replicates do SERVIDOR, em ordem de nome, com os participantes de cada um.
+  `{ configured, databaseLogged, running, server, replicates }`: se o servidor usa replicação, se o banco da sessão tem log,
+  se a replicação está no ar, o nome do grupo deste servidor nela e a lista dos replicates do SERVIDOR, em ordem de nome, com
+  os participantes de cada um.
   - A leitura é do catálogo do próprio Informix (`sysmaster` e `syscdr`), numa vez só da sessão, sem o comando `cdr` e sem
     acesso ao sistema do servidor.
   - O servidor sem replicação não é erro: `configured` falso e a lista vazia.
+  - A replicação parada (o `cdr stop`, ou o servidor que subiu sem ligá-la) também não: os replicates, os participantes e o
+    `SELECT` vêm da definição, que continua lá, `running` é falso e a vista da aba do banco avisa: "A replicação está parada
+    neste servidor: nada é enviado nem recebido. O que aparece aqui é a definição de cada replicate.".
   - Só no Informix. Nos outros bancos a rota recusa com 422 `SQL_EXECUTION_FAILED`, sem ir ao banco, e a tela não a
     oferece.
   - Os replicates internos do Informix (os que ele cria para a própria replicação, com nome em `_ifx_`) não aparecem.

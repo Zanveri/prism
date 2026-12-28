@@ -254,7 +254,7 @@ describe("StructureView: os replicates da tabela, só no Informix (RN-REPL-008)"
     ...{ ats: false, ris: false, fireTriggers: false, fullRow: true, createdAt: null, modifiedAt: null, sets: null, participants },
   });
   const info = (over: Partial<ReplicatesInfo> = {}): ReplicatesInfo => ({
-    ...{ configured: true, databaseLogged: true, server: "g_matriz" },
+    ...{ configured: true, databaseLogged: true, running: true, server: "g_matriz" },
     replicates: [replicate("r_pedidos", [participant("g_matriz", "matriz"), participant("g_filial", "filial")]), replicate("r_clientes", [participant("g_matriz", "matriz", "clientes")])],
     ...over,
   });

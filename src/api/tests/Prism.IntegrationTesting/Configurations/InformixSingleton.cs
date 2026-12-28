@@ -122,6 +122,11 @@ public static class InformixSingleton
 cdr define server --connect=informix --init {ReplicationGroup}
 {script}");
 
+    /// <summary>Para a replicação sem apagar nada dela (`cdr stop`), como num servidor que subiu sem ligá-la.</summary>
+    public static Task PauseReplicationAsync() => RunShellAsync("cdr stop --connect=informix");
+
+    public static Task ResumeReplicationAsync() => RunShellAsync("cdr start --connect=informix");
+
     /// <summary>Apaga os bancos do teste, tira o servidor da replicação (o que apaga o `syscdr`) e devolve o `sqlhosts` ao que era.</summary>
     public static Task StopReplicationAsync(params string[] databases)
         => RunShellAsync($@"cdr delete server --connect=informix {ReplicationGroup}

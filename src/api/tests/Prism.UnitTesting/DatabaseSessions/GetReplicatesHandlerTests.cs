@@ -18,7 +18,7 @@ public sealed class GetReplicatesHandlerTests
         //Arrange
         var cancellationToken = new CancellationToken();
         var sessionID = Guid.CreateVersion7();
-        var value = new ReplicatesInfo(true, true, "g_matriz", []);
+        var value = new ReplicatesInfo(true, true, true, "g_matriz", []);
         _databaseSessionService.Setup(s => s.GetReplicatesAsync(sessionID, cancellationToken)).ReturnsAsync(Result.Success<ReplicatesInfo, DatabaseFailure>(value));
         var handler = new GetReplicatesHandler(_databaseSessionService.Object);
 

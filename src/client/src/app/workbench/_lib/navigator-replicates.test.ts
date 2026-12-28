@@ -12,7 +12,7 @@ const participant = (database: string) => ({ server: "g_matriz", state: "Active"
 const infoOf = (over: Partial<Record<keyof ReplicatesInfo, unknown>> = {}): ReplicatesInfo =>
   replicatesInfoSchema.parse({
     configured: true,
-    databaseLogged: true,
+    databaseLogged: true, running: true,
     server: "g_matriz",
     replicates: [
       { id: 2, name: "r_pedido", state: "Suspend", databases: ["loja", "filial"] },

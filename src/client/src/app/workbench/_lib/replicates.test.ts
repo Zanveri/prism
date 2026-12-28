@@ -140,7 +140,7 @@ describe("a resposta da API (RN-REPL-003)", () => {
   it("aceita o que veio nulo e o que nem veio", () => {
     const parsed = replicatesInfoSchema.parse({
       configured: true,
-      databaseLogged: true,
+      databaseLogged: true, running: true,
       server: null,
       replicates: [{ id: 1, name: "r", state: null, master: false, frequency: {}, ats: false, ris: false, fireTriggers: false, fullRow: true, participants: [{ server: "g", asTableOwner: false }] }],
     });

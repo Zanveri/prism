@@ -13,7 +13,7 @@ import { ReplicatesBody } from "./replicates-view";
 
 const info = replicatesInfoSchema.parse({
   configured: true,
-  databaseLogged: true,
+  databaseLogged: true, running: true,
   server: "g_matriz",
   replicates: ["r_cliente", "r_pedido"].map((name, id) => ({ id, name, state: "Active", master: false, frequency: { type: "C" }, ats: false, ris: false, fireTriggers: false, fullRow: true, participants: [{ server: "g_matriz", asTableOwner: false, database: "loja", table: name }] })),
 });

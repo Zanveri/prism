@@ -84,6 +84,12 @@ export function ReplicatesBody({ info, databaseName, scope, onScopeChange, filte
         </Button>
       </div>
 
+      {notice === null && info.running === false ? (
+        <p role="status" className="flex-none border-b border-border px-3 py-1.5 text-xs text-warning">
+          {copy.stopped}
+        </p>
+      ) : null}
+
       {notice !== null ? (
         <p className="p-4 text-muted">{notice}</p>
       ) : (

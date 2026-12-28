@@ -24,7 +24,7 @@ vi.mock("./database-sessions.service", async (importOriginal) => {
   };
 });
 
-const info = { configured: true, databaseLogged: true, server: "g_matriz", replicates: [] };
+const info = { configured: true, databaseLogged: true, running: true, server: "g_matriz", replicates: [] };
 const ok = <T>(data: T) => Promise.resolve({ ok: true as const, data });
 const lost = () => Promise.resolve({ ok: false as const, error: { status: 404, code: "DATABASE_SESSION_NOT_FOUND", title: "Sessão não encontrada.", detail: null, errors: null, extensions: {} } });
 

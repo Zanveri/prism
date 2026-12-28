@@ -27,7 +27,7 @@ const replicate = (name: string, over: object = {}) => ({
 const infoOf = (over: object = {}): ReplicatesInfo =>
   replicatesInfoSchema.parse({
     configured: true,
-    databaseLogged: true,
+    databaseLogged: true, running: true,
     server: "g_matriz",
     replicates: [replicate("r_cliente"), replicate("r_pedido", { state: "Suspend", master: true, conflictRule: "T", frequency: { type: "I", minutes: 30 }, participants: [participant("g_matriz", "estoque", { table: "pedido" })] })],
     ...over,
@@ -91,6 +91,22 @@ describe("a lista", () => {
     expect(none).not.toContain("<input");
     expect(none).toContain("Atualizar");
     expect(text(draw({ info: infoOf({ configured: false, databaseLogged: false, server: null, replicates: [] }) }))).toContain("Este banco não tem log");
+  });
+});
+
+describe("a replicação parada (RN-REPL-001)", () => {
+  const stopped = "A replicação está parada neste servidor";
+
+  it("avisa que nada é enviado, com a lista à mostra", () => {
+    const shown = text(draw({ info: infoOf({ running: false, server: null }) }));
+    expect(shown).toContain(stopped);
+    expect(shown).toContain("r_cliente");
+  });
+
+  it("no ar, ou sem o banco dizer, não avisa nada; sem replicação, basta a frase dela", () => {
+    expect(text(draw())).not.toContain(stopped);
+    expect(text(draw({ info: infoOf({ running: null }) }))).not.toContain(stopped);
+    expect(text(draw({ info: infoOf({ configured: false, running: false, server: null, replicates: [] }) }))).not.toContain(stopped);
   });
 });
 
