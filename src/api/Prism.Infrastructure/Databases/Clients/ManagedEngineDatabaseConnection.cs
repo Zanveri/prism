@@ -186,7 +186,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                 FROM ALL_CONSTRAINTS cons
                                                                 JOIN ALL_CONS_COLUMNS cols ON cols.OWNER = cons.OWNER AND cols.CONSTRAINT_NAME = cons.CONSTRAINT_NAME
                                                                WHERE cons.OWNER = c.OWNER AND cons.TABLE_NAME = c.TABLE_NAME AND cons.CONSTRAINT_TYPE = 'P' AND cols.COLUMN_NAME = c.COLUMN_NAME) THEN 1 ELSE 0 END AS is_primary_key,
-                                            NVL(c.COLUMN_ID, c.INTERNAL_COLUMN_ID) AS column_position,
+                                            ROW_NUMBER() OVER (ORDER BY c.COLUMN_ID, c.INTERNAL_COLUMN_ID) AS column_position,
                                             c.DATA_DEFAULT AS default_value,
                                             CASE WHEN c.VIRTUAL_COLUMN = 'YES' THEN '{ColumnGeneration.Always}'
                                                  WHEN c.IDENTITY_COLUMN = 'YES' THEN (SELECT CASE i.GENERATION_TYPE WHEN 'ALWAYS' THEN '{ColumnGeneration.Always}' ELSE '{ColumnGeneration.ByDefault}' END

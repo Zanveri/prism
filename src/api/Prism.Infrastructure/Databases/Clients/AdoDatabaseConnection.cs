@@ -2276,7 +2276,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     private static ColumnInfo ReadColumn(DbDataReader reader)
     {
         // RN-EDIT-025: a consulta do banco que tem coluna oculta a diz na última coluna, que se chama `is_hidden`.
-        var saysHidden = reader.GetName(reader.FieldCount - 1).Equals("is_hidden", StringComparison.OrdinalIgnoreCase);
+        var saysHidden = string.Equals(reader.GetName(reader.FieldCount - 1), "is_hidden", StringComparison.OrdinalIgnoreCase);
         var count = saysHidden ? reader.FieldCount - 1 : reader.FieldCount;
         var comment = count > 7 ? NullableText(reader, 7) : null;
         if (string.IsNullOrWhiteSpace(comment))

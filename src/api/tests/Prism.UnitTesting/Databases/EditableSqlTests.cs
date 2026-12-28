@@ -152,6 +152,24 @@ public sealed class EditableSqlTests
         Assert.Equal("pedido", Assert.Single(source.Tables).Name.Name);
     }
 
+    /// <summary>RN-EDIT-025: o banco que guarda o nome como foi escrito o tem de procurar assim: em maiúsculas, o catálogo do ClickHouse não achava a tabela, nem o do SQL Server a coluna.</summary>
+    [Trait("EditableSql", "Read")]
+    [Theory(DisplayName = "OK o nome sem aspas fica como foi escrito nos bancos que não o trocam")]
+    [InlineData((int)ESqlDialect.MySql)]
+    [InlineData((int)ESqlDialect.SqlServer)]
+    [InlineData((int)ESqlDialect.Sqlite)]
+    [InlineData((int)ESqlDialect.DuckDb)]
+    [InlineData((int)ESqlDialect.ClickHouse)]
+    public void Read_ShouldKeepUnquotedNamesAsWritten(int dialect)
+    {
+        //Act
+        var source = EditableSql.Read("SELECT p.Situacao FROM Loja.Pedido p", (ESqlDialect)dialect);
+
+        //Assert
+        Assert.Equal(("Loja", "Pedido", "p"), (source.Tables[0].Name.Schema, source.Tables[0].Name.Name, source.Tables[0].Alias));
+        Assert.Equal("Situacao", Assert.IsType<SelectItem.Column>(Assert.Single(source.Items!)).Name);
+    }
+
     [Trait("EditableSql", "Read")]
     [Fact(DisplayName = "OK o nome sem aspas vai para as minúsculas no PostgreSQL e no Informix, e para as maiúsculas no Db2")]
     public void Read_ShouldFoldUnquotedNamesAsEachDatabase()

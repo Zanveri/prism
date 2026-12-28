@@ -430,7 +430,8 @@ internal static class EditableSql
 
     /// <summary>
     /// O nome como o banco o guarda: entre aspas, como está; sem aspas, em minúsculas no PostgreSQL (só as letras do ASCII, como ele
-    /// faz num banco UTF-8) e no Informix, e em maiúsculas no Db2.
+    /// faz num banco UTF-8) e no Informix, em maiúsculas no Db2, no Oracle e no Firebird, e como foi escrito nos que não o trocam
+    /// (MySQL, SQL Server, SQLite, DuckDB e ClickHouse).
     /// </summary>
     private static string Fold(Token token, ESqlDialect dialect)
     {
@@ -439,9 +440,9 @@ internal static class EditableSql
 
         return dialect switch
         {
-            _ when dialect.UsesDb2Rules() => token.Text.ToUpperInvariant(),
+            ESqlDialect.MySql or ESqlDialect.SqlServer or ESqlDialect.Sqlite or ESqlDialect.DuckDb or ESqlDialect.ClickHouse => token.Text,
             ESqlDialect.Informix => token.Text.ToLowerInvariant(),
-            ESqlDialect.MySql => token.Text,
+            _ when dialect.UsesDb2Rules() => token.Text.ToUpperInvariant(),
             _ => string.Create(token.Text.Length, token.Text, (characters, text) =>
             {
                 for (var index = 0; index < text.Length; index++)
