@@ -17,6 +17,7 @@ export const routineTabCopyEn: RoutineTabCopy = {
   unknown: "—",
   code: "Code",
   codeLabel: (name: string) => `Code of ${name}`,
+  signatureChanged: (signature: string) => `The routine changed in the database after this tab was opened. It is now ${signature}.`,
   missing: {
     external: "The database does not store the code of this routine: it is an external program.",
     encrypted: "The code of this routine is encrypted in the database and cannot be shown.",

@@ -21,6 +21,7 @@ const pt = {
   unknown: "—",
   code: "Código",
   codeLabel: (name: string) => `Código de ${name}`,
+  signatureChanged: (signature: string) => `A rotina mudou no banco depois que esta aba abriu. Agora ela é ${signature}.`,
   // RN-ROTINA-004: o motivo no lugar do código.
   missing: {
     external: "O banco não guarda o código desta rotina: ela é um programa externo.",

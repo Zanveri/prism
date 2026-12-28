@@ -17,6 +17,7 @@ export const routineTabCopyEs: RoutineTabCopy = {
   unknown: "—",
   code: "Código",
   codeLabel: (name: string) => `Código de ${name}`,
+  signatureChanged: (signature: string) => `La rutina cambió en la base de datos después de abrir esta pestaña. Ahora es ${signature}.`,
   missing: {
     external: "La base de datos no guarda el código de esta rutina: es un programa externo.",
     encrypted: "El código de esta rutina está cifrado en la base de datos y no se puede mostrar.",

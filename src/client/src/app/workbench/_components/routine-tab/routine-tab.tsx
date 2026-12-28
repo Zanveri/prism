@@ -68,6 +68,8 @@ export function RoutineParameters({ parameters }: { parameters: readonly Routine
 
 export type RoutineBodyProps = {
   routine: Routine;
+  /** A assinatura que a aba tem no cabeçalho, a de quando ela abriu. */
+  openedSignature?: string | null;
   engine: Engine | undefined;
   fetching: boolean;
   onRefresh: () => void;
@@ -77,8 +79,10 @@ export type RoutineBodyProps = {
 };
 
 /** O que a aba mostra com a rotina na mão (RN-ROTINA-006): a barra, a descrição, os parâmetros e o código ou, sem ele, o motivo (RN-ROTINA-004). */
-export function RoutineBody({ routine, engine, fetching, onRefresh, onCopy, onOpenQuery, codeRef }: RoutineBodyProps) {
+export function RoutineBody({ routine, openedSignature = null, engine, fetching, onRefresh, onCopy, onOpenQuery, codeRef }: RoutineBodyProps) {
   const { definition } = routine;
+  // A rotina recriada com outros parâmetros, ou outra com o mesmo nome que ficou no lugar dela: o cabeçalho é o de antes, e a aba o diz.
+  const signatureNow = openedSignature !== null && routine.signature !== openedSignature ? routine.signature : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -111,6 +115,11 @@ export function RoutineBody({ routine, engine, fetching, onRefresh, onCopy, onOp
         </div>
       </div>
 
+      {signatureNow === null ? null : (
+        <p role="status" className="flex-none border-b border-border px-3 py-1.5 text-xs text-warning">
+          {copy.signatureChanged(signatureNow)}
+        </p>
+      )}
       {routine.comment === null ? null : <p className="max-h-24 flex-none overflow-auto border-b border-border px-3 py-1.5 text-xs whitespace-pre-wrap text-muted">{routine.comment}</p>}
       <RoutineParameters parameters={routine.parameters} />
 
@@ -167,7 +176,7 @@ function RoutineView({ tab, engine, visible, onOpenQuery, refreshSlot, codeRef }
     );
   }
 
-  return <RoutineBody routine={query.data} engine={engine} fetching={query.isFetching} onRefresh={refresh} onCopy={copyCode} onOpenQuery={(code) => onOpenQuery(connectionId, code, database)} codeRef={codeRef} />;
+  return <RoutineBody routine={query.data} openedSignature={routineTarget.signature} engine={engine} fetching={query.isFetching} onRefresh={refresh} onCopy={copyCode} onOpenQuery={(code) => onOpenQuery(connectionId, code, database)} codeRef={codeRef} />;
 }
 
 type RoutineTabPanelProps = {

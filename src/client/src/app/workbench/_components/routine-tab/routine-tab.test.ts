@@ -110,6 +110,14 @@ describe("RoutineBody: o que a aba conta da rotina (RN-ROTINA-006)", () => {
   });
 });
 
+describe("a rotina que mudou no banco (RN-ROTINA-007)", () => {
+  it("com outra assinatura, a aba avisa: o cabeçalho é o de quando ela abriu; com a mesma, ou sem assinatura, não", () => {
+    expect(draw(body({}, { openedSignature: "(integer)" }))).toMatch(/<p role="status"[^>]*>A rotina mudou no banco depois que esta aba abriu\. Agora ela é \(integer, text\)\.<\/p>/);
+    for (const openedSignature of ["(integer, text)", null]) expect(draw(body({}, { openedSignature }))).not.toContain("mudou no banco");
+    expect(draw(body({ signature: null }, { openedSignature: "(integer)" }))).not.toContain("mudou no banco");
+  });
+});
+
 describe("RoutineParameters (RN-ROTINA-003 e 006)", () => {
   const table = (parameters: Routine["parameters"]) => draw(createElement(RoutineParameters, { parameters }));
 
