@@ -1,6 +1,7 @@
 import type { Engine } from "@/components/ui/engine-tag";
 
 import { duplicateOf, formattingProblems, type FieldProblems, type FormatOptions } from "../data-export/export-options";
+import type { SqlTable } from "../generate-sql/generate-sql";
 import { clipboardLimitBytes, utf8Length, wellFormed, type DocumentColumn, type DocumentContext, type DocumentCounts, type DocumentFormat, type DocumentRow } from "../grid-export/document";
 import { buildDocument, documentStepper } from "../grid-export/documents";
 import { copyAsCopy } from "./copy-as.copy";
@@ -29,9 +30,9 @@ export type CopyRow = DocumentRow;
  * - `engine`: o banco da aba, que decide os literais do SQL e as linhas por comando do Informix.
  * - `sourceName`: o nome da origem (RN-EXPORT-006): o da tabela nos Registros, `resultado` (`resultSourceName`) no resultado de um comando.
  * - `table`: a tabela de destino do SQL e do DbUnit, quando se sabe: a dos Registros, ou a do alvo da edição quando ele diz que o resultado é de uma tabela
- *   só (o `tables` com um item só, que não é `elsewhere`, RN-GRADE-020); `null` quando não se sabe.
+ *   só (o `tables` com um item só, que não é `elsewhere`, RN-GRADE-020), com o banco escrito na frente dela (RN-EDIT-024); `null` quando não se sabe.
  */
-export type CopySource = { engine: Engine; sourceName: string; table: { schema: string; name: string } | null; columns: readonly CopyColumn[]; rows: readonly CopyRow[] };
+export type CopySource = { engine: Engine; sourceName: string; table: SqlTable | null; columns: readonly CopyColumn[]; rows: readonly CopyRow[] };
 
 /** O que o "Copiar avançado…" copia (RN-GRADE-003): as células escolhidas, as linhas inteiras da seleção, ou todas as linhas carregadas. */
 export type CopyScope = "cells" | "rows" | "loaded";
@@ -75,6 +76,15 @@ export function resolvedOptions(format: DocumentFormat, options: FormatOptions, 
   return options;
 }
 
+/**
+ * RN-EDIT-024: o banco que vai na frente da tabela no `INSERT` do "Copiar como SQL": o da tabela da origem, enquanto o destino for ela. A tabela ou o esquema
+ * que a pessoa escreveu no lugar é outra, e vai como ela a escreveu. O DbUnit não o leva: o conjunto de dados nomeia só a tabela, e entra na conexão do teste.
+ */
+function databaseOf(format: DocumentFormat, { sql }: FormatOptions, { table }: Pick<CopySource, "table">): Pick<DocumentContext, "database"> {
+  if (format !== "sql" || table?.database === undefined || sql.table !== table.name) return {};
+  return sql.omitSchema || sql.schema === "" || sql.schema === table.schema ? { database: table.database } : {};
+}
+
 /** O documento que a cópia escreve, com a coluna da origem de cada coluna dele (`kept`). */
 export type CopyDocument = { context: DocumentContext; rows: readonly CopyRow[]; kept: readonly number[] };
 
@@ -88,7 +98,7 @@ export function copyDocument(format: DocumentFormat, options: FormatOptions, sou
   if (kept.length === 0) return null;
 
   const written = kept.length === source.columns.length ? source : pickColumns(source, kept);
-  return { context: { engine: source.engine, sourceName: source.sourceName, columns: written.columns, options: resolved }, rows: written.rows, kept };
+  return { context: { engine: source.engine, sourceName: source.sourceName, columns: written.columns, options: resolved, ...databaseOf(format, resolved, source) }, rows: written.rows, kept };
 }
 
 /** As colunas da origem que o documento escreve: todas, menos, no SQL sem "Incluir as colunas que o banco calcula", as que o alvo diz `generated: always`. */

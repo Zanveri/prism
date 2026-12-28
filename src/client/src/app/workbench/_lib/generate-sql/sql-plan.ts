@@ -2,7 +2,7 @@ import type { QueryColumn } from "../query.schema";
 import type { SqlTarget } from "../record-edits.schema";
 import type { ObjectKind } from "../object-kind";
 import { generateSqlCopy } from "./generate-sql.copy";
-import { conditionColumns, insertColumns, setColumns, type RowSqlItem, type SqlColumn, type SqlItem, type SqlKey, type SqlOptions, type SqlPlan, type SqlRow, type SqlTable } from "./generate-sql";
+import { conditionColumns, insertColumns, setColumns, sqlTableOf, type RowSqlItem, type SqlColumn, type SqlItem, type SqlKey, type SqlOptions, type SqlPlan, type SqlRow, type SqlTable } from "./generate-sql";
 
 /**
  * O que o "Gerar SQL" decide do resultado (RN-GRADE-006 e 020), sem React: o plano (a tabela, as colunas dela no resultado e a chave) a partir do alvo da
@@ -57,18 +57,19 @@ export function sqlPlanOf(engine: SqlPlan["engine"], columns: readonly QueryColu
     key = positions.every((position) => position >= 0) ? { kind: "complete", columns: positions } : { kind: "partial", missing: only.keyColumns.filter((_, index) => positions[index] < 0) };
   }
 
-  return { engine, table: { schema: only.schema, name: only.name }, kind: only.kind, unknownReason: null, columns: tableColumns, key };
+  return { engine, table: sqlTableOf(only), kind: only.kind, unknownReason: null, columns: tableColumns, key };
 }
 
 /**
  * Por que o item não vale neste resultado (RN-GRADE-006), ou `null`. É o que o plano já diz, sem as opções do diálogo: a tabela que o Prism não conhece (os
  * cinco que não são o INSERT), a chave que não está inteira, o resultado sem coluna que sirva de condição, o `UPDATE` sem coluna fora da chave, e o "CREATE"
- * de uma visão ou do que não é tabela. A frase já vem pronta para a dica do item e para o lugar do SQL.
+ * de uma visão, do que não é tabela ou da tabela de outro banco (RN-EDIT-024: a Estrutura que ele lê é a do banco da sessão). A frase já vem pronta para a dica do item e para o lugar do SQL.
  */
 export function planRefusal(item: SqlItem, plan: SqlPlan): string | null {
   if (item === "insert") return null;
   if (plan.table === null) return reasons.oneTable(plan.unknownReason ?? "");
   if (item === "create") {
+    if (plan.table.database !== undefined) return reasons.unavailable(reasons.otherDatabase(plan.table.name));
     if (plan.kind === "view") return reasons.unavailable(reasons.view(plan.table.name));
     return plan.kind === "table" || plan.kind === "unknown" ? null : reasons.unavailable(reasons.notATable(plan.table.name));
   }

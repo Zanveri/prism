@@ -69,6 +69,25 @@ describe("a origem da cópia", () => {
     expect(copyDocument("sql", options(), pickColumns(source(), [0]))).toBeNull();
   });
 
+  it("RN-EDIT-024: no SQL, o banco escrito na frente da tabela vai com ela; o DbUnit leva só o nome da tabela", () => {
+    const other = source({ engine: 3, table: { schema: "vendas", name: "pedido", database: "outro@servidor" }, rows: [{ number: 1, values: ["1", "Ana"] }] });
+    const sqlOf = (change: Partial<FormatOptions["sql"]>) => {
+      const document = copyDocument("sql", options({ sql: change }), other);
+      return document === null ? null : writeDocument("sql", document.context, document.rows).text;
+    };
+
+    expect(sqlOf({ schema: "vendas", table: "pedido" })).toBe('INSERT INTO outro@servidor:"vendas"."pedido" ("nome") VALUES (\'Ana\');\n');
+    expect(sqlOf({ schema: "vendas", omitSchema: true })).toBe('INSERT INTO outro@servidor:"pedido" ("nome") VALUES (\'Ana\');\n');
+    // A tabela que a pessoa escreveu no lugar é dela: sem o banco da origem.
+    expect(sqlOf({ schema: "vendas", table: "arquivo" })).toBe('INSERT INTO "vendas"."arquivo" ("nome") VALUES (\'Ana\');\n');
+    expect(sqlOf({ schema: "carga", table: "pedido" })).toBe('INSERT INTO "carga"."pedido" ("nome") VALUES (\'Ana\');\n');
+
+    const dbUnit = copyDocument("dbUnit", options(), other);
+    const dataset = dbUnit === null ? "" : writeDocument("dbUnit", dbUnit.context, dbUnit.rows).text;
+    expect(dataset).toContain("<PEDIDO ");
+    expect(dataset).not.toContain("outro");
+  });
+
   it("as recusas das opções: a tabela é obrigatória sem a da origem; no SQL, a coluna repetida é recusada como na exportação", () => {
     expect(copyProblems("sql", options(), source({ table: null }))).toEqual({ "options.table": "Informe a tabela de destino." });
     expect(copyProblems("sql", options(), source())).toEqual({});

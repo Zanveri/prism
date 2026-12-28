@@ -37,9 +37,10 @@ export type DocumentRow = { values: readonly (string | null)[]; number: number |
 
 /**
  * O que o formato precisa além das linhas: o banco (os literais do SQL), o nome da origem (o título do HTML, a chave do JSON, a variável do PHP, a raiz do
- * XML; RN-EXPORT-006), as colunas que vão, na ordem, e as opções. No SQL e no DbUnit, a tabela de destino já vem resolvida nas opções.
+ * XML; RN-EXPORT-006), as colunas que vão, na ordem, e as opções. No SQL e no DbUnit, a tabela de destino já vem resolvida nas opções. `database`, só no "Copiar
+ * como SQL" de uma tabela de outro banco do Informix (RN-EDIT-024), é o banco que vai na frente dela, já como se escreve.
  */
-export type DocumentContext = { engine: Engine; sourceName: string; columns: readonly DocumentColumn[]; options: FormatOptions };
+export type DocumentContext = { engine: Engine; sourceName: string; columns: readonly DocumentColumn[]; options: FormatOptions; database?: string };
 
 /**
  * O que do dado não saiu inteiro, para o aviso (RN-EXPORT-022 e RN-GRADE-016): os valores cortados na largura máxima do TXT, os caracteres que o formato
