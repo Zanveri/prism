@@ -32,6 +32,7 @@ export const prismEndpoints = {
   userDatabaseSessionSchemas: (id: string) => `api/user/database-sessions/${encodeURIComponent(id)}/schemas`,
   // RN-BANCO-001 e RN-CAT-010: propriedades somente leitura do servidor e do banco da sessão.
   userDatabaseSessionProperties: (id: string) => `api/user/database-sessions/${encodeURIComponent(id)}/properties`,
+  userDatabaseSessionReplicates: (id: string) => `api/user/database-sessions/${encodeURIComponent(id)}/replicates`,
   // RN-BUSCA-002: o índice de nomes das tabelas e visões de todos os esquemas do banco da sessão, para a busca do navegador.
   userDatabaseSessionObjectNames: (id: string) => `api/user/database-sessions/${encodeURIComponent(id)}/object-names`,
   // Nome de esquema e de tabela vêm do banco e podem ter espaço, aspas, barra e maiúsculas: sempre codificados.

@@ -18,10 +18,16 @@ export type SchemaView = "tables" | "views" | "routines" | "diagram";
 export type SchemaTarget = { schema: string; view: SchemaView };
 
 /** As vistas da aba de um banco (RN-BANCO-001 + Diagrama): Esquemas, Diagrama e Propriedades. */
-export type DatabaseView = "schemas" | "diagram" | "properties";
+/** `replicates` é só do Informix (RN-REPL-007): quem monta a aba a tira nos outros (`databaseViewsOf`). */
+export type DatabaseView = "schemas" | "diagram" | "properties" | "replicates";
 
 /** O banco que uma aba mostra, e a vista em que ele está. */
-export type DatabaseTarget = { name: string; view: DatabaseView };
+export type DatabaseTarget = {
+  name: string;
+  view: DatabaseView;
+  /** RN-REPL-007: o replicate escolhido na vista Replicates, pelo nome. */
+  replicate?: string;
+};
 
 /**
  * Uma aba. `sessionId` é a sessão da aba (RN-SESSAO-001), aberta na primeira execução; `sql`, o texto do editor.

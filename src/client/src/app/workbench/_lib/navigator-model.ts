@@ -7,9 +7,10 @@ const copy = workbenchCopy.navigator;
 
 /**
  * Uma linha da árvore (RN-ARVORE-001). `loading` e `error` são as linhas que o modelo cria no
- * lugar dos filhos de um nó aberto que ainda não carregou ou que falhou (RN-ARVORE-005).
+ * lugar dos filhos de um nó aberto que ainda não carregou ou que falhou (RN-ARVORE-005). `replicate` e `notice` são do grupo "Replicates" do
+ * Informix (RN-REPL-005, `navigator-replicates.ts`): o replicate, e a frase que fica no lugar da lista quando não há nenhum.
  */
-export type NavKind = "folder" | "connection" | "database" | "schema" | "group" | "table" | "view" | "routine" | "sequence" | "column" | "index" | "foreignKey" | "error" | "loading";
+export type NavKind = "folder" | "connection" | "database" | "schema" | "group" | "table" | "view" | "routine" | "sequence" | "column" | "index" | "foreignKey" | "replicate" | "notice" | "error" | "loading";
 
 export type NavNode = {
   key: string;
@@ -21,6 +22,8 @@ export type NavNode = {
   detail?: string;
   /** Uma marca curta ao lado do detalhe: `PK` na coluna, `único` no índice. */
   badge?: string;
+  /** O detalhe pede atenção, com um sinal antes dele: o replicate que não está ativo (RN-REPL-005). */
+  attention?: boolean;
   /** Só na linha de erro: a chave do nó que falhou, para "Tentar de novo". */
   retryKey?: string;
   /** Só na linha de erro: o código que a API deu à falha. É por ele que a linha oferece mais que "Tentar de novo" ("Instalar driver"). */
@@ -49,6 +52,7 @@ export type NavPath =
   | { type: "folder"; id: string }
   | { type: "connection"; connectionId: string }
   | { type: "database"; connectionId: string; database?: string }
+  | { type: "replicates"; connectionId: string; database?: string }
   | { type: "schema"; connectionId: string; database?: string; schema: string }
   | { type: "objects"; connectionId: string; database?: string; schema: string; objects: ObjectsKind }
   | { type: "table"; connectionId: string; database?: string; schema: string; table: string }
@@ -93,7 +97,7 @@ export function flattenVisible(roots: NavNode[], expanded: ReadonlySet<string>, 
       const open = node.hasChildren && expanded.has(node.key);
       const level = open ? loaded.get(childrenKey(node)) : undefined;
       const placed = depth === null || node.depth === depth ? node : { ...node, depth };
-      const row = node.kind === "group" && level?.status === "loaded" ? { ...placed, detail: String(level.children.length) } : placed;
+      const row = node.kind === "group" && level?.status === "loaded" ? { ...placed, detail: String(level.children.filter((child) => child.kind !== "notice").length) } : placed;
       rows.push(row);
 
       if (!open) continue;
@@ -222,7 +226,7 @@ export const isFocusable = (node: NavNode | undefined): node is NavNode => node 
  * Os nomes que o type-ahead compara (RN-ARVORE-009), um por linha: o que a linha mostra como nome (`label`), sem o selo, o detalhe nem a contagem. A linha
  * de "Carregando…" e a de erro não têm nome (`""`): a mensagem delas não é item que se procure.
  */
-export const typeAheadLabels = (rows: readonly NavNode[]): string[] => rows.map((row) => (row.kind === "loading" || row.kind === "error" ? "" : row.label));
+export const typeAheadLabels = (rows: readonly NavNode[]): string[] => rows.map((row) => (row.kind === "loading" || row.kind === "error" || row.kind === "notice" ? "" : row.label));
 
 /**
  * A única linha que o Tab alcança na lista (as demais só pelas setas): a selecionada, se está entre
@@ -260,7 +264,7 @@ export function treeNodes(tree: TreeNode[]): { roots: NavNode[]; levels: Map<str
 }
 
 /** Uma folha é identificada pela posição na lista que a trouxe: sobrecarga de rotina repete o nome. */
-const leafKey = (parent: NavPath, kind: NavKind, index: number) => `${navKey(parent)}#${kind}:${index}`;
+export const leafKey = (parent: NavPath, kind: NavKind, index: number) => `${navKey(parent)}#${kind}:${index}`;
 
 /**
  * Os bancos do servidor que a API listou (RN-ARVORE-006), os filhos da conexão: o da conexão primeiro, marcado como o padrão, com a

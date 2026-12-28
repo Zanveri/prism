@@ -42,7 +42,8 @@ import {
   type TransactionEnded,
   type ViewDefinition,
 } from "./database-sessions.schema";
-import { columnNodes, databaseNodes, foreignKeyNodes, inDatabase, indexNodes, objectNodes, schemaNodes, type DatabaseRef, type NavNode, type NavPath, type ObjectsKind } from "./navigator-model";
+import { columnNodes, databaseNodes, foreignKeyNodes, inDatabase, indexNodes, navKey, objectNodes, schemaNodes, type DatabaseRef, type NavNode, type NavPath, type ObjectsKind } from "./navigator-model";
+import { replicatesInfoSchema, type ReplicatesInfo } from "./replicates.schema";
 import type { IsolationLevel, TransactionMode } from "./transaction";
 
 /**
@@ -90,6 +91,11 @@ export function getSchemas(sessionId: string): Promise<ApiResult<DatabaseSchema[
 /** RN-BANCO-001 e RN-CAT-010: propriedades somente leitura do servidor e do banco da sessão. */
 export function getDatabaseProperties(sessionId: string): Promise<ApiResult<DatabaseProperty[]>> {
   return apiRequest(prismEndpoints.userDatabaseSessionProperties(sessionId), { schema: databasePropertiesSchema });
+}
+
+/** RN-REPL-001: os replicates do servidor do Informix, com os participantes. */
+export function getReplicates(sessionId: string): Promise<ApiResult<ReplicatesInfo>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionReplicates(sessionId), { schema: replicatesInfoSchema });
 }
 
 export function getObjects(sessionId: string, schema: string, kind: ObjectsKind, signal?: AbortSignal): Promise<ApiResult<DatabaseObject[]>> {
@@ -244,6 +250,18 @@ export function isSessionLost(error: unknown): boolean {
   return error instanceof ApiRequestError && error.error.code === "DATABASE_SESSION_NOT_FOUND";
 }
 
+/**
+ * O nome de um banco de uma conexão, como a árvore o mostra e a aba dele o leva (RN-BANCO-001): o do outro banco é o do caminho; o da conexão (sem `database`,
+ * RN-ARVORE-006) é o da lista dos bancos ou, antes dela, o da sessão. Só lê o cache; `undefined` com a conexão ainda por abrir.
+ */
+export function databaseNameOf(queryClient: QueryClient, connectionId: string, database?: string): string | undefined {
+  if (database !== undefined) return database;
+
+  const own = navKey({ type: "database", connectionId });
+  const listed = queryClient.getQueryData<NavNode[]>(treeKey({ type: "connection", connectionId }))?.find((node) => node.key === own);
+  return listed?.label ?? queryClient.getQueryData<DatabaseSession>(databaseSessionKey(connectionId))?.database;
+}
+
 /** O banco cujas sessão e árvore uma consulta da árvore usa: a lista dos bancos (`["tree", conexão, "databases"]`) é da sessão da conexão. */
 const ofDatabase = (connectionId: string, database: string | undefined) => ({ queryKey: ["tree", connectionId], predicate: (query: { queryKey: readonly unknown[] }) => databaseOfKey(query.queryKey) === database });
 
@@ -342,6 +360,9 @@ export function treeKey(path: FetchedPath): readonly unknown[] {
 export function treePrefixes(path: NavPath): readonly (readonly unknown[])[] {
   switch (path.type) {
     case "folder":
+      return [];
+    // RN-REPL-006: os replicates são da família da Estrutura, com a aba do banco e a Estrutura da tabela (`refreshReplicates`).
+    case "replicates":
       return [];
     case "connection":
       return [["tree", path.connectionId]];

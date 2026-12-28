@@ -3,6 +3,7 @@ import {
   AlignLeft,
   ArrowDown,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUp,
   BadgeAlert,
@@ -239,6 +240,11 @@ export function CheckIcon(props: IconProps) {
 
 export function DatabaseIcon(props: IconProps) {
   return renderLucide(DatabaseBackup, "database-backup", props);
+}
+
+/** O replicate do Informix: a tabela que vai e vem entre dois servidores (RN-REPL-005). */
+export function ReplicateIcon(props: IconProps) {
+  return renderLucide(ArrowLeftRight, "arrow-left-right", props);
 }
 
 /** O diagrama de uma tabela: tabelas ligadas por relação. */
