@@ -220,6 +220,14 @@ describe("a seção Colunas (RN-TABELA-003)", () => {
     expect(markup).toMatch(/<td[^>]*>obs<\/td><td[^>]*>text<\/td>/);
   });
 
+  it("a coluna oculta diz, embaixo do tipo, que o SELECT * não a traz (RN-EDIT-025)", () => {
+    const rows = structureColumns([{ name: "segredo", type: "text", isNullable: true, isPrimaryKey: false, position: 1, hidden: true }, { name: "obs", type: "text", isNullable: true, isPrimaryKey: false, position: 2, hidden: false }], []);
+    const markup = renderToStaticMarkup(createElement(StructureSections, { ...propsOf(), columns: { view: ready, rows } }));
+
+    expect(stripTags(/<td[^>]*>segredo<\/td>(<td[^>]*>[^]*?<\/td>)/.exec(markup)![1])).toBe("textOculta: o SELECT * não a traz");
+    expect(markup).toMatch(/<td[^>]*>obs<\/td><td[^>]*>text<\/td>/);
+  });
+
   it("quando o banco suporta comentários de coluna, mostra a coluna Descrição depois de Chave com o texto do catálogo", () => {
     const commented = structureColumns(
       [

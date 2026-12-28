@@ -319,6 +319,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
       description: "Description",
       columns: { title: "Columns", empty: "The API found no columns for this table.", number: "#", name: "Name", type: "Type", nullable: "Allows null", defaultValue: "Default", key: "Key", description: "Description", yes: "yes", no: "no",
         collation: (name: string) => `Collation: ${name}`,
+        hidden: "Hidden: SELECT * leaves it out",
         fill: {
           identityAlways: "Identity (always)",
           identityAlwaysHint: "The database numbers the row and accepts no other value.",
