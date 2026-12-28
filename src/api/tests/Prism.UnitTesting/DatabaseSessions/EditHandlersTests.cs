@@ -55,6 +55,27 @@ public sealed class EditHandlersTests
         Assert.False(result.Value.OneAtATime);
     }
 
+    /// <summary>RN-EDIT-024: a tabela escrita com o banco na frente leva o prefixo na resposta; a do banco da sessão não tem o campo no JSON.</summary>
+    [Trait("GetEditTargetHandler", "GetEditTargetCommand")]
+    [Theory(DisplayName = "OK o banco escrito na frente da tabela vai na resposta, e só quando há um")]
+    [InlineData("outro@servidor", true)]
+    [InlineData(null, false)]
+    public async Task GetEditTarget_ShouldBeOK_WithTheDatabaseOfTheTable(string? database, bool written)
+    {
+        //Arrange
+        var cancellationToken = new CancellationToken();
+        var (sessionID, resultID) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var target = new EditTarget([new EditTable("loja", "pedido", [], false, "outro banco", EditTableKind.Table, ["id"], Database: database)], [new EditColumn(0, "id", false, "outro banco", true, null, "integer")], false, false);
+        _databaseSessionService.Setup(s => s.GetEditTargetAsync(sessionID, resultID, null, cancellationToken)).ReturnsAsync(Result.Success<EditTarget, DatabaseFailure>(target));
+
+        //Act
+        var result = await new GetEditTargetHandler(_connectionQueries.Object, _databaseSessionService.Object).Handle(new GetEditTargetCommand { SessionID = sessionID, ResultID = resultID }, cancellationToken);
+
+        //Assert
+        Assert.Equal(database, Assert.Single(result.Value.Tables).Database);
+        Assert.Equal(written, JsonSerializer.Serialize(result.Value, JsonSerializerOptions.Web).Contains("\"database\":", StringComparison.Ordinal));
+    }
+
     [Trait("GetEditTargetHandler", "GetEditTargetCommand")]
     [Fact(DisplayName = "Erro resultado inteiro só leitura vira 422 RESULT_NOT_EDITABLE com o motivo")]
     public async Task GetEditTarget_ShouldBeError_ResultNotEditable()

@@ -246,6 +246,28 @@ public sealed partial class DatabaseSessionServiceTests
         Assert.False(preview.IsFailure && preview.Error.Kind == EDatabaseFailure.ResultChanged, preview.IsFailure ? preview.Error.Message : null);
     }
 
+    /// <summary>
+    /// RN-EDIT-024: a tabela escrita com o banco na frente é a daquele banco, qualquer que seja o atual da sessão: um `DATABASE` ou um `SET` depois dela
+    /// não a troca, e o "Gerar SQL" de um resultado guardado continua valendo.
+    /// </summary>
+    [Trait("DatabaseSessionService", "Keep")]
+    [Theory(DisplayName = "OK a tabela com o banco na frente continua a mesma depois de um DATABASE do Informix")]
+    [InlineData("SELECT id, status FROM outro:pedido")]
+    [InlineData("SELECT id, status FROM outro@servidor:pedido")]
+    public async Task Keep_TableOfAnotherDatabase_StaysTheSame_AfterTheDatabaseChanges(string sql)
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(EDatabaseEngine.Informix);
+        var other = await ReadAsync(service, session, sql);
+        await RunAsync(service, session, "DATABASE terceiro", other);
+
+        //Act
+        var target = await service.GetEditTargetAsync(session, other, null, CancellationToken.None);
+
+        //Assert
+        Assert.False(target.IsFailure && target.Error.Kind == EDatabaseFailure.ResultChanged, target.IsFailure ? target.Error.Message : null);
+    }
+
     /// <summary>O client de mentira de um banco dado, com a mesma conexão sempre (a da sessão, a do catálogo à parte).</summary>
     private sealed class EngineClient(EDatabaseEngine engine, FakeConnection connection) : IDatabaseClient
     {
