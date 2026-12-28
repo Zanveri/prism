@@ -45,3 +45,14 @@ export function sqlDialectOf(engine: Engine | undefined): SQLDialect {
       return StandardSQL;
   }
 }
+
+/** O PostgreSQL sem o texto entre cifrões: o que está entre `$$` é lido como SQL. */
+const postgresBodyDialect = SQLDialect.define({ ...PostgreSQL.spec, doubleDollarQuotedStrings: false });
+
+/**
+ * O dialeto do código de uma rotina (RN-ROTINA-006). No PostgreSQL o corpo vem num texto entre cifrões, que o dialeto dele pinta inteiro de uma cor só; com o corpo em
+ * SQL ou PL/pgSQL, ele ganha o realce do comando. Nas outras linguagens (Python, C) continua texto, que é o que ele é para o SQL.
+ */
+export function routineDialectOf(engine: Engine, language: string | null): SQLDialect {
+  return engine === 1 && ["sql", "plpgsql"].includes(language?.toLowerCase() ?? "") ? postgresBodyDialect : sqlDialectOf(engine);
+}

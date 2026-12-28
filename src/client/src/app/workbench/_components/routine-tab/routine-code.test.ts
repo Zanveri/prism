@@ -47,7 +47,7 @@ let handle: { current: RoutineCodeHandle | null };
 let text: string;
 let label: string;
 
-const draw = () => elementsOf(rt.render(() => RoutineCode({ ref: handle, text, engine: 1, label }) as ReactNode));
+const draw = () => elementsOf(rt.render(() => RoutineCode({ ref: handle, text, engine: 1, language: "plpgsql", label }) as ReactNode));
 const editor = () => rt.views.at(-1) as FakeView;
 const bar = () => draw().find((element) => element.type === SqlEditorFindBar)?.props as SqlEditorFindBarProps | undefined;
 /** Aperta uma tecla do editor: chama o comando que o mapa dele tem para ela. */

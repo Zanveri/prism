@@ -216,7 +216,7 @@ describe("RoutineTabPanel", () => {
     clickLabeled(tree, "Abrir numa aba de consulta");
     expect(actions.onCopy).toHaveBeenCalledExactlyOnceWith(code);
     expect(actions.onOpenQuery).toHaveBeenCalledExactlyOnceWith(code);
-    expect(elementsOf(tree).find((element) => element.type === RoutineCode)?.props).toMatchObject({ text: code, engine: 1 });
+    expect(elementsOf(tree).find((element) => element.type === RoutineCode)?.props).toMatchObject({ text: code, engine: 1, language: "sql" });
   });
 
   it("desconectada, a aba espera o clique, e não pede nada", () => {

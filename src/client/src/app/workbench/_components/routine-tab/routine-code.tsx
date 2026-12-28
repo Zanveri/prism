@@ -8,6 +8,7 @@ import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import type { Engine } from "@/components/ui";
 import { isMacPlatform } from "@/lib/utils/platform";
 
+import { routineDialectOf } from "../../_lib/sql-dialect";
 import { applySearchQueryState, defaultFindOptions, findNextState, searchState, setSearchQuery, type FindOptions } from "../../_lib/sql-editor-vscode";
 import { viewerExtensions } from "../../_lib/sql-viewer-extensions";
 import { SqlEditorFindBar } from "../sql-editor-find-bar";
@@ -25,13 +26,14 @@ const nothingToReplace = () => {};
  * O código de uma rotina num editor só de leitura (RN-ROTINA-006), com o número das linhas e a busca do editor de consulta (Ctrl+F, F3 e Shift+F3, Esc), sem a
  * parte de substituir. Ocupa o lugar que tiver e rola dentro dele. O texto novo do "Atualizar" troca só o documento: o editor, a rolagem e a busca ficam.
  */
-export function RoutineCode({ ref, text, engine, label }: { ref?: Ref<RoutineCodeHandle>; text: string; engine: Engine; label: string }) {
+export function RoutineCode({ ref, text, engine, language, label }: { ref?: Ref<RoutineCodeHandle>; text: string; engine: Engine; language: string | null; label: string }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const { preferences } = usePreferences();
   const systemIsLight = useSyncExternalStore(subscribeSystemScheme, systemPrefersLight, () => false);
   const dark = resolveScheme(preferences.theme, systemIsLight) === "dark";
   const font = editorFont(preferences.editor);
+  const dialect = routineDialectOf(engine, language);
 
   // `null`: a barra está fechada. O número muda a cada Ctrl+F, que leva o foco de volta ao campo com a barra já aberta.
   const [opening, setOpening] = useState<number | null>(null);
@@ -85,7 +87,7 @@ export function RoutineCode({ ref, text, engine, label }: { ref?: Ref<RoutineCod
       state: EditorState.create({
         doc: text,
         extensions: [
-          ...viewerExtensions({ engine, label, font, dark }),
+          ...viewerExtensions({ dialect, label, font, dark }),
           lineNumbers(),
           searchState,
           keymap.of([
@@ -113,8 +115,8 @@ export function RoutineCode({ ref, text, engine, label }: { ref?: Ref<RoutineCod
       editor.destroy();
       view.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- o editor nasce uma vez por banco, fonte e tema; o texto troca no efeito de baixo, sem recriá-lo.
-  }, [engine, label, dark, font.fontFamily, font.fontSize, font.lineHeight]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- o editor nasce uma vez por linguagem, fonte e tema; o texto troca no efeito de baixo, sem recriá-lo.
+  }, [dialect, label, dark, font.fontFamily, font.fontSize, font.lineHeight]);
 
   useEffect(() => {
     const editor = view.current;

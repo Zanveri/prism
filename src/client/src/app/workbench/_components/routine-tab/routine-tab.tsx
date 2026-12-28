@@ -119,7 +119,7 @@ export function RoutineBody({ routine, engine, fetching, onRefresh, onCopy, onOp
       ) : (
         <section aria-label={copy.code} className="flex min-h-0 flex-1 flex-col">
           {routine.definitionNote === null ? null : <p className="flex-none border-b border-border px-3 py-1.5 text-xs text-muted">{copy.note[routine.definitionNote]}</p>}
-          <RoutineCode ref={codeRef} text={definition} engine={engine} label={copy.codeLabel(routine.name)} />
+          <RoutineCode ref={codeRef} text={definition} engine={engine} language={routine.language} label={copy.codeLabel(routine.name)} />
         </section>
       )}
     </div>

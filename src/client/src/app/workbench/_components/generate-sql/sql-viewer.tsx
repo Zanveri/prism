@@ -7,6 +7,7 @@ import { resolveScheme, subscribeSystemScheme, systemPrefersLight } from "@/app/
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import type { Engine } from "@/components/ui";
 
+import { sqlDialectOf } from "../../_lib/sql-dialect";
 import { viewerExtensions } from "../../_lib/sql-viewer-extensions";
 
 /**
@@ -31,7 +32,7 @@ export function SqlViewer({ text, engine, label, autoFocus = true, maxHeight = "
       state: EditorState.create({
         doc: text,
         extensions: [
-          ...viewerExtensions({ engine, label, font, dark }),
+          ...viewerExtensions({ dialect: sqlDialectOf(engine), label, font, dark }),
           EditorView.theme({
             "&": { maxHeight, border: "1px solid var(--color-border)", borderRadius: "6px" },
             "&.cm-focused": { outline: "2px solid var(--color-accent)", outlineOffset: "1px" },
