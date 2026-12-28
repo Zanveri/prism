@@ -1,4 +1,5 @@
 using MySqlConnector;
+using Prism.Infrastructure.Databases.Clients.Routines;
 using Prism.Infrastructure.Databases.Models;
 using System.Data;
 using System.Data.Common;
@@ -199,6 +200,9 @@ internal sealed class MySqlDatabaseConnection(ConnectionSettings settings, ILogg
         "SELECT 'sqlMode', @@sql_mode",
         "SELECT 'timeZone', @@session.time_zone"
     ];
+
+    /// <summary>RN-ROTINA-002.</summary>
+    protected override RoutineCatalog Routines { get; } = new MySqlRoutines();
 
     protected override string? ObjectsSql(string kind)
         => kind switch

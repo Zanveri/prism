@@ -1,4 +1,5 @@
 using Prism.Core.Extensions;
+using Prism.Infrastructure.Databases.Clients.Routines;
 using Prism.Infrastructure.Databases.Models;
 using System.Data;
 using System.Data.Common;
@@ -100,15 +101,16 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                             GROUP BY TABLE_SCHEMA) AS t ON t.TABLE_SCHEMA = s.SCHEMA_NAME
                                                                 LEFT JOIN (SELECT ROUTINE_SCHEMA, COUNT(*) AS routines
                                                                              FROM information_schema.ROUTINES
+                                                                            WHERE ROUTINE_TYPE <> 'PACKAGE BODY'
                                                                             GROUP BY ROUTINE_SCHEMA) AS r ON r.ROUTINE_SCHEMA = s.SCHEMA_NAME
                                                                ORDER BY is_system, s.SCHEMA_NAME",
-        EDatabaseEngine.SqlServer => @"SELECT s.name AS schema_name,
+        EDatabaseEngine.SqlServer => $@"SELECT s.name AS schema_name,
                                               CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db[_]%' THEN 1 ELSE 0 END AS is_system,
                                               COALESCE(SUM(CASE WHEN o.type = 'U' THEN 1 ELSE 0 END), 0) AS tables,
                                               COALESCE(SUM(CASE WHEN o.type = 'V' THEN 1 ELSE 0 END), 0) AS views,
-                                              COALESCE(SUM(CASE WHEN o.type IN ('P', 'FN', 'IF', 'TF') THEN 1 ELSE 0 END), 0) AS routines
+                                              COALESCE(SUM(CASE WHEN o.type IN ({SqlServerRoutines.ProcedureTypes}, {SqlServerRoutines.FunctionTypes}) THEN 1 ELSE 0 END), 0) AS routines
                                          FROM sys.schemas AS s
-                                         LEFT JOIN sys.objects AS o ON o.schema_id = s.schema_id AND o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')
+                                         LEFT JOIN sys.objects AS o ON o.schema_id = s.schema_id AND o.type IN ('U', 'V', {SqlServerRoutines.ProcedureTypes}, {SqlServerRoutines.FunctionTypes})
                                         GROUP BY s.name
                                         ORDER BY is_system, s.name",
         EDatabaseEngine.Oracle => @"SELECT u.USERNAME AS schema_name,
@@ -119,23 +121,36 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                       FROM ALL_USERS u
                                       LEFT JOIN (SELECT OWNER, COUNT(*) AS tables FROM ALL_TABLES GROUP BY OWNER) t ON t.OWNER = u.USERNAME
                                       LEFT JOIN (SELECT OWNER, COUNT(*) AS views FROM ALL_VIEWS GROUP BY OWNER) v ON v.OWNER = u.USERNAME
-                                      LEFT JOIN (SELECT OWNER, COUNT(*) AS routines FROM ALL_PROCEDURES WHERE OBJECT_TYPE IN ('PROCEDURE', 'FUNCTION') GROUP BY OWNER) r ON r.OWNER = u.USERNAME
+                                      LEFT JOIN (SELECT OWNER, COUNT(*) AS routines FROM ALL_OBJECTS WHERE OBJECT_TYPE IN ('PROCEDURE', 'FUNCTION', 'PACKAGE') GROUP BY OWNER) r ON r.OWNER = u.USERNAME
                                      ORDER BY is_system, u.USERNAME",
-        EDatabaseEngine.Firebird => @"SELECT 'PUBLIC' AS schema_name,
+        EDatabaseEngine.Firebird => $@"SELECT 'PUBLIC' AS schema_name,
                                              0 AS is_system,
                                              (SELECT COUNT(*) FROM RDB$RELATIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$VIEW_BLR IS NULL) AS tables,
                                              (SELECT COUNT(*) FROM RDB$RELATIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$VIEW_BLR IS NOT NULL) AS views,
-                                             (SELECT COUNT(*) FROM RDB$PROCEDURES WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0) + (SELECT COUNT(*) FROM RDB$FUNCTIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0) AS routines
+                                             {Firebird.CountSql} AS routines
                                         FROM RDB$DATABASE",
         EDatabaseEngine.ClickHouse => @"SELECT d.name AS schema_name,
                                                CASE WHEN d.name IN ('system', 'information_schema', 'INFORMATION_SCHEMA') THEN 1 ELSE 0 END AS is_system,
                                                COALESCE(SUM(CASE WHEN t.engine NOT IN ('View', 'MaterializedView') AND t.name IS NOT NULL THEN 1 ELSE 0 END), 0) AS tables,
                                                COALESCE(SUM(CASE WHEN t.engine IN ('View', 'MaterializedView') THEN 1 ELSE 0 END), 0) AS views,
-                                               0 AS routines
+                                               CASE WHEN d.name = currentDatabase() THEN (SELECT COUNT() FROM system.functions WHERE origin <> 'System') ELSE 0 END AS routines
                                           FROM system.databases AS d
                                           LEFT JOIN system.tables AS t ON t.database = d.name
                                          GROUP BY d.name
                                          ORDER BY is_system, d.name",
+        EDatabaseEngine.DuckDb => $@"SELECT s.schema_name AS schema_name,
+                                            CASE WHEN LOWER(s.schema_name) IN ('information_schema', 'pg_catalog') THEN 1 ELSE 0 END AS is_system,
+                                            CAST(COALESCE(t.tables, 0) AS BIGINT) AS tables,
+                                            CAST(COALESCE(t.views, 0) AS BIGINT) AS views,
+                                            CAST(COALESCE(r.routines, 0) AS BIGINT) AS routines
+                                       FROM information_schema.schemata AS s
+                                       LEFT JOIN (SELECT table_schema,
+                                                         SUM(CASE WHEN table_type = 'BASE TABLE' THEN 1 ELSE 0 END) AS tables,
+                                                         SUM(CASE WHEN table_type = 'VIEW' THEN 1 ELSE 0 END) AS views
+                                                    FROM information_schema.tables
+                                                   GROUP BY table_schema) AS t ON t.table_schema = s.schema_name
+                                       LEFT JOIN ({DuckDbRoutines.CountSql}) AS r ON r.schema_name = s.schema_name
+                                      ORDER BY is_system, s.schema_name",
         _ => @"SELECT s.schema_name AS schema_name,
                       CASE WHEN LOWER(s.schema_name) IN ('information_schema', 'pg_catalog', 'sys') THEN 1 ELSE 0 END AS is_system,
                       CAST(COALESCE(t.tables, 0) AS BIGINT) AS tables,
@@ -187,7 +202,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                COALESCE(dc.definition, (SELECT cc.definition FROM sys.computed_columns AS cc WHERE cc.object_id = c.object_id AND cc.column_id = c.column_id)) AS default_value,
                                                CASE WHEN c.is_computed = 1 THEN '{ColumnGeneration.Always}'
                                                     WHEN c.is_identity = 1 THEN '{ColumnGeneration.ByDefault}'
-                                                END AS generated, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment
+                                                END AS generated
+, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment
                                           FROM sys.columns AS c
                                           JOIN sys.objects AS o ON o.object_id = c.object_id
                                           JOIN sys.schemas AS s ON s.schema_id = o.schema_id
@@ -608,6 +624,22 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         _ => "SELECT '' AS key_name, 0 AS is_primary, '' AS column_name WHERE 1 = 0 AND ? IS NOT NULL AND ? IS NOT NULL"
     };
 
+    /// <summary>RN-ROTINA-002: nulo no SQLite, que não tem rotina.</summary>
+    protected override RoutineCatalog? Routines => _routines ??= engine switch
+    {
+        EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => new MySqlRoutines(),
+        EDatabaseEngine.SqlServer => new SqlServerRoutines(),
+        EDatabaseEngine.Oracle => new OracleRoutines(),
+        EDatabaseEngine.Firebird => new FirebirdRoutines(ServerVersion),
+        EDatabaseEngine.ClickHouse => new ClickHouseRoutines(),
+        EDatabaseEngine.DuckDb => new DuckDbRoutines(),
+        _ => null
+    };
+
+    private FirebirdRoutines Firebird => (FirebirdRoutines)Routines!;
+
+    private RoutineCatalog? _routines;
+
     protected override string? ObjectsSql(string kind)
         => (engine, kind) switch
         {
@@ -682,11 +714,12 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                                 AND TABLE_TYPE = 'VIEW'
                                                                               ORDER BY TABLE_NAME",
             (EDatabaseEngine.MySql or EDatabaseEngine.MariaDb, "routines") => @"SELECT ROUTINE_NAME AS object_name,
-                                                                                       CASE ROUTINE_TYPE WHEN 'PROCEDURE' THEN 'procedure' ELSE 'function' END AS object_kind,
+                                                                                       LOWER(ROUTINE_TYPE) AS object_kind,
                                                                                        CAST(NULL AS SIGNED) AS estimated_rows,
                                                                                        NULLIF(ROUTINE_COMMENT, '') AS object_comment
                                                                                   FROM information_schema.ROUTINES
                                                                                  WHERE ROUTINE_SCHEMA = ?
+                                                                                   AND ROUTINE_TYPE <> 'PACKAGE BODY'
                                                                                  ORDER BY ROUTINE_NAME",
             (EDatabaseEngine.SqlServer, "tables") => @"SELECT o.name AS object_name,
                                                               'table' AS object_kind,
@@ -708,14 +741,14 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                        WHERE s.name = ?
                                                          AND o.type = 'V'
                                                        ORDER BY o.name",
-            (EDatabaseEngine.SqlServer, "routines") => @"SELECT o.name AS object_name,
-                                                                CASE WHEN o.type = 'P' THEN 'procedure' ELSE 'function' END AS object_kind,
+            (EDatabaseEngine.SqlServer, "routines") => $@"SELECT o.name AS object_name,
+                                                                CASE WHEN o.type IN ({SqlServerRoutines.ProcedureTypes}) THEN 'procedure' ELSE 'function' END AS object_kind,
                                                                 CAST(NULL AS BIGINT) AS estimated_rows,
                                                                 CAST(NULL AS NVARCHAR(1)) AS object_comment
                                                            FROM sys.objects AS o
                                                            JOIN sys.schemas AS s ON s.schema_id = o.schema_id
                                                           WHERE s.name = ?
-                                                            AND o.type IN ('P', 'FN', 'IF', 'TF')
+                                                            AND o.type IN ({SqlServerRoutines.ProcedureTypes}, {SqlServerRoutines.FunctionTypes})
                                                           ORDER BY o.name",
             (EDatabaseEngine.Oracle, "tables") => @"SELECT TABLE_NAME AS object_name,
                                                            'table' AS object_kind,
@@ -732,12 +765,12 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                     WHERE OWNER = ?
                                                     ORDER BY VIEW_NAME",
             (EDatabaseEngine.Oracle, "routines") => @"SELECT OBJECT_NAME AS object_name,
-                                                             CASE OBJECT_TYPE WHEN 'PROCEDURE' THEN 'procedure' ELSE 'function' END AS object_kind,
+                                                             LOWER(OBJECT_TYPE) AS object_kind,
                                                              CAST(NULL AS NUMBER(19)) AS estimated_rows,
                                                              CAST(NULL AS VARCHAR2(1)) AS object_comment
-                                                        FROM ALL_PROCEDURES
+                                                        FROM ALL_OBJECTS
                                                        WHERE OWNER = ?
-                                                         AND OBJECT_TYPE IN ('PROCEDURE', 'FUNCTION')
+                                                         AND OBJECT_TYPE IN ('PROCEDURE', 'FUNCTION', 'PACKAGE')
                                                        ORDER BY OBJECT_NAME",
             (EDatabaseEngine.Firebird, "tables") => @"SELECT TRIM(RDB$RELATION_NAME) AS object_name,
                                                              'table' AS object_kind,
@@ -757,22 +790,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                         AND COALESCE(RDB$SYSTEM_FLAG, 0) = 0
                                                         AND RDB$VIEW_BLR IS NOT NULL
                                                       ORDER BY RDB$RELATION_NAME",
-            (EDatabaseEngine.Firebird, "routines") => @"SELECT TRIM(RDB$PROCEDURE_NAME) AS object_name,
-                                                               'procedure' AS object_kind,
-                                                               CAST(NULL AS BIGINT) AS estimated_rows,
-                                                               TRIM(RDB$DESCRIPTION) AS object_comment
-                                                          FROM RDB$PROCEDURES
-                                                         WHERE 'PUBLIC' = ?
-                                                           AND COALESCE(RDB$SYSTEM_FLAG, 0) = 0
-                                                         UNION ALL
-                                                        SELECT TRIM(RDB$FUNCTION_NAME) AS object_name,
-                                                               'function' AS object_kind,
-                                                               CAST(NULL AS BIGINT) AS estimated_rows,
-                                                               TRIM(RDB$DESCRIPTION) AS object_comment
-                                                          FROM RDB$FUNCTIONS
-                                                         WHERE 'PUBLIC' = ?
-                                                           AND COALESCE(RDB$SYSTEM_FLAG, 0) = 0
-                                                         ORDER BY 1",
+            (EDatabaseEngine.Firebird, "routines") => Firebird.ObjectsSql,
             (EDatabaseEngine.ClickHouse, "tables") => @"SELECT name AS object_name,
                                                                'table' AS object_kind,
                                                                total_rows AS estimated_rows,
@@ -789,7 +807,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                         WHERE database = ?
                                                           AND engine IN ('View', 'MaterializedView')
                                                         ORDER BY name",
-            (EDatabaseEngine.ClickHouse, "routines") => "SELECT '' AS object_name, 'function' AS object_kind, CAST(NULL AS Nullable(Int64)) AS estimated_rows, CAST(NULL AS Nullable(String)) AS object_comment WHERE 1 = 0 AND ? IS NOT NULL",
+            (EDatabaseEngine.ClickHouse, "routines") => ClickHouseRoutines.ObjectsSql,
+            (EDatabaseEngine.DuckDb, "routines") => DuckDbRoutines.ObjectsSql,
             (_, "tables") => @"SELECT table_name AS object_name,
                                       'table' AS object_kind,
                                       CAST(NULL AS BIGINT) AS estimated_rows,
