@@ -161,8 +161,12 @@ export function tableFromCatalog(engine: BuildEngine, table: CatalogTable): Mode
       ? { name: pkIndex?.name || null, columns: pkColumns }
       : null;
 
+  // RN-EDIT-025: as colunas ocultas da replicação do Informix (`ERKEY`, `REPLCHECK`) não vêm do catálogo, e o índice que o banco faz delas não tem como
+  // estar no modelo: fica fora dele e do `origin`, e por isso nenhum comando mexe nele.
+  const known = new Set(table.columns.map((column) => column.name));
   const indexes = table.indexes
     .filter((idx) => idx !== pkIndex)
+    .filter((idx) => engine !== "informix" || idx.columns.every((column) => known.has(column)))
     .map((idx) => ({
       name: idx.name,
       columns: [...idx.columns],

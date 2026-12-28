@@ -39,10 +39,13 @@ export function foreignKeyLinks(columns: readonly QueryColumn[], foreignKeys: re
   return links;
 }
 
-/** A tabela do `FROM` de onde vem a coluna do alvo, se ela é uma TABELA e a coluna é uma coluna dela (`baseColumn`); senão, `undefined`. */
+/**
+ * A tabela do `FROM` de onde vem a coluna do alvo, se ela é uma TABELA do banco da sessão e a coluna é uma coluna dela (`baseColumn`); senão, `undefined`. A de
+ * outro banco (`database`, RN-EDIT-024) fica de fora: o catálogo das chaves é o da sessão, e responderia pela tabela de mesmo nome dele.
+ */
 function sourceOf(target: SqlTarget, column: SqlTarget["columns"][number]): { table: SqlTarget["tables"][number]; baseColumn: string } | undefined {
   const table = column.table === null ? undefined : target.tables[column.table];
-  return table === undefined || table.kind !== "table" || column.baseColumn === null ? undefined : { table, baseColumn: column.baseColumn };
+  return table === undefined || table.kind !== "table" || table.database !== undefined || column.baseColumn === null ? undefined : { table, baseColumn: column.baseColumn };
 }
 
 /**

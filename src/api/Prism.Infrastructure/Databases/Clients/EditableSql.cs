@@ -16,8 +16,10 @@ namespace Prism.Infrastructure.Databases.Clients;
 /// O `FROM` é uma lista de `[esquema.]tabela [[AS] apelido]` ligadas por vírgula, por `[INNER | LEFT | RIGHT | FULL [OUTER]] JOIN ...
 /// ON` ou `USING (...)`, `CROSS JOIN`, `NATURAL ... JOIN` e, no Informix, `, OUTER tabela`. O que ela não reconhece deixa o resultado
 /// inteiro só leitura (o Prism só edita quando sabe de onde vem cada coluna): a junção entre parênteses, o `OUTER (...)` do Informix,
-/// `LATERAL`, função, três partes, `banco:tabela`, a lista de nomes de coluna depois do apelido. No Db2 e no Informix, o `*` sobre um
-/// `NATURAL JOIN` ou um `USING` também, porque a coluna da junção aparece uma vez só e a lista do `SELECT` não diz de que tabela.
+/// `LATERAL`, função, três partes, a lista de nomes de coluna depois do apelido. No Db2 e no Informix, o `*` sobre um `NATURAL JOIN` ou um
+/// `USING` também, porque a coluna da junção aparece uma vez só e a lista do `SELECT` não diz de que tabela. Só no Informix (RN-EDIT-024), a
+/// tabela pode ter o banco e o servidor na frente (`banco@servidor:dono.tabela`), o dono entre aspas simples, e vir entre parênteses, também
+/// com `ONLY`.
 /// </summary>
 internal static class EditableSql
 {
@@ -276,29 +278,100 @@ internal static class EditableSql
     }
 
     /// <summary>
-    /// `[esquema.]tabela [[AS] apelido]`, a partir de `position`, que fica depois dela. Três partes, o `banco:tabela` do Informix, uma
-    /// função e a lista de nomes de coluna depois do apelido não são reconhecidos (nulo).
+    /// `[esquema.]tabela [[AS] apelido]`, a partir de `position`, que fica depois dela. Três partes, uma função e a lista de nomes de coluna
+    /// depois do apelido não são reconhecidas (nulo). No Informix (RN-EDIT-024) a tabela pode vir entre parênteses, uma ou mais vezes, e com
+    /// `ONLY (...)`, com o apelido dentro ou fora deles.
     /// </summary>
-    private static FromTable? ReadTable(List<Token> tokens, ref int position, ESqlDialect dialect)
+    /// <param name="wrapped">A tabela está entre parênteses: depois dela pode vir o que os fecha.</param>
+    private static FromTable? ReadTable(List<Token> tokens, ref int position, ESqlDialect dialect, bool wrapped = false)
     {
-        var parts = ReadDotted(tokens, ref position, dialect);
-        if (parts is not { Count: 1 or 2 } || position < tokens.Count && (tokens[position].Is(".") || tokens[position].Is("(")))
+        FromTable? table;
+        var opening = position < tokens.Count && tokens[position].IsWord("ONLY") ? position + 1 : position;
+        if (dialect == ESqlDialect.Informix && opening < tokens.Count && tokens[opening].Is("("))
+        {
+            var inside = opening + 1;
+            table = ReadTable(tokens, ref inside, dialect, wrapped: true);
+            if (table is null || inside >= tokens.Count || !tokens[inside].Is(")"))
+                return null;
+
+            table = table with { Only = table.Only || opening > position };
+            position = inside + 1;
+        }
+        else
+            table = ReadTableName(tokens, ref position, dialect);
+
+        if (table is null)
             return null;
 
-        string? alias = null;
         if (position < tokens.Count && tokens[position].IsWord("AS"))
             position++;
 
         if (position < tokens.Count && IsName(tokens[position]))
-            alias = Fold(tokens[position++], dialect);
+        {
+            // Um apelido dentro dos parênteses e outro fora: o Prism não diz qual vale.
+            if (table.Alias is not null)
+                return null;
 
-        if (position < tokens.Count && !tokens[position].Is(",") && !IsJoinStart(tokens, position) && !tokens[position].IsWord("ON") && !tokens[position].IsWord("USING"))
+            table = table with { Alias = Fold(tokens[position++], dialect) };
+        }
+
+        var ended = position >= tokens.Count || tokens[position].Is(",") || (wrapped && tokens[position].Is(")")) || IsJoinStart(tokens, position) || tokens[position].IsWord("ON") || tokens[position].IsWord("USING");
+
+        return ended ? table : null;
+    }
+
+    /// <summary>`[esquema.]tabela`, sem o apelido; no Informix, `[banco[@servidor]:][dono.]tabela`. Uma função e três partes não são uma tabela (nulo).</summary>
+    private static FromTable? ReadTableName(List<Token> tokens, ref int position, ESqlDialect dialect)
+    {
+        var database = ReadDatabase(tokens, ref position, dialect);
+        var parts = ReadDotted(tokens, ref position, dialect);
+        if (parts is not { Count: 1 or 2 } || position < tokens.Count && (tokens[position].Is(".") || tokens[position].Is("(")))
             return null;
 
         var schema = parts.Count == 2 ? parts[0] : null;
         var written = string.Join('.', parts.Select(part => Quote(part, dialect)));
 
-        return new FromTable(new EditTableName(schema, parts[^1], written), alias);
+        return new FromTable(new EditTableName(schema, parts[^1], written, database), null);
+    }
+
+    /// <summary>
+    /// RN-EDIT-024: o `banco:` e o `banco@servidor:` na frente de uma tabela do Informix. `position` só anda quando eles estão ali; fora do Informix, ou sem
+    /// eles, nulo.
+    /// </summary>
+    private static EditDatabaseName? ReadDatabase(List<Token> tokens, ref int position, ESqlDialect dialect)
+    {
+        if (dialect != ESqlDialect.Informix || position >= tokens.Count || PrefixName(tokens[position], dialect) is not { } name)
+            return null;
+
+        var next = position + 1;
+        string? server = null;
+        if (next + 1 < tokens.Count && tokens[next].Is("@"))
+        {
+            server = PrefixName(tokens[next + 1], dialect);
+            if (server is null)
+                return null;
+
+            next += 2;
+        }
+
+        if (next >= tokens.Count || !tokens[next].Is(":"))
+            return null;
+
+        position = next + 1;
+
+        return new EditDatabaseName(name, server);
+    }
+
+    /// <summary>
+    /// O nome que vem na frente de outro: o do banco, o do servidor e o do dono. No Informix ele também se escreve entre aspas simples (`'dono'.tabela`), e
+    /// vale como está.
+    /// </summary>
+    private static string? PrefixName(Token token, ESqlDialect dialect)
+    {
+        if (IsName(token))
+            return Fold(token, dialect);
+
+        return dialect == ESqlDialect.Informix && token.Kind == ETokenKind.Text && token.Text is ['\'', .., _, '\''] ? token.Text[1..^1].Replace("''", "'", StringComparison.Ordinal) : null;
     }
 
     /// <summary>Um item da lista do `SELECT`, sem a vírgula.</summary>
@@ -312,11 +385,12 @@ internal static class EditableSql
             return new SelectItem.Computed();
 
         var position = 0;
+        var database = ReadDatabase(tokens, ref position, dialect);
         if (ReadDotted(tokens, ref position, dialect) is not { Count: > 0 } parts)
             return new SelectItem.Computed();
 
         if (position + 2 == tokens.Count && tokens[position].Is(".") && tokens[position + 1].Is("*"))
-            return new SelectItem.AllOf(parts);
+            return new SelectItem.AllOf(parts, database);
 
         string? output = null;
         if (position < tokens.Count && tokens[position].IsWord("AS"))
@@ -325,16 +399,23 @@ internal static class EditableSql
         if (position < tokens.Count && IsName(tokens[position]))
             output = Fold(tokens[position++], dialect);
 
-        return position == tokens.Count ? new SelectItem.Column(parts[..^1], parts[^1], output ?? parts[^1]) : new SelectItem.Computed();
+        return position == tokens.Count ? new SelectItem.Column(parts[..^1], parts[^1], output ?? parts[^1], database) : new SelectItem.Computed();
     }
 
-    /// <summary>Nomes separados por ponto, já com a regra de maiúsculas do banco. Para no primeiro que não for nome.</summary>
+    /// <summary>
+    /// Nomes separados por ponto, já com a regra de maiúsculas do banco. Para no primeiro que não for nome. No Informix o primeiro pode ser o dono entre aspas
+    /// simples (<see cref="PrefixName"/>), que só é um nome com o ponto depois.
+    /// </summary>
     private static List<string>? ReadDotted(List<Token> tokens, ref int position, ESqlDialect dialect)
     {
-        if (position >= tokens.Count || !IsName(tokens[position]))
+        if (position >= tokens.Count || !IsName(tokens[position]) && !(position + 2 < tokens.Count && tokens[position + 1].Is(".") && IsName(tokens[position + 2])))
             return null;
 
-        var parts = new List<string> { Fold(tokens[position++], dialect) };
+        if (PrefixName(tokens[position], dialect) is not { } first)
+            return null;
+
+        position++;
+        var parts = new List<string> { first };
         while (position + 1 < tokens.Count && tokens[position].Is(".") && IsName(tokens[position + 1]))
         {
             parts.Add(Fold(tokens[position + 1], dialect));
@@ -349,7 +430,8 @@ internal static class EditableSql
 
     /// <summary>
     /// O nome como o banco o guarda: entre aspas, como está; sem aspas, em minúsculas no PostgreSQL (só as letras do ASCII, como ele
-    /// faz num banco UTF-8) e no Informix, e em maiúsculas no Db2.
+    /// faz num banco UTF-8) e no Informix, em maiúsculas no Db2, no Oracle e no Firebird, e como foi escrito nos que não o trocam
+    /// (MySQL, SQL Server, SQLite, DuckDB e ClickHouse).
     /// </summary>
     private static string Fold(Token token, ESqlDialect dialect)
     {
@@ -358,9 +440,9 @@ internal static class EditableSql
 
         return dialect switch
         {
-            _ when dialect.UsesDb2Rules() => token.Text.ToUpperInvariant(),
+            ESqlDialect.MySql or ESqlDialect.SqlServer or ESqlDialect.Sqlite or ESqlDialect.DuckDb or ESqlDialect.ClickHouse => token.Text,
             ESqlDialect.Informix => token.Text.ToLowerInvariant(),
-            ESqlDialect.MySql => token.Text,
+            _ when dialect.UsesDb2Rules() => token.Text.ToUpperInvariant(),
             _ => string.Create(token.Text.Length, token.Text, (characters, text) =>
             {
                 for (var index = 0; index < text.Length; index++)

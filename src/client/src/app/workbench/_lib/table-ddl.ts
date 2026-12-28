@@ -114,7 +114,10 @@ export function approximateDdl({ engine, schema, name, kind, columns, foreignKey
     ...checks.filter((check) => check.expression.trim() !== "").map((check) => checkClause(engine, check)),
   ];
 
+  // RN-EDIT-025: no Informix, as colunas da replicação (`ERKEY`, `REPLCHECK`) não estão nas da tabela, e o índice que o banco faz delas daria um comando que ele recusa.
+  const known = new Set(ordered.map((column) => column.name));
   const indexStatements = indexes
+    .filter((index) => engine !== 3 || index.columns.every((column) => known.has(column)))
     .filter((index) => index.columns.length > 0 && !(index.isUnique && primaryKey.length > 0 && sameNames(index.columns, primaryKey)))
     .map((index) => `CREATE${index.isUnique ? " UNIQUE" : ""} INDEX ${quoteIdentifier(index.name, engine)} ON ${table} ${nameList(index.columns, engine)};`);
 

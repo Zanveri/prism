@@ -2,7 +2,7 @@
   "rule": "RN-GRADE-019 e RN-EXPORT-024: o texto de cada item do \"Gerar SQL\" (SELECT .. WHERE .. =, SELECT .. WHERE .. IN, INSERT, UPDATE e DELETE pela chave única). Só da tela (_lib/generate-sql/generate-sql.ts): a API não gera estes comandos. O CREATE é o DDL aproximado da Estrutura (table-ddl.ts), com testes próprios.",
   "notes": [
     "item: selectEquals, selectIn, insert, update ou delete. engine: postgresql, db2 ou informix (1, 2 e 3 na tela).",
-    "table: o esquema (no Informix, o dono) e o nome como o banco os guarda; null é a tabela que o Prism não conhece, e o INSERT vai para options.target.",
+    "table: o esquema (no Informix, o dono) e o nome como o banco os guarda; null é a tabela que o Prism não conhece, e o INSERT vai para options.target. database, só no Informix, é o banco escrito na frente da tabela (RN-EDIT-024), já como se escreve (outro ou outro@servidor).",
     "columns: as colunas da tabela que estão no resultado, na ordem dele, com o nome na tabela, o tipo do banco, o tipo da grade (kind) e quem as gera (always, byDefault ou null); a posição de cada uma é a da coluna no resultado.",
     "key: os nomes das colunas da chave, na ordem dela; vazia é sem chave.",
     "rows: number é o número da linha na grade; values, o que a grade mostra; read, o lido do banco (sem ele, o mesmo de values); changed, as colunas com alteração pendente; cut, as que chegaram cortadas e não vieram inteiras; generated, as 'gerado pelo banco'. Os valores são texto, null ou { codePoints: [...] }.",
@@ -1663,6 +1663,231 @@
       ],
       "expected": [
         "DELETE FROM \"sch\"\"ema\".\"pe\"\"dido; DROP TABLE x; --\" WHERE \"i\"\"d\" = 1;"
+      ],
+      "skipped": 0
+    },
+    {
+      "name": "A tabela de outro banco do Informix leva o banco na frente (RN-EDIT-024): SELECT com Nomes completos",
+      "item": "selectEquals",
+      "engine": "informix",
+      "table": {
+        "database": "outro",
+        "schema": "vendas",
+        "name": "pedido"
+      },
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "kind": "number",
+          "generated": null
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(20)",
+          "kind": "text",
+          "generated": null
+        }
+      ],
+      "key": [
+        "id"
+      ],
+      "options": {
+        "qualified": true,
+        "compact": true,
+        "excludeGenerated": true
+      },
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "7",
+            "aberta"
+          ]
+        }
+      ],
+      "expected": [
+        "SELECT \"id\", \"status\" FROM outro:\"vendas\".\"pedido\" WHERE \"id\" = 7;"
+      ],
+      "skipped": 0
+    },
+    {
+      "name": "A tabela de outro banco do Informix leva o banco na frente também sem Nomes completos (RN-EDIT-024): SELECT IN",
+      "item": "selectIn",
+      "engine": "informix",
+      "table": {
+        "database": "outro",
+        "schema": "vendas",
+        "name": "pedido"
+      },
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "kind": "number",
+          "generated": null
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(20)",
+          "kind": "text",
+          "generated": null
+        }
+      ],
+      "key": [
+        "id"
+      ],
+      "options": {
+        "qualified": false,
+        "compact": true,
+        "excludeGenerated": true
+      },
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "7",
+            "aberta"
+          ]
+        }
+      ],
+      "expected": [
+        "SELECT \"id\", \"status\" FROM outro:\"pedido\" WHERE \"id\" IN (7);"
+      ],
+      "skipped": 0
+    },
+    {
+      "name": "A tabela de outro servidor do Informix leva o banco e o servidor na frente (RN-EDIT-024): INSERT",
+      "item": "insert",
+      "engine": "informix",
+      "table": {
+        "database": "outro@servidor",
+        "schema": "vendas",
+        "name": "pedido"
+      },
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "kind": "number",
+          "generated": null
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(20)",
+          "kind": "text",
+          "generated": null
+        }
+      ],
+      "key": [
+        "id"
+      ],
+      "options": {
+        "qualified": true,
+        "compact": true,
+        "excludeGenerated": true
+      },
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "7",
+            "aberta"
+          ]
+        }
+      ],
+      "expected": [
+        "INSERT INTO outro@servidor:\"vendas\".\"pedido\" (\"id\", \"status\") VALUES (7, 'aberta');"
+      ],
+      "skipped": 0
+    },
+    {
+      "name": "A tabela de outro servidor do Informix sem Nomes completos (RN-EDIT-024): UPDATE",
+      "item": "update",
+      "engine": "informix",
+      "table": {
+        "database": "outro@servidor",
+        "schema": "vendas",
+        "name": "pedido"
+      },
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "kind": "number",
+          "generated": null
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(20)",
+          "kind": "text",
+          "generated": null
+        }
+      ],
+      "key": [
+        "id"
+      ],
+      "options": {
+        "qualified": false,
+        "compact": true,
+        "excludeGenerated": true
+      },
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "7",
+            "aberta"
+          ]
+        }
+      ],
+      "expected": [
+        "UPDATE outro@servidor:\"pedido\" SET \"status\" = 'aberta' WHERE \"id\" = 7;"
+      ],
+      "skipped": 0
+    },
+    {
+      "name": "A tabela de outro banco do Informix leva o banco na frente (RN-EDIT-024): DELETE",
+      "item": "delete",
+      "engine": "informix",
+      "table": {
+        "database": "outro",
+        "schema": "vendas",
+        "name": "pedido"
+      },
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "kind": "number",
+          "generated": null
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(20)",
+          "kind": "text",
+          "generated": null
+        }
+      ],
+      "key": [
+        "id"
+      ],
+      "options": {
+        "qualified": true,
+        "compact": true,
+        "excludeGenerated": true
+      },
+      "rows": [
+        {
+          "number": 1,
+          "values": [
+            "7",
+            "aberta"
+          ]
+        }
+      ],
+      "expected": [
+        "DELETE FROM outro:\"vendas\".\"pedido\" WHERE \"id\" = 7;"
       ],
       "skipped": 0
     }

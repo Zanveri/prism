@@ -380,6 +380,8 @@ const pt = {
       columns: { title: "Colunas", empty: "A API não achou colunas para esta tabela.", number: "#", name: "Nome", type: "Tipo", nullable: "Aceita nulo", defaultValue: "Padrão", key: "Chave", description: "Descrição", yes: "sim", no: "não",
         // RN-CAT-013: embaixo do tipo, só quando a coluna não usa a padrão do banco.
         collation: (name: string) => `Collation: ${name}`,
+        // RN-EDIT-025: embaixo do tipo, só na coluna que o `SELECT *` não traz.
+        hidden: "Oculta: o SELECT * não a traz",
         // RN-CAT-012: de onde vem o valor da coluna quando ele não é informado.
         fill: {
           identityAlways: "Identidade (sempre)",

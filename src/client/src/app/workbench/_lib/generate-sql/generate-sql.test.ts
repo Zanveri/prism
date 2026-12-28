@@ -28,6 +28,9 @@ describe("o texto de cada item (RN-GRADE-019)", () => {
     expect(tableName({ schema: "estoque", name: "pedido" }, true)).toBe('"estoque"."pedido"');
     expect(tableName({ schema: "estoque", name: "pedido" }, false)).toBe('"pedido"');
     expect(tableName({ schema: "", name: "pe\"dido" }, true)).toBe('"pe""dido"');
+    // RN-EDIT-024: a tabela de outro banco do Informix leva o banco na frente com e sem Nomes completos; ele já vem escrito da API.
+    expect(tableName({ database: "outro", schema: "vendas", name: "pedido" }, true, 3)).toBe('outro:"vendas"."pedido"');
+    expect(tableName({ database: "outro@servidor", schema: "vendas", name: "pedido" }, false, 3)).toBe('outro@servidor:"pedido"');
   });
 
   it("o literal: o nulo é NULL; o binário é o do banco, e no Informix não há; o texto com controle não tem", () => {

@@ -127,6 +127,13 @@ describe("approximateDdl: o DDL aproximado de uma tabela (RN-TABELA-008)", () =>
     expect(approximateDdl({ ...apontamento, indexes: [index("vazio", [])] })).not.toContain("vazio");
   });
 
+  it("no Informix, o índice das colunas ocultas da replicação (ERKEY, REPLCHECK) não vira comando: a tabela do texto não as tem (RN-EDIT-025)", () => {
+    const ddl = approximateDdl({ ...apontamento, engine: 3, indexes: [index("ix_ordem", ["ordem_id"]), index("ifx_erkey_100", ["ifx_erkey_1", "ifx_erkey_2", "ifx_erkey_3"], true)] }) ?? "";
+
+    expect(ddl).toContain('CREATE INDEX "ix_ordem" ON "producao"."apontamento" ("ordem_id");');
+    expect(ddl).not.toContain("ifx_erkey");
+  });
+
   it("inclui valores padrão (DEFAULT) e restrições CHECK (com nome depois da definição no Informix e antes no PostgreSQL/Db2)", () => {
     const informixDdl =
       approximateDdl({

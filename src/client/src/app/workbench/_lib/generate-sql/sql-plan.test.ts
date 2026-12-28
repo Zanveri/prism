@@ -55,6 +55,22 @@ describe("o plano do resultado (RN-GRADE-006 e 020)", () => {
     expect(readOnly.key).toEqual({ kind: "complete", columns: [0] });
   });
 
+  it("RN-EDIT-024: a tabela escrita com outro banco na frente o leva no plano, e o CREATE diz para abrir a tabela nele", () => {
+    const plan = planOf(target({ tables: [{ ...pedido, editable: false, reason: "pedido foi escrita com o banco na frente", database: "outro" }], rowOperations: false }));
+
+    expect(plan.table).toEqual({ schema: "estoque", name: "pedido", database: "outro" });
+    expect(planRefusal("create", plan)).toBe("Indisponível: pedido é de outro banco: abra-a nele para ver o CREATE.");
+    for (const item of ["selectEquals", "selectIn", "insert", "update", "delete"] as const) expect(planRefusal(item, plan)).toBeNull();
+  });
+
+  it("RN-EDIT-026: o sinônimo tem as colunas e a chave da tabela por trás dele, gera os cinco comandos e não o CREATE", () => {
+    const plan = planOf(target({ tables: [{ ...pedido, name: "ped", kind: "other", editable: false, reason: "ped não é uma tabela" }], rowOperations: false }));
+
+    expect(plan).toMatchObject({ table: { schema: "estoque", name: "ped" }, key: { kind: "complete", columns: [0] } });
+    for (const item of ["selectEquals", "selectIn", "insert", "update", "delete"] as const) expect(planRefusal(item, plan)).toBeNull();
+    expect(planRefusal("create", plan)).toBe("Indisponível: ped não é uma tabela: o Prism só monta o DDL de tabelas.");
+  });
+
   it("a chave que não está inteira no resultado diz o que falta, pelos nomes da tabela, sem olhar o key da edição", () => {
     const plan = planOf(target({ tables: [{ ...pedido, key: [], keyColumns: ["loja", "id", "numero"] }] }));
 

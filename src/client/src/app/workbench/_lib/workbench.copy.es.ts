@@ -319,6 +319,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
       description: "Descripción",
       columns: { title: "Columnas", empty: "La API no encontró columnas para esta tabla.", number: "#", name: "Nombre", type: "Tipo", nullable: "Acepta nulo", defaultValue: "Valor por defecto", key: "Clave", description: "Descripción", yes: "sí", no: "no",
         collation: (name: string) => `Collation: ${name}`,
+        hidden: "Oculta: el SELECT * no la trae",
         fill: {
           identityAlways: "Identidad (siempre)",
           identityAlwaysHint: "La base de datos numera la fila y no acepta otro valor.",

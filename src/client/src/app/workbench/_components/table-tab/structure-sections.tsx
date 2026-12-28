@@ -453,6 +453,7 @@ export function StructureSections({
                     <td className={cn(textCell, mono, "text-body", keepsWords && wordCell)} style={keepsWords ? wordWidth(row.type.split(" "), 14) : undefined}>
                       {row.type}
                       {row.collation === null ? null : <span className="block font-sans text-xs text-muted">{text.columns.collation(row.collation)}</span>}
+                      {row.hidden ? <span className="block font-sans text-xs text-muted">{text.columns.hidden}</span> : null}
                     </td>
                     <td className={cn(cell, "whitespace-nowrap text-body")}>{row.nullable ? text.columns.yes : text.columns.no}</td>
                     <td className={cn(textCell, "max-w-80 text-body")}>

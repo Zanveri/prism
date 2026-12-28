@@ -2049,7 +2049,8 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   `useRecordEdits` (a primeira é o `resultId`), e `knownSqlTarget()` cai nela; assim a atualização automática (1 s), o F5 e o "Carregar mais" não acrescentam pedido
   nenhum, a pergunta em andamento vale para o resultado novo do mesmo comando, e o "Gerar SQL" e o "Copiar como" reaproveitam o mesmo alvo (e ele a eles). A
   resposta que falhou não fica guardada. O mapeamento é puro (`resultLinks`, `sourceTables`, em `foreign-key-links.ts`): cada coluna do alvo (`table`, índice
-  em `tables`, e `baseColumn`) vale se a tabela é `kind: "table"` (a visão, o sinônimo, a `elsewhere` e a coluna calculada ou sem `baseColumn` não são link) e
+  em `tables`, e `baseColumn`) vale se a tabela é `kind: "table"` (a visão, o sinônimo, a `elsewhere` e a coluna calculada ou sem `baseColumn` não são link) do
+  banco da sessão (a que traz `database`, RN-EDIT-024, fica de fora: o catálogo das chaves responderia pela de mesmo nome da sessão) e
   se a coluna base está numa chave estrangeira DELA, pela regra de sempre (`linkOfColumn`); compara-se a coluna base, e não o nome que o resultado mostra,
   então o apelido e a junção funcionam. As chaves de cada tabela de origem vêm de `foreignKeysQuery` por `useQueries` (o cache dos Registros, da Estrutura e do
   Diagrama), só com o resultado à vista, e com `meta: { silent: true }` posto no gancho (e não em `foreignKeysQuery`, que a Estrutura e os Registros mostram no
@@ -2125,6 +2126,9 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   Informix o nome da restrição vem depois da definição.
   A coluna que o banco numera ou calcula sai na forma dele (`generatedPart`, RN-CAT-007), nunca como `DEFAULT`; a que não se sabe escrever
   sai só com o tipo e entra na linha de comentário `generatedLine`. O nome no comentário perde a quebra de linha, que acabaria o comentário.
+  No Informix, o índice de uma coluna que não está na lista (as ocultas da replicação, RN-EDIT-025) não vira comando; no modo Construir, o
+  `tableFromCatalog` (`build/_lib/catalog-import.ts`) o deixa fora do modelo e do `origin`. A coluna com `hidden` (Db2, MySQL, MariaDB, Oracle, SQL Server
+  e ClickHouse) é uma coluna comum na Estrutura, com "Oculta: o SELECT * não a traz" embaixo do tipo.
   Uma visão não tem DDL aproximado: a seção mostra o código do banco (RN-CAT-011, `viewDefinitionQuery`, nível `definition` da família da
   Estrutura), no `SqlViewer`. A consulta só liga com a seção DDL à vista e o tipo diferente de `table`. Por estar desligada fora da seção, o
   `refetchQueries` não a alcança: o `refreshStructure` a marca como velha antes (`refetchType: "none"`), e a seção a pede ao aparecer. O
@@ -3456,7 +3460,9 @@ avisos) é `use-copy-as.ts` (ver "A ligação", no fim desta seção), nos Regis
     grade com os valores que ela mostra, o número da grade (nulo na linha nova ainda não salva), as cortadas e as "gerado pelo banco". O que a origem diz
     além das linhas é `copyOriginOf`: o nome da tabela nos Registros, sem o esquema, e `resultado` no resultado (RN-EXPORT-006); a tabela de destino, a dos
     Registros ou a do alvo de uma tabela só (`singleTableOf`: o `tables` com um item que não é `elsewhere`, qualquer que seja o `kind`, e não o
-    `rowOperations`, RN-GRADE-020); e as colunas que o banco calcula, as que esse alvo diz da tabela.
+    `rowOperations`, RN-GRADE-020); e as colunas que o banco calcula, as que esse alvo diz da tabela. O banco da tabela de outro (`table.database`,
+    RN-EDIT-024) vai ao `to-sql.ts` pelo `DocumentContext.database`, só enquanto o destino das opções for a tabela da origem (`databaseOf`, em `copy-as.ts`):
+    a que a pessoa escreveu no lugar é outra. O DbUnit não o leva.
   - **O alvo**: o "Copiar como SQL", o "Copiar como DbUnit" do resultado e o "Copiar avançado…" usam o que a tela já sabe (`knownSqlTarget`), e, sem ele e
     com a aba livre, perguntam o alvo do "Gerar SQL" (`sqlTarget`, o mesmo, uma vez) com "Conferindo a tabela deste resultado…" na faixa; com a aba ocupada,
     não perguntam, e a tabela fica como não conhecida. Sem tabela, o SQL e o DbUnit abrem o "Copiar avançado…" no formato, com o foco no campo da tabela, e a
@@ -3622,7 +3628,10 @@ não o `CREATE` das colunas do resultado, que a especificação deixou para depo
     colunas da tabela que estão no resultado; a condição é a chave LIDA (`read`), e os valores, os da grade (`values`); a chave com pendência entra no `SET`
     do UPDATE. O `IN` da chave composta é a lista de linhas no PostgreSQL e o `OR` de `AND`s no Db2 e no Informix (e sem chave nos três). Sem chave, a
     condição deixa de fora os tipos que o banco não compara com `=` (`comparable`: o tipo sem o tamanho e sem o `[]`). A linha que fica de fora vai para o
-    comentário do motivo, no fim (`rowList` faz as faixas). `valueLiteral` é o literal da exportação em SQL: `scriptLiteral` e `binaryLiteral`.
+    comentário do motivo, no fim (`rowList` faz as faixas). A tabela de outro banco do Informix traz `database` (`SqlTable`, RN-EDIT-024), já escrito pela
+    API, e `tableName` o põe na frente com e sem "Nomes completos"; o CREATE dela não vale (`reasons.otherDatabase`), porque a Estrutura é a do banco da
+    sessão. O sinônimo (`kind: "other"`) vem com o `baseColumn` e o `keyColumns` da tabela por trás dele, e gera os cinco comandos com o nome dele (RN-EDIT-026).
+    `valueLiteral` é o literal da exportação em SQL: `scriptLiteral` e `binaryLiteral`.
   - `sql-plan.ts`: o plano a partir do alvo pedido com `purpose: "sql"` (`sqlPlanOf`: "de uma tabela só" é o `tables` com um item que não é `elsewhere`, e a
     chave está inteira quando cada nome do `keyColumns` é o `baseColumn` de uma coluna do resultado daquela tabela; o `key` e o `rowOperations` não decidem),
     `planRefusal` (o motivo do item que o plano não permite, já como frase), `sqlMenuStates` (o motivo de cada um dos seis itens no submenu, também antes do

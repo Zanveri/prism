@@ -1639,7 +1639,9 @@ Só da tela:
   - No resultado da consulta e do script, a coluna é link quando vem de uma coluna de uma **tabela** do
     `FROM` (não uma visão, um sinônimo ou o resto, que não têm chave estrangeira no catálogo do Prism) que
     está numa chave estrangeira dessa tabela, comparando a coluna de origem (`baseColumn`) e não o nome que
-    o resultado mostra: o apelido (`AS status`) e a junção (cada coluna da sua tabela) funcionam. A
+    o resultado mostra: o apelido (`AS status`) e a junção (cada coluna da sua tabela) funcionam. A tabela de
+    outro banco do Informix (RN-EDIT-024) não é link: o catálogo das chaves é o do banco da sessão, e
+    responderia pela de mesmo nome dele. *Alterada a pedido do dono em 2026-12-28 (seção 47): a tabela de outro banco.* A
     origem vem do alvo `purpose: sql` (RN-GRADE-020), que a tela pergunta em silêncio quando o resultado
     chega com linhas, com a aba à vista e conectada, e reaproveita enquanto o texto do comando executado, a
     conexão, o banco e as colunas (nome e tipo, na ordem) forem os mesmos: a atualização automática
@@ -1715,7 +1717,9 @@ Com a API (tarefas próprias):
   o valor não for informado (identidade "por padrão", `SERIAL` do Informix), ou nulo. A
   Estrutura mostra a coluna "Padrão", que também diz se a coluna é identidade ou gerada (RN-CAT-012).
   No MySQL, que guarda o texto e a data sem aspas, o literal sai entre aspas, como se escreve num
-  `CREATE TABLE`; a expressão e o `CURRENT_TIMESTAMP` saem como o banco os guarda.
+  `CREATE TABLE`; a expressão e o `CURRENT_TIMESTAMP` saem como o banco os guarda. Cada coluna traz também
+  `hidden`, verdadeiro na que existe na tabela e o `SELECT *` não traz; as que o Informix cria escondidas não
+  vêm (RN-EDIT-025). *Alterada a pedido do dono em 2026-12-28 (seção 47): entrou o `hidden`.*
 - **RN-CAT-002.** Regras da chave estrangeira: cada chave traz `onDelete` e `onUpdate`, com
   `noAction`, `restrict`, `cascade`, `setNull` ou `setDefault` (nulo quando o banco não
   informa). A Estrutura mostra "Ao excluir" e "Ao atualizar".
@@ -2155,8 +2159,10 @@ Grade de resultado (da aba de consulta e dos Registros da tabela):
     - os seis, com a aba ocupada ("há um comando em andamento na aba", RN-EDIT-014) e enquanto a atualização
       automática lê as linhas de novo ("a atualização automática está lendo as linhas de novo; tente outra vez em um
       instante", RN-GRADE-014);
-    - o "CREATE" numa visão ("pedido é uma visão: o Prism não monta o DDL de visões", RN-TABELA-008), e no que não é
-      tabela nem visão ("pedido não é uma tabela: o Prism só monta o DDL de tabelas").
+    - o "CREATE" numa visão ("pedido é uma visão: o Prism não monta o DDL de visões", RN-TABELA-008), no que não é
+      tabela nem visão ("pedido não é uma tabela: o Prism só monta o DDL de tabelas"), e na tabela de outro banco do
+      Informix ("pedido é de outro banco: abra-a nele para ver o CREATE", RN-EDIT-024). *Alterada a pedido do dono em
+      2026-12-28 (seção 47): a tabela de outro banco e o sinônimo, que gera os cinco comandos (RN-EDIT-026).*
 
     O motivo de um item desabilitado, na dica do item e no lugar do SQL do diálogo, vai como frase: o que é um
     fragmento (a chave, o tipo, a coluna, a aba ocupada) entra em "Indisponível: <motivo>." ("Indisponível: a chave
@@ -2655,8 +2661,8 @@ até lá, o que depende delas está a provar.
   `FROM`; no Informix também a forma `, OUTER tabela`) são permitidos.
 
   Cada **tabela do `FROM`** é uma tabela que se edita quando: é uma tabela, e não uma visão, visão materializada ou tabela
-  estrangeira; aparece uma vez só no `FROM` (a mesma tabela duas vezes, ou duas tabelas de mesmo nome em esquemas diferentes,
-  ficam só leitura); tem uma chave — chave primária, ou restrição única, ou índice único sem condição e só de colunas, com todas
+  estrangeira; é do banco da sessão, e não escrita com outro na frente (RN-EDIT-024) nem com `ONLY`; aparece uma vez só no
+  `FROM` (a mesma tabela duas vezes, ou duas tabelas de mesmo nome em esquemas diferentes, ficam só leitura); tem uma chave — chave primária, ou restrição única, ou índice único sem condição e só de colunas, com todas
   as colunas não nulas; e **essa chave está inteira no resultado**, como colunas daquela tabela (com qualquer apelido).
 
   Uma **coluna** do resultado é editável quando vem de uma tabela que se edita, e não é: calculada no comando (expressão,
@@ -2673,21 +2679,24 @@ até lá, o que depende delas está a provar.
   "agrupamento", "SELECT ... FOR UPDATE", "subconsulta ou WITH no FROM", "o comando gravou e devolveu linhas", "o Prism não
   conseguiu saber de onde vêm as colunas", "a conexão é somente leitura"), sabidos sem consultar o banco; os de tabela e de coluna na faixa da grade quando a
   pessoa tenta editar e na dica do cabeçalho da coluna ("<tabela> é uma visão", "<tabela> aparece mais de uma vez no
-  comando", "a chave de <tabela> não está inteira no resultado: faltam <colunas>", "<tabela> não tem chave primária nem chave
+  comando", "<tabela> não é uma tabela", "<tabela> foi escrita com o banco na frente: para editar, abra-a na conexão desse
+  banco", "<tabela> foi lida com ONLY, sem as linhas das subtabelas: para editar, tire o ONLY", "a chave de <tabela> não está inteira no resultado: faltam <colunas>", "<tabela> não tem chave primária nem chave
   única de colunas não nulas", "coluna calculada", "gerada pelo banco", "coluna da chave numa junção", "o Prism ainda não
   edita este tipo neste banco"). *Alterada a pedido do dono em 2026-10-16 (seção 33): entrou "Duplicar linha", e "Linha nova"
-  passou a se chamar "Adicionar linha".*
+  passou a se chamar "Adicionar linha".* *Alterada a pedido do dono em 2026-12-28 (seção 47): entraram a tabela de outro banco do Informix e o `ONLY`,
+  e a chave única com uma coluna oculta do Informix não conta como chave (RN-EDIT-025).*
 - **RN-EDIT-003.** **De onde vem cada coluna.** No **PostgreSQL**, o próprio banco diz, na resposta do comando, de que tabela e
   de que coluna vem cada coluna do resultado (e que ela é calculada, quando não vem de nenhuma); o Prism só guarda isso, e
   descobre os nomes, a chave e o tipo de cada tabela no catálogo (RN-EDIT-010). A leitura do texto do comando entra só para as
   regras do resultado inteiro e para achar a tabela que aparece mais de uma vez. No **Db2 e no Informix**, que não dizem isso
   sem custo, o Prism lê o texto do comando:
-  - o `FROM`: cada tabela, `[esquema.]tabela [[AS] apelido]`, ligada às outras por `JOIN ... ON`, `CROSS JOIN`, vírgula ou, no
-    Informix, `, OUTER tabela`; o `OUTER (...)` com parênteses do Informix, `NATURAL JOIN` e `JOIN ... USING` com `*` deixam o
+  - o `FROM`: cada tabela, `[esquema.]tabela [[AS] apelido]` e, no Informix, também entre parênteses (`(tabela)`), com o dono
+    entre aspas simples (`'dono'.tabela`), com o banco na frente (`banco:tabela`, `banco@servidor:dono.tabela`, RN-EDIT-024) ou
+    com `ONLY (tabela)`; ligada às outras por `JOIN ... ON`, `CROSS JOIN`, vírgula ou, no Informix, `, OUTER tabela`; o `OUTER (...)` com parênteses do Informix, `NATURAL JOIN` e `JOIN ... USING` com `*` deixam o
     resultado inteiro só leitura;
   - a lista do `SELECT`: `*`, `tabela.*` ou `apelido.*`, e `[tabela.]coluna [[AS] nome]`; o que for outra coisa é coluna
-    calculada. O `*` vale as colunas de cada tabela na ordem do catálogo, tabela por tabela, na ordem do `FROM`; a coluna sem
-    tabela é da única tabela do `FROM` que tem uma coluna com esse nome;
+    calculada. O `*` vale as colunas de cada tabela na ordem do catálogo, tabela por tabela, na ordem do `FROM`, sem as ocultas
+    (RN-EDIT-025); a coluna sem tabela é da única tabela do `FROM` que tem uma coluna com esse nome;
   - o resultado tem de bater com essa leitura: o número de colunas e o nome de cada uma, como o banco os devolve (no Db2, o
     nome sem aspas em maiúsculas; no Informix, em minúsculas). Se não bater, o resultado inteiro é só leitura, com o motivo
     "o Prism não conseguiu saber de onde vêm as colunas";
@@ -2697,9 +2706,10 @@ até lá, o que depende delas está a provar.
     depois da leitura: o que pode trocar o esquema atual (`SET`, `CALL`, `EXECUTE` e, no Informix, `DATABASE`), executado
     depois dela, tranca a edição da tabela sem esquema (RN-SQL-024).
 
-  Um sinônimo ou apelido de tabela do Db2 e do Informix no `FROM` não é reconhecido como tabela, e as colunas dele ficam só
-  leitura ("não é uma tabela"). *Alterada a pedido do dono em 2026-10-16 (seção 33): entrou a tabela sem esquema nas abas do
-  script que se editam.*
+  Um sinônimo ou apelido de tabela no `FROM` tem as colunas e a chave da tabela por trás dele (RN-EDIT-026), que o "Gerar SQL"
+  usa, e continua só leitura ("não é uma tabela"). *Alterada a pedido do dono em 2026-10-16 (seção 33): entrou a tabela sem esquema nas abas do
+  script que se editam.* *Alterada a pedido do dono em 2026-12-28 (seção 47): entraram o banco na frente, o dono entre aspas simples, os parênteses, o `ONLY`, as
+  colunas ocultas e o sinônimo.*
 - **RN-EDIT-004.** **Pendências** (dois passos: "Salvar" e, no Commit manual, Commit). Editar, definir nulo, criar
   linha, duplicar linha e excluir linha não vão ao banco: ficam pendentes na tela e destacados — a célula alterada
   mostra o valor lido riscado ao lado do novo (como no canvas), a linha nova (também a duplicada, RN-EDIT-016) é marcada
@@ -2790,7 +2800,9 @@ até lá, o que depende delas está a provar.
   (RN-EDIT-005). O "Gerar SQL" e o "Copiar como" do SQL e do DbUnit pedem o mesmo alvo, pela mesma consulta, na
   primeira vez que precisam dele (RN-GRADE-020), e a resposta serve à edição e a eles, menos a que veio com `purpose:
   sql` numa conexão somente leitura, que não serve à edição (RN-GRADE-006). *Alterada a pedido do dono em
-  2026-10-17 (seção 37): entraram o "Gerar SQL" e o "Copiar como".*
+  2026-10-17 (seção 37): entraram o "Gerar SQL" e o "Copiar como".* O sinônimo pede mais uma leitura do catálogo por
+  passo da cadeia (RN-EDIT-026), e a tabela de outro banco do Informix é lida no catálogo dele, na mesma consulta
+  (RN-EDIT-024). *Alterada a pedido do dono em 2026-12-28 (seção 47): o sinônimo e a tabela de outro banco.*
 - **RN-EDIT-011.** **Concorrência:** o "Salvar" altera pela chave, sem conferir se outra pessoa mudou a linha depois da leitura,
   como o DBeaver. No Commit manual a linha alterada fica travada pelo banco até o Commit ou o Rollback. A alteração da
   coluna inteira confere só quantas linhas o comando devolve (RN-EDIT-021), e não os valores. *Alterada a pedido do
@@ -8344,7 +8356,10 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     - a "Tabela de destino" do SQL e a "Tabela" do DbUnit vêm com a tabela dos Registros, e, no resultado, com a do
       alvo da edição, quando ele diz que o resultado é de uma tabela só (o `tables` com um item só, que não é
       `elsewhere`, qualquer que seja o `kind` e o `editable` dele, e não o `rowOperations`, RN-GRADE-020): assim a
-      visão e a conexão somente leitura também preenchem a tabela. Quando a tela ainda não tem o alvo, o
+      visão e a conexão somente leitura também preenchem a tabela. No SQL, a tabela de outro banco do Informix leva o
+      banco na frente (RN-EDIT-024), enquanto o destino for ela; o DbUnit leva só o nome da tabela, porque o conjunto
+      de dados entra na conexão do teste. *Alterada a pedido do dono em 2026-12-28 (seção 47): o banco na
+      frente da tabela.* Quando a tela ainda não tem o alvo, o
       "Copiar como SQL" e o "Copiar como DbUnit" o pedem antes (RN-GRADE-020), com "Conferindo a tabela deste
       resultado…" na faixa sobre a grade. Sem tabela conhecida (a junção, a união e os outros da RN-GRADE-006), eles
       abrem o "Copiar avançado…" com o formato escolhido e o foco no campo da tabela, que diz "Informe a tabela de
@@ -8424,7 +8439,8 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
 - **RN-GRADE-018.** O diálogo "Gerar SQL", como o "Generated SQL" do DBeaver.
   - O título é "Gerar SQL", e embaixo dele vem o que se gera: o item, a tabela e as linhas, como "UPDATE ·
     estoque.pedido · 3 linhas" ("1 linha"); no CREATE, sem as linhas ("CREATE · estoque.pedido"); no INSERT de uma
-    tabela não conhecida, sem a tabela ("INSERT · 3 linhas"). Ao lado vêm a etiqueta do banco, a conexão e o banco
+    tabela não conhecida, sem a tabela ("INSERT · 3 linhas"). A tabela de outro banco do Informix aparece com ele
+    ("UPDATE · outro:vendas.pedido · 3 linhas", RN-EDIT-024). Ao lado vêm a etiqueta do banco, a conexão e o banco
     de dados, com o ambiente e o cadeado do somente leitura (RN-PASTA-005, RN-PROT-002), como no assistente da
     exportação. É o diálogo grande (760 px).
   - "Opções", uma linha de caixas de marcar, cada uma só nos itens em que vale, que refazem o texto na hora e ficam
@@ -8492,13 +8508,17 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     já rodava trocou as linhas), nada é gerado, e o lugar do SQL diz "O resultado mudou desde a escolha das linhas.
     Escolha as linhas de novo e gere outra vez.".
   - *Alterada a pedido do dono em 2026-10-19 (seção 38): o "Carregando as linhas que faltam…" e as linhas das colunas inteiras.*
+  - *Alterada a pedido do dono em 2026-12-28 (seção 47): o banco na frente da tabela, no cabeçalho.*
 - **RN-GRADE-019.** O texto de cada item.
   - As palavras-chave vão em maiúsculas, os nomes entre aspas duplas (RN-TABELA-002), e há um espaço de cada lado do
     `=`. Cada comando termina em `;`. Sem "SQL compacto", cada cláusula começa uma linha, e uma linha em branco
     separa um comando do seguinte; com ela, cada comando fica numa linha só, sem linha em branco entre eles (menos o
     texto com quebra de linha no PostgreSQL e no Db2, que fica dentro das aspas, como na RN-EXPORT-011, e faz o
     comando ocupar mais de uma linha). O texto não termina em quebra de linha. Com "Nomes completos", a tabela é
-    `"esquema"."tabela"` (no Informix, o esquema é o dono); sem eles, `"tabela"`. O valor vai como está dentro das aspas
+    `"esquema"."tabela"` (no Informix, o esquema é o dono); sem eles, `"tabela"`. A tabela de outro banco do Informix leva
+    o banco na frente nos dois casos (`outro:"vendas"."pedido"`, `outro:"pedido"`, RN-EDIT-024): sem ele, o comando iria
+    para a de mesmo nome do banco da sessão. *Alterada a pedido do dono em 2026-12-28 (seção 47): o banco na frente da
+    tabela.* O valor vai como está dentro das aspas
     do literal, também o Unicode fora do plano básico (emoji, ideogramas) e as marcas de direção, como na exportação em
     SQL (RN-EXPORT-011). Os exemplos abaixo são sem "SQL compacto".
   - "SELECT .. WHERE .. =", um por linha, com a lista das colunas da tabela que estão no resultado, como no DBeaver:
@@ -8616,14 +8636,16 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     motivo (a união, o `DISTINCT`, o comando que gravou e devolveu linhas) continua 422 `RESULT_NOT_EDITABLE`, com o
     `reason`, que o "Gerar SQL" mostra, e o guardado que mudou continua 409 `RESULT_CHANGED` (RN-SQL-024).
   - Cada tabela de `tables` ganha:
-    - `kind`: `table`, `view`, `materializedView`, `foreign`, `other` (o que o catálogo não acha como tabela nem
-      visão, como um sinônimo) ou `elsewhere` (a tabela de uma aba guardada do script que, escrita sem esquema,
+    - `database`: só no Informix, o banco escrito na frente da tabela, já como se escreve num comando (`outro` ou
+      `outro@servidor`, RN-EDIT-024); não vem na tabela do banco da sessão;
+    - `kind`: `table`, `view`, `materializedView`, `foreign`, `other` (o que não é tabela nem visão, como um
+      sinônimo, RN-EDIT-026) ou `elsewhere` (a tabela de uma aba guardada do script que, escrita sem esquema,
       leva agora a outra na sessão, RN-SQL-024), o que o catálogo já diz e o motivo de hoje escreve em palavras
       ("pedido é uma visão");
     - `keyColumns`: os nomes, na tabela, das colunas de uma chave (a primária, ou a restrição ou o índice único de
       colunas não nulas, RN-EDIT-002), na ordem da chave: a que a edição usa, quando ela acha uma; senão, a
       primeira candidata, a primária antes das outras, também quando ela não está toda no resultado. Vazia quando a
-      tabela não tem chave nenhuma ou não é uma tabela.
+      tabela não tem chave nenhuma ou não é uma tabela; no sinônimo, é a da tabela por trás dele (RN-EDIT-026).
 
     `key` continua sendo a posição, no resultado, de cada coluna da chave que a edição usa, e vem vazia quando falta
     uma coluna e também quando a chave tem coluna de um tipo que a edição não converte (o binário, por exemplo, que
@@ -8642,8 +8664,10 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     (RN-EDIT-003): no PostgreSQL, a descrição das linhas já diz a visão e o número da coluna dela (o `TableOID` e o
     número da coluna são os da visão, e não os da tabela de baixo, também na coluna com apelido e na que a visão
     calcula; conferido num PostgreSQL 16 em 2026-10-17, e provado pelo teste de integração da visão nos três
-    bancos); no Db2 e no Informix, pela lista do `SELECT`. No `other`, todas as colunas do resultado são da tabela,
-    sem `baseColumn`, como hoje, e o "Gerar SQL" as usa pelo nome do resultado.
+    bancos); no Db2 e no Informix, pela lista do `SELECT`. No sinônimo, a ligação é a mesma, com as
+    colunas da tabela por trás dele. No `other` que o catálogo não alcança, todas as colunas do resultado são da tabela,
+    sem `baseColumn`, e o "Gerar SQL" as usa pelo nome do resultado. *Alterada a pedido do dono em 2026-12-28 (seção 47): o `database` e o
+    sinônimo.*
   - O log da rota não muda: os IDs e as contagens, nunca os nomes (RN-LOG-001).
 
 ### Rotas e respostas

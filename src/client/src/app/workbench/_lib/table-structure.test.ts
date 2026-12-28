@@ -92,6 +92,10 @@ describe("structureColumns: a tabela de colunas da Estrutura (RN-TABELA-003)", (
     expect(structureColumns([column("a", 1, { collation: "C" }), column("b", 2, { collation: null }), column("c", 3)], undefined).map((row) => row.collation)).toEqual(["C", null, null]);
   });
 
+  it("a coluna que o SELECT * não traz leva a marca; a resposta sem o campo, não (RN-EDIT-025)", () => {
+    expect(structureColumns([column("a", 1, { hidden: true }), column("b", 2, { hidden: false }), column("c", 3)], undefined).map((row) => row.hidden)).toEqual([true, false, false]);
+  });
+
   it("não muda a lista que recebeu", () => {
     const copy = [...columns];
     structureColumns(columns, foreignKeys);

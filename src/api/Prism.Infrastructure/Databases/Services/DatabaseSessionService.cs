@@ -995,7 +995,8 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// RN-SQL-024: o resultado que a edição pede, o atual ou um dos guardados. Um que não é nenhum dos dois é `ResultChanged`. No Db2 e no
     /// Informix, o guardado que lê uma tabela escrita sem esquema também é, quando a sessão executou depois dele um comando que pode ter
     /// trocado o esquema atual (ou o banco, no Informix): a tabela que o nome leva agora pode ser outra, e o driver não diz o esquema sem uma
-    /// consulta. Na dúvida, recusa. O atual nunca tem comando depois dele: o seguinte o substitui.
+    /// consulta. Na dúvida, recusa. A escrita com o banco na frente (RN-EDIT-024) é sempre a daquele banco. O atual nunca tem comando depois dele:
+    /// o seguinte o substitui.
     /// </summary>
     private static Result<ResultState, DatabaseFailure> EditableResult(Session session, Guid resultID)
     {
@@ -1006,7 +1007,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (DialectOf(session) == ESqlDialect.PostgreSql || result.SchemaChanges == session.SchemaChanges)
             return result;
 
-        return result.Source.Tables.FirstOrDefault(table => table.Name.Schema is null) is { } unqualified
+        return result.Source.Tables.FirstOrDefault(table => table.Name is { Schema: null, Database: null }) is { } unqualified
             ? new DatabaseFailure(EDatabaseFailure.ResultChanged, Texts.Get("SchemaMayHaveChanged", unqualified.Name.Name))
             : result;
     }

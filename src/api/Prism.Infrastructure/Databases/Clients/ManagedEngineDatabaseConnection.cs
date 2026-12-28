@@ -171,31 +171,14 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                       COLUMN_DEFAULT AS default_value,
                                                                       CASE WHEN EXTRA LIKE '% GENERATED%' THEN '{ColumnGeneration.Always}'
                                                                            WHEN EXTRA LIKE '%auto_increment%' THEN '{ColumnGeneration.ByDefault}'
-                                                                       END AS generated_by, NULLIF(COLUMN_COMMENT, '') AS column_comment
+                                                                       END AS generated_by, NULLIF(COLUMN_COMMENT, '') AS column_comment,
+                                                                      CASE WHEN EXTRA LIKE '%INVISIBLE%' THEN 1 ELSE 0 END AS is_hidden
                                                                  FROM information_schema.COLUMNS
                                                                 WHERE TABLE_SCHEMA = ?
                                                                   AND TABLE_NAME = ?
                                                                 ORDER BY ORDINAL_POSITION",
-        EDatabaseEngine.SqlServer => $@"SELECT c.name AS column_name,
-                                               t.name AS column_type,
-                                               CAST(c.is_nullable AS INT) AS is_nullable,
-                                               CASE WHEN EXISTS (SELECT 1
-                                                                   FROM sys.indexes AS i
-                                                                   JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-                                                                  WHERE i.object_id = c.object_id AND i.is_primary_key = 1 AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS is_primary_key,
-                                               c.column_id AS column_position,
-                                               COALESCE(dc.definition, (SELECT cc.definition FROM sys.computed_columns AS cc WHERE cc.object_id = c.object_id AND cc.column_id = c.column_id)) AS default_value,
-                                               CASE WHEN c.is_computed = 1 THEN '{ColumnGeneration.Always}'
-                                                    WHEN c.is_identity = 1 THEN '{ColumnGeneration.ByDefault}'
-                                                END AS generated, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment
-                                          FROM sys.columns AS c
-                                          JOIN sys.objects AS o ON o.object_id = c.object_id
-                                          JOIN sys.schemas AS s ON s.schema_id = o.schema_id
-                                          JOIN sys.types AS t ON t.user_type_id = c.user_type_id
-                                          LEFT JOIN sys.default_constraints AS dc ON dc.object_id = c.default_object_id
-                                         WHERE s.name = ?
-                                           AND o.name = ?
-                                         ORDER BY c.column_id",
+        EDatabaseEngine.SqlServer => SqlServerColumnsSql(database: null),
+        // A coluna `INVISIBLE` não tem `COLUMN_ID`, e fica no fim; `USER_GENERATED` a separa das que o próprio banco cria escondidas (a de um índice de expressão).
         EDatabaseEngine.Oracle => $@"SELECT c.COLUMN_NAME AS column_name,
                                             c.DATA_TYPE AS column_type,
                                             CASE c.NULLABLE WHEN 'Y' THEN 1 ELSE 0 END AS is_nullable,
@@ -203,7 +186,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                 FROM ALL_CONSTRAINTS cons
                                                                 JOIN ALL_CONS_COLUMNS cols ON cols.OWNER = cons.OWNER AND cols.CONSTRAINT_NAME = cons.CONSTRAINT_NAME
                                                                WHERE cons.OWNER = c.OWNER AND cons.TABLE_NAME = c.TABLE_NAME AND cons.CONSTRAINT_TYPE = 'P' AND cols.COLUMN_NAME = c.COLUMN_NAME) THEN 1 ELSE 0 END AS is_primary_key,
-                                            c.COLUMN_ID AS column_position,
+                                            ROW_NUMBER() OVER (ORDER BY c.COLUMN_ID, c.INTERNAL_COLUMN_ID) AS column_position,
                                             c.DATA_DEFAULT AS default_value,
                                             CASE WHEN c.VIRTUAL_COLUMN = 'YES' THEN '{ColumnGeneration.Always}'
                                                  WHEN c.IDENTITY_COLUMN = 'YES' THEN (SELECT CASE i.GENERATION_TYPE WHEN 'ALWAYS' THEN '{ColumnGeneration.Always}' ELSE '{ColumnGeneration.ByDefault}' END
@@ -211,12 +194,13 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                                        WHERE i.OWNER = c.OWNER AND i.TABLE_NAME = c.TABLE_NAME AND i.COLUMN_NAME = c.COLUMN_NAME)
                                              END AS generated_by,
                                             (SELECT cc.COMMENTS FROM ALL_COL_COMMENTS cc WHERE cc.OWNER = c.OWNER AND cc.TABLE_NAME = c.TABLE_NAME AND cc.COLUMN_NAME = c.COLUMN_NAME) AS column_comment,
-                                            CASE c.IDENTITY_COLUMN WHEN 'YES' THEN 1 ELSE 0 END AS is_identity
+                                            CASE c.IDENTITY_COLUMN WHEN 'YES' THEN 1 ELSE 0 END AS is_identity,
+                                            CASE c.HIDDEN_COLUMN WHEN 'YES' THEN 1 ELSE 0 END AS is_hidden
                                        FROM ALL_TAB_COLS c
                                       WHERE c.OWNER = ?
                                         AND c.TABLE_NAME = ?
-                                        AND c.HIDDEN_COLUMN = 'NO'
-                                      ORDER BY c.COLUMN_ID",
+                                        AND c.USER_GENERATED = 'YES'
+                                      ORDER BY c.COLUMN_ID, c.INTERNAL_COLUMN_ID",
         // `RDB$IDENTITY_TYPE` é 0 na identidade "sempre", que só existe do Firebird 4 em diante, e 1 na "por padrão".
         EDatabaseEngine.Firebird => $@"SELECT TRIM(rf.RDB$FIELD_NAME) AS column_name,
                                               CASE f.RDB$FIELD_TYPE
@@ -259,7 +243,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                is_in_primary_key AS is_primary_key,
                                                position AS column_position,
                                                NULLIF(default_expression, '') AS default_value,
-                                               CASE WHEN default_kind IN ('MATERIALIZED', 'ALIAS') THEN '{ColumnGeneration.Always}' END AS generated, NULLIF(comment, '') AS comment
+                                               CASE WHEN default_kind IN ('MATERIALIZED', 'ALIAS') THEN '{ColumnGeneration.Always}' END AS generated, NULLIF(comment, '') AS comment,
+                                               CASE WHEN default_kind IN ('MATERIALIZED', 'ALIAS', 'EPHEMERAL') THEN 1 ELSE 0 END AS is_hidden
                                           FROM system.columns
                                          WHERE database = ?
                                            AND table = ?
@@ -516,8 +501,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                     CASE o.type WHEN 'U' THEN 'table' WHEN 'V' THEN 'view' ELSE 'other' END,
                                                     CAST(NULL AS BIGINT),
                                                     0
-                                               FROM sys.objects AS o
-                                               JOIN sys.schemas AS s ON s.schema_id = o.schema_id
+                                               FROM {SqlServerCatalog(table.Database)}.objects AS o
+                                               JOIN {SqlServerCatalog(table.Database)}.schemas AS s ON s.schema_id = o.schema_id
                                               WHERE s.name = {(table.Schema is null ? "SCHEMA_NAME()" : "?")}
                                                 AND o.name = ?
                                                 AND o.type IN ('U', 'V')", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
@@ -557,6 +542,99 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                         AND table_name = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name])
         };
 
+    /// <summary>
+    /// RN-EDIT-026: o sinônimo do Oracle (o do esquema e, sem esquema no comando, também o público) e o do SQL Server, que pode levar a outro banco do mesmo
+    /// servidor. O que passa por outro servidor (`DB_LINK`, o nome de quatro partes) não é seguido.
+    /// </summary>
+    protected override (string Sql, IReadOnlyList<object> Parameters)? SynonymQuery(EditTableName table)
+        => engine switch
+        {
+            EDatabaseEngine.Oracle => ($@"SELECT OWNER,
+                                                 SYNONYM_NAME,
+                                                 TABLE_OWNER,
+                                                 TABLE_NAME,
+                                                 CAST(NULL AS VARCHAR2(1)),
+                                                 CAST(NULL AS VARCHAR2(1))
+                                            FROM ALL_SYNONYMS
+                                           WHERE SYNONYM_NAME = ?
+                                             AND {(table.Schema is null ? "OWNER IN (SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'), 'PUBLIC')" : "OWNER = ?")}
+                                             AND DB_LINK IS NULL
+                                           ORDER BY CASE OWNER WHEN 'PUBLIC' THEN 1 ELSE 0 END", table.Schema is null ? [table.Name] : [table.Name, table.Schema]),
+            EDatabaseEngine.SqlServer => ($@"SELECT s.name,
+                                                    y.name,
+                                                    COALESCE(PARSENAME(y.base_object_name, 2), CASE WHEN PARSENAME(y.base_object_name, 3) IS NULL THEN SCHEMA_NAME() ELSE 'dbo' END),
+                                                    PARSENAME(y.base_object_name, 1),
+                                                    PARSENAME(y.base_object_name, 3),
+                                                    CAST(NULL AS NVARCHAR(1))
+                                               FROM sys.synonyms AS y
+                                               JOIN sys.schemas AS s ON s.schema_id = y.schema_id
+                                              WHERE y.name = ?
+                                                AND s.name = {(table.Schema is null ? "SCHEMA_NAME()" : "?")}
+                                                AND PARSENAME(y.base_object_name, 4) IS NULL", table.Schema is null ? [table.Name] : [table.Name, table.Schema]),
+            _ => null
+        };
+
+    protected override (string Columns, string Keys) CatalogSql(EditDatabaseName? database)
+        => engine == EDatabaseEngine.SqlServer ? (SqlServerColumnsSql(database), SqlServerEditKeysSql(database)) : base.CatalogSql(database);
+
+    /// <summary>RN-EDIT-026: o catálogo do SQL Server do banco da sessão (nulo) ou do banco de um sinônimo, com o nome dele entre colchetes, que é como ele entra no comando.</summary>
+    private static string SqlServerCatalog(EditDatabaseName? database)
+        => database is null ? "sys" : $"[{database.Name.Replace("]", "]]", StringComparison.Ordinal)}].sys";
+
+    /// <summary>
+    /// RN-EDIT-025: `is_hidden` é a coluna `HIDDEN` de uma tabela com histórico, e `generated_always_type`, a que o banco preenche nela sempre. As duas só
+    /// existem do SQL Server 2016 em diante: num anterior, o nome sem a tabela é o do zero de `absent`, no lugar de um erro.
+    /// </summary>
+    private static string SqlServerColumnsSql(EditDatabaseName? database)
+    {
+        var sys = SqlServerCatalog(database);
+
+        return $@"SELECT c.name AS column_name,
+                         t.name AS column_type,
+                         CAST(c.is_nullable AS INT) AS is_nullable,
+                         CASE WHEN EXISTS (SELECT 1
+                                             FROM {sys}.indexes AS i
+                                             JOIN {sys}.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                                            WHERE i.object_id = c.object_id AND i.is_primary_key = 1 AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS is_primary_key,
+                         c.column_id AS column_position,
+                         COALESCE(dc.definition, (SELECT cc.definition FROM {sys}.computed_columns AS cc WHERE cc.object_id = c.object_id AND cc.column_id = c.column_id)) AS default_value,
+                         CASE WHEN c.is_computed = 1 OR period.generated_type <> 0 THEN '{ColumnGeneration.Always}'
+                              WHEN c.is_identity = 1 THEN '{ColumnGeneration.ByDefault}'
+                          END AS generated,
+                         (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM {sys}.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment,
+                         c.is_identity AS is_identity,
+                         CAST(period.hidden AS INT) AS is_hidden
+                    FROM (SELECT 0 AS is_hidden, 0 AS generated_always_type) AS absent
+                   CROSS JOIN {sys}.columns AS c
+                   CROSS APPLY (SELECT is_hidden AS hidden, generated_always_type AS generated_type FROM {sys}.columns AS named WHERE named.object_id = c.object_id AND named.column_id = c.column_id) AS period
+                    JOIN {sys}.objects AS o ON o.object_id = c.object_id
+                    JOIN {sys}.schemas AS s ON s.schema_id = o.schema_id
+                    JOIN {sys}.types AS t ON t.user_type_id = c.user_type_id
+                    LEFT JOIN {sys}.default_constraints AS dc ON dc.object_id = c.default_object_id
+                   WHERE s.name = ?
+                     AND o.name = ?
+                   ORDER BY c.column_id";
+    }
+
+    private static string SqlServerEditKeysSql(EditDatabaseName? database)
+    {
+        var sys = SqlServerCatalog(database);
+
+        return $@"SELECT i.name,
+                         CAST(i.is_primary_key AS INT) AS is_primary,
+                         c.name
+                    FROM {sys}.indexes AS i
+                    JOIN {sys}.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+                    JOIN {sys}.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                    JOIN {sys}.objects AS o ON o.object_id = i.object_id
+                    JOIN {sys}.schemas AS s ON s.schema_id = o.schema_id
+                   WHERE s.name = ?
+                     AND o.name = ?
+                     AND i.is_unique = 1
+                     AND i.has_filter = 0
+                   ORDER BY is_primary DESC, i.name, ic.key_ordinal";
+    }
+
     protected override string EditKeysSql => engine switch
     {
         EDatabaseEngine.Sqlite => @"SELECT 'pk',
@@ -573,19 +651,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                  AND TABLE_NAME = ?
                                                                  AND NON_UNIQUE = 0
                                                                ORDER BY is_primary DESC, INDEX_NAME, SEQ_IN_INDEX",
-        EDatabaseEngine.SqlServer => @"SELECT i.name,
-                                              CAST(i.is_primary_key AS INT) AS is_primary,
-                                              c.name
-                                         FROM sys.indexes AS i
-                                         JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
-                                         JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-                                         JOIN sys.objects AS o ON o.object_id = i.object_id
-                                         JOIN sys.schemas AS s ON s.schema_id = o.schema_id
-                                        WHERE s.name = ?
-                                          AND o.name = ?
-                                          AND i.is_unique = 1
-                                          AND i.has_filter = 0
-                                        ORDER BY is_primary DESC, i.name, ic.key_ordinal",
+        EDatabaseEngine.SqlServer => SqlServerEditKeysSql(database: null),
         EDatabaseEngine.Oracle => @"SELECT cons.CONSTRAINT_NAME,
                                            CASE cons.CONSTRAINT_TYPE WHEN 'P' THEN 1 ELSE 0 END AS is_primary,
                                            cols.COLUMN_NAME
