@@ -18,6 +18,7 @@ using Prism.Application.DatabaseSessions.Features.GetColumnValues;
 using Prism.Application.DatabaseSessions.Features.GetDatabases;
 using Prism.Application.DatabaseSessions.Features.GetEditTarget;
 using Prism.Application.DatabaseSessions.Features.GetObjectNames;
+using Prism.Application.DatabaseSessions.Features.GetReplicates;
 using Prism.Application.DatabaseSessions.Features.GetResultCells;
 using Prism.Application.DatabaseSessions.Features.GetDatabaseProperties;
 using Prism.Application.DatabaseSessions.Features.GetSchemaDiagram;
@@ -259,6 +260,17 @@ public sealed class UserDatabaseSessionsController(IMediator mediator) : Control
     public async Task<IActionResult> GetDatabaseProperties(Guid id, CancellationToken cancellationToken)
     {
         var result = await mediator.Send(new GetDatabasePropertiesCommand(id), cancellationToken);
+        if (result.IsFailure)
+            return result.ToIActionResult();
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>RN-REPL-001: os replicates do servidor do Informix; nos outros bancos, `SQL_EXECUTION_FAILED`.</summary>
+    [HttpGet("{id:guid}/replicates")]
+    public async Task<IActionResult> GetReplicates(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(new GetReplicatesCommand(id), cancellationToken);
         if (result.IsFailure)
             return result.ToIActionResult();
 

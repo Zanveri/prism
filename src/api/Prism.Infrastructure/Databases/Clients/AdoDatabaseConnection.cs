@@ -1754,7 +1754,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
             return sets.Error;
 
         var datesByID = dates.Value?.DistinctBy(row => row.ID).ToDictionary(row => row.ID);
-        var selectsByParticipant = selects.Value?.GroupBy(row => (row.ID, row.Server)).ToDictionary(group => group.Key, group => string.Concat(group.Select(row => row.Chunk)));
+        var selectsByParticipant = selects.Value?.GroupBy(row => (row.ID, row.Server)).ToDictionary(group => group.Key, group => string.Concat(group.Select(row => row.Chunk)).TrimEnd());
         var setsByReplicate = sets.Value?.ToLookup(row => row.Replicate, row => row.Set, StringComparer.Ordinal);
         var participantsByReplicate = participants.Value.ToLookup(row => row.Replicate, row => row.Participant, StringComparer.Ordinal);
 
