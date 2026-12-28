@@ -165,6 +165,10 @@ public interface IDatabaseConnection : IAsyncDisposable
     /// <summary>RN-CAT-010: o que o servidor informa do banco conectado a esta conta.</summary>
     Task<Result<IReadOnlyList<DatabasePropertyInfo>, DatabaseFailure>> GetPropertiesAsync(CancellationToken cancellationToken);
 
+    /// <summary>RN-REPL-001: os replicates do servidor, onde o banco os tem (Informix); nos outros, nada configurado, sem ir ao banco.</summary>
+    Task<Result<ReplicatesInfo, DatabaseFailure>> GetReplicatesAsync(CancellationToken cancellationToken)
+        => Task.FromResult(Result.Success<ReplicatesInfo, DatabaseFailure>(ReplicatesInfo.NotConfigured));
+
     /// <summary>RN-ARVORE-006: os bancos do servidor a que a conta pode se conectar, por nome, com o da sessão primeiro.</summary>
     Task<Result<IReadOnlyList<DatabaseInfo>, DatabaseFailure>> GetDatabasesAsync(CancellationToken cancellationToken);
 

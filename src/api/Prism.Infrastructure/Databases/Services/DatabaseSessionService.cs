@@ -263,6 +263,11 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     public Task<Result<IReadOnlyList<DatabasePropertyInfo>, DatabaseFailure>> GetPropertiesAsync(Guid sessionID, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetPropertiesAsync), waitsForTurn: true, session => session.Connection.GetPropertiesAsync(cancellationToken), cancellationToken);
 
+    public Task<Result<ReplicatesInfo, DatabaseFailure>> GetReplicatesAsync(Guid sessionID, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(GetReplicatesAsync), waitsForTurn: true, async session => session.Info.Engine == EDatabaseEngine.Informix
+            ? await session.Connection.GetReplicatesAsync(cancellationToken)
+            : new DatabaseFailure(EDatabaseFailure.ExecutionFailed, Texts.Get("ReplicatesNotSupported")), cancellationToken);
+
     public Task<Result<IReadOnlyList<DatabaseInfo>, DatabaseFailure>> GetDatabasesAsync(Guid sessionID, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetDatabasesAsync), waitsForTurn: true, session => session.Connection.GetDatabasesAsync(cancellationToken), cancellationToken);
 
