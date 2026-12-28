@@ -1,6 +1,6 @@
 import { byName, type TreeNode } from "@/app/connections/_lib/connection-tree";
 
-import type { Column, DatabaseObject, DatabaseSchema, ForeignKey, ServerDatabase, TableIndex } from "./database-sessions.schema";
+import type { Column, DatabaseObject, DatabaseSchema, ForeignKey, RoutineKind, ServerDatabase, TableIndex } from "./database-sessions.schema";
 import { workbenchCopy } from "./workbench.copy";
 
 const copy = workbenchCopy.navigator;
@@ -27,6 +27,8 @@ export type NavNode = {
   errorCode?: string;
   /** Só na linha de erro do driver que falta: o `driverID` do 422, para o "Instalar driver" apontar a linha dele. */
   errorDriverID?: string;
+  /** Só na rotina (RN-ROTINA-005): o que a separa de outra com o mesmo nome, para a aba dela. */
+  routine?: { kind: RoutineKind; identifier: string | null; signature: string | null };
 };
 
 export type ObjectsKind = "tables" | "views" | "routines" | "sequences";
@@ -149,6 +151,15 @@ export function databaseTargetOf(node: NavNode): DatabaseNodeRef | null {
   if (node.kind !== "database" || !node.key.startsWith("{")) return null;
   const path = parseNavKey(node.key);
   return path.type === "database" ? { connectionId: path.connectionId, ...inDatabase(path.database), name: node.label } : null;
+}
+
+/** A conexão, o banco (quando é outro do servidor), o esquema e a rotina de uma linha de rotina (RN-ROTINA-005). Como na visão, o esquema sai da chave do pai. */
+export type RoutineRef = DatabaseRef & { schema: string; name: string; kind: RoutineKind; identifier: string | null; signature: string | null };
+
+export function routineTargetOf(node: NavNode): RoutineRef | null {
+  if (node.kind !== "routine" || node.routine === undefined) return null;
+  const parent = parseNavKey(node.key.slice(0, node.key.lastIndexOf("#")));
+  return parent.type === "objects" ? { connectionId: parent.connectionId, ...inDatabase(parent.database), schema: parent.schema, name: node.label, ...node.routine } : null;
 }
 
 export function ownerConnectionId(node: NavNode): string | null {
@@ -304,7 +315,9 @@ export function objectNode(parent: ObjectsPath, item: DatabaseObject, index: num
   if (item.kind === "table") return { key: navKey({ type: "table", connectionId: parent.connectionId, ...inDatabase(parent.database), schema: parent.schema, table: item.name }), kind: "table", label: item.name, depth: 0, hasChildren: true };
   if (item.kind === "view") return { key: leafKey(parent, "view", index), kind: "view", label: item.name, depth: 0, hasChildren: false };
   if (item.kind === "sequence") return { key: leafKey(parent, "sequence", index), kind: "sequence", label: item.name, depth: 0, hasChildren: false };
-  return { key: leafKey(parent, "routine", index), kind: "routine", label: item.name, depth: 0, hasChildren: false, detail: copy.routineKinds[item.kind] };
+  // RN-ROTINA-005: a assinatura é o que se vê de diferente entre duas rotinas de mesmo nome.
+  const signature = item.signature ?? null;
+  return { key: leafKey(parent, "routine", index), kind: "routine", label: item.name, depth: 0, hasChildren: false, detail: signature === null ? copy.routineKinds[item.kind] : `${signature} · ${copy.routineKinds[item.kind]}`, routine: { kind: item.kind, identifier: item.identifier ?? null, signature } };
 }
 
 /** Colunas, Índices e Chaves estrangeiras de uma tabela: fixos, sem ir ao banco. */

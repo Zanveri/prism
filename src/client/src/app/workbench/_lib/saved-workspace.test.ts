@@ -37,6 +37,12 @@ describe("o que vai para o cofre (RN-ABAS-006)", () => {
     expect(savedTabOf(queryTab("a", "SELECT 1", { resultPlace: "window" }), null)).toMatchObject({ resultPlace: "window" });
   });
 
+  it("RN-ROTINA-005: a aba de uma rotina não vai, e a ativa gravada é a que fica no lugar dela", () => {
+    const routine: QueryTab = { ...queryTab("r", ""), routineTarget: { schema: "loja", name: "calcula", kind: "function", identifier: "16402", signature: "(integer)" } };
+
+    expect(toSavedWorkspace([queryTab("a", "SELECT 1"), routine], "r", noLive).tabs).toEqual([expect.objectContaining({ kind: "query", sql: "SELECT 1" })]);
+  });
+
   it("o texto é o do editor DESTE instante, e a mudança não salva do script segue esse texto", () => {
     const tab = queryTab("a", "SELECT 1", { script: { id: s1, name: "Relatório", savedSql: "SELECT 1", savedConnectionId: c1, dirty: false } });
 

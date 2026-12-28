@@ -16,6 +16,7 @@ import {
   indexesSchema,
   objectNamesSchema,
   referencingForeignKeysSchema,
+  routineSchema,
   schemaDiagramSchema,
   serverDatabasesSchema,
   tablePermissionsAppliedSchema,
@@ -31,6 +32,7 @@ import {
   type ForeignKey,
   type ObjectNames,
   type ReferencingForeignKey,
+  type Routine,
   type SchemaDiagram,
   type ServerDatabase,
   type TableCheck,
@@ -44,6 +46,7 @@ import {
 } from "./database-sessions.schema";
 import { columnNodes, databaseNodes, foreignKeyNodes, inDatabase, indexNodes, objectNodes, schemaNodes, type DatabaseRef, type NavNode, type NavPath, type ObjectsKind } from "./navigator-model";
 import type { IsolationLevel, TransactionMode } from "./transaction";
+import type { RoutineTarget } from "./workbench-model";
 
 /**
  * Uma função por rota de `api/user/database-sessions`. Devolvem `ApiResult`; quem as chama numa
@@ -94,6 +97,11 @@ export function getDatabaseProperties(sessionId: string): Promise<ApiResult<Data
 
 export function getObjects(sessionId: string, schema: string, kind: ObjectsKind, signal?: AbortSignal): Promise<ApiResult<DatabaseObject[]>> {
   return apiRequest(prismEndpoints.userDatabaseSessionObjects(sessionId, schema, kind), { schema: databaseObjectsSchema, signal });
+}
+
+/** RN-ROTINA-001: o código e os parâmetros de uma rotina. Recusa: 404 `ROUTINE_NOT_FOUND`, quando ela não existe mais ou é uma entre várias de mesmo nome. */
+export function getRoutine(sessionId: string, { schema, name, kind, identifier }: Pick<RoutineTarget, "schema" | "name" | "kind" | "identifier">, signal?: AbortSignal): Promise<ApiResult<Routine>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionRoutine(sessionId, schema, name, kind, identifier), { schema: routineSchema, signal });
 }
 
 /** RN-ESQUEMA-003 e RN-CAT-008: todas as tabelas, colunas e chaves estrangeiras do esquema de uma vez. */

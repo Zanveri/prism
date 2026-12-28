@@ -30,7 +30,7 @@ const pt = {
     unique: "único",
     // RN-ARVORE-006: a marca do banco da conexão na lista dos bancos do servidor.
     defaultDatabase: "padrão",
-    routineKinds: { procedure: "procedimento", function: "função" },
+    routineKinds: { procedure: "procedimento", function: "função", package: "package" },
 
     // A dica da linha de uma tabela, visão, esquema ou banco (o canvas a põe na linha selecionada). Abre a ABA: com ela já aberta noutra vista, o
     // duplo clique volta a ela como está.
@@ -39,6 +39,7 @@ const pt = {
       view: "Duplo clique abre a aba da visão",
       schema: "Duplo clique abre a aba do esquema",
       database: "Duplo clique abre a aba do banco",
+      routine: "Duplo clique abre a aba da rotina",
     },
 
     // RN-BUSCA-001: o campo de busca do navegador; o texto do campo é o do canvas.
@@ -80,6 +81,7 @@ const pt = {
       openSchemaDiagram: "Ver diagrama do esquema",
       openDatabase: "Abrir banco",
       openDatabaseDiagram: "Ver diagrama do banco",
+      openRoutine: "Ver código",
       generateSelect: "Gerar SELECT",
       copyName: "Copiar nome",
       copyQualifiedName: "Copiar nome qualificado",
@@ -504,6 +506,7 @@ const pt = {
     },
     openTable: "Abrir tabela",
     openView: "Abrir visão",
+    openRoutine: "Abrir a aba da rotina",
     openDiagram: "Ver diagrama",
     largeDiagramNotice: (count: number) => `Este esquema tem ${formatCount(count, "tabela", "tabelas")}. Recomendamos “Mostrar só chaves” para facilitar a leitura.`,
     renderAnyway: "Desenhar diagrama",

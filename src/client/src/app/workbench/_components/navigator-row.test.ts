@@ -136,6 +136,26 @@ describe("a linha de uma tabela ou visão (RN-TABELA-001)", () => {
   });
 });
 
+describe("a linha de uma rotina (RN-ROTINA-005)", () => {
+  const [routine] = objectNodes("c1", "vendas", "routines", [{ name: "calcula", kind: "function", signature: "(integer)", identifier: "16402" }]);
+  const render = (onOpenRoutine?: NavigatorRowProps["onOpenRoutine"]) => {
+    const props: NavigatorRowProps = { node: routine, index: 0, open: false, tabbable: true, selected: false, onSelect: noop, onToggle: noop, onRetry: noop, onRefresh: noop, onNewQuery: noop, onDisconnect: noop, onOpenTable: noop, onOpenRoutine, onContextMenu: () => true, onKeyDown: noop };
+    return elementsOf(NavigatorRow(props));
+  };
+
+  it("o duplo clique abre a aba dela, a dica o diz, e a assinatura aparece em texto apagado", () => {
+    const onOpenRoutine = vi.fn();
+    const found = render(onOpenRoutine);
+    const row = found.find((element) => element.props.onDoubleClick !== undefined)!;
+
+    (row.props.onDoubleClick as () => void)();
+
+    expect(onOpenRoutine).toHaveBeenCalledExactlyOnceWith(routine);
+    expect(row.props.title).toBe("calcula — (integer) · função\nDuplo clique abre a aba da rotina");
+    expect(found.find((element) => element.props.children === "(integer) · função")?.props.className).toContain("text-subtle");
+  });
+});
+
 describe("o destaque da busca na linha (RN-BUSCA-001)", () => {
   const [table] = objectNodes("c1", "public", "tables", [{ name: "pedido_item", kind: "table" }]);
   const withMatch = (match?: readonly [number, number]) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(NavigatorRow, { node: table, index: 0, open: false, tabbable: true, selected: false, match, onSelect: noop, onToggle: noop, onRetry: noop, onRefresh: noop, onNewQuery: noop, onDisconnect: noop, onOpenTable: noop, onContextMenu: () => true, onKeyDown: noop })));

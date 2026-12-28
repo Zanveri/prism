@@ -39,7 +39,7 @@ import { createQueryRunner, isPersonBusy, type QueryRunner } from "./use-query-r
 import { connectExports, exportTracker } from "./data-export/data-exports";
 import { connectLoads, loadTracker } from "./data-import/data-imports";
 import { createLockHandles } from "./workbench-lock";
-import { forgetMissingConnections, nextActiveTab, pruneWorkbench, purgeDisconnectedCaches, type DatabaseView, type ExecutionTarget, type ExecutionValues, type QueryTab, type ResultPlace, type SchemaView, type TableView } from "./workbench-model";
+import { forgetMissingConnections, isSameRoutine, nextActiveTab, pruneWorkbench, purgeDisconnectedCaches, type DatabaseView, type ExecutionTarget, type ExecutionValues, type QueryTab, type ResultPlace, type RoutineTarget, type SchemaView, type TableView } from "./workbench-model";
 import { resultPlaceCopy } from "./result-place.copy";
 import { workbenchCopy } from "./workbench.copy";
 import { getWorkspace } from "./workspace.service";
@@ -64,6 +64,8 @@ type WorkbenchState = {
   /** Abre a aba de um banco, ou volta para a que já está aberta; com `view`, já na vista pedida (RN-BANCO-001). */
   openDatabaseTab: (connectionId: string, target: { name: string; view?: DatabaseView; database?: string }) => void;
   setDatabaseView: (tabId: string, view: DatabaseView) => void;
+  /** Abre a aba de uma rotina, ou volta para a que já está aberta (RN-ROTINA-005); com `database`, a rotina é desse outro banco do servidor. */
+  openRoutineTab: (connectionId: string, routine: RoutineTarget & { database?: string }) => void;
   /** Fecha a aba e a sessão dela (RN-SESSAO-004). */
   closeTab: (tabId: string) => void;
   /** A aba fica ativa, na vista da consulta (a aba do resultado dela, se tem, deixa de ser a ativa). */
@@ -597,6 +599,20 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     [tabs, addTab, setDatabaseView, askFocus],
   );
 
+  const openRoutineTab = useCallback(
+    (connectionId: string, { database, ...routineTarget }: RoutineTarget & { database?: string }) => {
+      const open = tabs.find((tab) => tab.connectionId === connectionId && tab.database === database && tab.routineTarget !== undefined && isSameRoutine(tab.routineTarget, routineTarget));
+      const title = `${routineTarget.schema}.${routineTarget.name}`;
+      if (open === undefined) return addTab({ id: crypto.randomUUID(), title: database === undefined ? title : `${database}.${title}`, connectionId, ...inDatabase(database), sessionId: null, sql: "", routineTarget });
+
+      // A rotina recriada tem outro identificador, e a lista de onde ela foi aberta agora é a que o tem certo.
+      setTabs((current) => current.map((tab) => (tab.id === open.id && tab.routineTarget?.identifier !== routineTarget.identifier ? { ...tab, routineTarget } : tab)));
+      setActiveTabId(open.id);
+      askFocus(open.id);
+    },
+    [tabs, addTab, askFocus],
+  );
+
   // "Abrir registros" do aviso da importação e da cópia (RN-IMPORT-020): a aba dos Registros da tabela nesta janela.
   useEffect(() => {
     openRecordsRef.current = (table) => openTableTab(table.connectionId, { schema: table.schema, name: table.name, view: "data", ...inDatabase(table.database) });
@@ -821,8 +837,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const { mutate: disconnect } = disconnectMutation;
 
   const value = useMemo<WorkbenchState>(
-    () => ({ tabs, activeTabId, resultActive, showEntry, setResultPlace, openQueryTab, openTableTab, openSchemaTab, openDatabaseTab, openScriptTab, setTableView, setSchemaView, setDatabaseView, closeTab, setActiveTab, reorderTab, shiftTab: shiftTabBy, detachTab, releaseWindow, updateTab, requestExecution, updateExecution, setTabScript, setScriptPlace, markScriptEdited, renameScript, forgetScript, switchConnection, switchDatabase, runnerOf, expanded, setNodeOpen, disconnect, disconnecting, disconnectLog, holdForWindowClose, releaseWindowClose }),
-    [tabs, activeTabId, resultActive, showEntry, setResultPlace, openQueryTab, openTableTab, openSchemaTab, openDatabaseTab, openScriptTab, setTableView, setSchemaView, setDatabaseView, closeTab, setActiveTab, reorderTab, shiftTabBy, detachTab, releaseWindow, updateTab, requestExecution, updateExecution, setTabScript, setScriptPlace, markScriptEdited, renameScript, forgetScript, switchConnection, switchDatabase, runnerOf, expanded, setNodeOpen, disconnect, disconnecting, disconnectLog, holdForWindowClose, releaseWindowClose],
+    () => ({ tabs, activeTabId, resultActive, showEntry, setResultPlace, openQueryTab, openTableTab, openSchemaTab, openDatabaseTab, openRoutineTab, openScriptTab, setTableView, setSchemaView, setDatabaseView, closeTab, setActiveTab, reorderTab, shiftTab: shiftTabBy, detachTab, releaseWindow, updateTab, requestExecution, updateExecution, setTabScript, setScriptPlace, markScriptEdited, renameScript, forgetScript, switchConnection, switchDatabase, runnerOf, expanded, setNodeOpen, disconnect, disconnecting, disconnectLog, holdForWindowClose, releaseWindowClose }),
+    [tabs, activeTabId, resultActive, showEntry, setResultPlace, openQueryTab, openTableTab, openSchemaTab, openDatabaseTab, openRoutineTab, openScriptTab, setTableView, setSchemaView, setDatabaseView, closeTab, setActiveTab, reorderTab, shiftTabBy, detachTab, releaseWindow, updateTab, requestExecution, updateExecution, setTabScript, setScriptPlace, markScriptEdited, renameScript, forgetScript, switchConnection, switchDatabase, runnerOf, expanded, setNodeOpen, disconnect, disconnecting, disconnectLog, holdForWindowClose, releaseWindowClose],
   );
 
   return (

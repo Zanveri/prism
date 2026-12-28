@@ -21,6 +21,8 @@ export type SqlEditorFindBarProps = {
   goToValue: string;
   lineCount: number;
   mac: boolean;
+  /** O texto só de leitura (RN-ROTINA-006) não tem o que substituir: a barra só localiza. */
+  readOnly?: boolean;
   onQueryChange: (query: string) => void;
   onReplacementChange: (replacement: string) => void;
   onToggleReplace: () => void;
@@ -48,6 +50,7 @@ export function SqlEditorFindBar({
   goToValue,
   lineCount,
   mac,
+  readOnly = false,
   onQueryChange,
   onReplacementChange,
   onToggleReplace,
@@ -195,22 +198,24 @@ export function SqlEditorFindBar({
   return (
     <div
       role="region"
-      aria-label={copy.label}
+      aria-label={readOnly ? copy.findLabel : copy.label}
       onKeyDown={handleKeyDown}
       className="absolute top-2 right-5 z-20 flex items-start gap-1 rounded-md border border-border-strong bg-panel p-1.5 shadow-2xl"
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-expanded={showReplace}
-        aria-label={copy.toggleReplace}
-        title={copy.toggleReplace}
-        onClick={onToggleReplace}
-        className={cn("size-7 self-stretch", showReplace && "h-auto")}
-      >
-        <ChevronIcon direction={showReplace ? "down" : "right"} className="size-3.5" />
-      </Button>
+      {readOnly ? null : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-expanded={showReplace}
+          aria-label={copy.toggleReplace}
+          title={copy.toggleReplace}
+          onClick={onToggleReplace}
+          className={cn("size-7 self-stretch", showReplace && "h-auto")}
+        >
+          <ChevronIcon direction={showReplace ? "down" : "right"} className="size-3.5" />
+        </Button>
+      )}
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-1.5">
@@ -308,7 +313,7 @@ export function SqlEditorFindBar({
           </Button>
         </div>
 
-        {showReplace && (
+        {showReplace && !readOnly && (
           <div className="flex items-center gap-1.5">
             <input
               ref={replaceInputRef}

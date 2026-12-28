@@ -41,6 +41,15 @@ function makeProps(overrides: Partial<SqlEditorFindBarProps> = {}): SqlEditorFin
 }
 
 describe("SqlEditorFindBar (barra flutuante de localizar, substituir e ir para a linha)", () => {
+  it("num texto só de leitura (RN-ROTINA-006), só localiza: nem o botão que mostra a substituição, nem ela", () => {
+    rt.unmount();
+    const markup = rt.render(() => renderToStaticMarkup(createElement(SqlEditorFindBar, makeProps({ readOnly: true, showReplace: true }))));
+
+    expect(markup).toContain("2 de 4");
+    expect(markup).not.toContain("ubstitu");
+    expect(markup).not.toContain("aria-expanded");
+  });
+
   it("renderiza contador de ocorrências, alerta de regex inválida e modo Ir para a linha com tokens do tema", () => {
     rt.unmount();
     const findMarkup = rt.render(() => renderToStaticMarkup(createElement(SqlEditorFindBar, makeProps({ showReplace: true }))));

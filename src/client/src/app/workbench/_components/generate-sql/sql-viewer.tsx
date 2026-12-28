@@ -1,16 +1,13 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { sql } from "@codemirror/lang-sql";
-import { syntaxHighlighting } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
-import { drawSelection, EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 
 import { editorFont } from "@/app/settings/_lib/editor-style";
 import { resolveScheme, subscribeSystemScheme, systemPrefersLight } from "@/app/settings/_lib/theme";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import type { Engine } from "@/components/ui";
 
-import { highlight } from "../../_lib/completion-theme";
-import { sqlDialectOf } from "../../_lib/sql-dialect";
+import { viewerExtensions } from "../../_lib/sql-viewer-extensions";
 
 /**
  * O texto do "Gerar SQL" num editor só de leitura (RN-GRADE-018): o realce do SQL do banco, a fonte do editor (RN-CONFIG-008) e as linhas longas quebradas na
@@ -34,22 +31,11 @@ export function SqlViewer({ text, engine, label, autoFocus = true, maxHeight = "
       state: EditorState.create({
         doc: text,
         extensions: [
-          EditorState.readOnly.of(true),
-          EditorView.lineWrapping,
-          drawSelection(),
-          sql({ dialect: sqlDialectOf(engine) }),
-          syntaxHighlighting(highlight),
-          EditorView.contentAttributes.of({ "aria-label": label, "aria-readonly": "true" }),
-          EditorView.theme(
-            {
-              "&": { maxHeight, backgroundColor: "var(--color-background)", color: "var(--color-ink)", fontSize: font.fontSize, border: "1px solid var(--color-border)", borderRadius: "6px" },
-              "&.cm-focused": { outline: "2px solid var(--color-accent)", outlineOffset: "1px" },
-              ".cm-scroller": { fontFamily: font.fontFamily, lineHeight: font.lineHeight, overflow: "auto" },
-              ".cm-content": { padding: "10px 12px", caretColor: "var(--color-accent)" },
-              ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": { backgroundColor: "var(--color-selection)" },
-            },
-            { dark },
-          ),
+          ...viewerExtensions({ engine, label, font, dark }),
+          EditorView.theme({
+            "&": { maxHeight, border: "1px solid var(--color-border)", borderRadius: "6px" },
+            "&.cm-focused": { outline: "2px solid var(--color-accent)", outlineOffset: "1px" },
+          }),
         ],
       }),
     });
