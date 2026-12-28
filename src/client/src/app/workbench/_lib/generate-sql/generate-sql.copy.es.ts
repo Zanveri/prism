@@ -38,7 +38,7 @@ export const generateSqlCopyEs: GenerateSqlCopy = {
     nothingToInsert: "todas las columnas de la tabla en el resultado las genera la base de datos",
     view: (table: string) => `${table} es una vista: Prism no arma el DDL de las vistas`,
     notATable: (table: string) => `${table} no es una tabla: Prism solo arma el DDL de las tablas`,
-    otherDatabase: (table: string) => `${table} es de otra base de datos: ábrala en ella para ver el CREATE`,
+    otherDatabase: (table: string) => `${table} es de otra base de datos: ábrela en ella para ver el CREATE`,
   },
 
   dialog: {
