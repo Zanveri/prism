@@ -2358,7 +2358,7 @@ nem editor, nem resultado, nem troca de conexão ou de banco, e não vai ao cofr
   só o documento, sem recriar o editor.
 - **O realce** é o do banco (`routineDialectOf`). No PostgreSQL, com o corpo em SQL ou PL/pgSQL, o dialeto perde o texto entre `$$`: com ele, o corpo inteiro sairia pintado de uma cor só.
 - **Conferido no app** (Electron sob Xvfb, PostgreSQL 18): abrir pelos três caminhos, sobrecargas em abas separadas, a busca, o texto que não muda ao digitar nem ao colar, "Abrir numa aba de
-  consulta" sem executar, reconectar, a rotina apagada e a janela estreita. O aviso da assinatura só foi visto no teste.
+  consulta" sem executar, reconectar, a rotina apagada, o aviso da assinatura que mudou e a janela estreita.
 
 ## A seleção da grade, o copiar e o menu (seção 37: RN-GRADE-001 a 004, 014 e 015, RN-EDIT-004 e 013 a 016)
 
