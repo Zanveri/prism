@@ -1,6 +1,6 @@
 namespace Prism.Infrastructure.Databases.Models;
 
-/// <summary>RN-ROTINA-004: o que se deve saber do código de uma rotina, como a resposta o escreve. A frase é da tela, no idioma dela.</summary>
+/// <summary>RN-ROTINA-002: o que se deve saber do código de uma rotina, como a resposta o escreve. A frase é da tela, no idioma dela.</summary>
 public static class RoutineDefinitionNote
 {
     /// <summary>O banco guarda só as partes (o corpo, os parâmetros), e o Prism as juntou num `CREATE`.</summary>

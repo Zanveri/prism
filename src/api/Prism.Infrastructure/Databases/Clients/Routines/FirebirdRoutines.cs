@@ -49,20 +49,21 @@ internal sealed partial class FirebirdRoutines(string serverVersion) : RoutineCa
                 FROM RDB${type}S
                WHERE {(kind == RoutineKind.Package ? User : Standalone)}";
 
+    /// <summary>No Firebird toda conta lê o texto das rotinas: a que não o tem é a que alguém apagou do catálogo para o esconder, e não falta de permissão.</summary>
     public override RoutineQuery? Heads(RoutineTarget target)
         => target.Kind switch
         {
             RoutineKind.Package when !HasPackages => null,
-            RoutineKind.Package => new($@"SELECT TRIM(RDB$PACKAGE_NAME), NULL, NULL, 'PSQL', NULL, RDB$DESCRIPTION, '{RoutineDefinitionMissing.NoPermission}',
+            RoutineKind.Package => new($@"SELECT TRIM(RDB$PACKAGE_NAME), NULL, NULL, 'PSQL', NULL, RDB$DESCRIPTION, '{RoutineDefinitionMissing.NotStored}',
                                                  {SqlSecurity}
                                             FROM RDB$PACKAGES
                                            WHERE 'PUBLIC' = ? AND RDB$PACKAGE_NAME = ? AND {User}", target.Schema, target.Name),
-            RoutineKind.Procedure => new($@"SELECT TRIM(RDB$PROCEDURE_NAME), NULL, NULL, {(HasPackages ? "COALESCE(TRIM(RDB$ENGINE_NAME), 'PSQL')" : "'PSQL'")}, NULL, RDB$DESCRIPTION, '{RoutineDefinitionMissing.NoPermission}',
+            RoutineKind.Procedure => new($@"SELECT TRIM(RDB$PROCEDURE_NAME), NULL, NULL, {(HasPackages ? "COALESCE(TRIM(RDB$ENGINE_NAME), 'PSQL')" : "'PSQL'")}, NULL, RDB$DESCRIPTION, '{RoutineDefinitionMissing.NotStored}',
                                                    {SqlSecurity}, {(HasPackages ? "TRIM(RDB$ENTRYPOINT), TRIM(RDB$ENGINE_NAME)" : "NULL, NULL")}, 0
                                               FROM RDB$PROCEDURES
                                              WHERE 'PUBLIC' = ? AND RDB$PROCEDURE_NAME = ? AND {Standalone}", target.Schema, target.Name),
             _ when HasPackages => new($@"SELECT TRIM(RDB$FUNCTION_NAME), NULL, NULL, CASE WHEN RDB$LEGACY_FLAG = 1 THEN 'UDF' ELSE COALESCE(TRIM(RDB$ENGINE_NAME), 'PSQL') END, NULL, RDB$DESCRIPTION,
-                                                TRIM(CASE WHEN RDB$LEGACY_FLAG = 1 THEN '{RoutineDefinitionMissing.External}' ELSE '{RoutineDefinitionMissing.NoPermission}' END),
+                                                TRIM(CASE WHEN RDB$LEGACY_FLAG = 1 THEN '{RoutineDefinitionMissing.External}' ELSE '{RoutineDefinitionMissing.NotStored}' END),
                                                 {SqlSecurity}, TRIM(RDB$ENTRYPOINT), TRIM(RDB$ENGINE_NAME), COALESCE(RDB$DETERMINISTIC_FLAG, 0)
                                            FROM RDB$FUNCTIONS
                                           WHERE 'PUBLIC' = ? AND RDB$FUNCTION_NAME = ? AND {Standalone}", target.Schema, target.Name),

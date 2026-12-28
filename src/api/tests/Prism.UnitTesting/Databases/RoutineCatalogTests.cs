@@ -136,6 +136,25 @@ public sealed class RoutineCatalogTests
         Assert.Equal(packages, catalog.Heads(Procedure with { Kind = RoutineKind.Package }) is not null);
     }
 
+    /// <summary>No Firebird toda conta lê o texto de uma rotina: o que falta foi apagado do catálogo, e a tela não pode mandar pedir permissão.</summary>
+    [Trait("FirebirdRoutines", "Heads")]
+    [Theory(DisplayName = "OK a rotina do Firebird sem texto diz que o banco não o guarda, e não que falta permissão")]
+    [InlineData(RoutineKind.Procedure)]
+    [InlineData(RoutineKind.Function)]
+    [InlineData(RoutineKind.Package)]
+    public void Firebird_ShouldSayTheSourceIsNotStored(string kind)
+    {
+        //Arrange
+        var catalog = new FirebirdRoutines("LI-V5.0.4.1812 Firebird 5.0/tcp (9f741857dd04)/P16:C");
+
+        //Act
+        var sql = Assert.IsType<RoutineQuery>(catalog.Heads(Procedure with { Kind = kind })).Sql;
+
+        //Assert
+        Assert.Contains($"'{RoutineDefinitionMissing.NotStored}'", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain(RoutineDefinitionMissing.NoPermission, sql, StringComparison.Ordinal);
+    }
+
     [Trait("OracleRoutines", "Build")]
     [Fact(DisplayName = "OK o Oracle junta as linhas com as quebras delas, e o package é a especificação e o corpo, com a barra entre os dois")]
     public void Oracle_ShouldJoinTheLines()
