@@ -44,7 +44,9 @@ export function ReplicatesBody({ info, databaseName, scope, onScopeChange, filte
 
   // O que se abriu pela árvore ou pela Estrutura vem à vista numa lista comprida.
   const chosenRow = useRef<HTMLTableRowElement>(null);
-  useEffect(() => chosenRow.current?.scrollIntoView({ block: "nearest" }), [selected]);
+  useEffect(() => {
+    chosenRow.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

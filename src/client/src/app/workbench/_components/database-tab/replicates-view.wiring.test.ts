@@ -44,7 +44,8 @@ describe("a lista da vista Replicates (RN-REPL-007)", () => {
     const first = chosen("r_cliente");
     expect(first.key).toBe("r_cliente");
 
-    const scrollIntoView = vi.fn();
+    // No Chromium a rolagem devolve uma promessa, que o efeito não pode devolver.
+    const scrollIntoView = vi.fn(() => Promise.resolve());
     (first.props.ref as { current: unknown }).current = { scrollIntoView };
     chosen("r_cliente");
     expect(scrollIntoView).not.toHaveBeenCalled();
