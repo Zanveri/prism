@@ -9,8 +9,8 @@ namespace Prism.Infrastructure.Databases.Clients;
 /// RN-EDIT-002 e 003: o que se edita num resultado, tabela por tabela do `FROM` e coluna por coluna, a partir da leitura do comando
 /// (<see cref="EditableSql"/>), das colunas que o banco devolveu e do catálogo de cada tabela. No PostgreSQL de onde vem cada coluna é o
 /// banco que diz, na resposta (a tabela e o número da coluna, <see cref="ColumnOrigin"/>); no Db2 e no Informix é a lista do `SELECT`
-/// (`*` são as colunas de cada tabela na ordem do catálogo, tabela por tabela, na ordem do `FROM`; a coluna sem tabela é da única tabela
-/// que a tem), e o resultado tem de bater com ela (o número de colunas e o nome de cada uma, como o banco os devolve): se não bate, o
+/// (`*` são as colunas de cada tabela na ordem do catálogo, sem as ocultas (RN-EDIT-025), tabela por tabela, na ordem do `FROM`; a coluna sem
+/// tabela é da única tabela que a tem), e o resultado tem de bater com ela (o número de colunas e o nome de cada uma, como o banco os devolve): se não bate, o
 /// resultado inteiro é só leitura.
 ///
 /// Cada tabela se edita quando é tabela (e não visão, visão materializada, tabela estrangeira, sinônimo ou apelido), aparece uma vez só no
@@ -18,7 +18,8 @@ namespace Prism.Infrastructure.Databases.Clients;
 /// no resultado, como colunas dela: a primária, ou uma restrição ou índice único sem condição, só de colunas e com todas elas não nulas. A
 /// coluna se edita quando vem de uma tabela que se edita e não é calculada no comando, gerada sempre pelo banco, binária, de um tipo que o
 /// Prism ainda não converte naquele banco nem, num resultado de junção, uma coluna da chave. Adicionar, duplicar e excluir linha, só no
-/// resultado de uma tabela só.
+/// resultado de uma tabela só. O sinônimo (RN-EDIT-026) e a tabela escrita com o banco na frente (RN-EDIT-024) dizem de onde vêm as colunas e qual é a chave,
+/// para o "Gerar SQL", e não se editam.
 /// </summary>
 internal static class EditTargetResolver
 {
@@ -38,7 +39,7 @@ internal static class EditTargetResolver
         if (source.Reason is not null || source.Tables.Count == 0 || catalogs is null || catalogs.Count != source.Tables.Count)
             return NotEditable(source.Reason ?? EditableSql.UnknownOrigin);
 
-        // O resultado de uma tabela só que o catálogo não achou (um sinônimo): todas as colunas são dela, e só leitura.
+        // O resultado de uma tabela só que o catálogo não achou (um sinônimo que leva aonde não se lê): todas as colunas são dela, e só leitura.
         var origins = catalogs is [null] ? [.. columns.Select(_ => new Origin(0, null, null))] : dialect == ESqlDialect.PostgreSql ? PostgresOrigins(columns, catalogs) : SelectListOrigins(source, columns, catalogs);
         if (origins is null)
             return NotEditable(EditableSql.UnknownOrigin);
@@ -51,8 +52,11 @@ internal static class EditTargetResolver
             var catalog = catalogs[index];
             var name = names[index];
             var kind = KindOf(catalog);
+            var database = source.Tables[index].Name.Database?.Written;
             var reason = kind switch
             {
+                _ when database is not null => Texts.Get("OtherDatabaseReason", name),
+                EditTableKind.Table when source.Tables[index].Only => Texts.Get("OnlyReason", name),
                 EditTableKind.Table => null,
                 EditTableKind.View => Texts.Get("ViewReason", name),
                 EditTableKind.MaterializedView => Texts.Get("MaterializedViewReason", name),
@@ -66,7 +70,7 @@ internal static class EditTargetResolver
 
             // RN-GRADE-020: a chave pelo nome, para o "Gerar SQL": a que a edição usa, quando ela acha uma; senão, a primeira candidata.
             IReadOnlyList<int> key = [];
-            IReadOnlyList<string> keyColumns = kind == EditTableKind.Table ? CandidateKeys(catalog!).FirstOrDefault()?.Columns ?? [] : [];
+            IReadOnlyList<string> keyColumns = kind == EditTableKind.Table || catalog is { Synonym: true } ? CandidateKeys(catalog!).FirstOrDefault()?.Columns ?? [] : [];
             var isVirtualKey = false;
             IReadOnlyList<int> virtualKeyCandidates = [];
             if (reason is null)
@@ -94,7 +98,7 @@ internal static class EditTargetResolver
                 }
             }
 
-            tables.Add(new EditTable(catalog?.Schema ?? source.Tables[index].Name.Schema ?? string.Empty, name, key, reason is null, reason, kind, keyColumns, isVirtualKey, virtualKeyCandidates));
+            tables.Add(new EditTable(catalog?.Schema ?? source.Tables[index].Name.Schema ?? string.Empty, name, key, reason is null, reason, kind, keyColumns, isVirtualKey, virtualKeyCandidates, database));
         }
 
         var editColumns = columns.Select((column, index) =>
@@ -135,7 +139,7 @@ internal static class EditTargetResolver
         => before.RowOperations == now.RowOperations
            && before.OneAtATime == now.OneAtATime
            && before.Tables.Count == now.Tables.Count
-           && before.Tables.Zip(now.Tables).All(pair => pair.First.Schema == pair.Second.Schema && pair.First.Name == pair.Second.Name && pair.First.Editable == pair.Second.Editable && pair.First.VirtualKey == pair.Second.VirtualKey && pair.First.Key.SequenceEqual(pair.Second.Key))
+           && before.Tables.Zip(now.Tables).All(pair => pair.First.Database == pair.Second.Database && pair.First.Schema == pair.Second.Schema && pair.First.Name == pair.Second.Name && pair.First.Editable == pair.Second.Editable && pair.First.VirtualKey == pair.Second.VirtualKey && pair.First.Key.SequenceEqual(pair.Second.Key))
            && before.Columns.SequenceEqual(now.Columns);
 
     private static Result<EditTarget, DatabaseFailure> NotEditable(string reason)
@@ -167,7 +171,7 @@ internal static class EditTargetResolver
         })];
 
     /// <summary>
-    /// No Db2 e no Informix, pela lista do `SELECT`. Nulo no todo quando o resultado não bate com ela, quando o qualificador de um `*` não
+    /// No Db2 e no Informix, pela lista do `SELECT`, em que um `*` são as colunas que não são ocultas (RN-EDIT-025). Nulo no todo quando o resultado não bate com ela, quando o qualificador de um `*` não
     /// é de nenhuma tabela do `FROM`, ou quando um `*` passa por uma tabela que o catálogo não achou (não se sabe quantas colunas ela tem):
     /// o Prism não sabe de onde vêm as colunas.
     /// </summary>
@@ -179,7 +183,7 @@ internal static class EditTargetResolver
             if (catalogs[table] is not { } catalog)
                 return false;
 
-            expanded.AddRange(catalog.Columns.Select(column => (new Origin(table, column, null), (string?)column.Name)));
+            expanded.AddRange(catalog.Columns.Where(column => !column.Hidden).Select(column => (new Origin(table, column, null), (string?)column.Name)));
 
             return true;
         }
@@ -197,7 +201,7 @@ internal static class EditTargetResolver
 
                     break;
                 case SelectItem.AllOf all:
-                    if (TableOf(source, catalogs, all.Qualifier) is not { } named || !AddAllOf(named))
+                    if (TableOf(source, catalogs, all.Qualifier, all.Database) is not { } named || !AddAllOf(named))
                         return null;
 
                     break;
@@ -222,7 +226,7 @@ internal static class EditTargetResolver
     /// <summary>`tabela.coluna` ou `apelido.coluna`. O qualificador que não é de nenhuma tabela do `FROM` (`sequencia.NEXTVAL`) é coluna calculada.</summary>
     private static (Origin, string?) QualifiedOrigin(ResultSource source, IReadOnlyList<EditCatalogTable?> catalogs, SelectItem.Column column)
     {
-        if (TableOf(source, catalogs, column.Qualifier) is not { } table)
+        if (TableOf(source, catalogs, column.Qualifier, column.Database) is not { } table)
             return (default, null);
 
         if (catalogs[table] is not { } catalog)
@@ -249,16 +253,16 @@ internal static class EditTargetResolver
 
     /// <summary>
     /// A tabela do `FROM` que o qualificador nomeia: o apelido, quando ela tem um; sem ele, o nome da tabela, com ou sem o esquema (o do
-    /// catálogo, quando ele a achou). Nulo quando não é nenhuma.
+    /// catálogo, quando ele a achou), e, escrito com o banco na frente (RN-EDIT-024), só a desse banco. Nulo quando não é nenhuma.
     /// </summary>
-    private static int? TableOf(ResultSource source, IReadOnlyList<EditCatalogTable?> catalogs, IReadOnlyList<string> qualifier)
+    private static int? TableOf(ResultSource source, IReadOnlyList<EditCatalogTable?> catalogs, IReadOnlyList<string> qualifier, EditDatabaseName? database)
     {
         for (var index = 0; index < source.Tables.Count; index++)
         {
             var table = source.Tables[index];
             var schema = catalogs[index]?.Schema ?? table.Name.Schema;
             var name = catalogs[index]?.Name ?? table.Name.Name;
-            var named = table.Alias is { } alias ? qualifier is [var only] && only == alias : qualifier switch
+            var named = table.Alias is { } alias ? database is null && qualifier is [var only] && only == alias : IsIn(table.Name.Database, database) && qualifier switch
             {
                 [var single] => single == name,
                 [var owner, var single] => owner == schema && single == name,
@@ -271,6 +275,10 @@ internal static class EditTargetResolver
 
         return null;
     }
+
+    /// <summary>A tabela é do banco que o qualificador escreveu; o servidor só conta quando os dois o escreveram. Sem banco no qualificador, qualquer uma serve.</summary>
+    private static bool IsIn(EditDatabaseName? table, EditDatabaseName? written)
+        => written is null || (table?.Name == written.Name && (table.Server is null || written.Server is null || table.Server == written.Server));
 
     /// <summary>
     /// RN-GRADE-020: o tipo de cada tabela como a tela o lê. A que o catálogo não acha (um sinônimo, um apelido de tabela) e o tipo que ele não conhece são

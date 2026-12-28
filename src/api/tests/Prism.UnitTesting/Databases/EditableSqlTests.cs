@@ -206,8 +206,6 @@ public sealed class EditableSqlTests
     [InlineData("SELECT FIRST 10 * FROM pedido", null)]
     [InlineData("SELECT SKIP 5 LIMIT 10 * FROM pedido", null)]
     [InlineData("SELECT UNIQUE status FROM pedido", "DISTINCT")]
-
-    [InlineData("SELECT * FROM banco:pedido", "o Prism não conseguiu saber de onde vêm as colunas")]
     [InlineData("SELECT * FROM pedido {GROUP BY} WHERE 1 = 1", null)]
     [InlineData("SELECT * FROM pedido INTO TEMP copia", "o comando não é um SELECT")]
     public void Read_ShouldReadTheInformixForms(string sql, string? reason)
@@ -222,6 +220,119 @@ public sealed class EditableSqlTests
             Assert.Equal("pedido", Assert.Single(source.Tables).Name.Name);
             Assert.IsType<SelectItem.All>(Assert.Single(source.Items));
         }
+    }
+
+    /// <summary>
+    /// RN-EDIT-024: no Informix a tabela pode vir com o banco (e o servidor) na frente, e o dono pode vir entre aspas simples. O nome do banco e o do
+    /// servidor vão para as minúsculas, como todo nome sem aspas, e saem como se escrevem: sem aspas o que só tem letras minúsculas, dígitos, `_` e `$`, e
+    /// entre aspas duplas, com a de dentro dobrada, o resto.
+    /// </summary>
+    [Trait("EditableSql", "Read")]
+    [Theory(DisplayName = "OK no Informix a tabela com o banco e o servidor na frente, e o dono entre aspas simples, são lidos")]
+    [InlineData("SELECT * FROM banco:pedido", "pedido", "banco")]
+    [InlineData("SELECT * FROM Banco:Loja.Pedido p", "loja.pedido p", "banco")]
+    [InlineData("SELECT * FROM banco@servidor:pedido AS p", "pedido p", "banco@servidor")]
+    [InlineData("SELECT * FROM BANCO @ Servidor_1 : loja . pedido WHERE id = 1", "loja.pedido", "banco@servidor_1")]
+    [InlineData("SELECT * FROM \"banco\"@\"servidor\":\"loja\".\"Pedido\"", "loja.Pedido", "banco@servidor")]
+    [InlineData("SELECT * FROM 'banco':'Loja'.pedido", "Loja.pedido", "banco")]
+    [InlineData("SELECT * FROM \"meu banco\"@\"srv-1\":pedido", "pedido", "\"meu banco\"@\"srv-1\"")]
+    [InlineData("SELECT * FROM \"a\"\"b\":pedido", "pedido", "\"a\"\"b\"")]
+    [InlineData("SELECT * FROM 'dono'.pedido", "dono.pedido", null)]
+    [InlineData("SELECT * FROM 'd''ono'.pedido p", "d'ono.pedido p", null)]
+    [InlineData("SELECT * FROM sysmaster:sysdatabases", "sysdatabases", "sysmaster")]
+    public void Read_ShouldReadTheDatabaseInFrontOfAnInformixTable(string sql, string table, string? database)
+    {
+        //Act
+        var source = EditableSql.Read(sql, ESqlDialect.Informix);
+
+        //Assert
+        Assert.Null(source.Reason);
+        var read = Assert.Single(source.Tables);
+        Assert.Equal((table, database, false), (Written(read), read.Name.Database?.Written, read.Only));
+    }
+
+    /// <summary>RN-EDIT-024: fora do Informix o banco na frente, o dono entre aspas simples, a tabela entre parênteses e o `ONLY` continuam sem origem.</summary>
+    [Trait("EditableSql", "Read")]
+    [Theory(DisplayName = "OK fora do Informix, essas formas continuam sem origem; e nele, as malformadas também")]
+    [InlineData("SELECT * FROM banco:pedido", "PostgreSql")]
+    [InlineData("SELECT * FROM banco:pedido", "Db2")]
+    [InlineData("SELECT * FROM 'dono'.pedido", "Db2")]
+    [InlineData("SELECT * FROM (pedido)", "PostgreSql")]
+    [InlineData("SELECT * FROM ONLY (pedido)", "Db2")]
+    [InlineData("SELECT * FROM @servidor:pedido", "Informix")]
+    [InlineData("SELECT * FROM banco@:pedido", "Informix")]
+    [InlineData("SELECT * FROM banco@servidor.pedido", "Informix")]
+    [InlineData("SELECT * FROM banco:", "Informix")]
+    [InlineData("SELECT * FROM banco:a.b.pedido", "Informix")]
+    [InlineData("SELECT * FROM banco:f(1)", "Informix")]
+    [InlineData("SELECT * FROM 'pedido'", "Informix")]
+    [InlineData("SELECT * FROM ONLY pedido", "Informix")]
+    [InlineData("SELECT * FROM (pedido", "Informix")]
+    [InlineData("SELECT * FROM (pedido p) q", "Informix")]
+    [InlineData("SELECT * FROM (pedido p JOIN cliente c ON c.id = p.cliente_id)", "Informix")]
+    [InlineData("SELECT * FROM TABLE(SET{1})", "Informix")]
+    public void Read_ShouldNotReadTheseFormsElsewhere(string sql, string dialect)
+    {
+        //Act
+        var source = EditableSql.Read(sql, Enum.Parse<ESqlDialect>(dialect));
+
+        //Assert
+        Assert.Equal(EditableSql.UnknownOrigin, source.Reason);
+        Assert.Empty(source.Tables);
+    }
+
+    /// <summary>RN-EDIT-024: no Informix a tabela pode vir entre parênteses, uma ou mais vezes, com o apelido dentro ou fora, e com `ONLY`, que fica marcado.</summary>
+    [Trait("EditableSql", "Read")]
+    [Theory(DisplayName = "OK no Informix a tabela entre parênteses e com ONLY é lida, e o ONLY fica marcado")]
+    [InlineData("SELECT * FROM (pedido)", "pedido", false)]
+    [InlineData("SELECT * FROM ((loja.pedido))", "loja.pedido", false)]
+    [InlineData("SELECT * FROM (pedido) p WHERE p.id = 1", "pedido p", false)]
+    [InlineData("SELECT * FROM (pedido p)", "pedido p", false)]
+    [InlineData("SELECT * FROM (pedido), (cliente) c", "pedido,cliente c", false)]
+    [InlineData("SELECT * FROM (pedido) p JOIN (cliente) AS c ON c.id = p.cliente_id", "pedido p,cliente c", false)]
+    [InlineData("SELECT * FROM ONLY (pedido)", "pedido", true)]
+    [InlineData("SELECT * FROM only (loja.pedido) p", "loja.pedido p", true)]
+    public void Read_ShouldReadAnInformixTableBetweenParentheses(string sql, string tables, bool only)
+    {
+        //Act
+        var source = EditableSql.Read(sql, ESqlDialect.Informix);
+
+        //Assert
+        Assert.Null(source.Reason);
+        Assert.Equal(tables.Split(','), source.Tables.Select(Written));
+        Assert.All(source.Tables, table => Assert.Equal(only, table.Only));
+    }
+
+    /// <summary>RN-EDIT-024: a subconsulta entre parênteses continua com o motivo dela, também com parênteses a mais.</summary>
+    [Trait("EditableSql", "Read")]
+    [Theory(DisplayName = "OK a subconsulta no FROM do Informix continua com o motivo dela")]
+    [InlineData("SELECT * FROM (SELECT * FROM pedido)")]
+    [InlineData("SELECT * FROM ((SELECT * FROM pedido)) p")]
+    public void Read_ShouldKeepTheReasonOfAnInformixSubquery(string sql)
+        => Assert.Equal(EditableSql.SubqueryOrWith, EditableSql.Read(sql, ESqlDialect.Informix).Reason);
+
+    /// <summary>RN-EDIT-024: na lista do `SELECT` do Informix a coluna pode vir com o banco e com o dono entre aspas simples na frente da tabela.</summary>
+    [Trait("EditableSql", "Read")]
+    [Fact(DisplayName = "OK a lista do SELECT do Informix lê a coluna com o banco e com o dono entre aspas simples na frente")]
+    public void Read_ShouldReadTheDatabaseInFrontOfAnInformixColumn()
+    {
+        //Arrange
+        const string sql = "SELECT banco:pedido.id, banco@servidor:loja.pedido.status AS situacao, banco:pedido.*, 'loja'.pedido.total, 'texto', 'texto' rotulo FROM banco:pedido";
+
+        //Act
+        var items = EditableSql.Read(sql, ESqlDialect.Informix).Items;
+
+        //Assert
+        Assert.Equal(("pedido", "id", "id"), Parts(items[0]));
+        Assert.Equal("banco", ((SelectItem.Column)items[0]).Database?.Written);
+        Assert.Equal(("loja.pedido", "status", "situacao"), Parts(items[1]));
+        Assert.Equal("banco@servidor", ((SelectItem.Column)items[1]).Database?.Written);
+        var all = Assert.IsType<SelectItem.AllOf>(items[2]);
+        Assert.Equal("banco", all.Database?.Written);
+        Assert.Equal(["pedido"], all.Qualifier);
+        Assert.Equal(("loja.pedido", "total", "total"), Parts(items[3]));
+        Assert.All(items.Skip(4), item => Assert.IsType<SelectItem.Computed>(item));
+        Assert.Equal(6, items.Count);
     }
 
     /// <summary>RN-EDIT-002 e 003: a forma `, OUTER tabela` do Informix é uma junção; o `OUTER (...)` com parênteses fica só leitura.</summary>

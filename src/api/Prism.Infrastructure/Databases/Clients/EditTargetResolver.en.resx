@@ -42,6 +42,12 @@
   <data name="NotATableReason" xml:space="preserve">
     <value>{0} is not a table</value>
   </data>
+  <data name="OtherDatabaseReason" xml:space="preserve">
+    <value>{0} was written with the database in front of it: to edit it, open it in that database's connection</value>
+  </data>
+  <data name="OnlyReason" xml:space="preserve">
+    <value>{0} was read with ONLY, without the rows of its subtables: to edit it, remove ONLY</value>
+  </data>
   <data name="AppearsManyTimesReason" xml:space="preserve">
     <value>{0} appears more than once in the statement</value>
   </data>

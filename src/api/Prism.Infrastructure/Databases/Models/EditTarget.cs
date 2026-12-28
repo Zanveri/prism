@@ -19,12 +19,16 @@ public sealed record VirtualTableKey(int Table, IReadOnlyList<int> Columns);
 /// </param>
 /// <param name="KeyColumns">
 /// RN-GRADE-020: os nomes, na tabela, das colunas de uma chave, na ordem dela: a que a edição usa (a de <paramref name="Key"/>), quando ela acha uma; senão,
-/// a primeira candidata, a primária antes das outras, também a que não está inteira no resultado ou tem coluna de um tipo que a edição não converte. Vazia
-/// quando a tabela não tem chave nenhuma ou não é uma tabela. É por ela, e não por <paramref name="Key"/>, que o "Gerar SQL" da tela acha a chave.
+/// a primeira candidata, a primária antes das outras, também a que não está inteira no resultado ou tem coluna de um tipo que a edição não converte. No
+/// sinônimo (RN-EDIT-026) é a da tabela a que ele leva. Vazia quando a tabela não tem chave nenhuma ou não é uma tabela nem um sinônimo. É por ela, e não por <paramref name="Key"/>, que o "Gerar SQL" da tela acha a chave.
 /// </param>
 /// <param name="VirtualKey">Verdadeiro quando <paramref name="Key"/> foi definida manualmente como chave primária virtual.</param>
 /// <param name="VirtualKeyCandidates">As colunas desta tabela no resultado elegíveis para compor uma chave primária virtual (vazia quando há chave real ou não é uma tabela editável).</param>
-public sealed record EditTable(string Schema, string Name, IReadOnlyList<int> Key, bool Editable, string? Reason, string Kind, IReadOnlyList<string> KeyColumns, bool VirtualKey = false, IReadOnlyList<int>? VirtualKeyCandidates = null);
+/// <param name="Database">
+/// RN-EDIT-024: o banco que o comando escreveu na frente da tabela, como se escreve, sem os dois pontos (`banco` ou `banco@servidor`, Informix); nulo no resto.
+/// O nome sem ele leva a outra tabela: todo comando que a tela gera o escreve, e a tabela não se edita.
+/// </param>
+public sealed record EditTable(string Schema, string Name, IReadOnlyList<int> Key, bool Editable, string? Reason, string Kind, IReadOnlyList<string> KeyColumns, bool VirtualKey = false, IReadOnlyList<int>? VirtualKeyCandidates = null, string? Database = null);
 
 /// <summary>RN-GRADE-020: o tipo de cada tabela do `FROM` no alvo da edição, como a tela o lê.</summary>
 public static class EditTableKind
