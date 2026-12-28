@@ -60,7 +60,7 @@ internal sealed partial class OracleRoutines : RoutineCatalog
     }
 
     /// <summary>O tipo do usuário, o do `%ROWTYPE` e o de um package têm dono e nome; o `PLS_TYPE` é o tipo do PL/SQL que o `DATA_TYPE` esconde (`PLS_INTEGER`, `BOOLEAN`).</summary>
-    private const string Type = "CASE WHEN a.TYPE_NAME IS NOT NULL THEN CASE WHEN a.TYPE_OWNER IS NOT NULL THEN a.TYPE_OWNER || '.' END || a.TYPE_NAME || CASE WHEN a.TYPE_SUBNAME IS NOT NULL THEN '.' || a.TYPE_SUBNAME END ELSE COALESCE(a.PLS_TYPE, a.DATA_TYPE) END";
+    private const string Type = "CASE WHEN a.TYPE_NAME IS NOT NULL THEN CASE WHEN a.TYPE_OWNER IS NOT NULL THEN a.TYPE_OWNER || '.' END || a.TYPE_NAME || CASE WHEN a.TYPE_SUBNAME IS NOT NULL THEN '.' || a.TYPE_SUBNAME WHEN a.DATA_TYPE = 'PL/SQL RECORD' THEN '%ROWTYPE' END ELSE COALESCE(a.PLS_TYPE, a.DATA_TYPE) END";
 
     private static RoutineQuery Source(string type, RoutineTarget target, RoutineHead head)
         => new("SELECT TEXT FROM ALL_SOURCE WHERE OWNER = ? AND NAME = ? AND TYPE = ? ORDER BY LINE", target.Schema, head.Key, type);
