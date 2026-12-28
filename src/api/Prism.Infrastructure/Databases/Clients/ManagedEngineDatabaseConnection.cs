@@ -202,8 +202,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                COALESCE(dc.definition, (SELECT cc.definition FROM sys.computed_columns AS cc WHERE cc.object_id = c.object_id AND cc.column_id = c.column_id)) AS default_value,
                                                CASE WHEN c.is_computed = 1 THEN '{ColumnGeneration.Always}'
                                                     WHEN c.is_identity = 1 THEN '{ColumnGeneration.ByDefault}'
-                                                END AS generated
-, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment
+                                                END AS generated, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment
                                           FROM sys.columns AS c
                                           JOIN sys.objects AS o ON o.object_id = c.object_id
                                           JOIN sys.schemas AS s ON s.schema_id = o.schema_id
