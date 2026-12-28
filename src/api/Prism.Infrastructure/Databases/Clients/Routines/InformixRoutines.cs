@@ -15,7 +15,7 @@ internal sealed partial class InformixRoutines : RoutineCatalog
     /// <summary>O tamanho de um pedaço de `sysprocbody.data`. O texto do `DOCUMENT` tem uma linha por frase, e só a frase maior que isso continua na linha seguinte.</summary>
     private const int ChunkBytes = 256;
 
-    /// <summary>Os tipos dos parâmetros, sem o tamanho, como o servidor os guarda para separar as sobrecargas.</summary>
+    /// <summary>Os tipos dos parâmetros, sem o tamanho e com a direção da saída (`inout decimal`), como o servidor os guarda para separar as sobrecargas.</summary>
     public const string Signature = "'(' || REPLACE(NVL(sysprocedures.paramtypes::LVARCHAR, ''), ',', ', ') || ')'";
 
     public override RoutineQuery? Heads(RoutineTarget target)
