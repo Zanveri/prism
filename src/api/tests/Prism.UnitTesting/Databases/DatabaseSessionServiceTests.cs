@@ -879,6 +879,9 @@ public sealed partial class DatabaseSessionServiceTests
         public Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(string schema, string view, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 
+        public Task<Result<RoutineInfo, DatabaseFailure>> GetRoutineAsync(string schema, string routine, string kind, string? identifier, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
         public Task<Result<SchemaDiagramInfo, DatabaseFailure>> GetDiagramAsync(string schema, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 

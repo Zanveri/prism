@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using Prism.Core.Extensions;
+using Prism.Infrastructure.Databases.Clients.Routines;
 using Prism.Infrastructure.Databases.Models;
 using Serilog.Events;
 using System.Data;
@@ -66,6 +67,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     private const string ViewObjectKind = "view";
 
     private static string UnknownObjectKindMessage => Texts.Get(nameof(UnknownObjectKindMessage));
+
+    private static string RoutineNotFoundMessage => Texts.Get(nameof(RoutineNotFoundMessage));
+
+    private static string RoutineAmbiguousMessage => Texts.Get(nameof(RoutineAmbiguousMessage));
     private static string TransactionControlMessage => Texts.Get(nameof(TransactionControlMessage));
     private static string NeverTransactionControlMessage => Texts.Get(nameof(NeverTransactionControlMessage));
     private static string NotAllowedInTransactionMessage => Texts.Get(nameof(NotAllowedInTransactionMessage));
@@ -375,6 +380,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>RN-CAT-006. Parâmetros: esquema e visão. Coluna: um pedaço do texto que o banco guarda para a visão, na ordem (<see cref="JoinChunks"/>). Nenhuma linha quando ele não devolve nada.</summary>
     protected abstract string ViewDefinitionSql { get; }
 
+    /// <summary>RN-ROTINA-002: o catálogo das rotinas deste banco; nulo no que não as tem.</summary>
+    protected virtual RoutineCatalog? Routines => null;
+
     /// <summary>
     /// RN-CAT-008. Parâmetro: esquema. As colunas de todas as tabelas dele (as visões não entram), pela tabela e depois pela posição:
     /// tabela, coluna, tipo, se aceita nulo e se é da chave primária. Na tabela sem coluna nenhuma, uma linha com a coluna nula.
@@ -616,9 +624,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         => "?";
 
     /// <summary>
-    /// Parâmetro: esquema. Colunas: nome, tipo (`table`, `view`, `procedure` ou `function`), a estimativa de linhas das estatísticas (nula
-    /// quando não há estatística, e em tudo o que não é tabela) e o comentário (ou nulo), pelo nome (RN-CAT-009). Nulo para um tipo de
-    /// objeto que não existe.
+    /// Parâmetro: esquema. Colunas: nome, tipo (`table`, `view`, `procedure`, `function` ou `package`), a estimativa de linhas das
+    /// estatísticas (nula quando não há estatística, e em tudo o que não é tabela) e o comentário (ou nulo), pelo nome (RN-CAT-009). Nas
+    /// rotinas do banco com sobrecarga, mais duas: a assinatura e o identificador (RN-ROTINA-001). Nulo para um tipo de objeto que não existe.
     /// </summary>
     /// <param name="kind">`tables`, `views`, `routines` ou `sequences`.</param>
     protected abstract string? ObjectsSql(string kind);
@@ -1478,7 +1486,15 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (ObjectsSql(kind) is not { } sql)
             return new DatabaseFailure(EDatabaseFailure.ExecutionFailed, UnknownObjectKindMessage);
 
-        return await QueryAsync(nameof(GetObjectsAsync), EDatabaseFailure.ExecutionFailed, sql, [schema], reader => new DatabaseObjectInfo(Text(reader, 0), Text(reader, 1), reader.IsDBNull(2) ? null : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture), NullableText(reader, 3)), cancellationToken);
+        return await QueryAsync(nameof(GetObjectsAsync), EDatabaseFailure.ExecutionFailed, sql, [schema], ReadObject, cancellationToken);
+    }
+
+    private static DatabaseObjectInfo ReadObject(DbDataReader reader)
+    {
+        var estimatedRows = reader.IsDBNull(2) ? (long?)null : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture);
+        var (signature, identifier) = reader.FieldCount > 5 ? (NullableText(reader, 4), NullableText(reader, 5)) : (null, null);
+
+        return new DatabaseObjectInfo(Text(reader, 0), Text(reader, 1), estimatedRows, NullableText(reader, 3), signature, identifier);
     }
 
     /// <summary>
@@ -1669,6 +1685,53 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
         return new ViewDefinitionInfo(string.IsNullOrWhiteSpace(text) ? null : text);
     }
+
+    /// <summary>
+    /// RN-ROTINA-002: acha a rotina no catálogo pelo nome e pelo tipo, e a sobrecarga pelo identificador; só então pede os parâmetros e o código dela. A
+    /// rotina recriada muda de identificador: se o nome continua com uma só, é ela.
+    /// </summary>
+    public async Task<Result<RoutineInfo, DatabaseFailure>> GetRoutineAsync(string schema, string routine, string kind, string? identifier, CancellationToken cancellationToken)
+    {
+        var target = new RoutineTarget(schema, routine, kind);
+        if (Routines is not { } catalog || catalog.Heads(target) is not { } query)
+            return new DatabaseFailure(EDatabaseFailure.RoutineNotFound, RoutineNotFoundMessage);
+
+        var heads = await QueryAsync(nameof(GetRoutineAsync), EDatabaseFailure.ExecutionFailed, query.Sql, query.Parameters, ReadRoutineHead, cancellationToken);
+        if (heads.IsFailure)
+            return heads.Error;
+
+        var head = heads.Value.Count == 1 ? heads.Value[0] : heads.Value.FirstOrDefault(found => identifier is not null && found.Identifier == identifier);
+        if (head is null)
+            return new DatabaseFailure(EDatabaseFailure.RoutineNotFound, heads.Value.Count > 1 && identifier is null ? RoutineAmbiguousMessage : RoutineNotFoundMessage);
+
+        var parameters = await ReadRowsAsync(catalog.Parameters(target, head), cancellationToken);
+        if (parameters.IsFailure)
+            return parameters.Error;
+
+        var sources = new List<IReadOnlyList<IReadOnlyList<string?>>>();
+        foreach (var source in catalog.Sources(target, head))
+        {
+            var rows = await ReadRowsAsync(source, cancellationToken);
+            if (rows.IsFailure)
+                return rows.Error;
+
+            sources.Add(rows.Value);
+        }
+
+        return catalog.Build(target, head, catalog.ReadParameters(head, parameters.Value), sources);
+    }
+
+    /// <summary>As linhas de uma consulta das rotinas, em texto; nenhuma quando não há consulta.</summary>
+    private async Task<Result<IReadOnlyList<IReadOnlyList<string?>>, DatabaseFailure>> ReadRowsAsync(RoutineQuery? query, CancellationToken cancellationToken)
+        => query is null
+            ? Result.Success<IReadOnlyList<IReadOnlyList<string?>>, DatabaseFailure>([])
+            : await QueryAsync(nameof(GetRoutineAsync), EDatabaseFailure.ExecutionFailed, query.Sql, query.Parameters, reader => ReadTexts(reader, 0), cancellationToken);
+
+    private static RoutineHead ReadRoutineHead(DbDataReader reader)
+        => new(Text(reader, 0), NullableText(reader, 1), NullableText(reader, 2), NullableText(reader, 3), NullableText(reader, 4), NullableText(reader, 5) is { } comment && !string.IsNullOrWhiteSpace(comment) ? comment : null, NullableText(reader, 6), ReadTexts(reader, 7));
+
+    private static IReadOnlyList<string?> ReadTexts(DbDataReader reader, int first)
+        => [.. Enumerable.Range(first, Math.Max(0, reader.FieldCount - first)).Select(ordinal => NullableText(reader, ordinal))];
 
     /// <summary>RN-CAT-008: duas consultas de catálogo para o esquema inteiro, e não uma por tabela: a tela desenha o esquema com esta chamada só.</summary>
     public async Task<Result<SchemaDiagramInfo, DatabaseFailure>> GetDiagramAsync(string schema, CancellationToken cancellationToken)

@@ -159,6 +159,13 @@ public interface IDatabaseConnection : IAsyncDisposable
     /// <summary>RN-CAT-006: o texto que o banco guarda para a visão, ou nulo.</summary>
     Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(string schema, string view, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// RN-ROTINA-002: o código, os parâmetros e o que mais o catálogo diz de uma rotina, só com leitura. O identificador é o da lista
+    /// (`GetObjectsAsync` com `routines`), e escolhe entre as sobrecargas.
+    /// </summary>
+    /// <param name="kind">Um de <see cref="RoutineKind"/>.</param>
+    Task<Result<RoutineInfo, DatabaseFailure>> GetRoutineAsync(string schema, string routine, string kind, string? identifier, CancellationToken cancellationToken);
+
     /// <summary>RN-CAT-008: as tabelas do esquema e as chaves que saem delas, por consultas do esquema inteiro.</summary>
     Task<Result<SchemaDiagramInfo, DatabaseFailure>> GetDiagramAsync(string schema, CancellationToken cancellationToken);
 
