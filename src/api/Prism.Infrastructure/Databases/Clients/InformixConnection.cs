@@ -82,8 +82,12 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     private const string SequenceTypes = "'Q'";
     private const string RoutineModes = "'D', 'O', 'P', 'R', 'T'";
 
-    /// <summary>RN-REPL-001: o nome com que começam os replicates que o Informix cria para si, no molde do `MATCHES`.</summary>
-    private const string InternalReplicates = "'_ifx_*'";
+    /// <summary>
+    /// RN-REPL-001: os replicates que o Informix cria para si começam por `_ifx_`. Com `SUBSTR` porque, num banco em outra localidade que não a do
+    /// `sysmaster` (UTF-8), ele recusa `LIKE` e `MATCHES` sobre o `LVARCHAR` dessas visões.
+    /// </summary>
+    private static string IsNotInternal(string name)
+        => $"SUBSTR({name}, 1, 5) <> '_ifx_'";
 
     /// <summary>
     /// RN-REPL-003: o `SELECT` de um participante, em pedaços. O catálogo o guarda em até 30.000 bytes, no dobro do tamanho dele: trinta pedaços
@@ -330,28 +334,28 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                               CASE WHEN replicates.istriggerfire = 'Y' THEN 1 ELSE 0 END AS fires_triggers,
                               CASE WHEN replicates.isfullrow = 'Y' THEN 1 ELSE 0 END AS sends_full_row
                          FROM sysmaster:syscdrrepl AS replicates
-                        WHERE replicates.replname NOT MATCHES {InternalReplicates}
+                        WHERE {IsNotInternal("replicates.replname")}
                         ORDER BY 2",
         Participants: $@"SELECT TRIM(participants.replname) AS replicate_name, TRIM(participants.servername) AS server_name, TRIM(participants.partstate) AS participant_state,
                                 TRIM(participants.partmode) AS participant_mode, participants.usetabowner,
                                 TRIM(participants.dbsname) AS database_name, TRIM(participants.owner) AS owner_name, TRIM(participants.tabname) AS table_name
                            FROM sysmaster:syscdrpart AS participants
-                          WHERE participants.replname NOT MATCHES {InternalReplicates}
+                          WHERE {IsNotInternal("participants.replname")}
                           ORDER BY 1, 2",
         Server: "SELECT TRIM(servers.servername) AS server_name FROM sysmaster:syscdrserver AS servers WHERE servers.connstate = 'L'",
         Dates: $@"SELECT definitions.repid, TO_CHAR(definitions.create_time, '%Y-%m-%d %H:%M:%S') AS created_at, TO_CHAR(definitions.modify_time, '%Y-%m-%d %H:%M:%S') AS modified_at
                     FROM syscdr:repdef AS definitions
-                   WHERE definitions.repname NOT MATCHES {InternalReplicates}",
+                   WHERE {IsNotInternal("definitions.repname")}",
         Selects: $@"SELECT participants.repid, TRIM(servers.servername) AS server_name, SUBSTR(participants.selecstmt, pieces.piece * {SelectPieceCharacters} + 1, {SelectPieceCharacters}) AS select_piece, pieces.piece
                       FROM syscdr:partdef AS participants
                       JOIN syscdr:repdef AS definitions ON definitions.repid = participants.repid
                       JOIN sysmaster:syscdrserver AS servers ON servers.servid = participants.servid
                       JOIN TABLE(SET{{{string.Join(", ", Enumerable.Range(0, SelectPieces))}}}) AS pieces(piece) ON pieces.piece * {SelectPieceCharacters} < LENGTH(participants.selecstmt)
-                     WHERE definitions.repname NOT MATCHES {InternalReplicates}
+                     WHERE {IsNotInternal("definitions.repname")}
                      ORDER BY 1, 2, 4",
         Sets: $@"SELECT TRIM(replicate_sets.replname) AS replicate_name, TRIM(replicate_sets.replsetname) AS set_name
                    FROM sysmaster:syscdrreplset AS replicate_sets
-                  WHERE replicate_sets.replname NOT MATCHES {InternalReplicates}
+                  WHERE {IsNotInternal("replicate_sets.replname")}
                   ORDER BY 1, 2");
 
     /// <summary>
