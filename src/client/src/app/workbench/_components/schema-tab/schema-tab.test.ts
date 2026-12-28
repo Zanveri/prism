@@ -1,6 +1,8 @@
-import { createElement } from "react";
+import { createElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+import { elementsOf } from "@/lib/testing/react-tree";
 
 import type { DatabaseObject, SchemaDiagram } from "../../_lib/database-sessions.schema";
 import { SchemaDiagramBody, SchemaObjectsBody, SchemaViewTabs, schemaViewOf } from "./schema-tab";
@@ -45,6 +47,7 @@ describe("a aba de esquema (RN-ESQUEMA-001 a 003)", () => {
         fetching: false,
         onRefresh: noop,
         onOpenTable: noop,
+        onOpenRoutine: noop,
       }),
     );
 
@@ -53,6 +56,32 @@ describe("a aba de esquema (RN-ESQUEMA-001 a 003)", () => {
     expect(markup).toContain(">cliente<");
     expect(markup).toContain(">Abrir tabela<");
     expect(markup).toContain(">Ver diagrama<");
+  });
+
+  it("nas rotinas, o nome abre a aba dela, a assinatura separa as sobrecargas e o tipo vem por extenso (RN-ROTINA-005)", () => {
+    const onOpenRoutine = vi.fn();
+    const objects: DatabaseObject[] = [
+      { name: "soma", kind: "function", signature: "(integer)", identifier: "16402" },
+      { name: "soma", kind: "function", signature: "(text)", identifier: "16403" },
+      { name: "grava", kind: "procedure" },
+    ];
+    let tree: ReactNode = null;
+    const body = () => (tree = SchemaObjectsBody({ kind: "routines", objects, filter: "", onFilterChange: noop, fetching: false, onRefresh: noop, onOpenTable: noop, onOpenRoutine }));
+    const markup = renderToStaticMarkup(createElement(body));
+
+    const rows = elementsOf(tree).filter((element) => element.type === "tr" && element.key !== null);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(3);
+
+    expect(markup).toContain('title="Abrir a aba da rotina"');
+    expect(markup).toMatch(/soma<span class="[^"]*text-muted[^"]*"> \(integer\)<\/span>/);
+    expect(markup).toContain(">função<");
+    expect(markup).toContain(">procedimento<");
+    expect(markup).not.toContain(">Abrir tabela<");
+
+    const names = elementsOf(tree).filter((element) => element.props.onOpen !== undefined) as { type: (props: unknown) => ReactElement<{ onClick: () => void }>; props: unknown }[];
+    names[1].type(names[1].props).props.onClick();
+    names[2].type(names[2].props).props.onClick();
+    expect(onOpenRoutine.mock.calls).toEqual([[{ name: "soma", kind: "function", identifier: "16403", signature: "(text)" }], [{ name: "grava", kind: "procedure", identifier: null, signature: null }]]);
   });
 
   it("desenha o diagrama completo do esquema com filtro de tabelas, seletor de colunas e botões de exportação", () => {

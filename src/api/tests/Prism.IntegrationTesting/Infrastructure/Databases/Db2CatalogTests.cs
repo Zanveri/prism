@@ -19,6 +19,9 @@ public sealed class Db2CatalogTests : CatalogContractTests
     /// <summary>RN-CAT-006: o comando de uma visão comprida, de mais de 2.000 caracteres, com acento, um travessão e quebras de linha (o banco é UTF-8).</summary>
     private string LongView => $"CREATE VIEW {_schema}.LONGA AS\nSELECT ID,\n{string.Join(",\n", Enumerable.Range(0, 60).Select(line => $"       'linha {line:000}: ação, coração e pão — fim' AS TEXTO_{line:000}"))}\n  FROM {_schema}.PAI";
 
+    /// <summary>RN-ROTINA-002: uma procedure com mais de 32 KB, com acento, espaço no fim da linha e uma linha em branco: o texto está num `CLOB`.</summary>
+    private string LongProcedure => $"CREATE PROCEDURE {_schema}.GRAVA (IN A INTEGER DEFAULT 5, INOUT B DECIMAL(10, 2), OUT C VARCHAR(30), IN QUANDO TIMESTAMP(3), IN BRUTO CHAR(4) FOR BIT DATA)\nLANGUAGE SQL\nBEGIN\n{string.Join("\n", Enumerable.Range(0, 700).Select(line => $"  -- linha {line:000}: ação, coração e pão — fim   "))}\n\n  SET C = 'ção';\nEND";
+
     /// <summary>O segundo esquema, de onde uma tabela aponta para a deste e para onde uma deste aponta.</summary>
     private string Other => $"{_schema}_OUTRO";
 
@@ -59,6 +62,14 @@ public sealed class Db2CatalogTests : CatalogContractTests
         $"INSERT INTO {_schema}.ANALISADA WITH NUMEROS (N) AS (SELECT 1 FROM SYSIBM.SYSDUMMY1 UNION ALL SELECT N + 1 FROM NUMEROS WHERE N < 300) SELECT N FROM NUMEROS",
         $"CALL SYSPROC.ADMIN_CMD('RUNSTATS ON TABLE {_schema}.ANALISADA')",
         $"CREATE FUNCTION {_schema}.DOBRO (VALOR INTEGER) RETURNS INTEGER RETURN VALOR * 2",
+        $"CREATE FUNCTION {_schema}.DOBRO (TEXTO VARCHAR(20)) RETURNS VARCHAR(40) SPECIFIC DOBRO_TEXTO RETURN TEXTO || TEXTO",
+        $"COMMENT ON SPECIFIC FUNCTION {_schema}.DOBRO_TEXTO IS 'Repete o texto, com acentuação'",
+        LongProcedure,
+        $"CREATE FUNCTION {_schema}.LINHAS (VALOR INTEGER) RETURNS TABLE (ID INTEGER, \"Com Espaço\" VARCHAR(10)) LANGUAGE SQL RETURN SELECT 1, 'a' FROM SYSIBM.SYSDUMMY1",
+        $"CREATE PROCEDURE {_schema}.\"Externa 'c\" (IN A INTEGER) LANGUAGE C PARAMETER STYLE SQL EXTERNAL NAME 'nao_existe!f'",
+        $"CALL SYSIBMADM.DBMS_DDL.CREATE_WRAPPED('CREATE PROCEDURE {_schema}.CIFRADA (IN A INTEGER) LANGUAGE SQL BEGIN DECLARE X INTEGER; SET X = A; END')",
+        $"CREATE MODULE {_schema}.MODULO",
+        $"ALTER MODULE {_schema}.MODULO PUBLISH PROCEDURE DE_DENTRO () BEGIN DECLARE X INTEGER; SET X = 1; END",
         $"CREATE SCHEMA {Other}",
         $"CREATE TABLE {Other}.DE_FORA (ID INTEGER NOT NULL PRIMARY KEY, PAI_ID INTEGER, CONSTRAINT FK_DE_FORA FOREIGN KEY (PAI_ID) REFERENCES {_schema}.PAI (ID) ON DELETE CASCADE)",
         $"CREATE TABLE {Other}.ALVO (ID INTEGER NOT NULL PRIMARY KEY)",
@@ -69,7 +80,13 @@ public sealed class Db2CatalogTests : CatalogContractTests
 
     protected override IEnumerable<string> Teardown =>
     [
-        $"DROP FUNCTION {_schema}.DOBRO",
+        $"DROP FUNCTION {_schema}.DOBRO (INTEGER)",
+        $"DROP SPECIFIC FUNCTION {_schema}.DOBRO_TEXTO",
+        $"DROP PROCEDURE {_schema}.GRAVA",
+        $"DROP FUNCTION {_schema}.LINHAS",
+        $"DROP PROCEDURE {_schema}.\"Externa 'c\"",
+        $"DROP PROCEDURE {_schema}.CIFRADA",
+        $"DROP MODULE {_schema}.MODULO",
         $"DROP VIEW {_schema}.RESUMO",
         $"DROP VIEW {_schema}.LONGA",
         $"DROP TABLE {Other}.DE_FORA",
@@ -183,7 +200,76 @@ public sealed class Db2CatalogTests : CatalogContractTests
         Assert.That(tables.Single(table => table.Name == "PAI").Comment, Is.EqualTo("Tabela pai, com acentuação"));
         Assert.That(tables.Single(table => table.Name == "FILHO_A").Comment, Is.Null);
         Assert.That(views, Is.EqualTo(new[] { new DatabaseObjectInfo("LONGA", "view", null, null), new DatabaseObjectInfo("RESUMO", "view", null, "Visão do pai") }));
-        Assert.That(routines, Is.EqualTo(new[] { new DatabaseObjectInfo("DOBRO", "function", null, null) }));
+        // RN-ROTINA-001: a rotina de dentro de um módulo não é do esquema, e não entra.
+        Assert.That(routines.OrderBy(routine => (routine.Name, routine.Signature)).Select(routine => routine with { Identifier = null }), Is.EqualTo(new[]
+        {
+            new DatabaseObjectInfo("CIFRADA", "procedure", null, null) { Signature = "(INTEGER)" },
+            new DatabaseObjectInfo("DOBRO", "function", null, null) { Signature = "(INTEGER)" },
+            new DatabaseObjectInfo("DOBRO", "function", null, null) { Signature = "(VARCHAR)" },
+            new DatabaseObjectInfo("Externa 'c", "procedure", null, null) { Signature = "(INTEGER)" },
+            new DatabaseObjectInfo("GRAVA", "procedure", null, null) { Signature = "(INTEGER, DECIMAL, VARCHAR, TIMESTAMP, CHARACTER)" },
+            new DatabaseObjectInfo("LINHAS", "function", null, null) { Signature = "(INTEGER)" }
+        }).AsCollection);
+        Assert.That(routines.Select(routine => routine.Identifier), Is.All.Not.Null);
+        Assert.That(routines.Select(routine => routine.Identifier), Is.Unique);
+        Assert.That(tables.Concat(views).Select(item => (item.Signature, item.Identifier)), Is.All.EqualTo(((string?)null, (string?)null)));
+    }
+
+    /// <summary>RN-ROTINA-001 e 003: duas funções de mesmo nome só se distinguem pelo identificador da lista; sem ele, o banco não escolhe uma por conta própria.</summary>
+    [Test]
+    public async Task Routine_WithOverloads_IsTheOneOfTheIdentifier()
+    {
+        await using var connection = await OpenAsync();
+        var number = Value(await connection.GetObjectsAsync(_schema, "routines", CancellationToken.None)).Single(routine => routine.Name == "DOBRO" && routine.Signature == "(INTEGER)");
+
+        var first = Value(await connection.GetRoutineAsync(_schema, "DOBRO", "function", number.Identifier, CancellationToken.None));
+        var second = Value(await connection.GetRoutineAsync(_schema, "DOBRO", "function", "DOBRO_TEXTO", CancellationToken.None));
+        var ambiguous = await connection.GetRoutineAsync(_schema, "DOBRO", "function", null, CancellationToken.None);
+        var otherKind = await connection.GetRoutineAsync(_schema, "DOBRO", "procedure", number.Identifier, CancellationToken.None);
+        var otherSchema = await connection.GetRoutineAsync(Other, "DOBRO", "function", number.Identifier, CancellationToken.None);
+        var missing = await connection.GetRoutineAsync(_schema, "NAO_EXISTE", "function", null, CancellationToken.None);
+
+        Assert.That((first.Definition, first.Returns, first.Language, first.Comment, first.DefinitionMissing), Is.EqualTo(($"CREATE FUNCTION {_schema}.DOBRO (VALOR INTEGER) RETURNS INTEGER RETURN VALOR * 2", "INTEGER", "SQL", (string?)null, (string?)null)));
+        Assert.That(first.Parameters, Is.EqualTo(new[] { new RoutineParameterInfo(1, "VALOR", "INTEGER", "in", null) }));
+        Assert.That((second.Definition, second.Returns, second.Comment, second.Identifier), Is.EqualTo(($"CREATE FUNCTION {_schema}.DOBRO (TEXTO VARCHAR(20)) RETURNS VARCHAR(40) SPECIFIC DOBRO_TEXTO RETURN TEXTO || TEXTO", "VARCHAR(40)", "Repete o texto, com acentuação", "DOBRO_TEXTO")));
+        Assert.That(new[] { ambiguous, otherKind, otherSchema, missing }.Select(result => result.IsFailure ? result.Error.Kind : (EDatabaseFailure?)null), Is.All.EqualTo(EDatabaseFailure.RoutineNotFound));
+    }
+
+    /// <summary>RN-ROTINA-002 e 003: a procedure de mais de 32 KB volta inteira, como foi escrita, com a direção, o tipo e o padrão de cada parâmetro.</summary>
+    [Test]
+    public async Task Routine_WithALongText_ComesWhole()
+    {
+        await using var connection = await OpenAsync();
+
+        var routine = Value(await connection.GetRoutineAsync(_schema, "GRAVA", "procedure", null, CancellationToken.None));
+
+        Assert.That(System.Text.Encoding.UTF8.GetByteCount(LongProcedure), Is.GreaterThan(32 * 1024));
+        Assert.That(routine.Definition, Is.EqualTo(LongProcedure));
+        Assert.That((routine.Returns, routine.DefinitionNote), Is.EqualTo(((string?)null, (string?)null)));
+        Assert.That(routine.Parameters, Is.EqualTo(new[]
+        {
+            new RoutineParameterInfo(1, "A", "INTEGER", "in", "5"),
+            new RoutineParameterInfo(2, "B", "DECIMAL(10,2)", "inout", null),
+            new RoutineParameterInfo(3, "C", "VARCHAR(30)", "out", null),
+            new RoutineParameterInfo(4, "QUANDO", "TIMESTAMP(3)", "in", null),
+            new RoutineParameterInfo(5, "BRUTO", "CHARACTER(4) FOR BIT DATA", "in", null)
+        }));
+    }
+
+    /// <summary>RN-ROTINA-003 e 004: as colunas da função de tabela são o retorno; a externa e a embrulhada não têm o que mostrar, e a resposta diz o motivo.</summary>
+    [Test]
+    public async Task Routine_WithoutText_SaysWhy()
+    {
+        await using var connection = await OpenAsync();
+
+        var table = Value(await connection.GetRoutineAsync(_schema, "LINHAS", "function", null, CancellationToken.None));
+        var external = Value(await connection.GetRoutineAsync(_schema, "Externa 'c", "procedure", null, CancellationToken.None));
+        var wrapped = Value(await connection.GetRoutineAsync(_schema, "CIFRADA", "procedure", null, CancellationToken.None));
+
+        Assert.That(table.Returns, Is.EqualTo("TABLE"));
+        Assert.That(table.Parameters, Is.EqualTo(new[] { new RoutineParameterInfo(1, "VALOR", "INTEGER", "in", null), new RoutineParameterInfo(1, "ID", "INTEGER", "return", null), new RoutineParameterInfo(2, "Com Espaço", "VARCHAR(10)", "return", null) }));
+        Assert.That((external.Definition, external.DefinitionMissing, external.Language), Is.EqualTo(((string?)null, "external", "C")));
+        Assert.That((wrapped.Definition, wrapped.DefinitionMissing, wrapped.Parameters.Count), Is.EqualTo(((string?)null, "encrypted", 1)));
     }
 
     /// <summary>

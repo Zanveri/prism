@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { unprotected, type Folder } from "@/app/connections/_lib/connections.schema";
 import type { ShownEnvironment } from "@/app/connections/_lib/environment";
+import { RoutineIcon } from "@/components/ui";
 
 import type { QueryTab } from "../_lib/workbench-model";
 import { panelElementId, tabElementId, TabStrip } from "./tab-strip";
@@ -136,6 +137,15 @@ describe("o ícone e a cor da aba de um script (RN-SCRIPT-006)", () => {
     expect(iconOf(markup, "a")).toContain('data-script-icon="chart"');
     expect(iconOf(markup, "a")).toMatch(/style="color:light-dark\(#[0-9A-F]{6}, #F2B644\)"/);
     expect(iconOf(markup, "b")).not.toContain("data-script-icon");
+  });
+
+  it("a aba de uma rotina tem o ícone da rotina, e não o da consulta (RN-ROTINA-005)", () => {
+    const routine: QueryTab = { ...query("r", "loja.calcula"), routineTarget: { schema: "loja", name: "calcula", kind: "function", identifier: "16402", signature: "(integer)" } };
+    const markup = renderWith([routine, query("b", "consulta.sql")], () => undefined);
+    const drawing = (id: string) => new RegExp(`id="${tabElementId(id)}"[^>]*>\\s*<svg[^>]*>(.*?)</svg>`).exec(markup)?.[1];
+
+    expect(drawing("r")).toBe(/<svg[^>]*>(.*?)<\/svg>/.exec(renderToStaticMarkup(createElement(RoutineIcon)))?.[1]);
+    expect(drawing("r")).not.toBe(drawing("b"));
   });
 
   it("o script sem ícone nem cor mostra o padrão, neutro; sem a lista (ou com o script excluído), o documento de sempre", () => {

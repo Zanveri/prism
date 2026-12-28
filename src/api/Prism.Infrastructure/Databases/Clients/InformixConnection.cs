@@ -1,5 +1,6 @@
 #if PRISM_IBM_DRIVER
 using IBM.Data.Db2;
+using Prism.Infrastructure.Databases.Clients.Routines;
 using Prism.Infrastructure.Databases.Models;
 using System.Data.Common;
 using System.Text;
@@ -80,7 +81,7 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     private const string TableTypes = "'T', 'E'";
     private const string ViewTypes = "'V'";
     private const string SequenceTypes = "'Q'";
-    private const string RoutineModes = "'D', 'O', 'P', 'R', 'T'";
+    internal const string RoutineModes = "'D', 'O', 'P', 'R', 'T'";
 
     protected override ESqlDialect Dialect => ESqlDialect.Informix;
 
@@ -358,23 +359,27 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     /// `collength`: precisão e escala de `DECIMAL` e `MONEY` (escala 255 é ponto flutuante), o máximo de `VARCHAR` e as pontas do
     /// qualificador de `DATETIME` e `INTERVAL`. Os tipos estendidos (`LVARCHAR`, `BOOLEAN`, `BLOB`, `CLOB`) têm o nome em `sysxtdtypes`.
     /// </summary>
-    private static string ColumnType(EditDatabaseName? database) => $@"CASE MOD(syscolumns.coltype, 256)
-                                               WHEN 0 THEN 'CHAR(' || syscolumns.collength || ')'
+    private static string ColumnType(EditDatabaseName? database) => TypeSql("syscolumns.coltype", "syscolumns.collength", "syscolumns.extended_id", database);
+
+    /// <summary>O mesmo número de tipo e o mesmo tamanho codificado estão em `syscolumns` e, para os parâmetros das rotinas, em `sysproccolumns`.</summary>
+    internal static string TypeSql(string type, string length, string extendedID, EditDatabaseName? database = null)
+        => $@"CASE MOD({type}, 256)
+                                               WHEN 0 THEN 'CHAR(' || {length} || ')'
                                                WHEN 1 THEN 'SMALLINT'
                                                WHEN 2 THEN 'INTEGER'
                                                WHEN 3 THEN 'FLOAT'
                                                WHEN 4 THEN 'SMALLFLOAT'
-                                               WHEN 5 THEN 'DECIMAL' || {PrecisionAndScale}
+                                               WHEN 5 THEN 'DECIMAL' || {PrecisionAndScale(length)}
                                                WHEN 6 THEN 'SERIAL'
                                                WHEN 7 THEN 'DATE'
-                                               WHEN 8 THEN 'MONEY' || {PrecisionAndScale}
-                                               WHEN 10 THEN 'DATETIME ' || {Qualifier}
+                                               WHEN 8 THEN 'MONEY' || {PrecisionAndScale(length)}
+                                               WHEN 10 THEN 'DATETIME ' || {Qualifier(length)}
                                                WHEN 11 THEN 'BYTE'
                                                WHEN 12 THEN 'TEXT'
-                                               WHEN 13 THEN 'VARCHAR(' || MOD(syscolumns.collength, 256) || ')'
-                                               WHEN 14 THEN 'INTERVAL ' || {Qualifier}
-                                               WHEN 15 THEN 'NCHAR(' || syscolumns.collength || ')'
-                                               WHEN 16 THEN 'NVARCHAR(' || MOD(syscolumns.collength, 256) || ')'
+                                               WHEN 13 THEN 'VARCHAR(' || MOD({length}, 256) || ')'
+                                               WHEN 14 THEN 'INTERVAL ' || {Qualifier(length)}
+                                               WHEN 15 THEN 'NCHAR(' || {length} || ')'
+                                               WHEN 16 THEN 'NVARCHAR(' || MOD({length}, 256) || ')'
                                                WHEN 17 THEN 'INT8'
                                                WHEN 18 THEN 'SERIAL8'
                                                WHEN 19 THEN 'SET'
@@ -382,13 +387,13 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                                                WHEN 21 THEN 'LIST'
                                                WHEN 22 THEN 'ROW'
                                                WHEN 23 THEN 'COLLECTION'
-                                               WHEN 43 THEN 'LVARCHAR(' || syscolumns.collength || ')'
+                                               WHEN 43 THEN 'LVARCHAR(' || {length} || ')'
                                                WHEN 45 THEN 'BOOLEAN'
                                                WHEN 52 THEN 'BIGINT'
                                                WHEN 53 THEN 'BIGSERIAL'
-                                               ELSE NVL((SELECT CASE WHEN sysxtdtypes.name = 'lvarchar' THEN 'LVARCHAR(' || syscolumns.collength || ')' ELSE UPPER(TRIM(sysxtdtypes.name)) END
+                                               ELSE NVL((SELECT CASE WHEN sysxtdtypes.name = 'lvarchar' THEN 'LVARCHAR(' || {length} || ')' ELSE UPPER(TRIM(sysxtdtypes.name)) END
                                                            FROM {In(database, "sysxtdtypes")}
-                                                          WHERE sysxtdtypes.extended_id = syscolumns.extended_id), 'TYPE ' || MOD(syscolumns.coltype, 256))
+                                                          WHERE sysxtdtypes.extended_id = {extendedID}), 'TYPE ' || MOD({type}, 256))
                                            END";
 
     /// <summary>Se a coluna de `syscolumns` faz parte da chave primária: está entre as dezesseis do índice da restrição `P` da tabela.</summary>
@@ -411,11 +416,11 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     private static string DefaultValue => $@"TRIM(CASE sysdefaults.type
                                                     WHEN 'L' THEN CASE WHEN MOD(syscolumns.coltype, 256) IN (1, 2, 3, 4, 5, 6, 8, 17, 18, 52, 53) THEN {DefaultDisplay}
                                                                        WHEN MOD(syscolumns.coltype, 256) = 7 THEN '''' || {DefaultDisplay} || ''''
-                                                                       WHEN MOD(syscolumns.coltype, 256) = 10 THEN 'DATETIME (' || {DefaultDisplay} || ') ' || {Qualifier}
-                                                                       WHEN MOD(syscolumns.coltype, 256) = 14 THEN 'INTERVAL (' || {DefaultDisplay} || ') ' || {Qualifier}
+                                                                       WHEN MOD(syscolumns.coltype, 256) = 10 THEN 'DATETIME (' || {DefaultDisplay} || ') ' || {Qualifier("syscolumns.collength")}
+                                                                       WHEN MOD(syscolumns.coltype, 256) = 14 THEN 'INTERVAL (' || {DefaultDisplay} || ') ' || {Qualifier("syscolumns.collength")}
                                                                        ELSE '''' || REPLACE(TRIM(TRAILING FROM sysdefaults.default), '''', '''''') || ''''
                                                                    END
-                                                    WHEN 'C' THEN 'CURRENT ' || {Qualifier}
+                                                    WHEN 'C' THEN 'CURRENT ' || {Qualifier("syscolumns.collength")}
                                                     WHEN 'U' THEN 'USER'
                                                     WHEN 'T' THEN 'TODAY'
                                                     WHEN 'S' THEN 'DBSERVERNAME'
@@ -427,12 +432,14 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     /// <summary>O valor legível de um padrão de número, data, hora ou intervalo: o que vem depois do primeiro espaço.</summary>
     private static string DefaultDisplay => "TRIM(SUBSTR(sysdefaults.default, INSTR(sysdefaults.default, ' ') + 1))";
 
-    private static string PrecisionAndScale => @"CASE MOD(syscolumns.collength, 256)
-                                                     WHEN 255 THEN '(' || TRUNC(syscolumns.collength / 256)::INTEGER || ')'
-                                                     ELSE '(' || TRUNC(syscolumns.collength / 256)::INTEGER || ',' || MOD(syscolumns.collength, 256) || ')'
+    private static string PrecisionAndScale(string length)
+        => $@"CASE MOD({length}, 256)
+                                                     WHEN 255 THEN '(' || TRUNC({length} / 256)::INTEGER || ')'
+                                                     ELSE '(' || TRUNC({length} / 256)::INTEGER || ',' || MOD({length}, 256) || ')'
                                                  END";
 
-    private static string Qualifier => $"{QualifierField("TRUNC(MOD(syscolumns.collength, 256) / 16)::INTEGER")} || ' TO ' || {QualifierField("MOD(syscolumns.collength, 16)")}";
+    private static string Qualifier(string length)
+        => $"{QualifierField($"TRUNC(MOD({length}, 256) / 16)::INTEGER")} || ' TO ' || {QualifierField($"MOD({length}, 16)")}";
 
     /// <summary>
     /// RN-SESSAO-005: a sonda roda depois de todo comando executado até o fim, venha ele com linhas, com contagem de linhas ou sem
@@ -524,6 +531,10 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     /// do texto, e ficam.
     /// </summary>
     protected override string JoinChunks(IReadOnlyList<string> chunks)
+        => Joined(chunks);
+
+    /// <summary>Os pedaços de uma coluna `CHAR` do catálogo num texto só, como o <see cref="JoinChunks"/> explica; o código das rotinas vem no mesmo formato.</summary>
+    internal static string Joined(IEnumerable<string> chunks)
         => string.Concat(chunks.Select(chunk => chunk.TrimEnd('\0'))).TrimEnd(' ');
 
     /// <summary>
@@ -553,6 +564,9 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     protected override bool IsInterruption(Exception exception, DatabaseFailure failure)
         => CameWithoutErrorInformation(exception) || exception is DB2Exception { Errors.Count: > 0 } refusal && refusal.Errors[0].NativeError == StatementInterrupted;
 
+    /// <summary>RN-ROTINA-002.</summary>
+    protected override RoutineCatalog Routines { get; } = new InformixRoutines();
+
     /// <summary>
     /// As tabelas que alguém criou (`tabid` a partir de 100) vêm antes das do catálogo, que só o `informix` tem. Tabela externa
     /// aparece como tabela. As rotinas internas do servidor (`mode` em minúsculas) ficam de fora. O `TRIM` no tipo da rotina tira o
@@ -569,7 +583,9 @@ internal sealed class InformixConnection : IbmDatabaseConnection
             "routines" => $@"SELECT procname AS object_name,
                                     TRIM(CASE WHEN isproc = 't' THEN 'procedure' ELSE 'function' END) AS object_kind,
                                     CAST(NULL AS INT8) AS estimated_rows,
-                                    CAST(NULL AS VARCHAR(1)) AS object_comment
+                                    CAST(NULL AS VARCHAR(1)) AS object_comment,
+                                    {InformixRoutines.Signature} AS signature,
+                                    procid::VARCHAR(20) AS identifier
                                FROM sysprocedures
                               WHERE owner = ?
                                 AND mode IN ({RoutineModes})

@@ -102,6 +102,9 @@ public interface IDatabaseSessionService
     /// <summary>RN-CAT-006.</summary>
     Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(Guid sessionID, string schema, string view, CancellationToken cancellationToken);
 
+    /// <summary>RN-ROTINA-002: o código e os parâmetros de uma rotina, que o identificador da lista escolhe entre as de mesmo nome.</summary>
+    Task<Result<RoutineInfo, DatabaseFailure>> GetRoutineAsync(Guid sessionID, string schema, string routine, string kind, string? identifier, CancellationToken cancellationToken);
+
     /// <summary>RN-CAT-008: o diagrama do esquema inteiro, numa vez só da sessão.</summary>
     Task<Result<SchemaDiagramInfo, DatabaseFailure>> GetDiagramAsync(Guid sessionID, string schema, CancellationToken cancellationToken);
 

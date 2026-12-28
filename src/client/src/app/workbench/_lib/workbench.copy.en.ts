@@ -22,13 +22,14 @@ export const workbenchCopyEn: WorkbenchCopy = {
     primaryKey: "PK",
     unique: "unique",
     defaultDatabase: "default",
-    routineKinds: { procedure: "procedure", function: "function" },
+    routineKinds: { procedure: "procedure", function: "function", package: "package" },
 
     openHint: {
       table: "Double-click opens the table tab",
       view: "Double-click opens the view tab",
       schema: "Double-click opens the schema tab",
       database: "Double-click opens the database tab",
+      routine: "Double-click opens the routine tab",
     },
 
     search: {
@@ -65,6 +66,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
       openSchemaDiagram: "View schema diagram",
       openDatabase: "Open database",
       openDatabaseDiagram: "View database diagram",
+      openRoutine: "View code",
       generateSelect: "Generate SELECT",
       copyName: "Copy name",
       copyQualifiedName: "Copy qualified name",
@@ -435,6 +437,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
     },
     openTable: "Open table",
     openView: "Open view",
+    openRoutine: "Open the routine tab",
     openDiagram: "View diagram",
     largeDiagramNotice: (count: number) => `This schema has ${formatCount(count, "table", "tables")}. We recommend “Show keys only” to make it easier to read.`,
     renderAnyway: "Draw diagram",

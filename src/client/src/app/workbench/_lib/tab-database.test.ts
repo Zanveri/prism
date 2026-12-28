@@ -101,6 +101,7 @@ describe("withDatabase: a aba de consulta passa a outro banco do servidor (RN-AR
     expect(withDatabase({ ...tab, database: "vendas" }, "vendas")).toBeNull();
     expect(withDatabase(tab, undefined)).toBeNull();
     expect(withDatabase({ ...tab, table: { schema: "loja", name: "pedido", view: "data" } }, "vendas")).toBeNull();
+    expect(withDatabase({ ...tab, routineTarget: { schema: "loja", name: "calcula", kind: "function", identifier: "16402", signature: "(integer)" } }, "vendas")).toBeNull();
     expect(withDatabase({ ...tab, connectionId: null }, "vendas")).toBeNull();
   });
 

@@ -36,6 +36,9 @@ export const prismEndpoints = {
   userDatabaseSessionObjectNames: (id: string) => `api/user/database-sessions/${encodeURIComponent(id)}/object-names`,
   // Nome de esquema e de tabela vêm do banco e podem ter espaço, aspas, barra e maiúsculas: sempre codificados.
   userDatabaseSessionObjects: (id: string, schema: string, kind: "tables" | "views" | "routines" | "sequences") => `api/user/database-sessions/${encodeURIComponent(id)}/schemas/${encodeURIComponent(schema)}/objects?kind=${kind}`,
+  // RN-ROTINA-001: o identificador separa duas rotinas de mesmo nome; sem ele, o nome e o tipo bastam.
+  userDatabaseSessionRoutine: (id: string, schema: string, routine: string, kind: "procedure" | "function" | "package", identifier: string | null) =>
+    `api/user/database-sessions/${encodeURIComponent(id)}/schemas/${encodeURIComponent(schema)}/routines/${encodeURIComponent(routine)}?kind=${kind}${identifier === null ? "" : `&identifier=${encodeURIComponent(identifier)}`}`,
   // RN-ESQUEMA-003 e RN-CAT-008: todas as tabelas, colunas e chaves estrangeiras do esquema de uma vez.
   userDatabaseSessionSchemaDiagram: (id: string, schema: string) => `api/user/database-sessions/${encodeURIComponent(id)}/schemas/${encodeURIComponent(schema)}/diagram`,
   userDatabaseSessionColumns: (id: string, schema: string, table: string) => `${tablePath(id, schema, table)}/columns`,

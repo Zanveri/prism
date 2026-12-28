@@ -10,7 +10,7 @@ import { usePreferences } from "@/app/settings/_lib/use-preferences";
 import { Button, EngineTag, RefreshIcon, useToast } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
-import type { DatabaseObject, SchemaDiagram } from "../../_lib/database-sessions.schema";
+import { routineKindSchema, type DatabaseObject, type RoutineKind, type SchemaDiagram } from "../../_lib/database-sessions.schema";
 import { inDatabase, type ObjectsKind } from "../../_lib/navigator-model";
 import { layoutSchemaDiagram, type ColumnsMode } from "../../_lib/schema-diagram";
 import { tabEntries } from "../../_lib/tab-focus";
@@ -20,7 +20,7 @@ import type { TableRef } from "../../_lib/table-diagram";
 import { levelView } from "../../_lib/table-structure";
 import { refreshSchema, schemaDiagramQuery, schemaObjectsQuery } from "../../_lib/table-structure.service";
 import { tabForKey } from "../../_lib/table-view";
-import type { SchemaTab, SchemaTarget, SchemaView, TableView } from "../../_lib/workbench-model";
+import type { RoutineTarget, SchemaTab, SchemaTarget, SchemaView, TableView } from "../../_lib/workbench-model";
 import { workbenchCopy } from "../../_lib/workbench.copy";
 import { DiagramCanvas } from "../table-tab/diagram-canvas";
 import { DisconnectedView } from "../table-tab/disconnected-view";
@@ -78,6 +78,20 @@ export function SchemaViewTabs({
   );
 }
 
+const isRoutineKind = (kind: DatabaseObject["kind"]): kind is RoutineKind => routineKindSchema.safeParse(kind).success;
+
+/** O nome da rotina, que abre a aba dela, e a assinatura em texto apagado, que é o que separa duas de mesmo nome (RN-ROTINA-005). */
+function RoutineName({ item, kind, onOpen }: { item: DatabaseObject; kind: RoutineKind; onOpen: (routine: Omit<RoutineTarget, "schema">) => void }) {
+  const signature = item.signature ?? null;
+
+  return (
+    <button type="button" title={copy.openRoutine} onClick={() => onOpen({ name: item.name, kind, identifier: item.identifier ?? null, signature })} className="cursor-pointer rounded-sm text-left break-words hover:underline">
+      {item.name}
+      {signature === null ? null : <span className="font-normal text-muted"> {signature}</span>}
+    </button>
+  );
+}
+
 export function SchemaObjectsBody({
   kind,
   objects,
@@ -86,6 +100,7 @@ export function SchemaObjectsBody({
   fetching,
   onRefresh,
   onOpenTable,
+  onOpenRoutine,
 }: {
   kind: ObjectsKind;
   objects: readonly DatabaseObject[];
@@ -94,6 +109,8 @@ export function SchemaObjectsBody({
   fetching: boolean;
   onRefresh: () => void;
   onOpenTable: (name: string, view?: TableView) => void;
+  /** RN-ROTINA-005: o nome da rotina abre a aba dela. */
+  onOpenRoutine: (routine: Omit<RoutineTarget, "schema">) => void;
 }) {
   const normalized = filter.trim().toLowerCase();
   const filtered = useMemo(
@@ -136,14 +153,17 @@ export function SchemaObjectsBody({
             </thead>
             <tbody className="divide-y divide-border/60">
               {filtered.map((item) => (
-                <tr key={item.name} className="hover:bg-selected/50">
-                  <td className="px-3 py-2 font-mono font-medium text-ink">{item.name}</td>
+                // Duas rotinas podem ter o mesmo nome: o identificador (ou o tipo) as separa.
+                <tr key={`${item.kind}:${item.name}:${item.identifier ?? ""}`} className="hover:bg-selected/50">
+                  <td className="px-3 py-2 font-mono font-medium text-ink">
+                    {isRoutineKind(item.kind) ? <RoutineName item={item} kind={item.kind} onOpen={onOpenRoutine} /> : item.name}
+                  </td>
                   {kind === "tables" ? (
                     <td className="px-3 py-2 font-mono text-muted">
                       {item.estimatedRows !== null && item.estimatedRows !== undefined ? item.estimatedRows.toLocaleString(locale) : "—"}
                     </td>
                   ) : null}
-                  {kind === "routines" ? <td className="px-3 py-2 font-mono text-muted">{item.kind}</td> : null}
+                  {kind === "routines" ? <td className="px-3 py-2 text-muted">{isRoutineKind(item.kind) ? workbenchCopy.navigator.routineKinds[item.kind] : item.kind}</td> : null}
                   <td className="px-3 py-2 text-muted">{item.comment ?? "—"}</td>
                   {kind !== "routines" ? (
                     <td className="px-3 py-1.5 text-right">
@@ -248,6 +268,7 @@ function SchemaObjectsView({
   kind,
   visible,
   onOpenTable,
+  onOpenRoutine,
   refreshSlot,
 }: {
   connectionId: string;
@@ -256,6 +277,7 @@ function SchemaObjectsView({
   kind: ObjectsKind;
   visible: boolean;
   onOpenTable: (ref: TableRef & { view?: TableView }) => void;
+  onOpenRoutine: (routine: RoutineTarget) => void;
   refreshSlot?: RefreshSlot;
 }) {
   const queryClient = useQueryClient();
@@ -295,6 +317,7 @@ function SchemaObjectsView({
       fetching={query.isFetching}
       onRefresh={() => void refresh()}
       onOpenTable={(name, view) => onOpenTable({ schema, name, view })}
+      onOpenRoutine={(routine) => onOpenRoutine({ schema, ...routine })}
     />
   );
 }
@@ -372,6 +395,7 @@ type SchemaTabPanelProps = {
   disconnected: boolean;
   onView: (tabId: string, view: SchemaView) => void;
   onOpenTable: (connectionId: string, table: TableRef & { view?: TableView; database?: string }) => void;
+  onOpenRoutine: (connectionId: string, routine: RoutineTarget & { database?: string }) => void;
 };
 
 export const SchemaTabPanel = memo(function SchemaTabPanel({
@@ -383,6 +407,7 @@ export const SchemaTabPanel = memo(function SchemaTabPanel({
   disconnected,
   onView,
   onOpenTable,
+  onOpenRoutine,
 }: SchemaTabPanelProps) {
   const { schema } = schemaTarget;
   const view = schemaViewOf(schemaTarget.view);
@@ -429,6 +454,7 @@ export const SchemaTabPanel = memo(function SchemaTabPanel({
             kind={view}
             visible={visible}
             onOpenTable={(ref) => onOpenTable(tab.connectionId, { ...ref, ...inDatabase(tab.database) })}
+            onOpenRoutine={(routine) => onOpenRoutine(tab.connectionId, { ...routine, ...inDatabase(tab.database) })}
             refreshSlot={refreshSlot}
           />
         ) : null}

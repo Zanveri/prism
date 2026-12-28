@@ -103,6 +103,14 @@ describe("serializeTab e readTransfer: a aba passa para outra janela como estava
     expect(adopted?.memory.records).toEqual({ draft: "id > 3", query: { where: "id > 3", sort: null } });
   });
 
+  it("a aba de uma rotina leva qual é a rotina, com e sem o que separa as sobrecargas (RN-ROTINA-005)", () => {
+    for (const same of [{ identifier: "16402", signature: "(integer)" }, { identifier: null, signature: null }]) {
+      const routineTab: QueryTab = { ...tab, sql: "", database: "vendas", routineTarget: { schema: "loja", name: "calcula", kind: "function", ...same } };
+
+      expect(roundTrip(serializeTab(snapshot({ tab: routineTab, editor: null, state: { status: "idle" }, memory: {} })))?.tab).toEqual({ ...routineTab, sessionId: "s-42" });
+    }
+  });
+
   it.each<[string, RunnerState]>([
     ["sem resultado", { status: "idle" }],
     ["linhas afetadas", { status: "affected", rowsAffected: 3, elapsedMs: 4 }],

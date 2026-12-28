@@ -16,6 +16,9 @@ public sealed class PostgresCatalogTests : CatalogContractTests
     /// <summary>RN-CAT-006: mais de 2.000 caracteres, com acento, um travessão e quebras de linha, dentro do texto da visão.</summary>
     private static readonly string LongText = string.Join("\n", Enumerable.Range(0, 60).Select(line => $"linha {line:000}: ação, coração e pão — fim"));
 
+    /// <summary>RN-ROTINA-002: o corpo de uma função com mais de 32 KB, com acento, espaço no fim da linha e uma linha em branco.</summary>
+    private static readonly string LongBody = $"\nBEGIN\n{string.Join("\n", Enumerable.Range(0, 700).Select(line => $"  -- linha {line:000}: ação, coração e pão — fim   "))}\n\n  RETURN a;\nEND\n";
+
     /// <summary>O segundo esquema, de onde uma tabela aponta para a deste e para onde uma deste aponta.</summary>
     private string Other => $"{_schema}_outro";
 
@@ -69,6 +72,13 @@ public sealed class PostgresCatalogTests : CatalogContractTests
         $"CREATE TABLE {_schema}.vazia_analisada (id integer)",
         $"ANALYZE {_schema}.vazia_analisada",
         $"CREATE FUNCTION {_schema}.dobro(valor integer) RETURNS integer LANGUAGE sql AS 'SELECT valor * 2'",
+        $"CREATE FUNCTION {_schema}.soma(a integer, b numeric(10, 2) DEFAULT 1.5, OUT total numeric, INOUT nome varchar DEFAULT 'ção', VARIADIC c text[] DEFAULT ARRAY['x', 'y']) LANGUAGE plpgsql AS 'BEGIN total := a + b; END'",
+        $"CREATE FUNCTION {_schema}.soma(texto text) RETURNS text LANGUAGE sql AS 'SELECT texto'",
+        $"COMMENT ON FUNCTION {_schema}.soma(text) IS 'Soma, com acentuação'",
+        $"CREATE FUNCTION {_schema}.\"Função 'Longa\"(a integer) RETURNS integer LANGUAGE plpgsql AS $corpo${LongBody}$corpo$",
+        $"CREATE FUNCTION {_schema}.linhas(valor integer) RETURNS TABLE(id integer, \"Com Espaço\" text) LANGUAGE sql AS 'SELECT 1, ''a'''",
+        $"CREATE PROCEDURE {_schema}.grava(IN a integer, INOUT b integer) LANGUAGE plpgsql AS 'BEGIN b := a; END'",
+        $"CREATE AGGREGATE {_schema}.somatorio(numeric) (SFUNC = numeric_add, STYPE = numeric, INITCOND = '0')",
         $"CREATE SCHEMA {Other}",
         $"CREATE TABLE {Other}.de_fora (id integer PRIMARY KEY, pai_id integer, CONSTRAINT fk_de_fora FOREIGN KEY (pai_id) REFERENCES {_schema}.pai (id) ON DELETE CASCADE)",
         $"CREATE TABLE {Other}.alvo (id integer PRIMARY KEY)",
@@ -184,7 +194,81 @@ public sealed class PostgresCatalogTests : CatalogContractTests
         Assert.That(tables.Single(table => table.Name == "pai").Comment, Is.EqualTo("Tabela pai, com acentuação"));
         Assert.That(tables.Single(table => table.Name == "filho").Comment, Is.Null);
         Assert.That(views, Is.EqualTo(new[] { new DatabaseObjectInfo("longa", "view", null, null), new DatabaseObjectInfo("materializada", "view", null, null), new DatabaseObjectInfo("resumo", "view", null, "Visão do pai") }));
-        Assert.That(routines, Is.EqualTo(new[] { new DatabaseObjectInfo("dobro", "function", null, null) }));
+        Assert.That(routines.Select(routine => routine with { Identifier = null }), Is.EqualTo(new[]
+        {
+            new DatabaseObjectInfo("Função 'Longa", "function", null, null) { Signature = "(integer)" },
+            new DatabaseObjectInfo("dobro", "function", null, null) { Signature = "(integer)" },
+            new DatabaseObjectInfo("grava", "procedure", null, null) { Signature = "(integer, integer)" },
+            new DatabaseObjectInfo("linhas", "function", null, null) { Signature = "(integer)" },
+            new DatabaseObjectInfo("soma", "function", null, null) { Signature = "(integer, numeric, character varying, text[])" },
+            new DatabaseObjectInfo("soma", "function", null, null) { Signature = "(text)" },
+            new DatabaseObjectInfo("somatorio", "function", null, null) { Signature = "(numeric)" }
+        }).AsCollection);
+        Assert.That(routines.Select(routine => routine.Identifier), Is.All.Match(@"^\d+$"));
+        Assert.That(routines.Select(routine => routine.Identifier), Is.Unique);
+        Assert.That(tables.Concat(views).Select(item => (item.Signature, item.Identifier)), Is.All.EqualTo(((string?)null, (string?)null)));
+    }
+
+    /// <summary>
+    /// RN-ROTINA-001 e 003: a função com parâmetro de cada direção, com o tipo e o padrão de cada um, pelo identificador da lista. Duas
+    /// funções de mesmo nome só se distinguem por ele: sem identificador, o banco não escolhe uma por conta própria.
+    /// </summary>
+    [Test]
+    public async Task Routine_WithOverloads_IsTheOneOfTheIdentifier()
+    {
+        await using var connection = await OpenAsync();
+        var list = Value(await connection.GetObjectsAsync(_schema, "routines", CancellationToken.None));
+        var (first, second) = (list.Single(routine => routine.Name == "soma" && routine.Signature != "(text)"), list.Single(routine => routine.Name == "soma" && routine.Signature == "(text)"));
+
+        var whole = Value(await connection.GetRoutineAsync(_schema, "soma", "function", first.Identifier, CancellationToken.None));
+        var text = Value(await connection.GetRoutineAsync(_schema, "soma", "function", second.Identifier, CancellationToken.None));
+        var ambiguous = await connection.GetRoutineAsync(_schema, "soma", "function", null, CancellationToken.None);
+        var otherKind = await connection.GetRoutineAsync(_schema, "soma", "procedure", first.Identifier, CancellationToken.None);
+        var otherSchema = await connection.GetRoutineAsync(Other, "soma", "function", first.Identifier, CancellationToken.None);
+
+        Assert.That((whole.Name, whole.Kind, whole.Identifier, whole.Signature, whole.Language, whole.Returns, whole.Comment, whole.DefinitionMissing), Is.EqualTo(("soma", "function", first.Identifier, first.Signature, "plpgsql", "record", (string?)null, (string?)null)));
+        Assert.That(whole.Parameters, Is.EqualTo(new[]
+        {
+            new RoutineParameterInfo(1, "a", "integer", "in", null),
+            new RoutineParameterInfo(2, "b", "numeric", "in", "1.5"),
+            new RoutineParameterInfo(3, "total", "numeric", "out", null),
+            new RoutineParameterInfo(4, "nome", "character varying", "inout", "'ção'::character varying"),
+            new RoutineParameterInfo(5, "c", "text[]", "variadic", "ARRAY['x'::text, 'y'::text]")
+        }));
+        Assert.That(whole.Definition, Does.StartWith($"CREATE OR REPLACE FUNCTION {_schema}.soma(a integer, b numeric DEFAULT 1.5, OUT total numeric, INOUT nome character varying DEFAULT 'ção'::character varying, VARIADIC c text[]").And.Contain("BEGIN total := a + b; END"));
+        Assert.That((text.Definition, text.Comment, text.Returns), Is.EqualTo(($"CREATE OR REPLACE FUNCTION {_schema}.soma(texto text)\n RETURNS text\n LANGUAGE sql\nAS $function$SELECT texto$function$\n", "Soma, com acentuação", "text")));
+        Assert.That(new[] { ambiguous, otherKind, otherSchema }.Select(result => result.IsFailure ? result.Error.Kind : (EDatabaseFailure?)null), Is.All.EqualTo(EDatabaseFailure.RoutineNotFound));
+    }
+
+    /// <summary>RN-ROTINA-002: o texto comprido volta inteiro, com o acento, o espaço do fim da linha e a linha em branco, e o nome com aspas e acento é parâmetro da consulta.</summary>
+    [Test]
+    public async Task Routine_WithALongText_ComesWhole()
+    {
+        await using var connection = await OpenAsync();
+
+        var routine = Value(await connection.GetRoutineAsync(_schema, "Função 'Longa", "function", null, CancellationToken.None));
+        var missing = await connection.GetRoutineAsync(_schema, "nao_existe", "function", null, CancellationToken.None);
+
+        Assert.That(System.Text.Encoding.UTF8.GetByteCount(LongBody), Is.GreaterThan(32 * 1024));
+        Assert.That(routine.Definition, Is.EqualTo($"CREATE OR REPLACE FUNCTION {_schema}.\"Função 'Longa\"(a integer)\n RETURNS integer\n LANGUAGE plpgsql\nAS $function${LongBody}$function$\n"));
+        Assert.That(missing.Error.Kind, Is.EqualTo(EDatabaseFailure.RoutineNotFound));
+    }
+
+    /// <summary>RN-ROTINA-001, 002 e 003: a procedure não tem retorno, as colunas de `RETURNS TABLE` são o retorno, e o agregado, que não tem corpo, vem montado, com o aviso.</summary>
+    [Test]
+    public async Task Routine_OfEachKind_HasItsReturnAndItsCode()
+    {
+        await using var connection = await OpenAsync();
+
+        var procedure = Value(await connection.GetRoutineAsync(_schema, "grava", "procedure", null, CancellationToken.None));
+        var table = Value(await connection.GetRoutineAsync(_schema, "linhas", "function", null, CancellationToken.None));
+        var aggregate = Value(await connection.GetRoutineAsync(_schema, "somatorio", "function", null, CancellationToken.None));
+
+        Assert.That((procedure.Returns, procedure.DefinitionNote, string.Join(",", procedure.Parameters.Select(parameter => $"{parameter.Name}:{parameter.Mode}"))), Is.EqualTo(((string?)null, (string?)null, "a:in,b:inout")));
+        Assert.That(procedure.Definition, Does.StartWith($"CREATE OR REPLACE PROCEDURE {_schema}.grava(IN a integer, INOUT b integer)"));
+        Assert.That(table.Returns, Is.EqualTo("TABLE(id integer, \"Com Espaço\" text)"));
+        Assert.That(table.Parameters, Is.EqualTo(new[] { new RoutineParameterInfo(1, "valor", "integer", "in", null), new RoutineParameterInfo(1, "id", "integer", "return", null), new RoutineParameterInfo(2, "Com Espaço", "text", "return", null) }));
+        Assert.That((aggregate.Definition, aggregate.DefinitionNote, aggregate.DefinitionMissing, aggregate.Returns), Is.EqualTo(($"CREATE AGGREGATE {_schema}.somatorio(numeric) (\n    SFUNC = numeric_add,\n    STYPE = numeric,\n    INITCOND = '0'\n)", "assembled", (string?)null, "numeric")));
     }
 
     /// <summary>

@@ -49,7 +49,7 @@ import {
   type NavigatorDropPlan,
   type OrderScope,
 } from "../_lib/navigator-order";
-import { childrenKey, databaseRefOf, databaseTargetOf, flattenVisible, inDatabase, isFocusable, navKey, ownerConnectionId, parentRowIndex, parseNavKey, schemaGroupNodes, schemaTargetOf, tabbableKey, tableGroupNodes, tableTargetOf, treeNodes, typeAheadLabels, type LevelState, type NavNode, type NavPath } from "../_lib/navigator-model";
+import { childrenKey, databaseRefOf, databaseTargetOf, flattenVisible, inDatabase, isFocusable, navKey, ownerConnectionId, parentRowIndex, parseNavKey, routineTargetOf, schemaGroupNodes, schemaTargetOf, tabbableKey, tableGroupNodes, tableTargetOf, treeNodes, typeAheadLabels, type LevelState, type NavNode, type NavPath } from "../_lib/navigator-model";
 import { filterConnected } from "../_lib/navigator-connected";
 import { collapsedAllInFilter, collapsedInFilter, filterFoldersFor, filterViewOf, folderIdOfKey, folderIdsOfKeys, folderKeyOf, noFilterFolders, openTreeKeys, openedInFilter, toggledInFilter } from "../_lib/navigator-folders";
 import { allEnvironments, choiceAvailable, filterByEnvironment, type EnvironmentChoice } from "../_lib/navigator-environment";
@@ -213,7 +213,7 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   const toast = useToast();
   const folders = useQuery(foldersQuery);
   const connections = useQuery(connectionsQuery);
-  const { tabs, expanded, setNodeOpen, openQueryTab, openTableTab, openSchemaTab, openDatabaseTab, disconnect, disconnecting } = useWorkbench();
+  const { tabs, expanded, setNodeOpen, openQueryTab, openTableTab, openSchemaTab, openDatabaseTab, openRoutineTab, disconnect, disconnecting } = useWorkbench();
   // RN-NAV-011: a densidade da árvore, que muda ao vivo com a escolha em Configurações › Aparência.
   const density = usePreferences().preferences.ui.navigatorDensity;
   // RN-NAV-014: as pastas abertas são as lembradas (por usuário, nas preferências desta instalação); sem nada lembrado, todas fechadas. Quem escreve é um
@@ -879,6 +879,11 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
       case "openDatabase": {
         const dbTarget = databaseTargetOf(node);
         if (dbTarget !== null) openDatabaseTab(dbTarget.connectionId, { name: dbTarget.name, view: action.view, ...inDatabase(dbTarget.database) });
+        return;
+      }
+      case "openRoutine": {
+        const routine = routineTargetOf(node);
+        if (routine !== null) openRoutineTab(routine.connectionId, { schema: routine.schema, name: routine.name, kind: routine.kind, identifier: routine.identifier, signature: routine.signature, ...inDatabase(routine.database) });
         return;
       }
       case "generateSelect": {
@@ -1681,6 +1686,7 @@ export function NavigatorList({ rows, density, open, connectionById, environment
                   onOpenTable={onOpenTable}
                   onOpenSchema={onOpenSchema}
                   onOpenDatabase={onOpenDatabase}
+                  onOpenRoutine={(target) => onKeyAction(target, { type: "openRoutine" })}
                   onContextMenu={(target, point) => onContextMenu(target, point, "menu")}
                   onKeyDown={handleKeyDown}
                   draggable={canDragDrop && orderScopeOfRow !== undefined && orderScopeOfRow(node) !== null}

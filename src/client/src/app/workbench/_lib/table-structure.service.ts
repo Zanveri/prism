@@ -3,7 +3,7 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { unwrap, type ApiResult } from "@/lib/api/prism-api";
 
 import { forgetFailedLists } from "./catalog-fetch-failures";
-import type { DatabaseObject, DatabaseProperty, DatabaseSchema, SchemaDiagram } from "./database-sessions.schema";
+import type { DatabaseObject, DatabaseProperty, DatabaseSchema, Routine, SchemaDiagram } from "./database-sessions.schema";
 import {
   databaseMark,
   databaseOfKey,
@@ -15,6 +15,7 @@ import {
   getIndexes,
   getObjects,
   getReferencedBy,
+  getRoutine,
   getSchemaDiagram,
   getSchemas,
   getTableChecks,
@@ -25,6 +26,7 @@ import {
   reopenDatabaseSession,
 } from "./database-sessions.service";
 import type { NavPath, ObjectsKind } from "./navigator-model";
+import type { RoutineTarget } from "./workbench-model";
 
 /**
  * As colunas, as chaves estrangeiras e os índices de uma tabela, como a Estrutura e o Diagrama os
@@ -52,6 +54,8 @@ export const schemaPrefix = (connectionId: string, schema: string, database?: st
 export const schemaDiagramKey = (connectionId: string, schema: string, database?: string) => [...schemaPrefix(connectionId, schema, database), { schemaView: "diagram" as const }] as const;
 
 export const schemaObjectsKey = (connectionId: string, schema: string, kind: ObjectsKind, database?: string) => [...schemaPrefix(connectionId, schema, database), { schemaObjects: kind }] as const;
+
+export const routineKey = (connectionId: string, { schema, name, kind, identifier }: RoutineTarget, database?: string) => [...schemaPrefix(connectionId, schema, database), { routine: { name, kind, identifier } }] as const;
 
 export const databaseSchemasKey = (connectionId: string, database?: string) => ["table-structure", connectionId, ...databaseMark(database), { databaseView: "schemas" as const }] as const;
 
@@ -159,6 +163,19 @@ export function schemaObjectsQuery(connectionId: string, schema: string, kind: O
   });
 }
 
+/** RN-ROTINA-005: o código e os parâmetros de uma rotina, na família da Estrutura. */
+export function routineQuery(connectionId: string, routine: RoutineTarget, queryClient: QueryClient, enabled = true, database?: string) {
+  return queryOptions({
+    queryKey: routineKey(connectionId, routine, database),
+    queryFn: async (): Promise<Routine> => {
+      const { id } = await queryClient.ensureQueryData(databaseSessionQuery(connectionId, database));
+      return unwrap(await getRoutine(id, routine));
+    },
+    enabled,
+    ...keepUntilRefreshedOrUnused,
+  });
+}
+
 /** RN-BANCO-001 e RN-CAT-010: os esquemas do banco com contagens de tabelas, visões e rotinas, na família da Estrutura. */
 export function databaseSchemasQuery(connectionId: string, queryClient: QueryClient, database?: string, enabled = true) {
   return queryOptions({
@@ -244,9 +261,17 @@ export async function refreshStructure(queryClient: QueryClient, connectionId: s
 }
 
 /** "Atualizar" e "Tentar de novo" de uma aba de Esquema: invalida e refaz tudo sob o esquema, recuperando sessão caída como em `refreshStructure`. */
-export async function refreshSchema(queryClient: QueryClient, connectionId: string, schema: string, database?: string): Promise<{ sessionReopened: boolean }> {
+export function refreshSchema(queryClient: QueryClient, connectionId: string, schema: string, database?: string): Promise<{ sessionReopened: boolean }> {
+  return refreshUnder(queryClient, connectionId, schemaPrefix(connectionId, schema, database), database);
+}
+
+/** "Atualizar" e "Tentar de novo" da aba de uma rotina (RN-ROTINA-007): só ela, e não o resto do esquema. */
+export function refreshRoutine(queryClient: QueryClient, connectionId: string, routine: RoutineTarget, database?: string): Promise<{ sessionReopened: boolean }> {
+  return refreshUnder(queryClient, connectionId, routineKey(connectionId, routine, database), database);
+}
+
+async function refreshUnder(queryClient: QueryClient, connectionId: string, queryKey: readonly unknown[], database: string | undefined): Promise<{ sessionReopened: boolean }> {
   forgetFailedLists(queryClient, connectionId);
-  const queryKey = schemaPrefix(connectionId, schema, database);
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
   // `active`, como o que o `invalidateQueries` refaz: o erro da lista que ninguém mostra ficaria, e cada "Atualizar" abriria outra sessão.
   const lost = () => queryClient.getQueryCache().findAll({ queryKey, type: "active" }).some((query) => isSessionLost(query.state.error));

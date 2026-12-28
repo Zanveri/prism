@@ -23,6 +23,12 @@ public sealed class InformixCatalogTests : CatalogContractTests
     /// </summary>
     private static readonly string[] LongTexts = [.. Enumerable.Range(0, 45).Select(line => $"linha {line:00}: ação, coração e pão,\nfim da {line:00}")];
 
+    /// <summary>
+    /// RN-ROTINA-002: uma procedure com mais de 32 KB, com acento, espaço no fim da linha e uma linha em branco: o banco a guarda em
+    /// pedaços de 256 bytes. Só caracteres do Latin-1, que é o do banco.
+    /// </summary>
+    private string LongProcedure => $"CREATE PROCEDURE {_owner}.{_owner}_grava (a INTEGER, INOUT b DECIMAL(10, 2), OUT c VARCHAR(30), d CHAR(5) DEFAULT 'x')\n{string.Join("\n", Enumerable.Range(0, 800).Select(line => $"  -- linha {line:000}: ação, coração e pão, fim   "))}\n\n  LET c = 'ção';\nEND PROCEDURE DOCUMENT 'Grava o pedido,', 'com acentuação'";
+
     /// <summary>O outro dono, de onde uma tabela aponta para a deste e para onde uma deste aponta.</summary>
     private string Other => $"{_owner}_b";
 
@@ -68,6 +74,10 @@ public sealed class InformixCatalogTests : CatalogContractTests
         $"UPDATE STATISTICS LOW FOR TABLE {_owner}.analisada",
         // O nome de rotina é único no banco inteiro, e não por dono.
         $"CREATE FUNCTION {_owner}.{_owner}_dobro (valor INTEGER) RETURNING INTEGER; RETURN valor * 2; END FUNCTION",
+        $"CREATE FUNCTION {_owner}.{_owner}_dobro (texto VARCHAR(20), numero SMALLINT) RETURNING VARCHAR(40), INTEGER; RETURN texto || texto, numero; END FUNCTION",
+        $"CREATE FUNCTION {_owner}.{_owner}_linhas () RETURNING INTEGER AS id, DATETIME YEAR TO SECOND AS quando; RETURN 1, CURRENT; END FUNCTION",
+        LongProcedure,
+        $"CREATE FUNCTION {_owner}.{_owner}_externa (INTEGER) RETURNING INTEGER EXTERNAL NAME '/tmp/nao_existe.so(f)' LANGUAGE C",
         $"CREATE TABLE {Other}.de_fora (id INTEGER NOT NULL, pai_id INTEGER, PRIMARY KEY (id) CONSTRAINT pk_de_fora, FOREIGN KEY (pai_id) REFERENCES {_owner}.pai (id) ON DELETE CASCADE CONSTRAINT fk_de_fora)",
         $"CREATE TABLE {Other}.alvo (id INTEGER NOT NULL, PRIMARY KEY (id) CONSTRAINT pk_alvo)",
         $"CREATE TABLE {_owner}.aponta_fora (alvo_id INTEGER, FOREIGN KEY (alvo_id) REFERENCES {Other}.alvo (id) CONSTRAINT fk_aponta_fora)",
@@ -78,7 +88,11 @@ public sealed class InformixCatalogTests : CatalogContractTests
 
     protected override IEnumerable<string> Teardown =>
     [
-        $"DROP FUNCTION {_owner}.{_owner}_dobro",
+        $"DROP FUNCTION {_owner}.{_owner}_dobro (INTEGER)",
+        $"DROP FUNCTION {_owner}.{_owner}_dobro (VARCHAR, SMALLINT)",
+        $"DROP FUNCTION {_owner}.{_owner}_linhas",
+        $"DROP PROCEDURE {_owner}.{_owner}_grava",
+        $"DROP FUNCTION {_owner}.{_owner}_externa",
         $"DROP VIEW {_owner}.resumo",
         $"DROP VIEW {_owner}.longa",
         $"DROP TABLE {Other}.de_fora",
@@ -191,7 +205,78 @@ public sealed class InformixCatalogTests : CatalogContractTests
         Assert.That(tables.Single(table => table.Name == "analisada").EstimatedRows, Is.EqualTo(300));
         Assert.That(tables.Select(table => table.Comment), Is.All.Null);
         Assert.That(views, Is.EqualTo(new[] { new DatabaseObjectInfo("longa", "view", null, null), new DatabaseObjectInfo("resumo", "view", null, null) }));
-        Assert.That(routines, Is.EqualTo(new[] { new DatabaseObjectInfo($"{_owner}_dobro", "function", null, null) }));
+        Assert.That(routines.OrderBy(routine => (routine.Name, routine.Signature)).Select(routine => routine with { Identifier = null }), Is.EqualTo(new[]
+        {
+            new DatabaseObjectInfo($"{_owner}_dobro", "function", null, null) { Signature = "(integer)" },
+            new DatabaseObjectInfo($"{_owner}_dobro", "function", null, null) { Signature = "(varchar, smallint)" },
+            new DatabaseObjectInfo($"{_owner}_externa", "function", null, null) { Signature = "(integer)" },
+            new DatabaseObjectInfo($"{_owner}_grava", "procedure", null, null) { Signature = "(integer, inout decimal, out varchar, char)" },
+            new DatabaseObjectInfo($"{_owner}_linhas", "function", null, null) { Signature = "()" }
+        }).AsCollection);
+        Assert.That(routines.Select(routine => routine.Identifier), Is.All.Match(@"^\d+$"));
+        Assert.That(routines.Select(routine => routine.Identifier), Is.Unique);
+        Assert.That(tables.Concat(views).Select(item => (item.Signature, item.Identifier)), Is.All.EqualTo(((string?)null, (string?)null)));
+    }
+
+    /// <summary>RN-ROTINA-001 e 003: duas funções de mesmo nome só se distinguem pelo identificador da lista; sem ele, o banco não escolhe uma por conta própria.</summary>
+    [Test]
+    public async Task Routine_WithOverloads_IsTheOneOfTheIdentifier()
+    {
+        await using var connection = await OpenAsync();
+        var list = Value(await connection.GetObjectsAsync(_owner, "routines", CancellationToken.None));
+        var (number, text) = (list.Single(routine => routine.Name == $"{_owner}_dobro" && routine.Signature == "(integer)"), list.Single(routine => routine.Name == $"{_owner}_dobro" && routine.Signature != "(integer)"));
+
+        var first = Value(await connection.GetRoutineAsync(_owner, $"{_owner}_dobro", "function", number.Identifier, CancellationToken.None));
+        var second = Value(await connection.GetRoutineAsync(_owner, $"{_owner}_dobro", "function", text.Identifier, CancellationToken.None));
+        var ambiguous = await connection.GetRoutineAsync(_owner, $"{_owner}_dobro", "function", null, CancellationToken.None);
+        var otherKind = await connection.GetRoutineAsync(_owner, $"{_owner}_dobro", "procedure", number.Identifier, CancellationToken.None);
+        var otherSchema = await connection.GetRoutineAsync(Other, $"{_owner}_dobro", "function", number.Identifier, CancellationToken.None);
+        var missing = await connection.GetRoutineAsync(_owner, "nao_existe", "function", null, CancellationToken.None);
+
+        Assert.That((first.Definition, first.Returns, first.Language, first.Comment, first.DefinitionMissing), Is.EqualTo(($"CREATE FUNCTION {_owner}.{_owner}_dobro (valor INTEGER) RETURNING INTEGER; RETURN valor * 2; END FUNCTION", "INTEGER", "spl", (string?)null, (string?)null)));
+        Assert.That(first.Parameters, Is.EqualTo(new[] { new RoutineParameterInfo(1, "valor", "INTEGER", "in", null) }));
+        Assert.That(second.Returns, Is.EqualTo("VARCHAR(40), INTEGER"));
+        Assert.That(second.Parameters.Take(2), Is.EqualTo(new[] { new RoutineParameterInfo(1, "texto", "VARCHAR(20)", "in", null), new RoutineParameterInfo(2, "numero", "SMALLINT", "in", null) }));
+        Assert.That(new[] { ambiguous, otherKind, otherSchema, missing }.Select(result => result.IsFailure ? result.Error.Kind : (EDatabaseFailure?)null), Is.All.EqualTo(EDatabaseFailure.RoutineNotFound));
+    }
+
+    /// <summary>
+    /// RN-ROTINA-002 e 003: a procedure de mais de 32 KB volta inteira, como foi escrita, com a direção e o tipo de cada parâmetro e o texto
+    /// do `DOCUMENT`. O padrão do parâmetro o catálogo do Informix não guarda: ele só está no código.
+    /// </summary>
+    [Test]
+    public async Task Routine_WithALongText_ComesWhole()
+    {
+        await using var connection = await OpenAsync();
+
+        var routine = Value(await connection.GetRoutineAsync(_owner, $"{_owner}_grava", "procedure", null, CancellationToken.None));
+
+        Assert.That(LongProcedure, Has.Length.GreaterThan(32 * 1024));
+        Assert.That(routine.Definition, Is.EqualTo(LongProcedure));
+        Assert.That((routine.Returns, routine.Comment), Is.EqualTo(((string?)null, "Grava o pedido,\ncom acentuação")));
+        Assert.That(routine.Parameters, Is.EqualTo(new[]
+        {
+            new RoutineParameterInfo(1, "a", "INTEGER", "in", null),
+            new RoutineParameterInfo(2, "b", "DECIMAL(10,2)", "inout", null),
+            new RoutineParameterInfo(3, "c", "VARCHAR(30)", "out", null),
+            new RoutineParameterInfo(4, "d", "CHAR(5)", "in", null)
+        }));
+    }
+
+    /// <summary>RN-ROTINA-002 e 003: os valores com nome da função são o retorno dela, e a externa mostra a declaração, que é o que o banco guarda.</summary>
+    [Test]
+    public async Task Routine_OfEachKind_HasItsReturnAndItsCode()
+    {
+        await using var connection = await OpenAsync();
+
+        var named = Value(await connection.GetRoutineAsync(_owner, $"{_owner}_linhas", "function", null, CancellationToken.None));
+        var external = Value(await connection.GetRoutineAsync(_owner, $"{_owner}_externa", "function", null, CancellationToken.None));
+
+        Assert.That(named.Returns, Is.EqualTo("INTEGER, DATETIME YEAR TO SECOND"));
+        Assert.That(named.Parameters, Is.EqualTo(new[] { new RoutineParameterInfo(1, "id", "INTEGER", "return", null), new RoutineParameterInfo(2, "quando", "DATETIME YEAR TO SECOND", "return", null) }));
+        Assert.That(external.Definition, Does.Contain("EXTERNAL NAME '/tmp/nao_existe.so(f)' LANGUAGE C"));
+        Assert.That((external.Language, external.Returns, external.DefinitionMissing), Is.EqualTo(("c", "INTEGER", (string?)null)));
+        Assert.That(external.Parameters, Is.EqualTo(new[] { new RoutineParameterInfo(1, null, "INTEGER", "in", null) }));
     }
 
     /// <summary>

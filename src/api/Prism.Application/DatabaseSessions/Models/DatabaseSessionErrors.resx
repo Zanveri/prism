@@ -102,4 +102,7 @@
   <data name="ValuesTableNotFoundTitle" xml:space="preserve">
     <value>Tabela não localizada.</value>
   </data>
+  <data name="RoutineNotFoundTitle" xml:space="preserve">
+    <value>Rotina não localizada.</value>
+  </data>
 </root>

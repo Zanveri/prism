@@ -224,7 +224,9 @@ public abstract partial class DatabaseClientContractTests
         Assert.That(tables.Value.Select(table => (table.Name, table.Kind)), Is.SupersetOf(new[] { (Name("cliente"), "table"), (Name("pedido"), "table"), ("O'Brien \"x\"", "table") }));
         Assert.That(tables.Value.Select(table => table.Kind), Is.All.EqualTo("table"));
         Assert.That(views.Value.Select(view => (view.Name, view.Kind)), Is.EqualTo(new[] { (Name("pedido_resumo"), "view") }));
-        Assert.That(routines.Value, Is.EqualTo(new[] { new DatabaseObjectInfo(Name("dobro"), "function", null, null) }));
+        Assert.That(routines.Value.Select(routine => (routine.Name, routine.Kind, routine.Comment)), Is.EqualTo(new[] { (Name("dobro"), "function", (string?)null) }));
+        Assert.That(routines.Value.Single().Signature, Is.EqualTo("(integer)").IgnoreCase);
+        Assert.That(routines.Value.Single().Identifier, Is.Not.Null.And.Not.Empty);
     }
 
     [Test]

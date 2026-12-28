@@ -257,6 +257,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     public Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(Guid sessionID, string schema, string view, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetViewDefinitionAsync), waitsForTurn: true, session => session.Connection.GetViewDefinitionAsync(schema, view, cancellationToken), cancellationToken);
 
+    public Task<Result<RoutineInfo, DatabaseFailure>> GetRoutineAsync(Guid sessionID, string schema, string routine, string kind, string? identifier, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(GetRoutineAsync), waitsForTurn: true, session => session.Connection.GetRoutineAsync(schema, routine, kind, identifier, cancellationToken), cancellationToken);
+
     public Task<Result<SchemaDiagramInfo, DatabaseFailure>> GetDiagramAsync(Guid sessionID, string schema, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetDiagramAsync), waitsForTurn: true, session => session.Connection.GetDiagramAsync(schema, cancellationToken), cancellationToken);
 

@@ -236,6 +236,32 @@ public sealed class DatabaseSessionsTests
         Assert.That(routines.Single().GetProperty("kind").GetString(), Is.EqualTo("function"));
         // RN-CAT-009: as duas chaves vêm em todo tipo de objeto, nulas onde não se aplicam. A carga não analisa nem comenta nada.
         Assert.That(tables.Concat(views).Concat(routines).Select(item => (item.GetProperty("estimatedRows").ValueKind, item.GetProperty("comment").ValueKind)), Is.All.EqualTo((JsonValueKind.Null, JsonValueKind.Null)));
+        // RN-ROTINA-001: a assinatura e o identificador são só da rotina.
+        Assert.That(tables.Concat(views).Select(item => (item.GetProperty("signature").ValueKind, item.GetProperty("identifier").ValueKind)), Is.All.EqualTo((JsonValueKind.Null, JsonValueKind.Null)));
+        Assert.That(routines.Single().GetProperty("signature").GetString(), Is.EqualTo("(integer)"));
+        Assert.That(routines.Single().GetProperty("identifier").GetString(), Is.Not.Empty);
+    }
+
+    /// <summary>RN-ROTINA-001: a rotina da lista, pela rota dela. A que não existe responde 404 com o código dela, e o tipo desconhecido, 422.</summary>
+    [Test]
+    public async Task Routine_Returns200WithTheCodeAndTheParameters()
+    {
+        await using var host = await ApiHost.StartAsync();
+        var sessionID = await StartSessionAsync(host);
+        var identifier = (await GetListAsync(host, Url(sessionID, "/schemas/loja/objects?kind=routines"))).Single().GetProperty("identifier").GetString();
+
+        using var found = await host.Client.GetAsync(Url(sessionID, $"/schemas/loja/routines/dobro?kind=function&identifier={identifier}"));
+        using var missing = await host.Client.GetAsync(Url(sessionID, "/schemas/loja/routines/nao_existe?kind=function"));
+        using var invalid = await host.Client.GetAsync(Url(sessionID, "/schemas/loja/routines/dobro?kind=trigger"));
+
+        Assert.That(found.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var routine = await found.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.That(routine.EnumerateObject().Select(property => property.Name), Is.EquivalentTo(new[] { "name", "kind", "identifier", "signature", "language", "returns", "comment", "definition", "definitionMissing", "definitionNote", "parameters" }));
+        Assert.That((routine.GetProperty("name").GetString(), routine.GetProperty("kind").GetString(), routine.GetProperty("identifier").GetString(), routine.GetProperty("language").GetString(), routine.GetProperty("returns").GetString()), Is.EqualTo(("dobro", "function", identifier, "sql", "integer")));
+        Assert.That(routine.GetProperty("definition").GetString(), Does.StartWith("CREATE OR REPLACE FUNCTION loja.dobro(valor integer)").And.Contain("SELECT valor * 2"));
+        Assert.That(routine.GetProperty("parameters").EnumerateArray().Select(item => item.GetRawText()), Is.EqualTo(new[] { "{\"position\":1,\"name\":\"valor\",\"type\":\"integer\",\"mode\":\"in\",\"defaultValue\":null}" }));
+        await AssertProblemAsync(missing, HttpStatusCode.NotFound, "ROUTINE_NOT_FOUND");
+        await AssertProblemAsync(invalid, HttpStatusCode.UnprocessableEntity, "ROUTINE_KIND_INVALID");
     }
 
     [Test]
