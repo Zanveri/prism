@@ -22,6 +22,12 @@ public static class InformixSingleton
     /// </summary>
     public const string Utf8Database = "prism_utf8";
 
+    /// <summary>O grupo com que este servidor entra na replicação, no teste que a liga (<see cref="StartReplicationAsync"/>).</summary>
+    public const string ReplicationGroup = "g_prism";
+
+    /// <summary>A conta comum que <see cref="CreateReaderAsync"/> cria.</summary>
+    private const string ReaderName = "leitor";
+
     private const string Utf8SeedPath = "/tmp/prism-seed-utf8.sql";
 
     /// <summary>A imagem pública da IBM (Informix 14.10.FC7W1DE), pelo resumo com que o driver foi conferido.</summary>
@@ -103,6 +109,54 @@ public static class InformixSingleton
             throw new InvalidOperationException($"O espaço de objetos grandes do Informix de teste não foi criado: {sbspace.Stdout}{sbspace.Stderr}");
 
         return new ConnectionSettings(EDatabaseEngine.Informix, ContainerAddress.Of(container), container.GetMappedPublicPort(DrdaPort), Database, UserName, password);
+    }
+
+    /// <summary>
+    /// Liga a replicação (Enterprise Replication) neste servidor, com ele sozinho no grupo <see cref="ReplicationGroup"/>, e roda o `script` do
+    /// teste, que cria o banco e os replicates pelo `cdr`. Não reinicia o servidor. Quem liga tem de desligar no fim
+    /// (<see cref="StopReplicationAsync"/>): com ela, o servidor não reaproveita um log lógico que ela ainda não leu, e as cargas das outras
+    /// classes o encheriam. O `cdr` não aceita `DELIMIDENT` no ambiente (-217), nem no dele nem no do servidor.
+    /// </summary>
+    public static Task StartReplicationAsync(string script)
+        => RunShellAsync($@"sed -i -e 's/^informix[[:space:]].*/& g={ReplicationGroup}/' -e '/^informix[[:space:]]/i {ReplicationGroup} group - - i=1' ""$INFORMIXSQLHOSTS""
+cdr define server --connect=informix --init {ReplicationGroup}
+{script}");
+
+    /// <summary>Apaga os bancos do teste, tira o servidor da replicação (o que apaga o `syscdr`) e devolve o `sqlhosts` ao que era.</summary>
+    public static Task StopReplicationAsync(params string[] databases)
+        => RunShellAsync($@"cdr delete server --connect=informix {ReplicationGroup}
+{string.Join('\n', databases.Select(database => $"echo 'DROP DATABASE {database};' | dbaccess sysmaster -"))}
+sed -i -e '/^{ReplicationGroup} /d' -e 's/ g={ReplicationGroup}$//' ""$INFORMIXSQLHOSTS""");
+
+    /// <summary>
+    /// Uma conta comum do servidor, com senha sorteada e sem outro direito além do de conectar nos bancos pedidos, criada uma vez por execução.
+    /// </summary>
+    public static async Task<ConnectionSettings> CreateReaderAsync(params string[] databases)
+    {
+        var settings = await GetSettingsAsync();
+        var password = $"Pw{Convert.ToHexString(RandomNumberGenerator.GetBytes(12))}";
+
+        // A senha vai pela entrada padrão do `chpasswd`, e não na linha de comando.
+        await _container!.CopyAsync(Encoding.UTF8.GetBytes($"{ReaderName}:{password}\n"), "/tmp/prism-reader");
+        await RunShellAsync($@"id {ReaderName} > /dev/null 2>&1 || sudo useradd -m {ReaderName}
+sudo chpasswd < /tmp/prism-reader
+sudo rm /tmp/prism-reader
+{string.Join('\n', databases.Select(database => $"echo 'GRANT CONNECT TO {ReaderName};' | dbaccess {database} -"))}");
+
+        return settings with { UserName = ReaderName, Password = password };
+    }
+
+    /// <summary>Roda um roteiro do `bash` no contêiner, com o ambiente do servidor, e para no primeiro comando que falha.</summary>
+    private static async Task RunShellAsync(string script)
+    {
+        await GetSettingsAsync();
+        var container = _container!;
+        var path = $"/tmp/prism-script-{Guid.NewGuid():N}.sh";
+
+        await container.CopyAsync(Encoding.UTF8.GetBytes($"{ServerEnvironment}\nunset DELIMIDENT\nexport DBACCNOIGN=1\nset -e\n{script.ReplaceLineEndings("\n")}\n"), path);
+        var ran = await container.ExecAsync(["bash", path]);
+        if (ran.ExitCode != 0)
+            throw new InvalidOperationException($"O roteiro no Informix de teste falhou: {ran.Stdout}{ran.Stderr}");
     }
 
     /// <summary>

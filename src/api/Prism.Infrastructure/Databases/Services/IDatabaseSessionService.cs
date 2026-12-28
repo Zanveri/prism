@@ -111,6 +111,9 @@ public interface IDatabaseSessionService
     /// <summary>RN-CAT-010.</summary>
     Task<Result<IReadOnlyList<DatabasePropertyInfo>, DatabaseFailure>> GetPropertiesAsync(Guid sessionID, CancellationToken cancellationToken);
 
+    /// <summary>RN-REPL-001: os replicates do servidor da sessão, só no Informix; nos outros bancos, `ExecutionFailed`, sem ir ao banco.</summary>
+    Task<Result<ReplicatesInfo, DatabaseFailure>> GetReplicatesAsync(Guid sessionID, CancellationToken cancellationToken);
+
     /// <summary>RN-ARVORE-006: os bancos do servidor da sessão, com o dela primeiro. Espera a vez, como as outras consultas de catálogo.</summary>
     Task<Result<IReadOnlyList<DatabaseInfo>, DatabaseFailure>> GetDatabasesAsync(Guid sessionID, CancellationToken cancellationToken);
 

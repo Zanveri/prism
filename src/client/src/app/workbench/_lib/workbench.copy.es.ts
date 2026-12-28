@@ -445,7 +445,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
   },
 
   databaseTab: {
-    views: { schemas: "Esquemas", diagram: "Diagrama", properties: "Propiedades" },
+    views: { schemas: "Esquemas", diagram: "Diagrama", properties: "Propiedades", replicates: "Replicates" },
     viewsLabel: "Vistas de la base de datos",
     location: (connection: string) => connection,
     refresh: "Actualizar",

@@ -85,7 +85,10 @@ export function createHookRuntime() {
       const held = effectSlots[slot];
       if (held !== undefined && sameDeps(held.deps, deps)) continue;
       if (typeof held?.cleanup === "function") held.cleanup();
-      effectSlots[slot] = { deps, cleanup: effect() };
+      const cleanup = effect();
+      // O React chama no fim o que o efeito devolveu, seja o que for, e a tela inteira cai: `useEffect(() => linha.scrollIntoView())` devolve uma promessa no Chromium.
+      if (cleanup !== undefined && typeof cleanup !== "function") throw new TypeError("Um efeito só pode devolver a função de limpeza.");
+      effectSlots[slot] = { deps, cleanup };
     }
     pending = [];
   }

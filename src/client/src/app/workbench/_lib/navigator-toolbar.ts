@@ -19,7 +19,7 @@ export type ToolbarSelection = {
 };
 
 /** As linhas que não são um nó que abre: a chave delas é a do pai mais um sufixo (`#coluna:3`, `#loading`, `#error`). */
-const suffixedKinds: ReadonlySet<NavKind> = new Set(["view", "routine", "sequence", "column", "index", "foreignKey", "loading", "error"]);
+const suffixedKinds: ReadonlySet<NavKind> = new Set(["view", "routine", "sequence", "column", "index", "foreignKey", "replicate", "notice", "loading", "error"]);
 
 /**
  * A conexão a que o item escolhido pertence, qualquer que seja a linha: Conectar e Desconectar agem sobre ela (RN-NAV-002). A conexão e os
@@ -50,7 +50,7 @@ export function targetFolderId(node: NavNode | null, connections: readonly { id:
 }
 
 /** Os nós que guardam uma lista buscada, ou derivada de uma: é onde "Atualizar" tem o que buscar de novo. */
-const refreshableKinds: ReadonlySet<NavKind> = new Set(["database", "schema", "group", "table"]);
+const refreshableKinds: ReadonlySet<NavKind> = new Set(["database", "schema", "group", "table", "replicate"]);
 
 /** "Atualizar" se aplica a esta linha? A conexão só tem o que atualizar depois de conectada. A linha e a barra perguntam aqui. */
 export function isRefreshable(node: NavNode, connected: boolean): boolean {

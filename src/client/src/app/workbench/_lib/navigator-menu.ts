@@ -6,6 +6,7 @@ import { transferCopy } from "@/app/connections/_lib/transfer.copy";
 import { dataExportCopy } from "./data-export/data-export.copy";
 import { dataImportCopy } from "./data-import/data-import.copy";
 import { databaseTargetOf, routineTargetOf, schemaTargetOf, tableTargetOf, type NavNode } from "./navigator-model";
+import { replicatesCopy } from "./replicates.copy";
 import { quoteIdentifier } from "./table-sql";
 import { navigatorCopy } from "./navigator.copy";
 import type { DatabaseView, SchemaView, TableView } from "./workbench-model";
@@ -37,6 +38,8 @@ export type MenuAction =
   | { type: "openSchema"; view: SchemaView }
   | { type: "openDatabase"; view: DatabaseView }
   | { type: "openRoutine" }
+  /** RN-REPL-005: a vista Replicates da aba do banco, com o replicate da linha escolhido. */
+  | { type: "openReplicate" }
   | { type: "generateSelect" }
   /** RN-EXPORT-001: o assistente "Exportar dados", com a tabela (ou a visão) inteira como origem. */
   | { type: "exportData" }
@@ -272,6 +275,11 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
     case "foreignKey":
       return [[copyName]];
 
+    // RN-REPL-005: só ver. "Atualizar" busca de novo a lista inteira, que vem numa consulta só.
+    case "replicate":
+      return [[item("openReplicate", replicatesCopy.openDetails, { type: "openReplicate" }, { shortcut: "Enter" })], [refresh()], [copyName]];
+
+    case "notice":
     case "loading":
     case "error":
       return [];

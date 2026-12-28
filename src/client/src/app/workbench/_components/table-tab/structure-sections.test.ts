@@ -13,6 +13,7 @@ import { stripTags } from "@/lib/testing/text";
 
 import type { Column } from "../../_lib/database-sessions.schema";
 import type { StructureSection } from "../../_lib/structure-sections";
+import type { Replicate } from "../../_lib/replicates.schema";
 import { structureSections } from "../../_lib/structure-sections";
 import type { DdlState } from "../../_lib/table-ddl";
 import type { LevelView } from "../../_lib/table-structure";
@@ -625,5 +626,39 @@ describe("a seção DDL de uma visão: o código que o banco guarda (RN-CAT-011)
     expect(markup).toContain("O banco não devolveu o código desta visão.");
     expect(markup).toContain("A visão pode não existir mais, ou a conta desta conexão não pode ler o código dela.");
     expect(buttonOf(markup, "Abrir no editor")).toContain('disabled=""');
+  });
+});
+
+describe("a seção Replicates, só no Informix (RN-REPL-008)", () => {
+  const replicate = (name: string, state: string): Replicate => ({
+    ...{ id: 1, name, state, master: false, shadowOf: null, conflictRule: "A", secondaryConflictRule: null, storedProcedure: null, frequency: { type: "C", days: null, hours: null, minutes: null }, scope: "T" },
+    ...{ ats: false, ris: false, fireTriggers: false, fullRow: true, createdAt: null, modifiedAt: null, sets: null },
+    participants: ["g_matriz", "g_filial"].map((server) => ({ server, state, mode: "P", asTableOwner: false, database: "loja", owner: "dono", table: "cliente", select: null })),
+  });
+  const withReplicates = (view: LevelView, rows: Replicate[], section: StructureSection = "replicates") =>
+    withoutBreaks(renderToStaticMarkup(createElement(StructureSections, { ...propsOf({ section }), replicates: { view, rows, empty: "Nenhum replicate usa esta tabela.", onOpen: noop } })));
+
+  it("entra logo antes do DDL, com a contagem; sem ela, a lista é a de sempre", () => {
+    const tabs = tabsOf(withReplicates(ready, [replicate("r_cliente", "Active")], "columns"));
+
+    expect(tabs.map((tab) => tab.text)).toEqual(["Colunas3", "Chaves estrangeiras1", "Índices1", "Replicates1", "DDL"]);
+    expect(tabsOf(render()).map((tab) => tab.text)).toEqual(["Colunas3", "Chaves estrangeiras1", "Índices1", "DDL"]);
+    // A seção lembrada que esta tabela não tem (a aba voltou noutro banco) cai nas Colunas.
+    expect(panelOf(render({ section: "replicates" }))).toContain("observacao");
+  });
+
+  it("cada linha diz o nome, que se clica, o estado e os servidores", () => {
+    const panel = panelOf(withReplicates(ready, [replicate("r_cliente", "Active"), replicate("r_parado", "Inactive")]));
+
+    expect(stripTags(panel)).toContain("r_clienteAtivog_matriz, g_filial");
+    expect(panel).toMatch(/<button[^>]*title="Abrir r_parado na aba do banco"[^>]*>r_parado<\/button>/);
+    // O sinal, e não só a cor, no que não está ativo.
+    expect(panel.match(/data-icon="alert"/g)).toHaveLength(1);
+  });
+
+  it("vazia, com erro e carregando, como as outras seções", () => {
+    expect(panelOf(withReplicates({ kind: "empty" }, []))).toContain("Nenhum replicate usa esta tabela.");
+    expect(panelOf(withReplicates({ kind: "error", message: "sem permissão", sessionLost: false }, []))).toContain("Tentar de novo");
+    expect(panelOf(withReplicates(loading, []))).not.toContain("<table");
   });
 });

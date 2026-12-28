@@ -7,20 +7,26 @@ import { unwrap } from "@/lib/api/prism-api";
 
 import { cachedReadOnly } from "../../_lib/grid-action-context";
 import { inDatabase } from "../../_lib/navigator-model";
+import { noticeOf } from "../../_lib/navigator-replicates";
 import { objectKindOf } from "../../_lib/object-kind";
+import { replicatesOfTable, supportsReplicates } from "../../_lib/replicates";
+import { replicatesCopy } from "../../_lib/replicates.copy";
 import { firstSection, type StructureSection } from "../../_lib/structure-sections";
 import { useRefreshSlot, type RefreshSlot } from "../../_lib/tab-refresh";
 import { recall, remember } from "../../_lib/tab-memory";
 import { ddlState } from "../../_lib/table-ddl";
 import { tablePermissionsCopy } from "../../_lib/table-permissions.copy";
 import { levelView, structureColumns, structureForeignKeys, structureIndexes, supportsColumnComments, supportsTablePermissions } from "../../_lib/table-structure";
-import { checksQuery, columnsQuery, foreignKeysQuery, indexesQuery, permissionsQuery, viewDefinitionQuery } from "../../_lib/table-structure.service";
-import { applyTablePermissions, databaseSessionQuery, previewTablePermissions, treeQuery } from "../../_lib/database-sessions.service";
+import { checksQuery, columnsQuery, foreignKeysQuery, indexesQuery, permissionsQuery, replicatesQuery, viewDefinitionQuery } from "../../_lib/table-structure.service";
+import { applyTablePermissions, databaseNameOf, databaseSessionQuery, previewTablePermissions, treeQuery } from "../../_lib/database-sessions.service";
 import type { TablePermissionChange } from "../../_lib/database-sessions.schema";
 import { useTableStructureEnrichment } from "../../_lib/use-table-structure-enrichment";
 import { workbenchCopy } from "../../_lib/workbench.copy";
 import { StructureSections } from "./structure-sections";
 import { useStructureActions } from "./use-structure-actions";
+
+/** O replicate a abrir: o nome do banco como a árvore o mostra, o outro banco do servidor (RN-ARVORE-006) e o nome dele. */
+export type ReplicateTarget = { name: string; database?: string; replicate: string };
 
 type StructureViewProps = {
   /** O id da aba: a seção da lista lateral fica lembrada por ele (`tab-memory.ts`) e sobrevive a trocar de vista e ao bloqueio por inatividade. */
@@ -38,6 +44,8 @@ type StructureViewProps = {
   onOpenDiagram: () => void;
   /** RN-CAT-011: o "Abrir no editor" do código da visão: a aba nova da conexão e do banco desta, com o texto, sem executar. */
   onOpenQuery?: (connectionId: string, sql: string, database?: string) => void;
+  /** RN-REPL-008: abre a aba do banco na vista Replicates, com o replicate escolhido na seção. */
+  onOpenReplicate?: (connectionId: string, target: ReplicateTarget) => void;
   /** RN-GRADE-012: onde a vista deixa o "Atualizar" para o F5 da aba. */
   refreshSlot?: RefreshSlot;
 };
@@ -56,7 +64,7 @@ type StructureViewProps = {
  * (`enabled: false`: nenhuma consulta é disparada por aqui). Uma visão não tem DDL aproximado: a seção mostra o código que o banco guarda (RN-CAT-011), que só
  * se pede com ela à vista. Sem saber o tipo, o código também se pede, e é a resposta que diz se o objeto é uma visão (`ddlState`).
  */
-export function StructureView({ tabId, connectionId, database, engine, schema, name, visible, onOpenDiagram, onOpenQuery, refreshSlot }: StructureViewProps) {
+export function StructureView({ tabId, connectionId, database, engine, schema, name, visible, onOpenDiagram, onOpenQuery, onOpenReplicate, refreshSlot }: StructureViewProps) {
   const [section, setSection] = useState<StructureSection>(() => recall(tabId, "structure") ?? firstSection);
   const tableKey = `${schema}.${name}`;
   const [selection, setSelection] = useState<{ tableKey: string; column: string | null }>({ tableKey, column: null });
@@ -72,6 +80,9 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
   const indexes = useQuery(indexesQuery(connectionId, schema, name, queryClient, visible, database));
   const checks = useQuery({ ...checksQuery(connectionId, schema, name, queryClient, visible, database), meta: { silent: true } });
   const permissions = useQuery({ ...permissionsQuery(connectionId, schema, name, queryClient, visible && canShowPermissions, database), meta: { silent: true } });
+  const canShowReplicates = supportsReplicates(engine);
+  // RN-REPL-006: a mesma consulta da árvore e da aba do banco. A falha aparece na seção, e por isso sem aviso.
+  const replicates = useQuery({ ...replicatesQuery(connectionId, queryClient, database, visible && canShowReplicates), meta: { silent: true } });
   const subscribeConnections = useCallback((notify: () => void) => (typeof queryClient.getQueryCache === "function" ? queryClient.getQueryCache().subscribe(notify) : () => {}), [queryClient]);
   const getReadOnly = () => (typeof queryClient.getQueryData === "function" ? cachedReadOnly(queryClient, connectionId) : false);
   const readOnly = useSyncExternalStore(subscribeConnections, getReadOnly, getReadOnly) === true;
@@ -156,6 +167,18 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
       })
     : undefined;
 
+  /** RN-REPL-008: os replicates desta tabela, pelo nome que o banco dela tem na árvore; a lista vazia diz por quê, como nas outras telas. */
+  function replicatesSection() {
+    const databaseName = databaseNameOf(queryClient, connectionId, database) ?? "";
+    const rows = replicates.data === undefined ? [] : replicatesOfTable(replicates.data.replicates, { database: databaseName, schema, name });
+    return {
+      view: levelView({ data: replicates.data === undefined ? undefined : rows, error: replicates.error, isError: replicates.isError, isFetching: replicates.isFetching }),
+      rows,
+      empty: (replicates.data === undefined ? null : noticeOf(replicates.data)) ?? replicatesCopy.emptyTable,
+      onOpen: (replicate: string) => onOpenReplicate?.(connectionId, { name: databaseName, replicate, ...inDatabase(database) }),
+    };
+  }
+
   return (
     <StructureSections
       section={section}
@@ -174,10 +197,11 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
             }
           : undefined
       }
+      replicates={canShowReplicates ? replicatesSection() : undefined}
       ddl={ddl}
       onCopyDdl={(text) => void copyDdl(text)}
       onOpenInEditor={(sql) => onOpenQuery?.(connectionId, sql, database)}
-      fetching={columns.isFetching || foreignKeys.isFetching || indexes.isFetching || definitionFetching || (canShowPermissions && permissions.isFetching)}
+      fetching={columns.isFetching || foreignKeys.isFetching || indexes.isFetching || definitionFetching || (canShowPermissions && permissions.isFetching) || (canShowReplicates && replicates.isFetching)}
       onRefresh={() => void refresh(table)}
       onRetry={() => void refresh(table)}
       onOpenDiagram={onOpenDiagram}

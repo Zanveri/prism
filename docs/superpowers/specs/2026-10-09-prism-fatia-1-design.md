@@ -378,8 +378,9 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
 
 - **RN-ARVORE-001.** Níveis: pasta › conexão › bancos do servidor (RN-ARVORE-006) › esquemas › Tabelas, Visões e
   Rotinas (procedimentos, funções e packages) › tabela › Colunas, Índices e Chaves estrangeiras. A linha de uma
-  rotina mostra a assinatura e o tipo, em texto apagado, e abre a aba dela (RN-ROTINA-005). *Alterada a pedido do dono em
-  2026-12-28 (seção 47): a rotina só mostrava o tipo e não abria nada.*
+  rotina mostra a assinatura e o tipo, em texto apagado, e abre a aba dela (RN-ROTINA-005). No Informix, cada banco tem
+  ainda, depois dos esquemas, o grupo Replicates (RN-REPL-005). *Alterada a pedido do dono em 2026-12-28 (seção 47): a
+  rotina só mostrava o tipo e não abria nada, e o grupo Replicates não existia.*
 - **RN-ARVORE-002.** Cada nível é buscado só quando o usuário expande, e fica em memória até ele
   pedir "Atualizar" naquele nó. O índice de nomes da busca (RN-BUSCA-002) não é nível: não enche
   nenhum nível nem abre nó, e o "Atualizar" num nó do banco dele, ou na conexão, faz a busca seguinte
@@ -1475,7 +1476,9 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   pedido do dono em 2026-12-24.*
 - **RN-TABELA-003.** Estrutura: colunas (nome, tipo, nulo, padrão e chave; RN-CAT-012), chaves estrangeiras
   (nome, colunas, tabela e colunas referenciadas) e índices (nome, colunas, único), pelas três
-  consultas de catálogo que a API já tem. O DDL da tabela fica para depois.
+  consultas de catálogo que a API já tem. O DDL da tabela fica para depois. No Informix, também os
+  replicates que usam a tabela (RN-REPL-008). *Alterada a pedido do dono em 2026-12-28 (seção 47):
+  entraram os replicates.*
 - **RN-TABELA-004.** Diagrama: a tabela e as tabelas que as chaves estrangeiras dela apontam,
   cada uma com as colunas, e uma linha por chave estrangeira ligando as colunas. Dá para rolar e
   ampliar. Duplo clique numa tabela vizinha abre a aba dela. As tabelas que apontam PARA esta
@@ -1674,10 +1677,11 @@ Só da tela:
   seção só dizia que o Prism não monta o DDL de uma visão.*
 - **RN-TABELA-009.** A Estrutura mostra uma seção por vez, escolhida numa lista lateral dentro
   da própria aba, como no DBeaver: Colunas, Chaves estrangeiras, Índices e DDL (e as que as
-  RN-CAT-004 e 005 acrescentam). Cada entrada da lista diz quantos itens a seção tem; a seção
+  RN-CAT-004 e 005 acrescentam; no Informix, Replicates, antes do DDL, RN-REPL-008). Cada entrada da lista diz quantos itens a seção tem; a seção
   escolhida ocupa toda a largura e a altura da aba, sem dividir espaço com outra, e fica
   lembrada enquanto a aba estiver aberta. A lista anda pelas setas e tem papel de abas. Pedido
-  do dono em 2026-10-12, no lugar dos cartões lado a lado.
+  do dono em 2026-10-12, no lugar dos cartões lado a lado. *Alterada a pedido do dono em 2026-12-28
+  (seção 47): entrou a seção Replicates.*
 
 Com a API (tarefas próprias):
 
@@ -2280,7 +2284,9 @@ faz"):
   conexão, o banco, a versão do servidor, o endereço e o usuário da conexão (nunca a senha), as
   propriedades que o servidor informa (RN-CAT-010) e a lista dos esquemas com a contagem de
   tabelas, visões e rotinas. O duplo clique num esquema da lista abre a aba dele. O duplo
-  clique na CONEXÃO continua conectando e abrindo o nó.
+  clique na CONEXÃO continua conectando e abrindo o nó. No Informix, a aba tem também a vista
+  Replicates (RN-REPL-007). *Alterada a pedido do dono em 2026-12-28 (seção 47): entrou a vista
+  Replicates.*
 - **RN-CAT-008.** Diagrama do esquema: `GET …/schemas/{schema}/diagram` devolve
   `{ tables, foreignKeys }` — cada tabela com o nome e as colunas (nome, tipo, nulo, chave
   primária), e cada chave estrangeira com o nome, a tabela e as colunas de origem, o esquema, a

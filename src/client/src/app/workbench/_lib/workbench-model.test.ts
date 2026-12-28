@@ -1,9 +1,9 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { databaseSessionKey, treeKey } from "./database-sessions.service";
 import { navKey, type NavPath } from "./navigator-model";
-import { structureKey } from "./table-structure.service";
+import { replicatesKey, structureKey } from "./table-structure.service";
 import { connectedConnectionIds, connectionOwnedFamilies, forgetMissingConnections, isConnected, isDatabaseTab, isRoutineTab, isSameRoutine, isSchemaTab, isTableTab, nextActiveTab, ownedByMissingConnection, pruneWorkbench, purgeDisconnectedCaches, type QueryTab, type RoutineTarget } from "./workbench-model";
 
 function tab(id: string, connectionId: string): QueryTab {
@@ -266,5 +266,28 @@ describe("purgeDisconnectedCaches e famílias de plugins ligadas à conexão", (
     expect(queryClient.getQueryData(inactiveEnrichKey)).toBeUndefined();
     expect(queryClient.getQueryData(inactiveInternalDescKey)).toBeUndefined();
     expect(queryClient.getQueryData(otherConnKey)).toEqual([{ name: "id" }]);
+  });
+
+  it("os replicates voltam ao começo, mesmo com o grupo da árvore ainda os observando, e nada é buscado antes de conectar de novo (RN-REPL-006)", () => {
+    const queryClient = new QueryClient();
+    const queryFn = vi.fn(() => Promise.resolve("novo"));
+    queryClient.setQueryData(replicatesKey("c1"), "velho");
+    queryClient.setQueryData(replicatesKey("c1", "filial"), "velho");
+    queryClient.setQueryData(replicatesKey("c2"), "de outra conexão");
+    const observed = { queryKey: replicatesKey("c1"), queryFn, staleTime: Infinity };
+    const observer = new QueryObserver(queryClient, observed);
+    const stop = observer.subscribe(() => {});
+
+    purgeDisconnectedCaches(queryClient, "c1");
+    observer.setOptions(observed);
+
+    expect([replicatesKey("c1"), replicatesKey("c1", "filial"), replicatesKey("c2")].map((queryKey) => queryClient.getQueryData(queryKey))).toEqual([undefined, undefined, "de outra conexão"]);
+    expect(queryFn).not.toHaveBeenCalled();
+    stop();
+
+    // Reaberto o grupo com a conexão de pé, a lista vem de novo.
+    const again = new QueryObserver(queryClient, observed).subscribe(() => {});
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    again();
   });
 });

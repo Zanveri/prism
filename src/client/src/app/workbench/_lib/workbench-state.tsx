@@ -62,8 +62,9 @@ type WorkbenchState = {
   openSchemaTab: (connectionId: string, target: { schema: string; view?: SchemaView; database?: string }) => void;
   setSchemaView: (tabId: string, view: SchemaView) => void;
   /** Abre a aba de um banco, ou volta para a que já está aberta; com `view`, já na vista pedida (RN-BANCO-001). */
-  openDatabaseTab: (connectionId: string, target: { name: string; view?: DatabaseView; database?: string }) => void;
-  setDatabaseView: (tabId: string, view: DatabaseView) => void;
+  openDatabaseTab: (connectionId: string, target: { name: string; view?: DatabaseView; database?: string; replicate?: string }) => void;
+  /** Com `replicate`, o que fica escolhido na vista Replicates (RN-REPL-007); sem ele, o de antes continua. */
+  setDatabaseView: (tabId: string, view: DatabaseView, replicate?: string) => void;
   /** Abre a aba de uma rotina, ou volta para a que já está aberta (RN-ROTINA-005); com `database`, a rotina é desse outro banco do servidor. */
   openRoutineTab: (connectionId: string, routine: RoutineTarget & { database?: string }) => void;
   /** Fecha a aba e a sessão dela (RN-SESSAO-004). */
@@ -585,14 +586,18 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     [tabs, addTab, setSchemaView, askFocus],
   );
 
-  const setDatabaseView = useCallback((tabId: string, view: DatabaseView) => setTabs((current) => current.map((tab) => (tab.id === tabId && tab.databaseTarget ? { ...tab, databaseTarget: { ...tab.databaseTarget, view } } : tab))), []);
+  const setDatabaseView = useCallback(
+    (tabId: string, view: DatabaseView, replicate?: string) =>
+      setTabs((current) => current.map((tab) => (tab.id === tabId && tab.databaseTarget ? { ...tab, databaseTarget: { ...tab.databaseTarget, view, ...(replicate === undefined ? {} : { replicate }) } } : tab))),
+    [],
+  );
 
   const openDatabaseTab = useCallback(
-    (connectionId: string, { name, view, database }: { name: string; view?: DatabaseView; database?: string }) => {
+    (connectionId: string, { name, view, database, replicate }: { name: string; view?: DatabaseView; database?: string; replicate?: string }) => {
       const open = tabs.find((tab) => tab.connectionId === connectionId && tab.database === database && tab.databaseTarget?.name === name);
-      if (open === undefined) return addTab({ id: crypto.randomUUID(), title: name, connectionId, ...inDatabase(database), sessionId: null, sql: "", databaseTarget: { name, view: view ?? "schemas" } });
+      if (open === undefined) return addTab({ id: crypto.randomUUID(), title: name, connectionId, ...inDatabase(database), sessionId: null, sql: "", databaseTarget: { name, view: view ?? "schemas", ...(replicate === undefined ? {} : { replicate }) } });
 
-      if (view !== undefined) setDatabaseView(open.id, view);
+      if (view !== undefined) setDatabaseView(open.id, view, replicate);
       setActiveTabId(open.id);
       askFocus(open.id);
     },

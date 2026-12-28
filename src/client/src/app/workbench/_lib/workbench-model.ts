@@ -5,6 +5,7 @@ import { parseNavKey } from "./navigator-model";
 import type { ScriptRef } from "./saved-scripts";
 import type { RunValueEntry } from "./scripts.schema";
 import { evictSharedCatalogForConnection } from "./sql-catalog-cache";
+import { replicatesOfKey } from "./table-structure.service";
 
 /** As vistas da aba de uma tabela: os registros, a estrutura (colunas, chaves estrangeiras e índices) e o diagrama. */
 export type TableView = "data" | "structure" | "diagram";
@@ -19,10 +20,16 @@ export type SchemaView = "tables" | "views" | "routines" | "diagram";
 export type SchemaTarget = { schema: string; view: SchemaView };
 
 /** As vistas da aba de um banco (RN-BANCO-001 + Diagrama): Esquemas, Diagrama e Propriedades. */
-export type DatabaseView = "schemas" | "diagram" | "properties";
+/** `replicates` é só do Informix (RN-REPL-007): quem monta a aba a tira nos outros (`databaseViewsOf`). */
+export type DatabaseView = "schemas" | "diagram" | "properties" | "replicates";
 
 /** O banco que uma aba mostra, e a vista em que ele está. */
-export type DatabaseTarget = { name: string; view: DatabaseView };
+export type DatabaseTarget = {
+  name: string;
+  view: DatabaseView;
+  /** RN-REPL-007: o replicate escolhido na vista Replicates, pelo nome. */
+  replicate?: string;
+};
 
 /**
  * A rotina que uma aba mostra (RN-ROTINA-005). `identifier` é o do banco e muda quando a rotina é recriada; `signature`, a da lista. Os dois são nulos nos bancos em
@@ -228,4 +235,8 @@ export function purgeDisconnectedCaches(queryClient: QueryClient, connectionId: 
       predicate: (query) => query.getObserversCount() === 0,
     });
   }
+  // RN-REPL-006: os replicates são também da árvore, que recomeça ao conectar de novo. O grupo aberto ainda observa a consulta dele nesta hora: ela volta ao começo, em
+  // vez de sair do cache, para ninguém buscar (e abrir outra sessão) antes de a pessoa conectar.
+  const replicates = queryClient.getQueryCache().findAll({ queryKey: ["table-structure", connectionId], predicate: (query) => replicatesOfKey(query.queryKey) !== null });
+  for (const query of replicates) query.reset();
 }

@@ -403,6 +403,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// </summary>
     protected abstract IReadOnlyList<string> PropertiesSql { get; }
 
+    /// <summary>RN-REPL-001: as consultas dos replicates. Nulo no banco que não os tem.</summary>
+    protected virtual ReplicationSql? ReplicationSql => null;
+
     /// <summary>
     /// RN-ARVORE-006: os bancos do servidor a que a conta pode se conectar, sem parâmetro. Colunas: nome, sem os espaços do fim, e se é o
     /// banco da sessão (booleano ou 0/1), em ordem de nome.
@@ -1789,6 +1792,77 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         return properties;
     }
 
+    /// <summary>
+    /// RN-REPL-001 a 004. O estado, a lista e os participantes são a resposta, e a recusa de um deles também. As datas, os `SELECT`, os conjuntos e o
+    /// nome deste servidor vêm de visões que mudam com a versão e que a conta pode não ler: o que o banco recusar deles vem nulo, e a lista vem do
+    /// mesmo jeito, a não ser que a conexão tenha caído ou a requisição desistido.
+    /// </summary>
+    public async Task<Result<ReplicatesInfo, DatabaseFailure>> GetReplicatesAsync(CancellationToken cancellationToken)
+    {
+        if (ReplicationSql is not { } sql)
+            return ReplicatesInfo.NotConfigured;
+
+        var status = await QueryAsync(nameof(GetReplicatesAsync), EDatabaseFailure.ExecutionFailed, sql.Status, [], reader => (Logged: Flag(reader, 0), Configured: Flag(reader, 1)), cancellationToken);
+        if (status.IsFailure)
+            return status.Error;
+
+        if (!status.Value.Any(row => row.Configured))
+            return ReplicatesInfo.NotConfigured;
+
+        if (!status.Value[0].Logged)
+            return new ReplicatesInfo(true, false, null, []);
+
+        var replicates = await QueryAsync(nameof(GetReplicatesAsync), EDatabaseFailure.ExecutionFailed, sql.Replicates, [], ReadReplicate, cancellationToken);
+        if (replicates.IsFailure)
+            return replicates.Error;
+
+        var participants = await QueryAsync(nameof(GetReplicatesAsync), EDatabaseFailure.ExecutionFailed, sql.Participants, [], reader => (Replicate: Text(reader, 0), Participant: new ReplicateParticipantInfo(Text(reader, 1), FilledText(reader, 2), FilledText(reader, 3), Flag(reader, 4), FilledText(reader, 5), FilledText(reader, 6), FilledText(reader, 7), null)), cancellationToken);
+        if (participants.IsFailure)
+            return participants.Error;
+
+        var servers = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Server, reader => FilledText(reader, 0), cancellationToken);
+        if (servers.IsFailure)
+            return servers.Error;
+
+        var dates = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Dates, reader => (ID: Number(reader, 0), Created: FilledText(reader, 1), Modified: FilledText(reader, 2)), cancellationToken);
+        if (dates.IsFailure)
+            return dates.Error;
+
+        var selects = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Selects, reader => (ID: Number(reader, 0), Server: Text(reader, 1), Chunk: Text(reader, 2)), cancellationToken);
+        if (selects.IsFailure)
+            return selects.Error;
+
+        var sets = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Sets, reader => (Replicate: Text(reader, 0), Set: Text(reader, 1)), cancellationToken);
+        if (sets.IsFailure)
+            return sets.Error;
+
+        var datesByID = dates.Value?.DistinctBy(row => row.ID).ToDictionary(row => row.ID);
+        var selectsByParticipant = selects.Value?.GroupBy(row => (row.ID, row.Server)).ToDictionary(group => group.Key, group => string.Concat(group.Select(row => row.Chunk)).TrimEnd());
+        var setsByReplicate = sets.Value?.ToLookup(row => row.Replicate, row => row.Set, StringComparer.Ordinal);
+        var participantsByReplicate = participants.Value.ToLookup(row => row.Replicate, row => row.Participant, StringComparer.Ordinal);
+
+        return new ReplicatesInfo(true, true, servers.Value?.FirstOrDefault(), [.. replicates.Value.Select(replicate => replicate with
+        {
+            CreatedAt = datesByID?.GetValueOrDefault(replicate.ID).Created,
+            ModifiedAt = datesByID?.GetValueOrDefault(replicate.ID).Modified,
+            Sets = setsByReplicate is null ? null : [.. setsByReplicate[replicate.Name]],
+            Participants = [.. participantsByReplicate[replicate.Name].Select(participant => participant with { Select = selectsByParticipant?.GetValueOrDefault((replicate.ID, participant.Server)) })]
+        })]);
+    }
+
+    /// <summary>Uma consulta cuja recusa não é a resposta: nulo no lugar das linhas, a não ser que a conexão tenha caído ou a requisição desistido.</summary>
+    private async Task<Result<IReadOnlyList<T>?, DatabaseFailure>> OptionalQueryAsync<T>(string operation, string sql, Func<DbDataReader, T> map, CancellationToken cancellationToken)
+    {
+        var rows = await QueryAsync(operation, EDatabaseFailure.ExecutionFailed, sql, [], map, cancellationToken);
+        if (rows.IsSuccess)
+            return Result.Success<IReadOnlyList<T>?, DatabaseFailure>(rows.Value);
+
+        return !IsOpen || cancellationToken.IsCancellationRequested ? rows.Error : Result.Success<IReadOnlyList<T>?, DatabaseFailure>(null);
+    }
+
+    private static ReplicateInfo ReadReplicate(DbDataReader reader)
+        => new(Number(reader, 0), Text(reader, 1), FilledText(reader, 2), Flag(reader, 3), FilledText(reader, 4), FilledText(reader, 5), FilledText(reader, 6), FilledText(reader, 7), new ReplicateFrequencyInfo(FilledText(reader, 8), NullableNumber(reader, 9), NullableNumber(reader, 10), NullableNumber(reader, 11)), FilledText(reader, 12), Flag(reader, 13), Flag(reader, 14), Flag(reader, 15), Flag(reader, 16), null, null, null, []);
+
     public async Task<Result<IReadOnlyList<DatabaseInfo>, DatabaseFailure>> GetDatabasesAsync(CancellationToken cancellationToken)
         => (await QueryAsync(nameof(GetDatabasesAsync), EDatabaseFailure.ExecutionFailed, DatabasesSql, [], reader => new DatabaseInfo(Text(reader, 0), Flag(reader, 1)), cancellationToken)).Map(CurrentFirst);
 
@@ -2358,6 +2432,13 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>O texto do catálogo que pode faltar: nulo continua nulo, e não vira texto vazio.</summary>
     private static string? NullableText(DbDataReader reader, int ordinal)
         => reader.IsDBNull(ordinal) ? null : Text(reader, ordinal);
+
+    /// <summary>O texto do catálogo que o banco completa com espaços e deixa em branco no lugar do nulo: em branco, nulo.</summary>
+    private static string? FilledText(DbDataReader reader, int ordinal)
+        => NullableText(reader, ordinal)?.Trim() is { Length: > 0 } text ? text : null;
+
+    private static int? NullableNumber(DbDataReader reader, int ordinal)
+        => reader.IsDBNull(ordinal) ? null : Number(reader, ordinal);
 
     private static int Number(DbDataReader reader, int ordinal)
         => Convert.ToInt32(reader.GetValue(ordinal), CultureInfo.InvariantCulture);

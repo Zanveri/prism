@@ -1971,6 +1971,25 @@ Seção 18 da especificação (RN-TABELA-001, RN-MENU-001 e RN-BUSCA-001). O que
   navegador vai ao campo (`handleShortcut`, no contêiner); Esc limpa o texto (com o campo vazio devolve o foco à lista); seta para
   baixo e Enter levam o foco à linha que o Tab alcança.
 
+## Os replicates do Informix (RN-REPL-001 a 008)
+
+Só para ver, e só no Informix: `supportsReplicates(engine)` (`_lib/replicates.ts`) é a única pergunta que as telas fazem, e nos outros bancos nenhuma delas muda.
+
+- **Uma consulta só, das três telas** (RN-REPL-006): `replicatesQuery` (`table-structure.service.ts`), na chave `replicatesKey(conexão, banco)`. A resposta é a do
+  servidor inteiro, e cada tela filtra o que mostra: `replicatesOfDatabase` (a árvore e "Deste banco") e `replicatesOfTable` (a Estrutura), as duas pelo nome do banco
+  como a sessão o diz (`databaseNameOf`). A chave é da família `table-structure`, e não de `tree`: "Desconectar" remove as consultas `tree`, e a vista aberta as refaria,
+  abrindo outra sessão. Por isso o `purgeDisconnectedCaches` leva a dos replicates de volta ao começo (`reset`), também com o grupo da árvore ainda a observá-la.
+- **Atualizar**: `refreshReplicates` (a árvore e a aba do banco) e `refreshStructure` (a Estrutura, só se alguém mostra os replicates) buscam de novo para as três e abrem outra
+  sessão se ela caiu; as duas devolvem `sessionReopened`, para o aviso.
+- **Na árvore** (`_lib/navigator-replicates.ts`): o grupo não é um nível de `treePrefixes`; os filhos saem da consulta acima (`replicateNodes`). O nó `notice` é a linha que diz por
+  que não há nada (`noticeOf`), e não se escolhe como um objeto. `attention` põe o sinal no replicate que não está ativo. A busca lê os já carregados por `cachedTree().replicates`.
+- **Na aba do banco** (`database-tab/replicates-view.tsx`): `databaseViewsOf(engine)` diz as vistas de cada banco, e `databaseViewOf` cai em Esquemas quando a aba pede uma que o banco
+  não tem. O escolhido mora no alvo da aba (`DatabaseTarget.replicate`), e por isso vai com ela para outra janela (`electron/window-messages.ts`).
+- **Na Estrutura** (`table-tab/replicates-section.tsx`): a seção entra por `visibleStructureSections(permissões, replicates)`, antes do DDL. O clique sobe por `onOpenReplicate` até
+  o `WorkbenchTabs`, que abre a aba do banco.
+- **Os códigos do banco** viram texto só em `_lib/replicates.ts`, com as frases de `_lib/replicates.copy.ts` (pt, en e es). O código que não está lá aparece como veio, e o nulo é
+  "O banco não informou": um campo novo segue a mesma regra. A semana do Informix começa na segunda-feira (1).
+
 ## Aba de uma tabela e área de resultado recolhível (`src/app/workbench`)
 
 Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
@@ -2080,7 +2099,8 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   Diagrama.
 - **A lista lateral da Estrutura** (RN-TABELA-009; o dono reprovou os cartões lado a lado, cada um com barra horizontal própria, que cortavam "Referência" e
   "Colunas", e pediu a lista do DBeaver): uma lista de seções à esquerda e **só a escolhida** à direita. `StructureSections` (só de propriedades) monta a lista
-  (`structure-nav.tsx`) e o painel. As seções são o array `structureSections` (`_lib/structure-sections.ts`: Colunas, Chaves estrangeiras, Índices e DDL), e
+  (`structure-nav.tsx`) e o painel. As seções são o array `structureSections` (`_lib/structure-sections.ts`: Colunas, Chaves estrangeiras, Índices e DDL; Permissões e, no
+  Informix, Replicates só entram por `visibleStructureSections`), e
   **seção nova (a "Referenciada por" e as restrições de conferência, RN-CAT-004 e 005) entra aí**, com o nome e o título em `workbench.copy.ts` e o corpo no `switch` de
   `StructureSections` (os `Record<StructureSection, …>` fazem o TypeScript cobrar), sem redesenhar a lista.
   - **A lista** é um `tablist` com `tab`, foco itinerante (só a escolhida entra no Tab) e a seta que escolhe também leva o foco; o painel é o `tabpanel` rotulado pela

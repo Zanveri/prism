@@ -517,7 +517,7 @@ const pt = {
 
   // RN-BANCO-001: a aba de um banco de dados.
   databaseTab: {
-    views: { schemas: "Esquemas", diagram: "Diagrama", properties: "Propriedades" },
+    views: { schemas: "Esquemas", diagram: "Diagrama", properties: "Propriedades", replicates: "Replicates" },
     viewsLabel: "Vistas do banco",
     location: (connection: string) => connection,
     refresh: "Atualizar",

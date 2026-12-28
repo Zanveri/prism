@@ -81,4 +81,7 @@
   <data name="PermissionsNotSupported" xml:space="preserve">
     <value>Los permisos de tabla solo están disponibles para PostgreSQL.</value>
   </data>
+  <data name="ReplicatesNotSupported" xml:space="preserve">
+    <value>Los replicates solo existen en Informix.</value>
+  </data>
 </root>

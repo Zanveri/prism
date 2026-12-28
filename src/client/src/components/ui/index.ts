@@ -87,6 +87,7 @@ export {
   PuzzleIcon,
   RedoIcon,
   RefreshIcon,
+  ReplicateIcon,
   RoutineIcon,
   SequenceIcon,
   SearchIcon,

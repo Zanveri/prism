@@ -83,6 +83,20 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     private const string SequenceTypes = "'Q'";
     internal const string RoutineModes = "'D', 'O', 'P', 'R', 'T'";
 
+    /// <summary>
+    /// RN-REPL-001: os replicates que o Informix cria para si começam por `_ifx_`. Com `SUBSTR` porque, num banco em outra localidade que não a do
+    /// `sysmaster` (UTF-8), ele recusa `LIKE` e `MATCHES` sobre o `LVARCHAR` dessas visões.
+    /// </summary>
+    private static string IsNotInternal(string name)
+        => $"SUBSTR({name}, 1, 5) <> '_ifx_'";
+
+    /// <summary>
+    /// RN-REPL-003: o `SELECT` de um participante, em pedaços. O catálogo o guarda em até 30.000 bytes, no dobro do tamanho dele: trinta pedaços
+    /// de mil caracteres o cobrem com folga.
+    /// </summary>
+    private const int SelectPieceCharacters = 1_000;
+    private const int SelectPieces = 30;
+
     protected override ESqlDialect Dialect => ESqlDialect.Informix;
 
     protected override bool ReopensDriverForIsolation => true;
@@ -353,6 +367,52 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                                                                            FROM sysmaster:sysdatabases
                                                                           WHERE name = DBINFO('dbname')) AS properties
                                                                   ORDER BY properties.position"];
+
+    /// <summary>
+    /// RN-REPL-001 a 004: os replicates da replicação (Enterprise Replication), das visões de `sysmaster` que toda conta lê. Elas só existem depois
+    /// que o servidor entra numa replicação, e num banco sem log a leitura delas é recusada (erro -569): por isso a primeira pergunta, que lê só
+    /// `sysdatabases` e `systables`, diz as duas coisas antes. Os nomes vêm completados com espaços (`TRIM`), e os replicates `_ifx_` são os que
+    /// o Informix cria para si. As datas e o `SELECT` do participante só existem em `syscdr`; o `SELECT` pode ter milhares de caracteres e vem em
+    /// pedaços, porque o driver corta um `LVARCHAR` comprido.
+    /// </summary>
+    protected override ReplicationSql? ReplicationSql { get; } = new(
+        Status: @"SELECT CASE WHEN current_database.is_logging = 1 THEN 1 ELSE 0 END AS database_logged,
+                         CASE WHEN EXISTS (SELECT 1 FROM sysmaster:sysdatabases AS replication WHERE replication.name = 'syscdr')
+                               AND EXISTS (SELECT 1 FROM sysmaster:systables AS replication_views WHERE replication_views.tabname = 'syscdrrepl') THEN 1 ELSE 0 END AS configured
+                    FROM sysmaster:sysdatabases AS current_database
+                   WHERE current_database.name = DBINFO('dbname')",
+        Replicates: $@"SELECT replicates.replid, TRIM(replicates.replname) AS replicate_name, TRIM(replicates.replstate) AS replicate_state,
+                              CASE WHEN replicates.ismasterrepl = 'Y' THEN 1 ELSE 0 END AS is_master, TRIM(replicates.shadowparentrepl) AS shadow_of,
+                              TRIM(replicates.primresolution) AS conflict_rule, TRIM(replicates.secresolution) AS second_rule, TRIM(replicates.storedprocname) AS stored_procedure,
+                              TRIM(replicates.freqtype) AS frequency_type, replicates.freqday, replicates.freqhour, replicates.freqmin, TRIM(replicates.scope) AS replicate_scope,
+                              CASE WHEN replicates.invoketranspool = 'Y' THEN 1 ELSE 0 END AS spools_transactions,
+                              CASE WHEN replicates.invokerowspool = 'Y' THEN 1 ELSE 0 END AS spools_rows,
+                              CASE WHEN replicates.istriggerfire = 'Y' THEN 1 ELSE 0 END AS fires_triggers,
+                              CASE WHEN replicates.isfullrow = 'Y' THEN 1 ELSE 0 END AS sends_full_row
+                         FROM sysmaster:syscdrrepl AS replicates
+                        WHERE {IsNotInternal("replicates.replname")}
+                        ORDER BY 2",
+        Participants: $@"SELECT TRIM(participants.replname) AS replicate_name, TRIM(participants.servername) AS server_name, TRIM(participants.partstate) AS participant_state,
+                                TRIM(participants.partmode) AS participant_mode, participants.usetabowner,
+                                TRIM(participants.dbsname) AS database_name, TRIM(participants.owner) AS owner_name, TRIM(participants.tabname) AS table_name
+                           FROM sysmaster:syscdrpart AS participants
+                          WHERE {IsNotInternal("participants.replname")}
+                          ORDER BY 1, 2",
+        Server: "SELECT TRIM(servers.servername) AS server_name FROM sysmaster:syscdrserver AS servers WHERE servers.connstate = 'L'",
+        Dates: $@"SELECT definitions.repid, TO_CHAR(definitions.create_time, '%Y-%m-%d %H:%M:%S') AS created_at, TO_CHAR(definitions.modify_time, '%Y-%m-%d %H:%M:%S') AS modified_at
+                    FROM syscdr:repdef AS definitions
+                   WHERE {IsNotInternal("definitions.repname")}",
+        Selects: $@"SELECT participants.repid, TRIM(servers.servername) AS server_name, SUBSTR(participants.selecstmt, pieces.piece * {SelectPieceCharacters} + 1, {SelectPieceCharacters}) AS select_piece, pieces.piece
+                      FROM syscdr:partdef AS participants
+                      JOIN syscdr:repdef AS definitions ON definitions.repid = participants.repid
+                      JOIN sysmaster:syscdrserver AS servers ON servers.servid = participants.servid
+                      JOIN TABLE(SET{{{string.Join(", ", Enumerable.Range(0, SelectPieces))}}}) AS pieces(piece) ON pieces.piece * {SelectPieceCharacters} < LENGTH(participants.selecstmt)
+                     WHERE {IsNotInternal("definitions.repname")}
+                     ORDER BY 1, 2, 4",
+        Sets: $@"SELECT TRIM(replicate_sets.replname) AS replicate_name, TRIM(replicate_sets.replsetname) AS set_name
+                   FROM sysmaster:syscdrreplset AS replicate_sets
+                  WHERE {IsNotInternal("replicate_sets.replname")}
+                  ORDER BY 1, 2");
 
     /// <summary>
     /// O tipo da coluna, como se escreve num `CREATE TABLE`. O catálogo guarda um número em `coltype` e o tamanho codificado em

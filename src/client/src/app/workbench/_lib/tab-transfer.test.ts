@@ -111,6 +111,12 @@ describe("serializeTab e readTransfer: a aba passa para outra janela como estava
     }
   });
 
+  it("a aba de um banco leva a vista Replicates e o replicate escolhido (RN-REPL-007)", () => {
+    const databaseTab: QueryTab = { ...tab, sql: "", databaseTarget: { name: "loja", view: "replicates", replicate: "r_cliente" } };
+
+    expect(roundTrip(serializeTab(snapshot({ tab: databaseTab, editor: null })))?.tab).toEqual({ ...databaseTab, sessionId: "s-42" });
+  });
+
   it.each<[string, RunnerState]>([
     ["sem resultado", { status: "idle" }],
     ["linhas afetadas", { status: "affected", rowsAffected: 3, elapsedMs: 4 }],
