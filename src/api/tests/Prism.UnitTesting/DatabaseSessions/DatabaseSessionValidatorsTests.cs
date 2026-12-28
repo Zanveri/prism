@@ -1,6 +1,7 @@
 using FluentValidation.TestHelper;
 using Moq;
 using Prism.Application.DatabaseSessions.Features.ExecuteQuery;
+using Prism.Application.DatabaseSessions.Features.GetRoutine;
 using Prism.Application.DatabaseSessions.Features.GetSchemaObjects;
 using Prism.Application.DatabaseSessions.Features.OpenDatabaseSession;
 using Prism.Infrastructure.Databases.Services;
@@ -12,6 +13,7 @@ namespace Prism.UnitTesting.DatabaseSessions;
 public sealed class DatabaseSessionValidatorsTests
 {
     private static readonly ExecuteQueryValidator ExecuteQueryValidator = new(new Mock<IDatabaseSessionService>().Object);
+    private static readonly GetRoutineValidator GetRoutineValidator = new();
     private static readonly GetSchemaObjectsValidator GetSchemaObjectsValidator = new();
     private static readonly OpenDatabaseSessionValidator OpenDatabaseSessionValidator = new();
 
