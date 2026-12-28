@@ -22,6 +22,7 @@ import {
   getTablePermissions,
   getViewDefinition,
   isSessionLost,
+  keepUntilRefreshed,
   keepUntilRefreshedOrUnused,
   reopenDatabaseSession,
 } from "./database-sessions.service";
@@ -205,7 +206,10 @@ export function databasePropertiesQuery(connectionId: string, queryClient: Query
   });
 }
 
-/** RN-REPL-001: os replicates do servidor do Informix, com os participantes e o estado de cada um. Em outro banco a API recusa: quem chama confere antes (`supportsReplicates`). */
+/**
+ * RN-REPL-001: os replicates do servidor do Informix, com os participantes e o estado de cada um. Em outro banco a API recusa: quem chama confere antes
+ * (`supportsReplicates`). Fica em memória como um nível da árvore, até o "Atualizar" (RN-ARVORE-002) ou o "Desconectar" (`purgeDisconnectedCaches`).
+ */
 export function replicatesQuery(connectionId: string, queryClient: QueryClient, database?: string, enabled = true) {
   return queryOptions({
     queryKey: replicatesKey(connectionId, database),
@@ -214,7 +218,7 @@ export function replicatesQuery(connectionId: string, queryClient: QueryClient, 
       return unwrap(await getReplicates(id));
     },
     enabled,
-    ...keepUntilRefreshedOrUnused,
+    ...keepUntilRefreshed,
   });
 }
 

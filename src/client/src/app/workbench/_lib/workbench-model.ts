@@ -4,6 +4,7 @@ import { parseNavKey } from "./navigator-model";
 import type { ScriptRef } from "./saved-scripts";
 import type { RunValueEntry } from "./scripts.schema";
 import { evictSharedCatalogForConnection } from "./sql-catalog-cache";
+import { replicatesOfKey } from "./table-structure.service";
 
 /** As vistas da aba de uma tabela: os registros, a estrutura (colunas, chaves estrangeiras e índices) e o diagrama. */
 export type TableView = "data" | "structure" | "diagram";
@@ -210,4 +211,8 @@ export function purgeDisconnectedCaches(queryClient: QueryClient, connectionId: 
       predicate: (query) => query.getObserversCount() === 0,
     });
   }
+  // RN-REPL-006: os replicates são também da árvore, que recomeça ao conectar de novo. O grupo aberto ainda observa a consulta dele nesta hora: ela volta ao começo, em
+  // vez de sair do cache, para ninguém buscar (e abrir outra sessão) antes de a pessoa conectar.
+  const replicates = queryClient.getQueryCache().findAll({ queryKey: ["table-structure", connectionId], predicate: (query) => replicatesOfKey(query.queryKey) !== null });
+  for (const query of replicates) query.reset();
 }
