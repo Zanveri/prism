@@ -7,7 +7,7 @@ export function ReplicateState({ state }: { state: string | null }) {
   if (isReplicateActive(state)) return <span>{stateText(state)}</span>;
 
   return (
-    <span className="inline-flex items-center gap-1 font-medium text-accent">
+    <span className="inline-flex items-center gap-1 align-top font-medium text-accent">
       <AlertIcon className="flex-none" />
       {stateText(state)}
     </span>
