@@ -6,6 +6,24 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 
 ## Não lançado
 
+## [0.10.0] - 2026-12-28
+
+A 0.10.0 mostra o código e os parâmetros das procedures e das funções, os replicates do Informix, e conserta o "Gerar SQL", que não funcionava em várias tabelas do Informix.
+
+### Adicionado
+
+- **O código das procedures e das funções:** dois cliques numa rotina, na árvore ou na aba do esquema, abrem uma aba com o código, os parâmetros, o retorno e a linguagem. Ela tem "Copiar código" e "Abrir numa aba de consulta", que não executa nada. Vale no PostgreSQL, Db2, Informix, MySQL, MariaDB, SQL Server, Oracle, Firebird, ClickHouse e DuckDB. Quando o banco não entrega o código, a aba diz por quê.
+- **Rotinas de mesmo nome:** a lista mostra a assinatura de cada uma, e os packages do Oracle, do Firebird e do MariaDB também aparecem.
+- **Replicates do Informix:** cada banco ganhou o grupo "Replicates" na árvore e a vista "Replicates" na aba dele, com o estado, a regra de conflito, a frequência, os servidores e o `SELECT` de cada participante. A Estrutura da tabela mostra os replicates que a usam. É só para ver.
+- **Colunas ocultas:** a Estrutura avisa quando o `SELECT *` não traz uma coluna, no Db2, MySQL, MariaDB, SQL Server, Oracle e ClickHouse.
+
+### Corrigido
+
+- **"Gerar SQL" sem opções no Informix:** o Prism dizia que não sabia de onde vinham as colunas em tabelas com `REPLCHECK`, `ERKEY` ou `VERCOLS`, em sinônimos, em `banco:tabela` e em `'dono'.tabela`. Agora os comandos saem em todas elas, com o banco na frente quando foi assim que você consultou. As tabelas com essas três opções e as escritas com `'dono'` também passam a ser editáveis na grade.
+- **O mesmo em outros bancos:** uma coluna oculta ou um sinônimo também deixava o "Gerar SQL" desabilitado no Db2, MySQL, MariaDB, SQL Server, Oracle e ClickHouse.
+- **Tabela escrita sem aspas no SQL Server, SQLite, DuckDB e ClickHouse:** o nome era trocado para maiúsculas, e o Prism podia não achar a tabela no catálogo.
+- **Rotinas no Firebird:** a lista falhava em todas as versões.
+
 ## [0.9.0] - 2026-12-25
 
 A 0.9.0 traz as primeiras melhorias da lista de próximas funcionalidades: arquivos `.sql`, o código das visões, andar entre as abas pelo teclado e o aviso de quando um comando demorado termina. No Linux, o Prism passa a se atualizar sozinho.

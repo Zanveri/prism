@@ -31,6 +31,7 @@ O mapeamento esbarrou em cinco defeitos do próprio Prism, já consertados: o fi
 - **O "Formatar SQL" muda o comando em três casos.** O número `1e5` vira `1 e5` (o 1 com o nome `e5`), e `0x1F`, `0 x1F`; o `;` na linha de baixo de um comentário `--` vai para dentro dele; e `:nome` vira `: nome`. *Visto rodando.*
 - **"Contar total" falha em duas consultas comuns.** No SQL Server, com `ORDER BY`; no SQL Server e no Firebird, com uma coluna sem nome (`SELECT COUNT(*) FROM t`). *Visto rodando nos dois bancos.*
 - **O bloco do Oracle (`BEGIN ...; END;`) e o `EXECUTE BLOCK` do Firebird não rodam.** No Oracle o Prism tira o `;` do fim, que o bloco exige; no Firebird os `;` de dentro contam como mais de um comando. *Visto rodando nos dois bancos.*
+- **No DuckDB, a lista de esquemas mostra `main` três vezes.** *Visto rodando.*
 - **O `UPDATE OR INSERT` do Firebird pede a confirmação de "altera todas as linhas".** Ele só grava uma. *Visto rodando.*
 
 ## Ordem sugerida
@@ -710,7 +711,7 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 - [ ] **Arrastar tabela ou coluna da árvore para o editor SQL** (`nav-017`, **valor alto**, esforço P, leva 6, conferido). Um objeto arrastado de Connections para o editor SQL insere o nome dele no ponto em que foi solto.
 - [ ] **Filtro de objetos por pasta (incluir e excluir com curinga)** (`nav-001`, **valor alto**, esforço M, leva 6, conferido). Em cada pasta da árvore (bancos, esquemas, tabelas), "Filter > Configure filter" abre um diálogo com listas de nomes a incluir e a excluir, com % e _ como curinga; o filtro fica gravado na conexão e o ícone da pasta mostra que há filtro.
 - [ ] **Selecionar vários objetos na árvore** (`nav-012`, **valor alto**, esforço M, leva 6, conferido). Ctrl e Shift escolhem várias tabelas ou outros objetos, e os menus (gerar SQL, exportar, comparar, ferramentas, apagar, copiar nomes) valem para todos.
-- [ ] **Parâmetros das rotinas e sobrecargas** (`nav-019`, **valor alto**, esforço M, leva 3, conferido). Procedures e functions aparecem com a assinatura no nome e a lista de parâmetros (nome, tipo, entrada ou saída) embaixo, e cada sobrecarga é um item próprio.
+- [x] **Parâmetros das rotinas e sobrecargas** (`nav-019`, **valor alto**, esforço M, leva 3, conferido). Procedures e functions aparecem com a assinatura no nome e a lista de parâmetros (nome, tipo, entrada ou saída) embaixo, e cada sobrecarga é um item próprio.
 - [ ] **Abrir objeto do banco pelo nome (Ctrl+Shift+D)** (`nav-020`, **valor alto**, esforço M, leva 6, conferido). "Open Database Object" abre uma caixa em que se digita parte do nome de tabela, visão ou rotina do banco ativo e Enter abre o objeto. *Falta no Prism:* Trazer para o Abrir rápido todas as tabelas, visões e rotinas dos bancos conectados. Depende de `nav-129`.
 - [ ] **Ocultar ou mostrar só os objetos selecionados** (`nav-002`, valor médio, esforço P). Com um ou mais objetos escolhidos na árvore, "Filter > Hide" os tira da vista, "Show only" deixa só eles, e "Toggle filter" e "Clear filter" desligam e limpam. Depende de `nav-001`.
 - [ ] **Esconder esquemas de sistema na árvore** (`nav-005`, valor médio, esforço P). A vista simples e a opção "Show system objects" tiram da árvore os esquemas e as tabelas de sistema. *Falta no Prism:* Levar a mesma escolha para a árvore, por conexão.
@@ -740,7 +741,7 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 
 - [x] **Ver o código da visão** (`nav-037`, **valor alto**, esforço P, leva 1, conferido). A visão tem a aba Source/Definition com o SELECT que a define, com realce de sintaxe e botão de copiar. *Falta no Prism:* A tela: chamar a rota e mostrar o texto na seção DDL da visão.
 - [x] **Padrão, identidade e coluna gerada na lista de colunas** (`nav-046`, **valor alto**, esforço P, leva 1, conferido). A aba Columns mostra o valor padrão, se a coluna é identidade ou auto incremento, a expressão da coluna gerada, a collation e o comentário. *Falta no Prism:* As colunas Padrão e Gerada na tabela; expressão e collation pedem campo novo.
-- [ ] **Ver o código de procedures e functions** (`nav-038`, **valor alto**, esforço M, leva 3, conferido). Duplo clique numa procedure, function ou package abre o código-fonte com realce, mais a aba de parâmetros e dependências.
+- [x] **Ver o código de procedures e functions** (`nav-038`, **valor alto**, esforço M, leva 3, conferido). Duplo clique numa procedure, function ou package abre o código-fonte com realce, mais a aba de parâmetros e dependências.
 - [ ] **Gatilhos da tabela e o código deles** (`nav-041`, **valor alto**, esforço M, PostgreSQL, Db2, Informix, MySQL, MariaDB, SQLite, SQL Server, Oracle, Firebird, leva 3, conferido). A tabela (e o esquema) tem a pasta Triggers com o evento, o momento, se está ligado, e o código-fonte de cada gatilho.
 - [ ] **Dependências do objeto** (`nav-043`, **valor alto**, esforço M, PostgreSQL, Db2, Oracle, Firebird, leva 9, conferido). A aba Dependencies lista os objetos que usam este (visões, funções, tabelas) e os que ele usa, e abre cada um.
 - [ ] **DDL completo da tabela, como o banco o tem** (`nav-045`, **valor alto**, esforço M, leva 9, conferido). A aba DDL traz o texto do próprio servidor quando ele o dá (SHOW CREATE TABLE no MySQL, DBMS_METADATA no Oracle, sqlite_master no SQLite, db2look no Db2) e, nos outros, o monta com partições, tablespace, comentários e gatilhos. *Falta no Prism:* O texto do servidor onde existe, e nos outros: ação das chaves, comentários, armazenamento, partições, gatilhos e permissões.
@@ -813,7 +814,7 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 #### Tipos de objeto: MySQL e MariaDB
 
 - [ ] **Eventos agendados** (`nav-114`, valor médio, esforço P, MySQL, MariaDB). A pasta Events lista os eventos do banco com a agenda, o estado e o código, e dá para criar, alterar e excluir. Depende de `nav-024`, `nav-038`.
-- [ ] **Packages do MariaDB** (`nav-115`, valor baixo, esforço P, MariaDB). A pasta Packages mostra os pacotes do modo Oracle, com a declaração e o corpo. Depende de `nav-038`.
+- [x] **Packages do MariaDB** (`nav-115`, valor baixo, esforço P, MariaDB). A pasta Packages mostra os pacotes do modo Oracle, com a declaração e o corpo. Depende de `nav-038`.
 - [ ] **Variáveis e status da sessão e do servidor** (`nav-116`, valor baixo, esforço P, MySQL, MariaDB). System Info mostra Session Status, Global Status, Session Variables e Global Variables, com filtro. Depende de `nav-086`.
 - [ ] **Engines, charsets, privilégios e plugins** (`nav-117`, valor baixo, esforço P, MySQL, MariaDB). System Info também lista os storage engines, os charsets com as collations, os privilégios existentes e os plugins.
 

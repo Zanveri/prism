@@ -13658,3 +13658,224 @@ As regras abaixo foram alteradas no lugar:
 - A collation das colunas fora do PostgreSQL, e a expressão da coluna gerada no MySQL, no MariaDB e no SQLite, que hoje
   aparece como "Gerada pelo banco".
 - O aviso ao salvar as edições da grade e ao executar os comandos do modo Construir.
+
+## 47. Complemento de 2026-12-28, versão 0.10.0: o "Gerar SQL" em todas as tabelas, o código das rotinas e os replicates do Informix
+
+**Pedido do dono em 2026-12-28:** "Adicione no prism a possibilidade de ver os replicates (apenas no informix) e ver as
+procedures de rotinas em todos os bancos que suportam procedures e rotinas. Outra coisa, tem alguma coisa quebrada na geração
+de comandos sql das tabelas. Não consigo gerar o select de jeito nenhum em algumas tabelas."
+
+### 47.1. De onde vêm as colunas: o "Gerar SQL" em todas as tabelas do Informix
+
+**Pedido do dono em 2026-12-28:** no Informix com replicação (Enterprise Replication), o "Gerar SQL" da grade dizia "Só num
+resultado de uma tabela: o Prism não conseguiu saber de onde vêm as colunas." em tabelas comuns. As causas eram quatro: as
+colunas que a replicação acrescenta escondidas, o banco escrito na frente da tabela, as outras formas de escrever a tabela que
+só o Informix tem, e o sinônimo. As três primeiras deixavam o resultado inteiro sem origem; a última, sem as colunas e a chave.
+
+- **RN-EDIT-024.** A tabela de outro banco do Informix e as outras formas dele.
+  - `banco:tabela`, `banco:dono.tabela` e `banco@servidor:dono.tabela` dizem de onde vêm as colunas. O Prism lê as colunas, os
+    tipos e a chave no catálogo DAQUELE banco, na mesma consulta do alvo da edição (RN-EDIT-010), e nunca no da sessão, que
+    pode ter uma tabela de mesmo nome. O nome do banco não pode ser parâmetro num comando: ele entra na consulta com as
+    letras, os dígitos, o `_` e o `$` de um nome simples, ou entre aspas duplas, com a aspa dobrada.
+  - A tabela do alvo traz `database`, o prefixo como se escreve (`outro` ou `outro@servidor`). A tela o põe em todo comando
+    gerado, com e sem "Nomes completos": `UPDATE outro:"vendas"."pedido"`, `UPDATE outro:"pedido"`. O cabeçalho do diálogo
+    diz `outro:vendas.pedido`. O "Copiar como SQL" escreve o mesmo prefixo enquanto a tabela de destino for a do resultado;
+    trocada a tabela ou o esquema no "Copiar avançado…", vai o que a pessoa escreveu, sem ele. O "Copiar como DbUnit" leva só
+    o nome da tabela: o conjunto de dados nomeia a tabela, e o banco é o da conexão em que o teste o carrega.
+  - A edição fica de fora, com "<tabela> foi escrita com o banco na frente: para editar, abra-a na conexão desse banco": a
+    transação, o log e as travas dela são de outro banco. Numa junção com uma tabela da sessão, a da sessão se edita. O
+    "CREATE" fica desabilitado, com "<tabela> é de outro banco: abra-a nele para ver o CREATE". A coluna dela não é link de
+    chave estrangeira (RN-TABELA-007).
+  - Depois de um `DATABASE` ou de um `SET` na mesma sessão, a tabela escrita com o banco na frente é a mesma, e o resultado
+    guardado do script continua valendo para o "Gerar SQL" (RN-SQL-024).
+  - `'dono'.tabela` (o dono entre aspas simples, com as letras como foram escritas) e `(tabela)`, com o apelido dentro ou fora
+    dos parênteses, valem como `dono.tabela` e `tabela`, e se editam. `ONLY (tabela)` diz de onde vêm as colunas e gera os
+    comandos, e fica só leitura, com "<tabela> foi lida com ONLY, sem as linhas das subtabelas: para editar, tire o ONLY": um
+    `UPDATE` na tabela alcançaria as linhas que o resultado não mostra.
+  - Se o outro banco não responde (a conta não tem permissão nele, o servidor está fora, ou ele é ANSI e o da sessão não, que
+    o Informix não deixa ler), não há erro: o resultado fica como antes, sem a origem das colunas do `*`.
+  - Só no Informix. Nos outros bancos, e no nome de três partes do SQL Server (`banco.esquema.tabela`), o resultado continua
+    sem origem, com o motivo de hoje.
+- **RN-EDIT-025.** As colunas que o `SELECT *` não traz.
+  - No Informix, as colunas que o servidor acrescenta escondidas (`WITH REPLCHECK`, `WITH ERKEY`, `WITH VERCOLS`) não existem
+    para o Prism: não aparecem na Estrutura, no autocompletar, no diagrama, na importação, no modo Construir nem no alvo da
+    edição. Antes, o `*` contava uma coluna a mais do que o banco devolvia, e o resultado inteiro ficava sem origem. A chave
+    única que tem uma delas (a do `ERKEY`, ou a que a replicação faz com o `ifx_replcheck`) não serve de chave da edição, porque
+    o resultado não a mostra. A Estrutura continua a listar o índice delas, que existe; o "CREATE" e o modelo do Construir não o
+    escrevem, porque a tabela do texto não tem essas colunas.
+  - Nos outros bancos a coluna oculta é da tabela, e a pessoa a criou assim: `IMPLICITLY HIDDEN` no Db2, `INVISIBLE` no MySQL,
+    no MariaDB e no Oracle, `HIDDEN` (as do período) no SQL Server, `MATERIALIZED`, `ALIAS` e `EPHEMERAL` no ClickHouse. Ela
+    fica na Estrutura, com "Oculta: o SELECT * não a traz" embaixo do tipo, e a API a marca com `hidden` (RN-CAT-001). O `*`
+    da leitura do comando a pula, e a escrita pelo nome (`SELECT p.*, p.segredo`) a acha.
+- **RN-EDIT-026.** O sinônimo e o apelido de tabela.
+  - O sinônimo do Informix, do Oracle e do SQL Server e o apelido (`ALIAS`) do Db2 trazem, no alvo, as colunas e a chave da
+    tabela por trás deles. O sinônimo de um sinônimo é seguido até oito passos; o que volta a um nome já visto para ali. No
+    Informix e no SQL Server ele pode levar a uma tabela de outro banco, e as colunas vêm do catálogo de lá.
+  - O "Gerar SQL" escreve o `SELECT`, o `INSERT`, o `UPDATE` e o `DELETE` com o nome do SINÔNIMO, como a pessoa consultou, e a
+    condição pela chave da tabela por trás dele. O "CREATE" continua desabilitado ("<nome> não é uma tabela: o Prism só monta o
+    DDL de tabelas").
+  - A edição não muda: "<nome> não é uma tabela". O `kind` do alvo continua `other`.
+  - O sinônimo que não leva a uma tabela que se leia (a tabela foi apagada, a conta não a vê, o servidor está fora) fica como
+    antes, sem erro: as colunas do resultado são dele, sem a origem.
+  - A importação de dados não o segue: o destino continua sendo uma tabela.
+
+### 47.2. As rotinas: ver o código e os parâmetros de procedures, funções e packages
+
+**Pedido do dono em 2026-12-28:** "ver as procedures de rotinas em todos os bancos que suportam procedures e rotinas". O
+navegador e a aba do esquema listavam as rotinas, sem abrir nada. Agora cada uma tem uma aba, com o tipo, a linguagem, o
+retorno, os parâmetros e o código. Fica de fora: executar a rotina, gerar a chamada, criar e alterar.
+
+- **RN-ROTINA-001.** As rotinas na lista e a rota de uma delas.
+  - A lista (`…/objects?kind=routines`) traz `procedure`, `function` e `package`, com `signature` e `identifier`. A
+    assinatura são os tipos dos parâmetros entre parênteses, como o banco os usa para separar duas rotinas de mesmo nome. O
+    identificador é o do banco: o `oid` no PostgreSQL, o nome específico no Db2, o `procid` no Informix. No DuckDB só há o
+    identificador, porque uma macro de valor e uma de tabela podem ter o mesmo nome. Nos outros bancos o nome e o tipo bastam,
+    e os dois são nulos.
+  - O que entra na lista: as rotinas do usuário. A de dentro de um package é dele, e não aparece sozinha. No Db2 ficam de fora
+    as de um módulo. No ClickHouse as funções valem no servidor inteiro e não têm banco: aparecem no banco da conexão.
+  - `GET api/user/database-sessions/{id}/schemas/{schema}/routines/{routine}?kind=&identifier=` devolve uma rotina, pela
+    sessão, esperando a vez como o resto do catálogo. Só lê, e vale também na conexão somente leitura.
+  - O tipo que não é um dos três dá 422 `ROUTINE_KIND_INVALID`. A que não existe dá 404 `ROUTINE_NOT_FOUND`. Entre várias de
+    mesmo nome, sem o identificador ou com um que não existe mais, também: a rota não escolhe uma por conta própria. Com uma só
+    de mesmo nome, ela vale, mesmo com outro identificador: é a rotina apagada e criada de novo.
+- **RN-ROTINA-002.** O código (`definition`) é o comando de criação inteiro, sem corte.
+  - PostgreSQL: o do `pg_get_functiondef`. A função de agregação, que ele recusa, sai num `CREATE AGGREGATE` montado do
+    catálogo, e `definitionNote` é `assembled`.
+  - Db2, Informix, MySQL, MariaDB e SQL Server: o texto que o banco guarda, com as linhas e os espaços dele.
+  - Oracle: o `ALL_SOURCE`, com `CREATE OR REPLACE` na frente. O package é a especificação e o corpo, separados por `/`.
+  - MariaDB, no package: a especificação e o corpo, um depois do outro.
+  - ClickHouse: o `CREATE FUNCTION` que o servidor guarda.
+  - Firebird: o banco guarda só o corpo. O Prism monta o `CREATE OR ALTER` com os parâmetros, os tipos e os padrões do
+    catálogo, e `definitionNote` é `assembled`.
+  - DuckDB: o banco guarda a expressão e os nomes dos parâmetros. O Prism monta o `CREATE MACRO`, sem o valor padrão, que o
+    catálogo não conta, e `definitionNote` é `assembledWithoutDefaults`. Ele vai sem `OR REPLACE`, para não trocar a macro por
+    outra sem o padrão.
+  - SQLite não tem rotina. BigQuery e Databricks ainda não conectam (RN-DRIVER-002): entram quando conectarem.
+- **RN-ROTINA-003.** Os parâmetros (`parameters`), na ordem da declaração: posição, nome, tipo, direção e padrão.
+  - A direção é `in`, `out`, `inout`, `variadic` (o último, que recebe quantos valores vierem) ou `return` (uma coluna do que a
+    rotina devolve, numerada à parte). `returns` é o tipo do retorno de uma função.
+  - O que o catálogo do banco não guarda vem nulo, e nada é adivinhado: o padrão no Informix, no SQL Server, no Oracle e no
+    DuckDB, que só aparece no código; o tipo no ClickHouse, e no DuckDB quando a macro não o declara; o nome do
+    parâmetro declarado sem nome.
+- **RN-ROTINA-004.** A rotina sem código diz o motivo (`definitionMissing`), e a aba o mostra no lugar do editor.
+  - `external`: foi escrita fora do banco (C, Java, .NET), e o catálogo só tem o endereço. "O banco não guarda o código desta
+    rotina: ela é um programa externo."
+  - `encrypted`: quem a criou cifrou o código (`WITH ENCRYPTION` no SQL Server, `WRAPPED` no Oracle e no Db2). "O código desta
+    rotina está cifrado no banco, e não há como mostrá-lo."
+  - `noPermission`: "O banco não mostrou o código desta rotina. Esta conta pode não ter permissão para vê-lo."
+  - `notStored`: "O banco não guarda o código desta rotina."
+  - O que se sabe dela (o tipo, os parâmetros, o retorno) aparece do mesmo jeito.
+- **RN-ROTINA-005.** A aba de uma rotina.
+  - Abre pelo duplo clique e pelo Enter na linha dela no navegador, por "Ver código" no menu da linha, antes de "Copiar nome", e
+    pelo clique no nome na lista de Rotinas da aba do esquema.
+  - Uma aba por rotina: abrir de novo volta para a que já existe. É a mesma rotina quando a conexão, o banco, o esquema, o
+    nome, o tipo e a assinatura são os mesmos: a rotina criada de novo, com outro identificador, é a mesma aba. Sem assinatura
+    vale o identificador.
+  - A linha do navegador mostra a assinatura e o tipo em texto apagado; a da lista, a assinatura ao lado do nome.
+  - O título é `esquema.rotina`, com o banco na frente quando ele não é o da conexão. A aba não troca de conexão nem de banco,
+    não tem resultado, vai para outra janela como as outras (RN-ABAS-002) e não é gravada no cofre (RN-ABAS-006).
+- **RN-ROTINA-006.** O que a aba mostra.
+  - No cabeçalho, como na aba do esquema: o banco, o nome com a assinatura, o tipo, a conexão, o banco e o esquema, e o
+    ambiente. Abaixo, a linguagem, o retorno e a descrição, quando o banco os tem.
+  - A tabela de parâmetros: nome, tipo, direção e padrão. Sem parâmetro nenhum, ela não aparece. A coluna do padrão só aparece
+    quando o banco diz o de algum.
+  - O código num editor só de leitura, com o realce do banco, os números das linhas e a fonte do editor (RN-CONFIG-008). No
+    PostgreSQL, o corpo em SQL e em PL/pgSQL também ganha o realce, em vez de ser pintado como um texto só.
+  - Ctrl+F abre a busca do editor de consulta, sem a parte de substituir, de qualquer ponto da aba. F3 e Shift+F3 andam nos
+    achados, e Esc fecha.
+  - O código montado pelo Prism (`definitionNote`) diz isso numa linha acima do editor.
+  - Carregando, com erro e desconectada, a aba é como a do esquema: a mensagem do banco com "Tentar de novo", e o clique que
+    reconecta.
+- **RN-ROTINA-007.** O que a aba faz.
+  - "Copiar código" leva o código inteiro, e avisa.
+  - "Abrir numa aba de consulta" abre uma consulta nova na mesma conexão e no mesmo banco, com o código. Nada é executado.
+  - "Atualizar" (F5) busca de novo a rotina, e só ela. O "Atualizar" da aba do esquema a busca também.
+  - Se a rotina de agora tem outra assinatura, a aba avisa: "A rotina mudou no banco depois que esta aba abriu. Agora ela é
+    (...)."
+  - Sem código, os dois primeiros ficam desabilitados.
+
+**Corrigido no caminho:** no Firebird a lista de rotinas falhava em todas as versões, e a rotina de dentro de um package
+aparecia como se fosse solta.
+
+### 47.3. Os replicates do Informix
+
+**Pedido do dono em 2026-12-28:** ver no Prism os replicates (a Enterprise Replication, o que o `cdr list replicate` mostra),
+só no Informix. É só ver: nada se cria, se inicia, se para nem se suspende.
+
+- **RN-REPL-001.** `GET api/user/database-sessions/{id}/replicates` devolve
+  `{ configured, databaseLogged, server, replicates }`: se o servidor usa replicação, se o banco da sessão tem log, o nome
+  do grupo deste servidor nela e a lista dos replicates do SERVIDOR, em ordem de nome, com os participantes de cada um.
+  - A leitura é do catálogo do próprio Informix (`sysmaster` e `syscdr`), numa vez só da sessão, sem o comando `cdr` e sem
+    acesso ao sistema do servidor.
+  - O servidor sem replicação não é erro: `configured` falso e a lista vazia.
+  - Só no Informix. Nos outros bancos a rota recusa com 422 `SQL_EXECUTION_FAILED`, sem ir ao banco, e a tela não a
+    oferece.
+  - Os replicates internos do Informix (os que ele cria para a própria replicação, com nome em `_ifx_`) não aparecem.
+- **RN-REPL-002.** O que se vê de cada replicate, por extenso:
+  - **Estado**: Ativo, Inativo, Suspenso, Definição falhou, Exclusão pendente, Em repouso ou Só no catálogo.
+  - **Tipo**: Mestre, Comum ou "Sombra de" outro replicate.
+  - **Conflito**: "Sempre aplica", "Pela data e hora", "Ignora a alteração em conflito", "A exclusão vence" ou "Pela
+    rotina" tal. Com uma segunda regra, as duas: "Pela data e hora; no empate: pela rotina regra_cliente". O escopo é "A
+    transação inteira" ou "Linha a linha".
+  - **Frequência**: "Imediata", "A cada 30 minutos", "Todo dia às 20:15", "Toda segunda-feira às 08:00" ou "Todo dia 31 do
+    mês às 23:59".
+  - Se guarda em arquivo as transações (ATS) e as linhas (RIS) recusadas, se dispara os gatilhos no destino, se envia a
+    linha inteira, os conjuntos de que faz parte, quando foi criado e alterado (no relógio do servidor) e o identificador.
+  - De cada **participante**: o servidor, o estado, o modo ("Envia e recebe", "Só recebe" ou "Só envia"), a tabela com o
+    banco e o dono, com que usuário as alterações são aplicadas e o `SELECT` do replicate naquele servidor, inteiro.
+  - A API manda os códigos como o banco os guarda, e quem os escreve por extenso é a tela. Um código que o Prism não
+    conhece aparece como veio.
+- **RN-REPL-003.** A conta comum, sem ser a `informix`, vê a mesma coisa. O que o banco recusar além da lista e dos
+  participantes (o grupo deste servidor, as datas, o `SELECT` e os conjuntos) vem nulo, a tela diz "O banco não informou", e
+  o resto continua. A recusa da lista ou dos participantes é a falha da leitura, com a mensagem do banco.
+- **RN-REPL-004.** O Informix só deixa ler os replicates a partir de um banco com log. Num banco sem log a rota responde
+  `databaseLogged` falso, sem tentar, e a tela diz "Este banco não tem log, e o Informix só mostra os replicates a partir de
+  um banco com log.".
+- **RN-REPL-005.** Na árvore, cada banco do Informix tem o grupo "Replicates" depois dos esquemas, com a contagem quando
+  aberto. Ele mostra os replicates com um participante naquele banco, pelo nome, com o estado ao lado.
+  - O estado que não é Ativo leva um sinal de atenção além da cor.
+  - Sem nada para mostrar, uma linha diz por quê: "Nenhum replicate neste banco.", "Este servidor não usa replicação
+    (Enterprise Replication)." ou a frase do banco sem log. A falha aparece no grupo, com "Tentar de novo" (RN-ARVORE-005).
+  - O duplo clique, o Enter e o "Ver detalhes" do menu abrem a aba do banco na vista Replicates, com aquele escolhido. O menu
+    tem também "Atualizar" e "Copiar nome".
+  - A busca do navegador acha o replicate que já foi carregado (RN-BUSCA-001). Ela não vai ao banco por ele.
+- **RN-REPL-006.** A leitura é uma só por banco aberto, a mesma para a árvore, a aba do banco e a Estrutura das tabelas, e
+  fica guardada até o "Atualizar" de uma das três, que a renova para todas, ou até "Desconectar". A sessão que caiu abre de
+  novo no "Atualizar" e no "Tentar de novo" (RN-AVISO-003).
+- **RN-REPL-007.** A aba do banco do Informix ganha a vista "Replicates": uma tabela com nome, estado, tabela, servidores,
+  conflito, frequência e tipo, o filtro por texto (nome, tabela, servidor e estado, sem diferenciar maiúsculas nem acentos), a
+  escolha entre "Deste banco" (o padrão) e "Todos do servidor" e, embaixo, o detalhe do escolhido, com tudo da RN-REPL-002.
+  - O `SELECT` de cada participante aparece com o realce do SQL e o botão "Copiar".
+  - O escolhido continua à mostra com o filtro ou a escolha escondendo a linha dele, e fica lembrado enquanto a aba estiver
+    aberta, também quando ela vai para outra janela.
+  - "Atualizar" e o F5 buscam de novo (RN-GRADE-012).
+- **RN-REPL-008.** A Estrutura de uma tabela do Informix ganha a seção "Replicates", antes do DDL, com os replicates daquela
+  tabela (o banco, o dono e o nome dela no mesmo participante), o estado e os servidores. O clique no nome abre a aba do banco
+  na vista Replicates, com ele escolhido. Sem nenhum: "Nenhum replicate usa esta tabela.". Nos outros bancos a Estrutura fica
+  como era.
+
+### 47.4. O que muda nas regras existentes
+
+As regras abaixo foram alteradas no lugar:
+
+- **RN-EDIT-002 e 003**: a tabela de outro banco, o `ONLY`, os parênteses, o dono entre aspas simples, as colunas ocultas e o
+  sinônimo na leitura do comando.
+- **RN-EDIT-010**: o sinônimo e a tabela de outro banco na consulta do catálogo.
+- **RN-GRADE-006, 016 e 018 a 020**: o `database` do alvo, o prefixo em todo comando, o motivo do "CREATE" e o sinônimo.
+- **RN-TABELA-007**: a tabela de outro banco não é link.
+- **RN-CAT-001**: o `hidden`.
+- **RN-ARVORE-001**: a linha de uma rotina, que abre a aba dela, e o grupo Replicates.
+- **RN-ESQUEMA-002, RN-CAT-009 e RN-MENU-001**: a assinatura das rotinas, os packages e o "Ver código".
+- **RN-ABAS-006 e 019**: a aba de uma rotina não volta na próxima entrada, e o foco nela.
+- **RN-BANCO-001**: a vista Replicates da aba do banco.
+- **RN-TABELA-003 e 009**: a seção Replicates da Estrutura.
+- **Seção 6**: as rotas novas.
+
+### 47.5. Fica para depois
+
+- Executar a rotina e gerar a chamada; as rotinas dos módulos do Db2; as de dentro de um package uma a uma; a aba de rotina na
+  volta das abas; e as rotinas do BigQuery e do Databricks, que ainda não conectam.
+- Criar, iniciar, parar e suspender um replicate; os conjuntos de replicates numa lista própria; a fila e a latência da
+  replicação; e os replicates no modo Construir.
+- O nome de três partes do SQL Server (`banco.esquema.tabela`) no "Gerar SQL".
+- As colunas de `outro:pedido p` no autocompletar.
