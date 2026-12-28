@@ -377,7 +377,9 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
 ### 5.4 Árvore de objetos
 
 - **RN-ARVORE-001.** Níveis: pasta › conexão › bancos do servidor (RN-ARVORE-006) › esquemas › Tabelas, Visões e
-  Rotinas (procedimentos e funções) › tabela › Colunas, Índices e Chaves estrangeiras.
+  Rotinas (procedimentos, funções e packages) › tabela › Colunas, Índices e Chaves estrangeiras. A linha de uma
+  rotina mostra a assinatura e o tipo, em texto apagado, e abre a aba dela (RN-ROTINA-005). *Alterada a pedido do dono em
+  2026-12-28 (seção 47): a rotina só mostrava o tipo e não abria nada.*
 - **RN-ARVORE-002.** Cada nível é buscado só quando o usuário expande, e fica em memória até ele
   pedir "Atualizar" naquele nó. O índice de nomes da busca (RN-BUSCA-002) não é nível: não enche
   nenhum nível nem abre nó, e o "Atualizar" num nó do banco dele, ou na conexão, faz a busca seguinte
@@ -650,7 +652,8 @@ Todas exigem o token de lançamento. Erros no formato `ApiErrorDto` (`applicatio
 | `DELETE api/user/database-sessions/{id}` | 204 | 404 `DATABASE_SESSION_NOT_FOUND` |
 | `GET api/user/database-sessions/{id}/schemas` | 200 lista | 404 `DATABASE_SESSION_NOT_FOUND`; 422 `SQL_EXECUTION_FAILED` |
 | `GET api/user/database-sessions/{id}/object-names` (o índice de nomes da busca, RN-BUSCA-002, seção 42; espera a vez na sessão, como as consultas de catálogo) | 200 `{ schemas: [{ name, isSystem, tables, views }], truncated }` | 404 `DATABASE_SESSION_NOT_FOUND`; 422 `SQL_EXECUTION_FAILED` |
-| `GET .../schemas/{schema}/objects?kind=` | 200 lista (`tables`, `views`, `routines`) | as mesmas, mais 422 `OBJECT_KIND_INVALID` |
+| `GET .../schemas/{schema}/objects?kind=` | 200 lista (`tables`, `views`, `routines`); cada rotina com `signature` e `identifier` (RN-ROTINA-001) | as mesmas, mais 422 `OBJECT_KIND_INVALID` |
+| `GET .../schemas/{schema}/routines/{routine}?kind=&identifier=` (`kind`: `procedure`, `function` ou `package`; `identifier`: o da lista, RN-ROTINA-001) | 200 `{ name, kind, identifier, signature, language, returns, comment, definition, definitionMissing, definitionNote, parameters }` (RN-ROTINA-002 a 004) | as mesmas, mais 404 `ROUTINE_NOT_FOUND` e 422 `ROUTINE_KIND_INVALID` |
 | `GET .../schemas/{schema}/tables/{table}/columns` | 200 lista | as mesmas |
 | `GET .../schemas/{schema}/tables/{table}/indexes` | 200 lista | as mesmas |
 | `GET .../schemas/{schema}/tables/{table}/foreign-keys` | 200 lista | as mesmas |
@@ -1441,8 +1444,8 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   contexto com o tema do app, com as ações daquele tipo de item. Conexão: conectar ou desconectar, nova consulta,
   atualizar, editar conexão, exportar conexão, copiar nome. Esquema: nova consulta, atualizar, copiar nome. Tabela
   e visão: abrir registros, ver estrutura, ver diagrama, gerar `SELECT` numa consulta nova, exportar dados
-  (RN-EXPORT-001), importar dados (só na tabela, RN-IMPORT-001), copiar nome e copiar nome qualificado. Rotina,
-  coluna, índice e chave: copiar nome. Pasta: as ações que a tela de Conexões já oferece para ela, e exportar as
+  (RN-EXPORT-001), importar dados (só na tabela, RN-IMPORT-001), copiar nome e copiar nome qualificado. Rotina: ver
+  código (RN-ROTINA-005) e copiar nome. Coluna, índice e chave: copiar nome. Pasta: as ações que a tela de Conexões já oferece para ela, e exportar as
   conexões dela, importar conexões nela e importar do DBeaver nela (RN-TRANSF-001). O espaço vazio: nova conexão, nova
   pasta, exportar e importar conexões e importar do DBeaver (RN-NAV-003). O menu tem papel de menu, anda pelas setas, executa com
   Enter, fecha com Esc e com clique fora, e devolve o foco ao item, menos quando a ação abre uma aba: aí o foco vai à
@@ -1450,7 +1453,8 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   em 2026-10-16 (seção 34): entraram exportar e importar conexões. Alterada a pedido do dono em 2026-10-16 (seção 35):
   entrou exportar dados, na tabela e na visão. Alterada a pedido do dono em 2026-10-16 (seção 36): entrou importar
   dados, na tabela. Alterada a pedido do dono em 2026-10-20 (seção 40): entrou importar do DBeaver, na pasta e no
-  espaço vazio. Alterada a pedido do dono em 2026-10-27 (seção 42): a ação que abre uma aba leva o foco a ela.*
+  espaço vazio. Alterada a pedido do dono em 2026-10-27 (seção 42): a ação que abre uma aba leva o foco a ela.
+  Alterada a pedido do dono em 2026-12-28 (seção 47): entrou ver código, na rotina.*
 - **RN-TABELA-001.** Duplo clique (ou Enter) numa tabela ou visão do navegador abre a aba dela,
   uma por tabela: abrir de novo volta para a aba que já existe. Nos dois casos o foco vai para a
   aba: no campo de filtro dos Registros, onde o Ctrl+Espaço completa, ou no painel da Estrutura ou do
@@ -2255,7 +2259,9 @@ faz"):
 - **RN-ESQUEMA-002.** Tabelas, Visões e Rotinas listam os objetos do esquema com o que o
   catálogo informa: nome, tipo e, para tabela, a estimativa de linhas e o comentário, quando o
   banco os tem (RN-CAT-009). A lista tem um campo de filtro pelo nome, e o duplo clique numa
-  tabela ou visão abre a aba dela.
+  tabela ou visão abre a aba dela. Nas Rotinas, a assinatura vem ao lado do nome, o tipo vem por
+  extenso, e o clique no nome abre a aba da rotina (RN-ROTINA-005). *Alterada a pedido do dono em
+  2026-12-28 (seção 47): entrou a aba da rotina.*
 - **RN-ESQUEMA-003.** Diagrama do esquema: todas as tabelas do esquema e as chaves estrangeiras
   entre elas, numa disposição automática; a tabela de outro esquema que uma chave aponta aparece
   como referência externa. Cada tabela mostra o nome e as colunas de chave (primária e
@@ -2276,7 +2282,9 @@ faz"):
   não uma por tabela.
 - **RN-CAT-009.** A lista de objetos (`…/objects?kind=tables`) ganha `estimatedRows` (a
   estimativa que o próprio banco guarda nas estatísticas, sem contar nada) e `comment`; os dois
-  nulos quando o banco não informa.
+  nulos quando o banco não informa. Em `kind=routines` entram `signature` e `identifier`
+  (RN-ROTINA-001), e a contagem de rotinas da RN-CAT-010 é a do que esta lista mostra. *Alterada a
+  pedido do dono em 2026-12-28 (seção 47): entraram a assinatura e o identificador da rotina.*
 - **RN-CAT-010.** Propriedades do banco: `GET api/user/database-sessions/{id}/properties`
   devolve uma lista de `{ name, value }` com o que cada servidor informa de útil sobre o banco
   conectado (no PostgreSQL, a codificação, a ordenação e o tamanho; no Informix, o modo de log e
@@ -3191,6 +3199,8 @@ fechada, assim, ao reabrir já retorna as queries feitas".
     (RN-ARQUIVO-002). *Alterada a pedido do dono em 2026-12-25 (seção 46).*
   - A aba de consulta volta no lugar do resultado dela: a aba do resultado logo depois dela, ou a janela do resultado
     reaberta no tamanho e no lugar lembrados, com a área vazia (RN-ABAS-016).
+  - A aba de uma rotina (RN-ROTINA-005) não é gravada e não volta, como a do esquema e a do banco. *Alterada a pedido do
+    dono em 2026-12-28 (seção 47).*
 
   *Alterada a pedido do dono em 2026-10-20 (seção 39): entrou o lugar do resultado. Alterada a pedido do dono em
   2026-10-20 (seção 41): a aba de execução e os valores das variáveis não voltam.*
@@ -12885,9 +12895,11 @@ RN-SCRIPT-003 e a RN-ABAS-001, alteradas no lugar, a citam.
     - na aba de execução (RN-VAR-029), que não tem editor, o resultado, do mesmo jeito;
     - na aba de tabela, na vista Registros, o campo "Filtro e ordem dos registros", com o cursor no fim: ali o
       Ctrl+Espaço completa as colunas e as palavras do filtro (RN-TABELA-011), e dá para escrever o filtro na hora;
-    - na aba de tabela, na Estrutura ou no Diagrama, conectada ou não, o painel da vista, onde o F5 vale (RN-GRADE-012).
-  - **Abrir por um gesto.** São gestos: o duplo clique e o Enter numa tabela, numa visão ou num script do navegador
-    (RN-TABELA-001 e RN-SCRIPT-003); os itens de abrir, a "Nova consulta" e o "Gerar `SELECT`" dos menus do navegador
+    - na aba de tabela, na Estrutura ou no Diagrama, conectada ou não, o painel da vista, onde o F5 vale (RN-GRADE-012);
+    - na aba de rotina (RN-ROTINA-005), conectada ou não, o painel dela, onde o F5 e o Ctrl+F valem. *Alterada a pedido do
+      dono em 2026-12-28 (seção 47).*
+  - **Abrir por um gesto.** São gestos: o duplo clique e o Enter numa tabela, numa visão, numa rotina ou num script do
+    navegador (RN-TABELA-001, RN-ROTINA-005 e RN-SCRIPT-003); os itens de abrir, a "Nova consulta" e o "Gerar `SELECT`" dos menus do navegador
     (RN-MENU-001); o "Abrir registros" do aviso da importação (RN-IMPORT-020); seguir uma chave estrangeira
     (RN-TABELA-007); o duplo clique numa tabela do diagrama (RN-TABELA-004); o Ctrl+clique no nome de uma tabela no
     editor (RN-LINK-001); a aba que chega de outra janela (RN-ABAS-002 e 003); e as abas que voltam na entrada

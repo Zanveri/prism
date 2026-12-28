@@ -924,7 +924,7 @@ português; espanhol com "tú"):
 - **A chave de um nó é o caminho dele em JSON** (`navKey`, `NavPath`): nome de esquema ou de tabela pode ter barra, aspas e
   espaço, e qualquer separador faria dois caminhos colidirem. Da chave sai o que buscar (`parseNavKey`), sem procurar o nó.
   As linhas de folha (coluna, índice, chave estrangeira, rotina, visão) usam o caminho do pai mais a posição, porque
-  sobrecarga de rotina repete o nome. `NavNode` tem, além do que o brief lista, `badge` (`PK`, `único`), `retryKey` (só na
+  sobrecarga de rotina repete o nome; o que a separa das outras, para a aba dela, vai em `NavNode.routine` (`routineTargetOf`). `NavNode` tem, além do que o brief lista, `badge` (`PK`, `único`), `retryKey` (só na
   linha de erro) e o tipo `loading` (a linha "Carregando…").
 - **A sessão da árvore é um `POST`**, então a consulta dela (`databaseSessionQuery`, chave `["database-session", id]`) nunca
   é invalidada nem refeita enquanto tem dado: refazer abriria uma segunda sessão e deixaria a primeira órfã na API. Ela tem
@@ -2341,6 +2341,25 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   --noSandbox -- --user-data-dir=<descartável>` (o `--` leva o argumento ao Electron, e a pasta de dados fica fora da sua); a conexão de teste
   pode ser criada pela própria página, com `window.prism.getApiConfig()` e um `POST api/user/connections`, e um `location.reload()` a mostra no navegador.
 
+## Aba de uma rotina (RN-ROTINA-005 a 007)
+
+O código e os parâmetros de uma procedure, função ou package. É uma aba da faixa com `routineTarget` (`isRoutineTab`), no molde das do esquema e do banco: tem conexão, mas
+nem editor, nem resultado, nem troca de conexão ou de banco, e não vai ao cofre (`isPersistableTab`). Vai para outra janela com o alvo dela (`tab-transfer.ts`).
+
+- **Abre** (`openRoutineTab`) pelo duplo clique e pelo Enter na linha da árvore, por "Ver código" no menu dela e pelo nome na lista de Rotinas da aba do esquema. **A mesma
+  rotina é a mesma aba** (`isSameRoutine`): vale a assinatura entre sobrecargas, e o identificador só sem ela. A rotina criada de novo muda de identificador: abrir de novo traz a
+  aba à frente e troca o identificador dela.
+- **A consulta** é a `routineQuery` (`table-structure.service.ts`), com a chave dentro da do esquema: o "Atualizar" do esquema a alcança, e o da aba (`refreshRoutine`, também o F5) refaz
+  só ela. A sessão caída é reaberta como na Estrutura.
+- **A tela** (`_components/routine-tab/`): `routine-tab.tsx` tem o cabeçalho, a tabela de parâmetros (a coluna "Padrão" só aparece quando algum o tem) e a frase no lugar do código
+  (`definitionMissing`) ou acima dele (`definitionNote`); `routine-code.tsx` é o editor. A assinatura de agora diferente da do alvo da aba vira o aviso `signatureChanged`.
+- **O editor do código** é um CodeMirror só de leitura com o `viewerExtensions` (`_lib/sql-viewer-extensions.ts`), o mesmo do `SqlViewer`, mais o número das linhas e a busca do editor de
+  consulta: a `SqlEditorFindBar` com `readOnly`, que tira a parte de substituir. O Ctrl+F e o F3 valem no painel inteiro, e não só com o foco no texto (`RoutineCodeHandle`). O texto novo troca
+  só o documento, sem recriar o editor.
+- **O realce** é o do banco (`routineDialectOf`). No PostgreSQL, com o corpo em SQL ou PL/pgSQL, o dialeto perde o texto entre `$$`: com ele, o corpo inteiro sairia pintado de uma cor só.
+- **Conferido no app** (Electron sob Xvfb, PostgreSQL 18): abrir pelos três caminhos, sobrecargas em abas separadas, a busca, o texto que não muda ao digitar nem ao colar, "Abrir numa aba de
+  consulta" sem executar, reconectar, a rotina apagada e a janela estreita. O aviso da assinatura só foi visto no teste.
+
 ## A seleção da grade, o copiar e o menu (seção 37: RN-GRADE-001 a 004, 014 e 015, RN-EDIT-004 e 013 a 016)
 
 A seção 37 da especificação manda; o que segue diz onde ficam as peças e **o contrato que as frentes do "Copiar avançado" e do "Gerar SQL" usam**. Vale nas
@@ -3649,7 +3668,7 @@ não o `CREATE` das colunas do resultado, que a especificação deixou para depo
   gera embaixo do título e a linha da conexão (`connection`: quem liga passa o `ExportConnection` do assistente da exportação, com o ambiente e o cadeado), as
   "Opções" pelo `CheckboxRow` da exportação, os campos "Esquema" e "Tabela" com o motivo de recusa no campo, os avisos no tom de atenção e o lugar do SQL; no
   rodapé, "Fechar" à esquerda, e "Abrir numa aba de consulta" e "Copiar" (o principal), desabilitados até o texto ficar pronto. O texto fica no
-  `SqlViewer` (`sql-viewer.tsx`): um CodeMirror só de leitura (`EditorState.readOnly`, focável, com seleção e Ctrl+C), com o realce do banco, a fonte do
+  `SqlViewer` (`sql-viewer.tsx`): um CodeMirror só de leitura (`viewerExtensions`, o mesmo da aba de uma rotina; focável, com seleção e Ctrl+C), com o realce do banco, a fonte do
   editor e as linhas quebradas na largura (`EditorView.lineWrapping`); o foco começa nele, menos no INSERT da tabela não conhecida, em que ele apareceria no
   meio da digitação do nome. O documento troca a cada opção sem recriar o editor. O bloqueio por inatividade fecha o diálogo pelo Esc (`closeOpenPortals`).
 - **O alvo na tela** (`record-edits.schema.ts` e `record-edits.service.ts`, RN-GRADE-020): `sqlTargetSchema` (cada tabela com `kind`, o que a tela não conhece
