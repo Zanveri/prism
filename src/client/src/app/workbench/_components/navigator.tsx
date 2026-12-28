@@ -19,7 +19,7 @@ import { userEnvironments } from "@/app/connections/_lib/user-environments";
 import { passwordAsked } from "@/app/connections/_lib/user-password";
 import type { NavigatorDensity } from "@/app/settings/_lib/preferences";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
-import { Button, ColumnsIcon, ContextMenu, DatabaseIcon, DiagramIcon, DocumentIcon, DownloadIcon, DuplicateIcon, FolderIcon, FolderMoveIcon, FolderPlusIcon, FormMessage, PencilIcon, PlugIcon, PlusIcon, PowerIcon, RefreshIcon, TableIcon, TrashIcon, UploadIcon, useToast, type ContextMenuItem } from "@/components/ui";
+import { Button, ColumnsIcon, ContextMenu, DatabaseIcon, DiagramIcon, DocumentIcon, DownloadIcon, DuplicateIcon, FolderIcon, FolderMoveIcon, FolderPlusIcon, FormMessage, PencilIcon, PlugIcon, PlusIcon, PowerIcon, RefreshIcon, ReplicateIcon, TableIcon, TrashIcon, UploadIcon, useToast, type ContextMenuItem } from "@/components/ui";
 import { dbeaverAvailable } from "@/lib/api/bridge";
 import { allowRefusal, ApiRequestError, unwrap, type ApiResult } from "@/lib/api/prism-api";
 import { cn } from "@/lib/utils/cn";
@@ -29,7 +29,7 @@ import { connectionReveal } from "../_lib/connection-intent";
 import { credentialsMissingField, isNetworkSecretField } from "../_lib/credentials-missing";
 import { openExportWizard } from "../_lib/data-export/data-exports";
 import { openImportWizard } from "../_lib/data-import/data-imports";
-import { databaseOfKey, databaseSessionKey, databaseSessionQuery, errorCodeOf, errorDriverIdOf, isSessionLost, objectNamesKey, objectNamesQuery, openSessionForSearch, reopenDatabaseSession, treeKey, treePrefixes, treeQuery, type FetchedPath } from "../_lib/database-sessions.service";
+import { databaseNameOf, databaseOfKey, databaseSessionKey, databaseSessionQuery, errorCodeOf, errorDriverIdOf, isSessionLost, objectNamesKey, objectNamesQuery, openSessionForSearch, reopenDatabaseSession, treeKey, treePrefixes, treeQuery, type FetchedPath } from "../_lib/database-sessions.service";
 import { backgroundMenu, ignoresContextMenu, keyActionFor, menuFor, type MenuAction } from "../_lib/navigator-menu";
 import {
   applyCustomOrder,
@@ -57,10 +57,12 @@ import { navigatorMetrics } from "../_lib/navigator-density";
 import { rememberedTreeScroll } from "../_lib/navigator-layout";
 import { importArrived, importRevealOf, revealOf } from "../_lib/navigator-reveal";
 import { indexLevels } from "../_lib/navigator-index";
+import { replicateNodes, replicatesGroupNode, replicatesPathOf, replicateTargetOf, type ReplicatesPath } from "../_lib/navigator-replicates";
 import { cachedTree, fold, loadedLevels, searchTree, type CachedNames, type MatchRange } from "../_lib/navigator-search";
 import { cachedTreeSessions, indexesInScope, nothingFoundShown, searchScope, searchStatusOf, type IndexReport, type SearchRetry } from "../_lib/navigator-search-scope";
 import { refreshesSelection, selectionConnectionId, targetFolderId, toolbarFor, type ToolbarActionId } from "../_lib/navigator-toolbar";
-import { invalidateStructure } from "../_lib/table-structure.service";
+import { supportsReplicates } from "../_lib/replicates";
+import { invalidateStructure, refreshReplicates, replicatesKey, replicatesQuery } from "../_lib/table-structure.service";
 import { refreshKey } from "../_lib/grid-editing";
 import { importedReveal, type TransferRequest } from "../_lib/transfer-requests";
 import { measureRendered, observeRenderedOffset, remeasureRendered } from "../_lib/row-measure";
@@ -115,6 +117,9 @@ function lacksCredentials(treeSession: UseQueryResult): boolean {
 
 const isFetched = (path: NavPath): path is FetchedPath => path.type === "connection" || path.type === "database" || path.type === "objects" || path.type === "tableLevel";
 
+/** RN-REPL-005: o grupo Replicates não tem nível seu na árvore: os filhos dele saem da consulta que ela divide com a aba do banco e a Estrutura (RN-REPL-006). */
+const isReplicates = (path: NavPath): path is ReplicatesPath => path.type === "replicates";
+
 const noKeys: ReadonlySet<string> = new Set();
 const noIndexes: CachedNames[] = [];
 
@@ -140,6 +145,7 @@ const menuIcons: Readonly<Record<string, ReactNode>> = {
   openSchemaDiagram: <DiagramIcon />,
   openDatabase: <DatabaseIcon />,
   openDatabaseDiagram: <DiagramIcon />,
+  openReplicate: <ReplicateIcon />,
   generateSelect: <DocumentIcon />,
   // RN-EXPORT-001: a seta de baixar que o app já tem (a do "Exportar CSV").
   exportData: <DownloadIcon />,
@@ -343,6 +349,9 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   // Tudo espera a sessão da conexão: sem ela não há lista dos bancos, e a conexão não está de pé para abrir a de outro banco.
   const fetched = useQueries({ queries: fetchedPaths.map((path) => treeQuery(path, queryClient, sessionById.get(path.connectionId)?.isSuccess === true)) });
 
+  const replicatesPaths = paths.filter(isReplicates);
+  const replicates = useQueries({ queries: replicatesPaths.map((path) => replicatesQuery(path.connectionId, queryClient, path.database, sessionById.get(path.connectionId)?.isSuccess === true)) });
+
   const defaultScopeIds = new Map<string, string[]>();
   const registerTreeDefaults = (nodes: readonly NavNode[], parentFolderId: string | null) => {
     const fIds = nodes.filter((node) => node.kind === "folder").map((node) => folderIdOfKey(node.key)).filter((id): id is string => id !== null);
@@ -388,10 +397,17 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
           if (path.type === "database") {
             const scopeKey = schemaOrderScopeKey(path.connectionId, path.database);
             defaultScopeIds.set(scopeKey, nodes.map((node) => node.label));
-            return applyCustomOrder(nodes, (node) => node.label, orders[scopeKey]);
+            const schemas = applyCustomOrder(nodes, (node) => node.label, orders[scopeKey]);
+            // RN-REPL-005: só no Informix, e sempre depois dos esquemas, seja qual for a ordem que a pessoa deu a eles.
+            return supportsReplicates(connectionById.get(path.connectionId)?.engine) ? [...schemas, replicatesGroupNode(path)] : schemas;
           }
           return nodes;
         });
+    if (state) levels.set(childrenKey({ key: navKey(path) }), state);
+  });
+  replicatesPaths.forEach((path, index) => {
+    const databaseName = databaseNameOf(queryClient, path.connectionId, path.database) ?? "";
+    const state = levelOf(replicates[index], (info) => replicateNodes(info, path, databaseName));
     if (state) levels.set(childrenKey({ key: navKey(path) }), state);
   });
 
@@ -412,7 +428,7 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   const searched = useMemo(() => {
     if (cache === null) return null;
 
-    const indexed = indexLevels(loadedLevels(tree.levels, cache.cached), scopedIndexes, fold(searchText.trim()));
+    const indexed = indexLevels(loadedLevels(tree.levels, cache.cached, cache.replicates), scopedIndexes, fold(searchText.trim()));
     return { view: searchTree(tree.roots, indexed.levels, searchText, collapsedKeys), cut: indexed.cuts.length > 0, hidden: indexed.hidden };
   }, [cache, tree, searchText, collapsedKeys, scopedIndexes]);
   const search = searched === null ? null : searched.view;
@@ -574,6 +590,14 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   /** A sessão caiu e a API já não a conhece: abre outra para aquele banco da conexão, no lugar de repetir com o id morto (RN-AVISO-003). */
   async function reopen(connectionId: string, database: string | undefined) {
     if (await reopenDatabaseSession(queryClient, connectionId, database)) toast.warning(workbenchCopy.toasts.sessionReopened);
+    // Os replicates são da árvore, mas a consulta deles é da família da Estrutura, que a reabertura não refaz: a que falhou com a sessão morta tenta com a nova.
+    void queryClient.invalidateQueries({ queryKey: replicatesKey(connectionId, database), exact: true });
+  }
+
+  /** "Atualizar" e "Tentar de novo" do grupo Replicates (RN-REPL-006): a mesma consulta da aba do banco e da Estrutura, com a sessão que caiu aberta de novo. */
+  async function renewReplicates({ connectionId, database }: ReplicatesPath) {
+    const { sessionReopened } = await refreshReplicates(queryClient, connectionId, database);
+    if (sessionReopened) toast.warning(workbenchCopy.toasts.sessionReopened);
   }
 
   /** Os bancos cujas sessões caíram, pelos níveis guardados sob estes prefixos que responderam "sessão não encontrada". */
@@ -583,6 +607,7 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
   /** Busca de novo o nível que falhou, sem esperar o nó fechar e abrir. */
   function retry(node: NavNode) {
     const path = parseNavKey(node.retryKey ?? node.key);
+    if (isReplicates(path)) return void renewReplicates(path);
     if (!isFetched(path)) return;
 
     const lost = lostSessionsUnder([treeKey(path)]);
@@ -593,6 +618,9 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
 
   /** "Atualizar": o que está abaixo do nó, nunca a sessão (`treePrefixes`) — salvo a que caiu, que se abre de novo. Na conexão, a lista dos bancos vem de novo. */
   function refresh(node: NavNode) {
+    const replicatesPath = replicatesPathOf(node);
+    if (replicatesPath !== null) return void renewReplicates(replicatesPath);
+
     const path = parseNavKey(node.key);
     const prefixes = treePrefixes(path);
     if (prefixes.length === 0 || path.type === "folder") return;
@@ -603,6 +631,15 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
     for (const queryKey of prefixes) void queryClient.invalidateQueries({ queryKey, predicate: (query) => !lost.has(databaseOfKey(query.queryKey)) });
     // As colunas e as chaves que o autocompletar buscou sozinho estão na família da Estrutura (RN-CONFIG-004): ninguém as mostra, então só a invalidação as faz velhas.
     invalidateStructure(queryClient, path, lost);
+  }
+
+  /** RN-REPL-005: a vista Replicates da aba do banco, com o replicate da linha escolhido. */
+  function openReplicate(node: NavNode) {
+    const target = replicateTargetOf(node);
+    if (target === null) return;
+
+    const name = databaseNameOf(queryClient, target.connectionId, target.database);
+    if (name !== undefined) openDatabaseTab(target.connectionId, { name, view: "replicates", replicate: target.name, ...inDatabase(target.database) });
   }
 
   /** Na tela filtrada, abrir e fechar é só do que se vê: recolher um ancestral não mexe nos nós abertos da árvore (`expanded`). */
@@ -881,6 +918,9 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
         if (dbTarget !== null) openDatabaseTab(dbTarget.connectionId, { name: dbTarget.name, view: action.view, ...inDatabase(dbTarget.database) });
         return;
       }
+      case "openReplicate":
+        openReplicate(node);
+        return;
       case "generateSelect": {
         const engine = target === null ? undefined : connectionById.get(target.connectionId)?.engine;
         if (target !== null && engine !== undefined) openQueryTab(target.connectionId, selectAllSql(engine, target.schema, target.name), target.database);
@@ -1160,6 +1200,7 @@ export function Navigator({ onNewConnection, onEditConnection, onTransfer, onRev
             const target = databaseTargetOf(node);
             if (target !== null) openDatabaseTab(target.connectionId, { name: target.name, ...inDatabase(target.database) });
           }}
+          onOpenReplicate={openReplicate}
           onDisconnect={(node) => {
             const connectionId = ownerConnectionId(node);
             if (connectionId !== null) disconnect(connectionId);
@@ -1263,6 +1304,7 @@ type NavigatorListProps = {
   onOpenTable: (node: NavNode) => void;
   onOpenSchema?: (node: NavNode) => void;
   onOpenDatabase?: (node: NavNode) => void;
+  onOpenReplicate?: (node: NavNode) => void;
   onDisconnect: (node: NavNode) => void;
   /** A ação do menu que uma tecla na linha pede (`keyActionFor`: o F2 do Renomear, RN-NAV-009), executada como se viesse do menu. */
   onKeyAction: (node: NavNode, action: MenuAction) => void;
@@ -1294,7 +1336,7 @@ type NavigatorListProps = {
  * nome leva a escolha e o foco ao item visível que começa por elas (RN-ARVORE-009); só uma linha entra na ordem do Tab. Exportada para o teste do teclado, que
  * a monta com os ganchos simulados.
  */
-export function NavigatorList({ rows, density, open, connectionById, environments, folderColors, readOnlyHints, statuses, checks, onCheckFailure, disconnecting, onToggle, onRetry, onRefresh, onNewQuery, onOpenTable, onOpenSchema, onOpenDatabase, onDisconnect, onKeyAction, onContextMenu, matches, searching, scrollResetKey, selectedKey, onSelect, reveal, orderScopeOfRow, folderParentById, connectionFolderById, onDropPlan, onReorder }: NavigatorListProps) {
+export function NavigatorList({ rows, density, open, connectionById, environments, folderColors, readOnlyHints, statuses, checks, onCheckFailure, disconnecting, onToggle, onRetry, onRefresh, onNewQuery, onOpenTable, onOpenSchema, onOpenDatabase, onOpenReplicate, onDisconnect, onKeyAction, onContextMenu, matches, searching, scrollResetKey, selectedKey, onSelect, reveal, orderScopeOfRow, folderParentById, connectionFolderById, onDropPlan, onReorder }: NavigatorListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const draggedRef = useRef<DraggedNavItem | null>(null);
   const hoverExpandTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1581,6 +1623,10 @@ export function NavigatorList({ rows, density, open, connectionById, environment
       // Enter numa tabela ou visão abre a aba dela (RN-TABELA-001); sem o preventDefault o botão da linha ainda alternaria o nó.
       event.preventDefault();
       onOpenTable(node);
+    } else if (event.key === "Enter" && node.kind === "replicate" && onOpenReplicate !== undefined) {
+      // RN-REPL-005: como na tabela, Enter abre os detalhes do replicate.
+      event.preventDefault();
+      onOpenReplicate(node);
     } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       // A tecla de menu e Shift+F10 (RN-MENU-001): o menu abre no pé da linha, com o foco no primeiro item. O `preventDefault` tira o menu do próprio navegador, mas
       // não basta: a tecla de menu ainda gera um `contextmenu` no keyup (o Shift+F10 não gera), em cima do menu já aberto, e `openMenu` o ignora (`ignoresContextMenu`).
@@ -1681,6 +1727,7 @@ export function NavigatorList({ rows, density, open, connectionById, environment
                   onOpenTable={onOpenTable}
                   onOpenSchema={onOpenSchema}
                   onOpenDatabase={onOpenDatabase}
+                  onOpenReplicate={onOpenReplicate}
                   onContextMenu={(target, point) => onContextMenu(target, point, "menu")}
                   onKeyDown={handleKeyDown}
                   draggable={canDragDrop && orderScopeOfRow !== undefined && orderScopeOfRow(node) !== null}
