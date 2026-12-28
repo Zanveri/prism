@@ -69,7 +69,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
     /// padrão é o texto de `DEFAULT`, como o Db2 o guarda (`'abc'`, `42`, `CURRENT TIMESTAMP`). `GENERATED` diz quem gera o valor: `A` é
     /// "sempre" (a identidade, a coluna calculada e a de data da última alteração da linha) e `D`, "por padrão". A expressão da coluna
     /// calculada está em `TEXT`, que começa por `AS (`: sai só a expressão, sem o `AS` e sem o parêntese que a envolve. RN-CAT-012: quem diz
-    /// que a coluna é identidade é `IDENTITY`, porque a de data da última alteração da linha também pode ser "por padrão".
+    /// que a coluna é identidade é `IDENTITY`, porque a de data da última alteração da linha também pode ser "por padrão". RN-EDIT-025: em `HIDDEN`, `I` é
+    /// a coluna `IMPLICITLY HIDDEN` e `S` a que o próprio Db2 escondeu.
     /// </summary>
     protected override string ColumnsSql => $@"SELECT COLNAME AS column_name,
                                                       {ColumnType} AS column_type,
@@ -81,7 +82,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                                                        END AS default_value,
                                                       CASE GENERATED WHEN 'A' THEN '{ColumnGeneration.Always}' WHEN 'D' THEN '{ColumnGeneration.ByDefault}' END AS generated,
                                                       REMARKS AS comment,
-                                                      CASE IDENTITY WHEN 'Y' THEN 1 ELSE 0 END AS is_identity
+                                                      CASE IDENTITY WHEN 'Y' THEN 1 ELSE 0 END AS is_identity,
+                                                      CASE WHEN HIDDEN IN ('I', 'S') THEN 1 ELSE 0 END AS is_hidden
                                                  FROM SYSCAT.COLUMNS
                                                 WHERE TABSCHEMA = ?
                                                   AND TABNAME = ?
@@ -129,6 +131,20 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                  FROM SYSCAT.TABLES
                 WHERE TABSCHEMA = {(table.Schema is null ? "CURRENT SCHEMA" : "?")}
                   AND TABNAME = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]);
+
+    /// <summary>RN-EDIT-026: o apelido de tabela (`TYPE` `A`), o do esquema e, sem esquema no comando, também o público (`CREATE PUBLIC ALIAS`), que fica em `SYSPUBLIC`.</summary>
+    protected override (string Sql, IReadOnlyList<object> Parameters)? SynonymQuery(EditTableName table)
+        => ($@"SELECT RTRIM(TABSCHEMA),
+                      TABNAME,
+                      RTRIM(BASE_TABSCHEMA),
+                      BASE_TABNAME,
+                      CAST(NULL AS VARCHAR(1)),
+                      CAST(NULL AS VARCHAR(1))
+                 FROM SYSCAT.TABLES
+                WHERE TYPE = 'A'
+                  AND TABNAME = ?
+                  AND {(table.Schema is null ? "TABSCHEMA IN (CURRENT SCHEMA, 'SYSPUBLIC')" : "TABSCHEMA = ?")}
+                ORDER BY CASE TABSCHEMA WHEN 'SYSPUBLIC' THEN 1 ELSE 0 END", table.Schema is null ? [table.Name] : [table.Name, table.Schema]);
 
     /// <summary>RN-EDIT-002: os índices da chave primária (`P`) e os únicos (`U`), que são também os das restrições únicas, sem as colunas de `INCLUDE`.</summary>
     protected override string EditKeysSql => @"SELECT SYSCAT.INDEXES.INDNAME,

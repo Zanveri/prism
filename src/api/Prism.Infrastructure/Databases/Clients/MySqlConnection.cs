@@ -83,6 +83,7 @@ internal sealed class MySqlDatabaseConnection(ConnectionSettings settings, ILogg
     /// <summary>
     /// RN-CAT-001: o MySQL guarda o literal sem aspas (`novo`, `2024-01-01`), e aqui ele sai como se escreve num `CREATE TABLE`. A expressão é marcada em `EXTRA`
     /// (`DEFAULT_GENERATED`, do 8 em diante); no 5.7 a única é o `CURRENT_TIMESTAMP` da data e hora. Num servidor MariaDB, o literal já vem entre aspas.
+    /// RN-EDIT-025: a coluna `INVISIBLE` (do 8.0.23 em diante) também está em `EXTRA`.
     /// </summary>
     protected override string ColumnsSql => $@"SELECT COLUMN_NAME AS column_name,
                                                       COLUMN_TYPE AS column_type,
@@ -98,7 +99,8 @@ internal sealed class MySqlDatabaseConnection(ConnectionSettings settings, ILogg
                                                       CASE WHEN EXTRA LIKE '% GENERATED%' THEN '{ColumnGeneration.Always}'
                                                            WHEN EXTRA LIKE '%auto_increment%' THEN '{ColumnGeneration.ByDefault}'
                                                        END AS generated_by,
-                                                      NULLIF(COLUMN_COMMENT, '') AS column_comment
+                                                      NULLIF(COLUMN_COMMENT, '') AS column_comment,
+                                                      CASE WHEN EXTRA LIKE '%INVISIBLE%' THEN 1 ELSE 0 END AS is_hidden
                                                  FROM information_schema.COLUMNS
                                                 WHERE TABLE_SCHEMA = ?
                                                   AND TABLE_NAME = ?

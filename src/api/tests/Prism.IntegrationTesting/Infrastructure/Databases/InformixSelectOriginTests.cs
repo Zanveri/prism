@@ -33,7 +33,7 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
             CREATE TABLE {_owner}.{Table("la")} (id INTEGER NOT NULL PRIMARY KEY);
             """, new Dictionary<string, byte[]>());
 
-        await RunAsync(
+        await RunAsync([
             $"CREATE TABLE {_owner}.{Table("pedido")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20))",
             $"INSERT INTO {_owner}.{Table("pedido")} VALUES (1, 'aberta')",
             $"CREATE TABLE {_owner}.{Table("replcheck")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20)) WITH REPLCHECK",
@@ -48,7 +48,7 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
             $"CREATE PRIVATE SYNONYM {Table("sinp")} FOR {_owner}.{Table("pedido")}",
             $"CREATE SYNONYM {_owner}.{Table("sinv")} FOR {_owner}.{Table("resumo")}",
             $"CREATE SYNONYM {_owner}.{Table("sinf")} FOR {Other}:{_owner}.{Table("pedido")}",
-            $"CREATE SYNONYM {_owner}.{Table("sins")} FOR {Other}@informix:{_owner}.{Table("la")}");
+            $"CREATE SYNONYM {_owner}.{Table("sins")} FOR {Other}@informix:{_owner}.{Table("la")}"]);
     }
 
     protected override async Task DropAsync()
@@ -98,7 +98,7 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
         var page = await ReadAsync(session, $"SELECT * FROM {name} ORDER BY 1");
         Value(await Service.GetEditTargetAsync(session, page.ResultID!.Value, null, CancellationToken.None));
 
-        var applied = await Service.ApplyEditsAsync(session, page.ResultID.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "paga")]), new EditChange(EEditKind.Delete, 0, ["2"], []), new EditChange(EEditKind.Insert, null, [], [new EditValue(0, "3"), new EditValue(1, "nova")])], CancellationToken.None);
+        var applied = await Service.ApplyEditsAsync(session, page.ResultID.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "paga")]), new EditChange(EEditKind.Delete, 0, ["2"], []), new EditChange(EEditKind.Insert, 0, [], [new EditValue(0, "3"), new EditValue(1, "nova")])], CancellationToken.None);
 
         Assert.That(Value(applied), Is.EqualTo(3));
         Assert.That((await ReadAsync(session, $"SELECT * FROM {name} ORDER BY 1")).Rows, Is.EqualTo(new[] { new[] { "1", "paga" }, ["3", "nova"] }));
@@ -311,7 +311,7 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
         var page = await ReadAsync(session, $"SELECT * FROM {string.Format(from, _owner, Table("vercols"))}");
         Value(await Service.GetEditTargetAsync(session, page.ResultID!.Value, null, CancellationToken.None));
 
-        var applied = await Service.ApplyEditsAsync(session, page.ResultID.Value, [new EditChange(EEditKind.UpdateAll, null, [], [new EditValue(1, "todas")], Rows: 2)], CancellationToken.None);
+        var applied = await Service.ApplyEditsAsync(session, page.ResultID.Value, [new EditChange(EEditKind.UpdateAll, 0, [], [new EditValue(1, "todas")], Rows: 2)], CancellationToken.None);
 
         Assert.That(applied.IsSuccess, Is.True, applied.IsFailure ? applied.Error.Message : null);
         Assert.That((await ReadAsync(session, $"SELECT status FROM {name} ORDER BY id")).Rows.Select(row => row[0]), Is.EqualTo(new[] { "aberta", "todas", "todas" }));
