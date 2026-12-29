@@ -6,7 +6,7 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 
 ## Não lançado
 
-## [0.10.0] - 2026-12-28
+## [0.10.0] - 2026-12-29
 
 A 0.10.0 mostra o código e os parâmetros das procedures e das funções, os replicates do Informix, e conserta o "Gerar SQL", que não funcionava em várias tabelas do Informix.
 
@@ -23,6 +23,10 @@ A 0.10.0 mostra o código e os parâmetros das procedures e das funções, os re
 - **O mesmo em outros bancos:** uma coluna oculta ou um sinônimo também deixava o "Gerar SQL" desabilitado no Db2, MySQL, MariaDB, SQL Server, Oracle e ClickHouse.
 - **Tabela escrita sem aspas no SQL Server, SQLite, DuckDB e ClickHouse:** o nome era trocado para maiúsculas, e o Prism podia não achar a tabela no catálogo.
 - **Rotinas no Firebird:** a lista falhava em todas as versões.
+- **Resultado antigo depois de trocar de banco:** depois de um comando que troca o banco da sessão, como `DATABASE` no Informix, `USE` no SQL Server ou `ATTACH` no SQLite, dava para salvar um resultado guardado na tabela de mesmo nome do outro banco. Agora o Prism não deixa e diz o que fazer, e a edição e o "Gerar SQL" usam sempre a tabela que a consulta leu. Quando ele não tem certeza, o resultado fica só leitura e diz por quê.
+- **Edição no Informix:** a tabela certa é achada também em bancos `MODE ANSI`, e a importação sem cabeçalho não preenche mais as colunas ocultas.
+- **Edição no SQLite:** as tabelas com chave `INTEGER PRIMARY KEY` também se editam.
+- **Procedures e funções numa consulta:** no SQL Server, no Oracle, no Firebird e no MariaDB, o Prism separava o `CREATE` de uma rotina em vários comandos, e no Oracle tirava o `;` do fim, que deixava a rotina inválida.
 
 ## [0.9.0] - 2026-12-25
 
