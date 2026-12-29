@@ -377,7 +377,10 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
 ### 5.4 Árvore de objetos
 
 - **RN-ARVORE-001.** Níveis: pasta › conexão › bancos do servidor (RN-ARVORE-006) › esquemas › Tabelas, Visões e
-  Rotinas (procedimentos e funções) › tabela › Colunas, Índices e Chaves estrangeiras.
+  Rotinas (procedimentos, funções e packages) › tabela › Colunas, Índices e Chaves estrangeiras. A linha de uma
+  rotina mostra a assinatura e o tipo, em texto apagado, e abre a aba dela (RN-ROTINA-005). No Informix, cada banco tem
+  ainda, depois dos esquemas, o grupo Replicates (RN-REPL-005). *Alterada a pedido do dono em 2026-12-28 (seção 47): a
+  rotina só mostrava o tipo e não abria nada, e o grupo Replicates não existia.*
 - **RN-ARVORE-002.** Cada nível é buscado só quando o usuário expande, e fica em memória até ele
   pedir "Atualizar" naquele nó. O índice de nomes da busca (RN-BUSCA-002) não é nível: não enche
   nenhum nível nem abre nó, e o "Atualizar" num nó do banco dele, ou na conexão, faz a busca seguinte
@@ -437,7 +440,13 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
   022), que entrou pela seção 31 (pedido do dono em 2026-10-15; antes ficava para a entrega 2), e o aviso da seleção com
   mais de um comando o aponta, com o atalho.
   Um bloco com `;` no corpo (procedimento, função, gatilho, bloco composto) conta como um
-  comando só. No Db2 e no Informix a API repete a conferência e responde 422
+  comando só, em qualquer das formas em que o banco o escreve: `CREATE PROC`, `CREATE OR ALTER` e `ALTER` no SQL Server,
+  `CREATE [OR REPLACE] PACKAGE` no Oracle e no MariaDB, `CREATE OR ALTER`, `RECREATE` e `ALTER` no Firebird. *Corrigida em
+  2026-12-29, na revisão da seção 47: essas formas contavam como vários comandos.* O bloco acaba no fim do corpo dele, e o
+  que vem depois do `END` é outro comando, menos no SQL Server, em que o resto do lote é o corpo, e no Db2, em que o banco
+  recusa o texto inteiro. O corpo que não se fecha até o fim do texto não é bloco: todo `;` dele separa. *Corrigida em
+  2026-12-29, na revisão da seção 47: um `DROP` ou um `DELETE` depois da rotina passava por parte dela, sem a confirmação de
+  irreversível.* No Db2 e no Informix a API repete a conferência e responde 422
   `MULTIPLE_STATEMENTS_NOT_SUPPORTED`, porque o driver da IBM executaria os comandos um a um
   sem parar no erro.
   Uma declaração de variável (`let`, `const` e a reatribuição, seção 41) é um item como um comando: com o cursor
@@ -454,6 +463,9 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
   declaração termina o comando, e o leitor da tela passou a conhecer o `E'…'`.*
   Cada banco é lido com as regras de texto, nome e comentário dele, as da tabela da RN-PROT-005, na tela e na API; o destaque, o
   autocompletar e o "Formatar SQL" seguem as mesmas. *Alterada a pedido do dono em 2026-12-24.*
+  No Oracle, a linha só com `/` termina o bloco PL/SQL e não vai ao banco, e o `;` do fim do bloco vai, porque faz parte dele.
+  O gatilho que só tem um `CALL` vai sem o `;`, porque com ele o banco o guarda com erro.
+  *Corrigida em 2026-12-29, na revisão da seção 47: o `;` do fim era tirado do bloco, ou ia com o gatilho do `CALL`, e o banco guardava os dois com erro.*
 - **RN-SQL-003.** Qualquer comando SQL é aceito e enviado como está ao banco, sem ser dividido
   nem reescrito. Se o banco não aceita mais de um comando por envio, a recusa é a dele. A
   exceção são os comandos de controle de transação (`BEGIN`, `START TRANSACTION`, `COMMIT`,
@@ -650,7 +662,8 @@ Todas exigem o token de lançamento. Erros no formato `ApiErrorDto` (`applicatio
 | `DELETE api/user/database-sessions/{id}` | 204 | 404 `DATABASE_SESSION_NOT_FOUND` |
 | `GET api/user/database-sessions/{id}/schemas` | 200 lista | 404 `DATABASE_SESSION_NOT_FOUND`; 422 `SQL_EXECUTION_FAILED` |
 | `GET api/user/database-sessions/{id}/object-names` (o índice de nomes da busca, RN-BUSCA-002, seção 42; espera a vez na sessão, como as consultas de catálogo) | 200 `{ schemas: [{ name, isSystem, tables, views }], truncated }` | 404 `DATABASE_SESSION_NOT_FOUND`; 422 `SQL_EXECUTION_FAILED` |
-| `GET .../schemas/{schema}/objects?kind=` | 200 lista (`tables`, `views`, `routines`) | as mesmas, mais 422 `OBJECT_KIND_INVALID` |
+| `GET .../schemas/{schema}/objects?kind=` | 200 lista (`tables`, `views`, `routines`); cada rotina com `signature` e `identifier` (RN-ROTINA-001) | as mesmas, mais 422 `OBJECT_KIND_INVALID` |
+| `GET .../schemas/{schema}/routines/{routine}?kind=&identifier=` (`kind`: `procedure`, `function` ou `package`; `identifier`: o da lista, RN-ROTINA-001) | 200 `{ name, kind, identifier, signature, language, returns, comment, definition, definitionMissing, definitionNote, parameters }` (RN-ROTINA-002 a 004) | as mesmas, mais 404 `ROUTINE_NOT_FOUND` e 422 `ROUTINE_KIND_INVALID` |
 | `GET .../schemas/{schema}/tables/{table}/columns` | 200 lista | as mesmas |
 | `GET .../schemas/{schema}/tables/{table}/indexes` | 200 lista | as mesmas |
 | `GET .../schemas/{schema}/tables/{table}/foreign-keys` | 200 lista | as mesmas |
@@ -661,14 +674,14 @@ Todas exigem o token de lançamento. Erros no formato `ApiErrorDto` (`applicatio
 | `POST .../schemas/{schema}/tables/{table}/values` `{ column, description?, search?, offset?, limit?, total? }` (os valores de uma coluna, RN-VAR-035, seção 41) | 200 `{ kind, values: [{ value, description, truncated }], hasMore, total }` | 404 `DATABASE_SESSION_NOT_FOUND`, `VALUES_TABLE_NOT_FOUND`; 409 `SESSION_BUSY`; 422 `VALUES_INVALID` (no campo), `SQL_EXECUTION_FAILED` |
 | `POST .../schemas/{schema}/tables/{table}/values/check` `{ column, values }` (RN-VAR-035) | 200 `{ missing }` | as mesmas, mais 422 `QUERY_INVALID` nos `values` |
 | `GET api/user/database-sessions/{id}/properties` | 200 lista de `{ name, value }` (RN-CAT-010) | as mesmas |
-| `POST api/user/database-sessions/{id}/queries` `{ sql, pageSize?, filter?, keep?, params? }` (`filter`: RN-GRADE-011; a página leva `filterApplied`; `keep`: os resultados que continuam guardados para a edição, RN-SQL-024; `params`: os valores dos marcadores, RN-VAR-032, seção 41) | 200 página ou linhas afetadas | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `TRANSACTION_FAILED`; 422 `QUERY_INVALID` (SQL vazio; `keep` com mais de 20 resultados ou com uma entrada que não é um identificador; `params` fora da forma, no campo), `QUERY_PARAMETERS_MISMATCH` (os marcadores do texto e os valores não batem), `SQL_EXECUTION_FAILED`, `TRANSACTION_CONTROL_NOT_SUPPORTED`, `COMMAND_NOT_ALLOWED_IN_TRANSACTION`, `MULTIPLE_STATEMENTS_NOT_SUPPORTED` (também com filtro e mais de um comando), `FILTER_INVALID` (RN-GRADE-011: `;`, aspas, comentário ou parênteses sem par, mais de uma ordem; com `params`, um marcador no filtro), `CONNECTION_READ_ONLY` (RN-PROT-002: o comando não é uma leitura) |
+| `POST api/user/database-sessions/{id}/queries` `{ sql, pageSize?, filter?, keep?, params? }` (`filter`: RN-GRADE-011; a página leva `filterApplied`; `keep`: os resultados que continuam guardados para a edição, RN-SQL-024; e `tablesRead` na página, RN-GRADE-020; `params`: os valores dos marcadores, RN-VAR-032, seção 41) | 200 página ou linhas afetadas | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `TRANSACTION_FAILED`; 422 `QUERY_INVALID` (SQL vazio; `keep` com mais de 20 resultados ou com uma entrada que não é um identificador; `params` fora da forma, no campo), `QUERY_PARAMETERS_MISMATCH` (os marcadores do texto e os valores não batem), `SQL_EXECUTION_FAILED`, `TRANSACTION_CONTROL_NOT_SUPPORTED`, `COMMAND_NOT_ALLOWED_IN_TRANSACTION`, `MULTIPLE_STATEMENTS_NOT_SUPPORTED` (também com filtro e mais de um comando), `FILTER_INVALID` (RN-GRADE-011: `;`, aspas, comentário ou parênteses sem par, mais de uma ordem; com `params`, um marcador no filtro), `CONNECTION_READ_ONLY` (RN-PROT-002: o comando não é uma leitura) |
 | `POST .../queries/next` | 200 página | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_OPEN_CURSOR`, `TRANSACTION_FAILED`; 422 `SQL_EXECUTION_FAILED` |
 | `POST .../queries/count` | 200 `{ total }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_QUERY_TO_COUNT`, `TRANSACTION_FAILED`; 422 `SQL_EXECUTION_FAILED` |
 | `POST .../queries/cancel` | 204 | 404 `DATABASE_SESSION_NOT_FOUND` |
 | `POST .../queries/variable` `{ sql, params?, maxRows? }` (a consulta de uma variável, RN-VAR-034, seção 41) | 200 `{ columns, rows, elapsedMs }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `TRANSACTION_FAILED`; 422 `QUERY_INVALID` (no campo), `QUERY_PARAMETERS_MISMATCH`, `MULTIPLE_STATEMENTS_NOT_SUPPORTED`, `VARIABLE_QUERY_NOT_READ`, `VARIABLE_QUERY_TOO_LARGE` (com `reason` e `limit`), `SQL_EXECUTION_FAILED` (com `outcome` quando cancelada) |
 | `POST api/user/database-sessions/{id}/transaction/commit` | 200 `{ transaction, commands }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_OPEN_TRANSACTION`, `TRANSACTION_FAILED`; 422 `SQL_EXECUTION_FAILED` (com `transactionUndone` quando o banco desfez) |
 | `POST api/user/database-sessions/{id}/transaction/rollback` | 200 `{ transaction, commands }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_OPEN_TRANSACTION`; 422 `SQL_EXECUTION_FAILED` (com `transactionUndone`: a conexão caiu, e a transação já estava perdida) |
-| `POST .../queries/edit-target` `{ resultID, catalogSessionID?, purpose? }` (`resultID`: o do resultado atual ou o de um guardado, RN-SQL-024; `purpose`: `edit`, o padrão, ou `sql`, o pedido do "Gerar SQL", RN-GRADE-020, seção 37) | 200 `{ tables, columns, rowOperations, oneAtATime }`, cada tabela com `kind` e `keyColumns` (RN-GRADE-020) | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `RESULT_CHANGED`; 422 `RESULT_NOT_EDITABLE` (com `reason`), `SQL_EXECUTION_FAILED`, `EDIT_INVALID` (`purpose` fora da lista), `CONNECTION_READ_ONLY` (RN-PROT-002; não com `purpose: sql`) |
+| `POST .../queries/edit-target` `{ resultID, catalogSessionID?, purpose? }` (`resultID`: o do resultado atual ou o de um guardado, RN-SQL-024; `purpose`: `edit`, o padrão, ou `sql`, o pedido do "Gerar SQL", RN-GRADE-020, seção 37) | 200 `{ tables, columns, rowOperations, oneAtATime, database? }`, cada tabela com `kind` e `keyColumns`, e `database` quando o resultado foi lido em outro banco que não o da aba (RN-GRADE-020) | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `RESULT_CHANGED`; 422 `RESULT_NOT_EDITABLE` (com `reason`), `SQL_EXECUTION_FAILED`, `EDIT_INVALID` (`purpose` fora da lista), `CONNECTION_READ_ONLY` (RN-PROT-002; não com `purpose: sql`) |
 | `POST .../queries/edits` `{ resultID, changes }` (`resultID`: como no `edit-target`; `changes` pode ter uma `updateAll`, a coluna inteira, RN-EDIT-023, seção 38) | 200 `{ applied, transaction }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `RESULT_CHANGED` (também quando a contagem ou o `UPDATE` da coluna inteira não dá o `rows` confirmado, RN-EDIT-021), `TRANSACTION_FAILED`; 422 `RESULT_NOT_EDITABLE`, `EDIT_INVALID` (com `change` e `column`), `EDIT_ALL_ROWS_NOT_SUPPORTED` (com `change`, `column` e `reason`), `EDIT_ROW_MISMATCH` (com `change` e `rowsAffected`; no Informix sem log, também o da coluna inteira, com `applied`), `SQL_EXECUTION_FAILED` (com `change`, e `outcome` quando cancelado; no Informix sem log, `applied`, e `outcome: unknown` quando a coluna inteira falha no meio), `CONNECTION_READ_ONLY` (RN-PROT-002) |
 | `POST .../queries/edits/preview` `{ resultID, changes }` (`resultID`: como no `edit-target`) | 200 `{ statements: [{ sql, values, note? }], oneAtATime }` (com a coluna inteira, a contagem e o `UPDATE` dela primeiro, cada um com a `note` dele, RN-EDIT-023) | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `RESULT_CHANGED`; 422 `RESULT_NOT_EDITABLE`, `EDIT_INVALID` (com `change` e `column`), `EDIT_ALL_ROWS_NOT_SUPPORTED` (com `change`, `column` e `reason`), `CONNECTION_READ_ONLY` (RN-PROT-002) |
 | `POST .../queries/edits/count` `{ resultID, changes }` (`changes` com só a `updateAll`: a contagem da coluna inteira, antes da pergunta do "Salvar", RN-EDIT-019 e 023, seção 38) | 200 `{ rows, transaction }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `RESULT_CHANGED`, `TRANSACTION_FAILED`; 422 `RESULT_NOT_EDITABLE`, `EDIT_INVALID` (com `change` e `column`), `EDIT_ALL_ROWS_NOT_SUPPORTED` (com `change`, `column` e `reason`), `SQL_EXECUTION_FAILED` (com `outcome` quando cancelada), `CONNECTION_READ_ONLY` (RN-PROT-002) |
@@ -1441,8 +1454,8 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   contexto com o tema do app, com as ações daquele tipo de item. Conexão: conectar ou desconectar, nova consulta,
   atualizar, editar conexão, exportar conexão, copiar nome. Esquema: nova consulta, atualizar, copiar nome. Tabela
   e visão: abrir registros, ver estrutura, ver diagrama, gerar `SELECT` numa consulta nova, exportar dados
-  (RN-EXPORT-001), importar dados (só na tabela, RN-IMPORT-001), copiar nome e copiar nome qualificado. Rotina,
-  coluna, índice e chave: copiar nome. Pasta: as ações que a tela de Conexões já oferece para ela, e exportar as
+  (RN-EXPORT-001), importar dados (só na tabela, RN-IMPORT-001), copiar nome e copiar nome qualificado. Rotina: ver
+  código (RN-ROTINA-005) e copiar nome. Coluna, índice e chave: copiar nome. Pasta: as ações que a tela de Conexões já oferece para ela, e exportar as
   conexões dela, importar conexões nela e importar do DBeaver nela (RN-TRANSF-001). O espaço vazio: nova conexão, nova
   pasta, exportar e importar conexões e importar do DBeaver (RN-NAV-003). O menu tem papel de menu, anda pelas setas, executa com
   Enter, fecha com Esc e com clique fora, e devolve o foco ao item, menos quando a ação abre uma aba: aí o foco vai à
@@ -1450,7 +1463,8 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   em 2026-10-16 (seção 34): entraram exportar e importar conexões. Alterada a pedido do dono em 2026-10-16 (seção 35):
   entrou exportar dados, na tabela e na visão. Alterada a pedido do dono em 2026-10-16 (seção 36): entrou importar
   dados, na tabela. Alterada a pedido do dono em 2026-10-20 (seção 40): entrou importar do DBeaver, na pasta e no
-  espaço vazio. Alterada a pedido do dono em 2026-10-27 (seção 42): a ação que abre uma aba leva o foco a ela.*
+  espaço vazio. Alterada a pedido do dono em 2026-10-27 (seção 42): a ação que abre uma aba leva o foco a ela.
+  Alterada a pedido do dono em 2026-12-28 (seção 47): entrou ver código, na rotina.*
 - **RN-TABELA-001.** Duplo clique (ou Enter) numa tabela ou visão do navegador abre a aba dela,
   uma por tabela: abrir de novo volta para a aba que já existe. Nos dois casos o foco vai para a
   aba: no campo de filtro dos Registros, onde o Ctrl+Espaço completa, ou no painel da Estrutura ou do
@@ -1469,9 +1483,15 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   ClickHouse a barra invertida de dentro do nome vai dobrada, e no BigQuery a crase vai com uma barra na frente. Nos valores do
   filtro, no ClickHouse, no BigQuery e no Databricks, a aspa e a barra invertida também vão com uma barra na frente. *Alterada a
   pedido do dono em 2026-12-24.*
+  O Firebird não tem esquemas: o `PUBLIC` é só o lugar das tabelas dele na árvore, e o banco recusa um comando com ele na
+  frente. Nada do que o Prism escreve o leva: os Registros, o "Salvar" e o "Ver SQL", o "Gerar SQL" (também com "Nomes
+  completos"), a exportação, a cópia e a importação, o DDL da tabela, o "Copiar nome", o diagrama e as sugestões do editor.
+  *Corrigida em 2026-12-29, na revisão da seção 47: o nome da tabela no Firebird.*
 - **RN-TABELA-003.** Estrutura: colunas (nome, tipo, nulo, padrão e chave; RN-CAT-012), chaves estrangeiras
   (nome, colunas, tabela e colunas referenciadas) e índices (nome, colunas, único), pelas três
-  consultas de catálogo que a API já tem. O DDL da tabela fica para depois.
+  consultas de catálogo que a API já tem. O DDL da tabela fica para depois. No Informix, também os
+  replicates que usam a tabela (RN-REPL-008). *Alterada a pedido do dono em 2026-12-28 (seção 47):
+  entraram os replicates.*
 - **RN-TABELA-004.** Diagrama: a tabela e as tabelas que as chaves estrangeiras dela apontam,
   cada uma com as colunas, e uma linha por chave estrangeira ligando as colunas. Dá para rolar e
   ampliar. Duplo clique numa tabela vizinha abre a aba dela. As tabelas que apontam PARA esta
@@ -1639,7 +1659,9 @@ Só da tela:
   - No resultado da consulta e do script, a coluna é link quando vem de uma coluna de uma **tabela** do
     `FROM` (não uma visão, um sinônimo ou o resto, que não têm chave estrangeira no catálogo do Prism) que
     está numa chave estrangeira dessa tabela, comparando a coluna de origem (`baseColumn`) e não o nome que
-    o resultado mostra: o apelido (`AS status`) e a junção (cada coluna da sua tabela) funcionam. A
+    o resultado mostra: o apelido (`AS status`) e a junção (cada coluna da sua tabela) funcionam. A tabela de
+    outro banco do Informix (RN-EDIT-024) não é link: o catálogo das chaves é o do banco da sessão, e
+    responderia pela de mesmo nome dele. *Alterada a pedido do dono em 2026-12-28 (seção 47): a tabela de outro banco.* A
     origem vem do alvo `purpose: sql` (RN-GRADE-020), que a tela pergunta em silêncio quando o resultado
     chega com linhas, com a aba à vista e conectada, e reaproveita enquanto o texto do comando executado, a
     conexão, o banco e as colunas (nome e tipo, na ordem) forem os mesmos: a atualização automática
@@ -1668,10 +1690,11 @@ Só da tela:
   seção só dizia que o Prism não monta o DDL de uma visão.*
 - **RN-TABELA-009.** A Estrutura mostra uma seção por vez, escolhida numa lista lateral dentro
   da própria aba, como no DBeaver: Colunas, Chaves estrangeiras, Índices e DDL (e as que as
-  RN-CAT-004 e 005 acrescentam). Cada entrada da lista diz quantos itens a seção tem; a seção
+  RN-CAT-004 e 005 acrescentam; no Informix, Replicates, antes do DDL, RN-REPL-008). Cada entrada da lista diz quantos itens a seção tem; a seção
   escolhida ocupa toda a largura e a altura da aba, sem dividir espaço com outra, e fica
   lembrada enquanto a aba estiver aberta. A lista anda pelas setas e tem papel de abas. Pedido
-  do dono em 2026-10-12, no lugar dos cartões lado a lado.
+  do dono em 2026-10-12, no lugar dos cartões lado a lado. *Alterada a pedido do dono em 2026-12-28
+  (seção 47): entrou a seção Replicates.*
 
 Com a API (tarefas próprias):
 
@@ -1715,7 +1738,9 @@ Com a API (tarefas próprias):
   o valor não for informado (identidade "por padrão", `SERIAL` do Informix), ou nulo. A
   Estrutura mostra a coluna "Padrão", que também diz se a coluna é identidade ou gerada (RN-CAT-012).
   No MySQL, que guarda o texto e a data sem aspas, o literal sai entre aspas, como se escreve num
-  `CREATE TABLE`; a expressão e o `CURRENT_TIMESTAMP` saem como o banco os guarda.
+  `CREATE TABLE`; a expressão e o `CURRENT_TIMESTAMP` saem como o banco os guarda. Cada coluna traz também
+  `hidden`, verdadeiro na que existe na tabela e o `SELECT *` não traz; as que o Informix cria escondidas não
+  vêm (RN-EDIT-025). *Alterada a pedido do dono em 2026-12-28 (seção 47): entrou o `hidden`.*
 - **RN-CAT-002.** Regras da chave estrangeira: cada chave traz `onDelete` e `onUpdate`, com
   `noAction`, `restrict`, `cascade`, `setNull` ou `setDefault` (nulo quando o banco não
   informa). A Estrutura mostra "Ao excluir" e "Ao atualizar".
@@ -2155,8 +2180,10 @@ Grade de resultado (da aba de consulta e dos Registros da tabela):
     - os seis, com a aba ocupada ("há um comando em andamento na aba", RN-EDIT-014) e enquanto a atualização
       automática lê as linhas de novo ("a atualização automática está lendo as linhas de novo; tente outra vez em um
       instante", RN-GRADE-014);
-    - o "CREATE" numa visão ("pedido é uma visão: o Prism não monta o DDL de visões", RN-TABELA-008), e no que não é
-      tabela nem visão ("pedido não é uma tabela: o Prism só monta o DDL de tabelas").
+    - o "CREATE" numa visão ("pedido é uma visão: o Prism não monta o DDL de visões", RN-TABELA-008), no que não é
+      tabela nem visão ("pedido não é uma tabela: o Prism só monta o DDL de tabelas"), e na tabela de outro banco do
+      Informix ("pedido é de outro banco: abra-a nele para ver o CREATE", RN-EDIT-024). *Alterada a pedido do dono em
+      2026-12-28 (seção 47): a tabela de outro banco e o sinônimo, que gera os cinco comandos (RN-EDIT-026).*
 
     O motivo de um item desabilitado, na dica do item e no lugar do SQL do diálogo, vai como frase: o que é um
     fragmento (a chave, o tipo, a coluna, a aba ocupada) entra em "Indisponível: <motivo>." ("Indisponível: a chave
@@ -2255,7 +2282,9 @@ faz"):
 - **RN-ESQUEMA-002.** Tabelas, Visões e Rotinas listam os objetos do esquema com o que o
   catálogo informa: nome, tipo e, para tabela, a estimativa de linhas e o comentário, quando o
   banco os tem (RN-CAT-009). A lista tem um campo de filtro pelo nome, e o duplo clique numa
-  tabela ou visão abre a aba dela.
+  tabela ou visão abre a aba dela. Nas Rotinas, a assinatura vem ao lado do nome, o tipo vem por
+  extenso, e o clique no nome abre a aba da rotina (RN-ROTINA-005). *Alterada a pedido do dono em
+  2026-12-28 (seção 47): entrou a aba da rotina.*
 - **RN-ESQUEMA-003.** Diagrama do esquema: todas as tabelas do esquema e as chaves estrangeiras
   entre elas, numa disposição automática; a tabela de outro esquema que uma chave aponta aparece
   como referência externa. Cada tabela mostra o nome e as colunas de chave (primária e
@@ -2268,7 +2297,9 @@ faz"):
   conexão, o banco, a versão do servidor, o endereço e o usuário da conexão (nunca a senha), as
   propriedades que o servidor informa (RN-CAT-010) e a lista dos esquemas com a contagem de
   tabelas, visões e rotinas. O duplo clique num esquema da lista abre a aba dele. O duplo
-  clique na CONEXÃO continua conectando e abrindo o nó.
+  clique na CONEXÃO continua conectando e abrindo o nó. No Informix, a aba tem também a vista
+  Replicates (RN-REPL-007). *Alterada a pedido do dono em 2026-12-28 (seção 47): entrou a vista
+  Replicates.*
 - **RN-CAT-008.** Diagrama do esquema: `GET …/schemas/{schema}/diagram` devolve
   `{ tables, foreignKeys }` — cada tabela com o nome e as colunas (nome, tipo, nulo, chave
   primária), e cada chave estrangeira com o nome, a tabela e as colunas de origem, o esquema, a
@@ -2276,7 +2307,9 @@ faz"):
   não uma por tabela.
 - **RN-CAT-009.** A lista de objetos (`…/objects?kind=tables`) ganha `estimatedRows` (a
   estimativa que o próprio banco guarda nas estatísticas, sem contar nada) e `comment`; os dois
-  nulos quando o banco não informa.
+  nulos quando o banco não informa. Em `kind=routines` entram `signature` e `identifier`
+  (RN-ROTINA-001), e a contagem de rotinas da RN-CAT-010 é a do que esta lista mostra. *Alterada a
+  pedido do dono em 2026-12-28 (seção 47): entraram a assinatura e o identificador da rotina.*
 - **RN-CAT-010.** Propriedades do banco: `GET api/user/database-sessions/{id}/properties`
   devolve uma lista de `{ name, value }` com o que cada servidor informa de útil sobre o banco
   conectado (no PostgreSQL, a codificação, a ordenação e o tamanho; no Informix, o modo de log e
@@ -2655,9 +2688,10 @@ até lá, o que depende delas está a provar.
   `FROM`; no Informix também a forma `, OUTER tabela`) são permitidos.
 
   Cada **tabela do `FROM`** é uma tabela que se edita quando: é uma tabela, e não uma visão, visão materializada ou tabela
-  estrangeira; aparece uma vez só no `FROM` (a mesma tabela duas vezes, ou duas tabelas de mesmo nome em esquemas diferentes,
-  ficam só leitura); tem uma chave — chave primária, ou restrição única, ou índice único sem condição e só de colunas, com todas
-  as colunas não nulas; e **essa chave está inteira no resultado**, como colunas daquela tabela (com qualquer apelido).
+  estrangeira; é do banco da sessão, e não escrita com outro na frente (RN-EDIT-024) nem com `ONLY`; aparece uma vez só no
+  `FROM` (a mesma tabela duas vezes, ou duas tabelas de mesmo nome em esquemas diferentes, ficam só leitura); tem uma chave — chave primária, ou restrição única, ou índice único sem condição e só de colunas, com todas
+  as colunas não nulas; e **essa chave está inteira no resultado**, como colunas daquela tabela (com qualquer apelido). A `INTEGER PRIMARY KEY`
+  sozinha do SQLite é o próprio número da linha e nunca é nula, embora o catálogo não o diga: serve de chave.
 
   Uma **coluna** do resultado é editável quando vem de uma tabela que se edita, e não é: calculada no comando (expressão,
   função, constante); gerada sempre pelo banco (identidade "sempre", coluna calculada da tabela; RN-CAT-001); binária; de um
@@ -2673,33 +2707,64 @@ até lá, o que depende delas está a provar.
   "agrupamento", "SELECT ... FOR UPDATE", "subconsulta ou WITH no FROM", "o comando gravou e devolveu linhas", "o Prism não
   conseguiu saber de onde vêm as colunas", "a conexão é somente leitura"), sabidos sem consultar o banco; os de tabela e de coluna na faixa da grade quando a
   pessoa tenta editar e na dica do cabeçalho da coluna ("<tabela> é uma visão", "<tabela> aparece mais de uma vez no
-  comando", "a chave de <tabela> não está inteira no resultado: faltam <colunas>", "<tabela> não tem chave primária nem chave
+  comando", "<tabela> não é uma tabela", "<tabela> é uma tabela temporária da sessão" e "<tabela> não foi achada no banco atual da sessão" (DuckDB),
+  "<tabela> foi escrita com o banco na frente: para editar, abra-a na conexão desse
+  banco", "<tabela> foi lida com ONLY, sem as linhas das subtabelas: para editar, tire o ONLY", "a chave de <tabela> não está inteira no resultado: faltam <colunas>", "<tabela> não tem chave primária nem chave
   única de colunas não nulas", "coluna calculada", "gerada pelo banco", "coluna da chave numa junção", "o Prism ainda não
   edita este tipo neste banco"). *Alterada a pedido do dono em 2026-10-16 (seção 33): entrou "Duplicar linha", e "Linha nova"
-  passou a se chamar "Adicionar linha".*
+  passou a se chamar "Adicionar linha".* *Alterada a pedido do dono em 2026-12-28 (seção 47): entraram a tabela de outro banco do Informix e o `ONLY`,
+  e a chave única com uma coluna oculta do Informix não conta como chave (RN-EDIT-025).* *Corrigida em 2026-12-29, na revisão da seção 47: a
+  `INTEGER PRIMARY KEY` do SQLite serve de chave, e o DuckDB diz por que a tabela temporária e a de outro banco não se editam.*
 - **RN-EDIT-003.** **De onde vem cada coluna.** No **PostgreSQL**, o próprio banco diz, na resposta do comando, de que tabela e
   de que coluna vem cada coluna do resultado (e que ela é calculada, quando não vem de nenhuma); o Prism só guarda isso, e
   descobre os nomes, a chave e o tipo de cada tabela no catálogo (RN-EDIT-010). A leitura do texto do comando entra só para as
   regras do resultado inteiro e para achar a tabela que aparece mais de uma vez. No **Db2 e no Informix**, que não dizem isso
   sem custo, o Prism lê o texto do comando:
-  - o `FROM`: cada tabela, `[esquema.]tabela [[AS] apelido]`, ligada às outras por `JOIN ... ON`, `CROSS JOIN`, vírgula ou, no
-    Informix, `, OUTER tabela`; o `OUTER (...)` com parênteses do Informix, `NATURAL JOIN` e `JOIN ... USING` com `*` deixam o
+  - o `FROM`: cada tabela, `[esquema.]tabela [[AS] apelido]` e, no Informix, também entre parênteses (`(tabela)`), com o dono
+    entre aspas simples (`'dono'.tabela`), com o banco na frente (`banco:tabela`, `banco@servidor:dono.tabela`, RN-EDIT-024) ou
+    com `ONLY (tabela)`; ligada às outras por `JOIN ... ON`, `CROSS JOIN`, vírgula ou, no Informix, `, OUTER tabela`; o `OUTER (...)` com parênteses do Informix, `NATURAL JOIN` e `JOIN ... USING` com `*` deixam o
     resultado inteiro só leitura;
   - a lista do `SELECT`: `*`, `tabela.*` ou `apelido.*`, e `[tabela.]coluna [[AS] nome]`; o que for outra coisa é coluna
-    calculada. O `*` vale as colunas de cada tabela na ordem do catálogo, tabela por tabela, na ordem do `FROM`; a coluna sem
-    tabela é da única tabela do `FROM` que tem uma coluna com esse nome;
+    calculada. O `*` vale as colunas de cada tabela na ordem do catálogo, tabela por tabela, na ordem do `FROM`, sem as ocultas
+    (RN-EDIT-025); a coluna sem tabela é da única tabela do `FROM` que tem uma coluna com esse nome;
   - o resultado tem de bater com essa leitura: o número de colunas e o nome de cada uma, como o banco os devolve (no Db2, o
     nome sem aspas em maiúsculas; no Informix, em minúsculas). Se não bater, o resultado inteiro é só leitura, com o motivo
     "o Prism não conseguiu saber de onde vêm as colunas";
   - a tabela sem esquema é a do esquema atual da sessão da aba (Db2) ou a do dono que o banco resolver (Informix). O "Salvar"
     confere isso na própria sessão da aba antes do primeiro comando; se o esquema atual mudou desde a consulta, nada é
     executado e a tela diz por quê. Numa aba do script que não é a do último comando, outros comandos já rodaram na sessão
-    depois da leitura: o que pode trocar o esquema atual (`SET`, `CALL`, `EXECUTE` e, no Informix, `DATABASE`), executado
-    depois dela, tranca a edição da tabela sem esquema (RN-SQL-024).
+    depois da leitura: o que pode trocar o esquema atual, executado depois dela, tranca a edição da tabela sem esquema, e o que
+    pode trocar o banco atual tranca a de toda tabela sem o banco na frente (RN-SQL-024);
+  - quando a sessão já executou, ANTES da leitura, um comando desses, só ela sabe onde está: logo antes do comando seguinte que
+    lê tabelas, a sessão responde, numa consulta de uma linha, o banco e o esquema atuais (no Informix, o usuário), e eles
+    ficam com o resultado. O catálogo do alvo continua fora dela (RN-EDIT-010), com esse esquema como valor e, se o banco é
+    outro, numa conexão aberta nele: o alvo vem com linhas por ler. "Cancelar" durante essa leitura cancela o comando. Se ela
+    falha, ou se a sessão do Informix está no banco de outro servidor, o comando roda, e o resultado fica só leitura, com "Um
+    comando anterior pode ter trocado o esquema ou o banco atual da sessão, e ela não disse em qual está: o Prism não sabe de
+    que tabela é este resultado. Execute o comando de novo.";
+  - num banco `MODE ANSI` do Informix, o dono escrito sem aspas no `FROM` é o nome em maiúsculas (`vendas.pedido` é a de
+    `VENDAS`), menos o `informix`, o único que o banco não troca, e o entre aspas, duplas ou simples, vale com as letras como
+    foram escritas. O alvo é a tabela que o banco leu.
+    *Corrigida em 2026-12-29, na revisão da seção 47: o lugar da sessão, lido depois de uma troca de esquema ou de
+    banco, e o dono sem aspas no banco `MODE ANSI`.*
 
-  Um sinônimo ou apelido de tabela do Db2 e do Informix no `FROM` não é reconhecido como tabela, e as colunas dele ficam só
-  leitura ("não é uma tabela"). *Alterada a pedido do dono em 2026-10-16 (seção 33): entrou a tabela sem esquema nas abas do
-  script que se editam.*
+  Nos **outros bancos** vale a mesma leitura do texto, com o que cada um tem de seu:
+  - no SQLite, no DuckDB e no SQL Server a tabela, o esquema, o apelido e a coluna se comparam com o catálogo sem diferenciar maiúsculas de
+    minúsculas (nos dois primeiros, só as letras sem acento), também entre aspas, e o alvo leva a grafia do catálogo. A grafia exata vale antes; no SQL
+    Server de collation que diferencia a caixa, com mais de um nome parecido e nenhum exato, não se escolhe, e fica só leitura;
+  - no SQLite, a tabela sem esquema é a temporária, a da `main` ou a do primeiro arquivo anexado (`ATTACH`) que a tem, nessa ordem, como o banco a
+    procura; a escrita com o nome do arquivo é a dele. As três se editam, no arquivo em que estão;
+  - no DuckDB, a tabela sem esquema é a do primeiro esquema do caminho de busca que a tem, no banco atual, e a escrita com o esquema é a dele, no banco
+    atual. A temporária cobre a de mesmo nome, também a escrita com `main`, e não se edita; a de outro banco anexado e a do caminho de busca que passa por
+    mais de um banco também não;
+  - no SQLite e no DuckDB, depois de um comando que muda o que os nomes dizem nesta sessão (RN-SQL-024), quem procura a tabela é a própria sessão
+    (RN-EDIT-010), porque nenhuma outra conexão vê a tabela temporária, o arquivo anexado nem o banco usado.
+
+  Um sinônimo ou apelido de tabela no `FROM` tem as colunas e a chave da tabela por trás dele (RN-EDIT-026), que o "Gerar SQL"
+  usa, e continua só leitura ("não é uma tabela"). *Alterada a pedido do dono em 2026-10-16 (seção 33): entrou a tabela sem esquema nas abas do
+  script que se editam.* *Alterada a pedido do dono em 2026-12-28 (seção 47): entraram o banco na frente, o dono entre aspas simples, os parênteses, o `ONLY`, as
+  colunas ocultas e o sinônimo.* *Corrigida em 2026-12-29, na revisão da seção 47: os nomes no SQLite, no DuckDB e no SQL Server se comparam sem a caixa, e a
+  tabela temporária, a de um arquivo anexado e a do esquema e do banco atuais deixam de ser confundidas com a de mesmo nome da `main`.*
 - **RN-EDIT-004.** **Pendências** (dois passos: "Salvar" e, no Commit manual, Commit). Editar, definir nulo, criar
   linha, duplicar linha e excluir linha não vão ao banco: ficam pendentes na tela e destacados — a célula alterada
   mostra o valor lido riscado ao lado do novo (como no canvas), a linha nova (também a duplicada, RN-EDIT-016) é marcada
@@ -2787,10 +2852,17 @@ até lá, o que depende delas está a provar.
   primeira tentativa de editar um resultado consulta o catálogo uma vez, para todas as tabelas do `FROM` juntas — na
   sessão da árvore daquela conexão, quando ela está aberta, ou numa conexão à parte, com prazo de espera de trava —
   e a resposta vale para aquele resultado; cada "Salvar" consulta de novo, dentro da própria transação
-  (RN-EDIT-005). O "Gerar SQL" e o "Copiar como" do SQL e do DbUnit pedem o mesmo alvo, pela mesma consulta, na
+  (RN-EDIT-005). Só depois de um comando que pode ter trocado o esquema ou o banco atual da sessão há uma consulta a mais, de uma
+  linha e sem tocar em tabela de usuário: a do lugar em que ela está, uma vez, antes do próximo comando que lê tabelas (RN-EDIT-003).
+  *Corrigida em 2026-12-29, na revisão da seção 47: a consulta do lugar da sessão.* O "Gerar SQL" e o "Copiar como" do SQL e do DbUnit pedem o mesmo alvo, pela mesma consulta, na
   primeira vez que precisam dele (RN-GRADE-020), e a resposta serve à edição e a eles, menos a que veio com `purpose:
   sql` numa conexão somente leitura, que não serve à edição (RN-GRADE-006). *Alterada a pedido do dono em
-  2026-10-17 (seção 37): entraram o "Gerar SQL" e o "Copiar como".*
+  2026-10-17 (seção 37): entraram o "Gerar SQL" e o "Copiar como".* O sinônimo pede mais uma leitura do catálogo por
+  passo da cadeia (RN-EDIT-026), e a tabela de outro banco do Informix é lida no catálogo dele, na mesma consulta
+  (RN-EDIT-024). *Alterada a pedido do dono em 2026-12-28 (seção 47): o sinônimo e a tabela de outro banco.* No SQLite e no DuckDB, que rodam no próprio
+  processo, a sessão que já executou um comando que muda o que os nomes dizem nela (RN-SQL-024) procura as tabelas do `FROM` no catálogo dela mesma, logo
+  antes de executar cada consulta, e o alvo sai daí. *Corrigida em 2026-12-29, na revisão da seção 47: a consulta do catálogo na própria sessão do SQLite e do
+  DuckDB.*
 - **RN-EDIT-011.** **Concorrência:** o "Salvar" altera pela chave, sem conferir se outra pessoa mudou a linha depois da leitura,
   como o DBeaver. No Commit manual a linha alterada fica travada pelo banco até o Commit ou o Rollback. A alteração da
   coluna inteira confere só quantas linhas o comando devolve (RN-EDIT-021), e não os valores. *Alterada a pedido do
@@ -3191,6 +3263,8 @@ fechada, assim, ao reabrir já retorna as queries feitas".
     (RN-ARQUIVO-002). *Alterada a pedido do dono em 2026-12-25 (seção 46).*
   - A aba de consulta volta no lugar do resultado dela: a aba do resultado logo depois dela, ou a janela do resultado
     reaberta no tamanho e no lugar lembrados, com a área vazia (RN-ABAS-016).
+  - A aba de uma rotina (RN-ROTINA-005) não é gravada e não volta, como a do esquema e a do banco. *Alterada a pedido do
+    dono em 2026-12-28 (seção 47).*
 
   *Alterada a pedido do dono em 2026-10-20 (seção 39): entrou o lugar do resultado. Alterada a pedido do dono em
   2026-10-20 (seção 41): a aba de execução e os valores das variáveis não voltam.*
@@ -4689,23 +4763,47 @@ de scripts (seção 9). O cofre passa ao formato 4 (RN-SCRIPT-011).
   - O "Salvar" de um guardado toma a vez da sessão como qualquer "Salvar" (409 `SESSION_BUSY`) e fecha
     o cursor do resultado atual (RN-EDIT-009). O resultado atual continua o atual, com o `resultID` e os
     valores completos dele, e os guardados continuam guardados.
-  - A tabela sem esquema no Db2 e no Informix (RN-EDIT-003). O texto de um guardado diz a tabela como
+  - A tabela sem esquema, fora do PostgreSQL (RN-EDIT-003). O texto de um guardado diz a tabela como
     foi escrita, e quem a resolve, na hora de editar, é a sessão: pelo esquema atual dela (Db2) ou pelo
     usuário dela (Informix) naquele momento, e não no da leitura. O driver da IBM não diz o esquema
     atual sem uma consulta (o `CurrentSchema` dele é só o da abertura da conexão), e perguntá-lo a cada
     comando seria a consulta a mais que a RN-EDIT-010 proíbe. Por isso a API conta, na sessão, os
     comandos executados que podem mudar essa resolução: os que começam, depois dos comentários e dos
-    parênteses de abertura (o leitor da RN-PROT-005), por `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`,
+    parênteses de abertura (o leitor da RN-PROT-005), por `USE`, `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`,
     `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`…), `CALL` ou `EXECUTE` (a rotina pode mudá-la por
-    dentro) e, no Informix, `DATABASE`. O guardado que tem uma tabela sem esquema no `FROM` deixa de se
-    editar quando um deles foi executado depois dele: `edit-target`, `edits/preview`, `edits/count` e `edits` respondem
-    409 `RESULT_CHANGED`, sem executar nada, com o detalhe "Um comando executado depois deste resultado
+    dentro); o `ALTER SESSION` do Oracle que diz `CURRENT_SCHEMA` ou `CONTAINER`, o bloco dele, o bloco do Db2 e, em qualquer lugar do envio do SQL
+    Server, o `EXEC` e o que troca o usuário. Não conta o `SET` que mexe em outra coisa: todos no MySQL, no
+    SQL Server e no ClickHouse, e os da espera de trava e do isolamento no Db2 e no Informix. Também não contam o `CALL` do MySQL e do MariaDB, que volta ao
+    banco de quem chamou, nem comando nenhum do Firebird, que não tem esquemas. *Corrigida em 2026-12-29, na revisão da seção 47: o
+    `ALTER SESSION`, o `CALL` e o Firebird.* O guardado
+    que tem uma tabela sem esquema no `FROM` deixa de se editar quando um deles foi executado depois
+    dele: `edit-target`, `edits/preview`, `edits/count` e `edits` respondem 409 `RESULT_CHANGED`, sem executar nada, com o detalhe "Um comando executado depois deste resultado
     (como um SET ou um CALL) pode ter trocado o esquema atual da sessão, e <tabela>, escrita sem
     esquema, pode ser outra tabela agora. Nada foi gravado; escreva o esquema no comando
     (esquema.tabela), ou execute-o de novo." A tabela com o esquema escrito não depende disso. Na
     dúvida, recusa: o script que troca o esquema e volta ao de antes também tranca as abas de antes. O
     resultado atual nunca tem comando depois dele (o comando seguinte o substitui), e o "Salvar" dele
     continua conferindo o esquema na própria sessão (RN-EDIT-003).
+  - O banco atual. O comando que pode trocá-lo tranca TODA tabela sem o banco na frente, também a que tem o
+    esquema escrito: o outro banco pode ter uma tabela de mesmo esquema, mesmo nome, mesmas colunas e mesma
+    chave, e a conferência do "Salvar" não veria a diferença. São eles: no Informix, `DATABASE`, `CREATE
+    DATABASE` (que entra no banco que cria), `CLOSE DATABASE` e `CONNECT`; no SQL Server, `USE` em qualquer
+    lugar do envio; no DuckDB, `USE`, `SET`, `RESET`, `CALL`, `EXECUTE`, `ATTACH`, `DETACH` e o `PRAGMA` do
+    esquema ou do caminho de busca; no SQLite, `ATTACH` e `DETACH`; no Databricks, `USE` e `SET CATALOG`; no Oracle, `ALTER SESSION SET CONTAINER`. No MySQL, no
+    MariaDB e no ClickHouse o banco é o esquema, e o `USE` só tranca o nome sem ele. As mesmas rotas
+    respondem 409 `RESULT_CHANGED`, com "Um comando executado depois deste resultado (como um DATABASE ou
+    um USE) pode ter trocado o banco atual da sessão, e <tabela> pode ser a tabela de outro banco agora,
+    mesmo com o esquema escrito. Nada foi gravado; volte ao banco deste resultado e execute o comando de
+    novo.": escrever o esquema não resolve, e a frase não o manda.
+  - O resultado atual do Informix também é conferido, porque duas ações do Prism podem trocar o banco sem o
+    substituir: o plano de execução de um `DATABASE`, que o executa, e a troca do nível de isolamento, que
+    abre outra ligação, no banco da conexão, e desfaz o `DATABASE` de antes.
+  - A página traz `tablesRead`, a identidade das tabelas que o comando leu: no PostgreSQL, os identificadores
+    que a resposta traz; nos outros, só depois de um comando desses, o banco e o esquema em que a sessão
+    estava (RN-EDIT-003) ou, no SQLite e no DuckDB, as tabelas achadas. A tela, que guarda o alvo do "Gerar
+    SQL" por comando (RN-GRADE-020), pergunta de novo quando ela muda, porque o mesmo texto pode ler outra
+    tabela. *Corrigida em 2026-12-29, na revisão da seção 47: a troca de banco à parte, os comandos de cada
+    banco, o resultado atual e o `tablesRead`.*
   - No PostgreSQL a origem de cada coluna é a tabela pelo identificador interno dela (o OID), que vem
     na resposta do comando, e não pelo nome: o que um guardado edita é sempre a tabela que ele leu. Se o
     nome escrito sem esquema leva agora a outra tabela (um `SET search_path` depois dele), ou se a
@@ -4723,6 +4821,12 @@ de scripts (seção 9). O cofre passa ao formato 4 (RN-SCRIPT-011).
   - *Alterada a pedido do dono em 2026-10-19 (seção 38): a sessão guarda também o texto do comando de cada resultado,
     e a rota da contagem da coluna inteira (`edits/count`) segue as mesmas recusas.*
   - *Alterada a pedido do dono em 2026-10-20 (seção 41): o texto guardado leva os parâmetros das variáveis.*
+  - No SQLite e no DuckDB tranca o mesmo o que cria, altera ou apaga algo temporário, porque a tabela temporária
+    cobre a de mesmo nome. O detalhe deles é outro: "Um comando executado depois deste resultado (como um ATTACH
+    ou um USE) pode ter trocado o que <tabela> quer dizer nesta sessão, e ela pode ser outra tabela agora. Nada
+    foi gravado; execute o comando de novo." Fica de fora, no SQLite, a escrita com `main` ou com `temp`, que
+    são sempre os da sessão. *Corrigida em 2026-12-29, na revisão da seção 47: a tabela com o esquema escrito e
+    a temporária no SQLite e no DuckDB.*
 
 ### Pastas de scripts
 
@@ -7202,7 +7306,9 @@ desenha nada disto (seção 9).
       nome." Duas colunas do arquivo que casam com a mesma da tabela: a primeira fica com ela, e a outra, em "Não
       importar";
     - sem cabeçalho, pela posição: a coluna N do arquivo vai para a coluna N da tabela, na ordem do catálogo; a que
-      cairia numa coluna desabilitada fica em "Não importar";
+      cairia numa coluna desabilitada fica em "Não importar". A coluna oculta (RN-EDIT-025) não conta, como no `SELECT *` de
+      onde esse arquivo costuma sair; pelo nome e na escolha à mão ela recebe valores como as outras. A prévia a marca com
+      `hidden`. *Corrigida em 2026-12-29, na revisão da seção 47: a coluna oculta fora da conta da posição.*
     - a coluna desabilitada nunca é escolhida.
   - Escolher à mão uma coluna da tabela que já recebe outra coluna do arquivo a tira da outra, que passa a "Não
     importar", e a lista diz, com papel de estado: "total deixou de receber Total (R$)." Ao lado de "Mapear pelo
@@ -8344,7 +8450,10 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     - a "Tabela de destino" do SQL e a "Tabela" do DbUnit vêm com a tabela dos Registros, e, no resultado, com a do
       alvo da edição, quando ele diz que o resultado é de uma tabela só (o `tables` com um item só, que não é
       `elsewhere`, qualquer que seja o `kind` e o `editable` dele, e não o `rowOperations`, RN-GRADE-020): assim a
-      visão e a conexão somente leitura também preenchem a tabela. Quando a tela ainda não tem o alvo, o
+      visão e a conexão somente leitura também preenchem a tabela. No SQL, a tabela de outro banco do Informix leva o
+      banco na frente (RN-EDIT-024), enquanto o destino for ela; o DbUnit leva só o nome da tabela, porque o conjunto
+      de dados entra na conexão do teste. *Alterada a pedido do dono em 2026-12-28 (seção 47): o banco na
+      frente da tabela.* Quando a tela ainda não tem o alvo, o
       "Copiar como SQL" e o "Copiar como DbUnit" o pedem antes (RN-GRADE-020), com "Conferindo a tabela deste
       resultado…" na faixa sobre a grade. Sem tabela conhecida (a junção, a união e os outros da RN-GRADE-006), eles
       abrem o "Copiar avançado…" com o formato escolhido e o foco no campo da tabela, que diz "Informe a tabela de
@@ -8424,7 +8533,8 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
 - **RN-GRADE-018.** O diálogo "Gerar SQL", como o "Generated SQL" do DBeaver.
   - O título é "Gerar SQL", e embaixo dele vem o que se gera: o item, a tabela e as linhas, como "UPDATE ·
     estoque.pedido · 3 linhas" ("1 linha"); no CREATE, sem as linhas ("CREATE · estoque.pedido"); no INSERT de uma
-    tabela não conhecida, sem a tabela ("INSERT · 3 linhas"). Ao lado vêm a etiqueta do banco, a conexão e o banco
+    tabela não conhecida, sem a tabela ("INSERT · 3 linhas"). A tabela de outro banco do Informix aparece com ele
+    ("UPDATE · outro:vendas.pedido · 3 linhas", RN-EDIT-024). Ao lado vêm a etiqueta do banco, a conexão e o banco
     de dados, com o ambiente e o cadeado do somente leitura (RN-PASTA-005, RN-PROT-002), como no assistente da
     exportação. É o diálogo grande (760 px).
   - "Opções", uma linha de caixas de marcar, cada uma só nos itens em que vale, que refazem o texto na hora e ficam
@@ -8492,13 +8602,17 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     já rodava trocou as linhas), nada é gerado, e o lugar do SQL diz "O resultado mudou desde a escolha das linhas.
     Escolha as linhas de novo e gere outra vez.".
   - *Alterada a pedido do dono em 2026-10-19 (seção 38): o "Carregando as linhas que faltam…" e as linhas das colunas inteiras.*
+  - *Alterada a pedido do dono em 2026-12-28 (seção 47): o banco na frente da tabela, no cabeçalho.*
 - **RN-GRADE-019.** O texto de cada item.
   - As palavras-chave vão em maiúsculas, os nomes entre aspas duplas (RN-TABELA-002), e há um espaço de cada lado do
     `=`. Cada comando termina em `;`. Sem "SQL compacto", cada cláusula começa uma linha, e uma linha em branco
     separa um comando do seguinte; com ela, cada comando fica numa linha só, sem linha em branco entre eles (menos o
     texto com quebra de linha no PostgreSQL e no Db2, que fica dentro das aspas, como na RN-EXPORT-011, e faz o
     comando ocupar mais de uma linha). O texto não termina em quebra de linha. Com "Nomes completos", a tabela é
-    `"esquema"."tabela"` (no Informix, o esquema é o dono); sem eles, `"tabela"`. O valor vai como está dentro das aspas
+    `"esquema"."tabela"` (no Informix, o esquema é o dono); sem eles, `"tabela"`. A tabela de outro banco do Informix leva
+    o banco na frente nos dois casos (`outro:"vendas"."pedido"`, `outro:"pedido"`, RN-EDIT-024): sem ele, o comando iria
+    para a de mesmo nome do banco da sessão. *Alterada a pedido do dono em 2026-12-28 (seção 47): o banco na frente da
+    tabela.* O valor vai como está dentro das aspas
     do literal, também o Unicode fora do plano básico (emoji, ideogramas) e as marcas de direção, como na exportação em
     SQL (RN-EXPORT-011). Os exemplos abaixo são sem "SQL compacto".
   - "SELECT .. WHERE .. =", um por linha, com a lista das colunas da tabela que estão no resultado, como no DBeaver:
@@ -8615,15 +8729,21 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     ser somente leitura. Só o somente leitura da conexão deixa de recusar: o resultado inteiro só leitura por outro
     motivo (a união, o `DISTINCT`, o comando que gravou e devolveu linhas) continua 422 `RESULT_NOT_EDITABLE`, com o
     `reason`, que o "Gerar SQL" mostra, e o guardado que mudou continua 409 `RESULT_CHANGED` (RN-SQL-024).
+  - O alvo traz `database`, o banco em que o resultado foi lido, quando ele não é o da aba (um `USE` ou um `DATABASE`
+    antes do comando): o cabeçalho do "Gerar SQL" o diz, a aba nova abre nele, o CREATE lê a Estrutura dele, e os links
+    de chave estrangeira do resultado (RN-TABELA-007) levam às tabelas dele. *Corrigida em 2026-12-29, na revisão da
+    seção 47: o banco em que o resultado foi lido.*
   - Cada tabela de `tables` ganha:
-    - `kind`: `table`, `view`, `materializedView`, `foreign`, `other` (o que o catálogo não acha como tabela nem
-      visão, como um sinônimo) ou `elsewhere` (a tabela de uma aba guardada do script que, escrita sem esquema,
+    - `database`: só no Informix, o banco escrito na frente da tabela, já como se escreve num comando (`outro` ou
+      `outro@servidor`, RN-EDIT-024); não vem na tabela do banco da sessão;
+    - `kind`: `table`, `view`, `materializedView`, `foreign`, `other` (o que não é tabela nem visão, como um
+      sinônimo, RN-EDIT-026) ou `elsewhere` (a tabela de uma aba guardada do script que, escrita sem esquema,
       leva agora a outra na sessão, RN-SQL-024), o que o catálogo já diz e o motivo de hoje escreve em palavras
       ("pedido é uma visão");
     - `keyColumns`: os nomes, na tabela, das colunas de uma chave (a primária, ou a restrição ou o índice único de
       colunas não nulas, RN-EDIT-002), na ordem da chave: a que a edição usa, quando ela acha uma; senão, a
       primeira candidata, a primária antes das outras, também quando ela não está toda no resultado. Vazia quando a
-      tabela não tem chave nenhuma ou não é uma tabela.
+      tabela não tem chave nenhuma ou não é uma tabela; no sinônimo, é a da tabela por trás dele (RN-EDIT-026).
 
     `key` continua sendo a posição, no resultado, de cada coluna da chave que a edição usa, e vem vazia quando falta
     uma coluna e também quando a chave tem coluna de um tipo que a edição não converte (o binário, por exemplo, que
@@ -8642,8 +8762,10 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     (RN-EDIT-003): no PostgreSQL, a descrição das linhas já diz a visão e o número da coluna dela (o `TableOID` e o
     número da coluna são os da visão, e não os da tabela de baixo, também na coluna com apelido e na que a visão
     calcula; conferido num PostgreSQL 16 em 2026-10-17, e provado pelo teste de integração da visão nos três
-    bancos); no Db2 e no Informix, pela lista do `SELECT`. No `other`, todas as colunas do resultado são da tabela,
-    sem `baseColumn`, como hoje, e o "Gerar SQL" as usa pelo nome do resultado.
+    bancos); no Db2 e no Informix, pela lista do `SELECT`. No sinônimo, a ligação é a mesma, com as
+    colunas da tabela por trás dele. No `other` que o catálogo não alcança, todas as colunas do resultado são da tabela,
+    sem `baseColumn`, e o "Gerar SQL" as usa pelo nome do resultado. *Alterada a pedido do dono em 2026-12-28 (seção 47): o `database` e o
+    sinônimo.*
   - O log da rota não muda: os IDs e as contagens, nunca os nomes (RN-LOG-001).
 
 ### Rotas e respostas
@@ -12885,9 +13007,11 @@ RN-SCRIPT-003 e a RN-ABAS-001, alteradas no lugar, a citam.
     - na aba de execução (RN-VAR-029), que não tem editor, o resultado, do mesmo jeito;
     - na aba de tabela, na vista Registros, o campo "Filtro e ordem dos registros", com o cursor no fim: ali o
       Ctrl+Espaço completa as colunas e as palavras do filtro (RN-TABELA-011), e dá para escrever o filtro na hora;
-    - na aba de tabela, na Estrutura ou no Diagrama, conectada ou não, o painel da vista, onde o F5 vale (RN-GRADE-012).
-  - **Abrir por um gesto.** São gestos: o duplo clique e o Enter numa tabela, numa visão ou num script do navegador
-    (RN-TABELA-001 e RN-SCRIPT-003); os itens de abrir, a "Nova consulta" e o "Gerar `SELECT`" dos menus do navegador
+    - na aba de tabela, na Estrutura ou no Diagrama, conectada ou não, o painel da vista, onde o F5 vale (RN-GRADE-012);
+    - na aba de rotina (RN-ROTINA-005), conectada ou não, o painel dela, onde o F5 e o Ctrl+F valem. *Alterada a pedido do
+      dono em 2026-12-28 (seção 47).*
+  - **Abrir por um gesto.** São gestos: o duplo clique e o Enter numa tabela, numa visão, numa rotina ou num script do
+    navegador (RN-TABELA-001, RN-ROTINA-005 e RN-SCRIPT-003); os itens de abrir, a "Nova consulta" e o "Gerar `SELECT`" dos menus do navegador
     (RN-MENU-001); o "Abrir registros" do aviso da importação (RN-IMPORT-020); seguir uma chave estrangeira
     (RN-TABELA-007); o duplo clique numa tabela do diagrama (RN-TABELA-004); o Ctrl+clique no nome de uma tabela no
     editor (RN-LINK-001); a aba que chega de outra janela (RN-ABAS-002 e 003); e as abas que voltam na entrada
@@ -13616,3 +13740,251 @@ As regras abaixo foram alteradas no lugar:
 - A collation das colunas fora do PostgreSQL, e a expressão da coluna gerada no MySQL, no MariaDB e no SQLite, que hoje
   aparece como "Gerada pelo banco".
 - O aviso ao salvar as edições da grade e ao executar os comandos do modo Construir.
+
+## 47. Complemento de 2026-12-28, versão 0.10.0: o "Gerar SQL" em todas as tabelas, o código das rotinas e os replicates do Informix
+
+**Pedido do dono em 2026-12-28:** "Adicione no prism a possibilidade de ver os replicates (apenas no informix) e ver as
+procedures de rotinas em todos os bancos que suportam procedures e rotinas. Outra coisa, tem alguma coisa quebrada na geração
+de comandos sql das tabelas. Não consigo gerar o select de jeito nenhum em algumas tabelas."
+
+### 47.1. De onde vêm as colunas: o "Gerar SQL" em todas as tabelas do Informix
+
+**Pedido do dono em 2026-12-28:** no Informix com replicação (Enterprise Replication), o "Gerar SQL" da grade dizia "Só num
+resultado de uma tabela: o Prism não conseguiu saber de onde vêm as colunas." em tabelas comuns. As causas eram quatro: as
+colunas que a replicação acrescenta escondidas, o banco escrito na frente da tabela, as outras formas de escrever a tabela que
+só o Informix tem, e o sinônimo. As três primeiras deixavam o resultado inteiro sem origem; a última, sem as colunas e a chave.
+
+- **RN-EDIT-024.** A tabela de outro banco do Informix e as outras formas dele.
+  - `banco:tabela`, `banco:dono.tabela` e `banco@servidor:dono.tabela` dizem de onde vêm as colunas. O Prism lê as colunas, os
+    tipos e a chave no catálogo DAQUELE banco, na mesma consulta do alvo da edição (RN-EDIT-010), e nunca no da sessão, que
+    pode ter uma tabela de mesmo nome. O nome do banco não pode ser parâmetro num comando: ele entra na consulta com as
+    letras, os dígitos, o `_` e o `$` de um nome simples, ou entre aspas duplas, com a aspa dobrada. O banco pode ter o nome de
+    uma palavra do comando (`order:pedido`, `group@servidor:pedido`): antes do `:` ou do `@servidor:` ela é o nome dele, e não o
+    fim do `FROM`. *Corrigida em 2026-12-29, na revisão da seção 47: o banco com nome de palavra do comando.*
+  - A tabela do alvo traz `database`, o prefixo como se escreve (`outro` ou `outro@servidor`). A tela o põe em todo comando
+    gerado, com e sem "Nomes completos": `UPDATE outro:"vendas"."pedido"`, `UPDATE outro:"pedido"`. O cabeçalho do diálogo
+    diz `outro:vendas.pedido`. O "Copiar como SQL" escreve o mesmo prefixo enquanto a tabela de destino for a do resultado;
+    trocada a tabela ou o esquema no "Copiar avançado…", vai o que a pessoa escreveu, sem ele. O "Copiar como DbUnit" leva só
+    o nome da tabela: o conjunto de dados nomeia a tabela, e o banco é o da conexão em que o teste o carrega.
+  - A edição fica de fora, com "<tabela> foi escrita com o banco na frente: para editar, abra-a na conexão desse banco": a
+    transação, o log e as travas dela são de outro banco. Numa junção com uma tabela da sessão, a da sessão se edita. O
+    "CREATE" fica desabilitado, com "<tabela> é de outro banco: abra-a nele para ver o CREATE". A coluna dela não é link de
+    chave estrangeira (RN-TABELA-007).
+  - Depois de um `DATABASE` ou de um `SET` na mesma sessão, a tabela escrita com o banco na frente é a mesma, e o resultado
+    guardado do script continua valendo para o "Gerar SQL" (RN-SQL-024).
+  - `'dono'.tabela` (o dono entre aspas simples, com as letras como foram escritas) e `(tabela)`, com o apelido dentro ou fora
+    dos parênteses, valem como `dono.tabela` e `tabela`, e se editam. `ONLY (tabela)` diz de onde vêm as colunas e gera os
+    comandos, e fica só leitura, com "<tabela> foi lida com ONLY, sem as linhas das subtabelas: para editar, tire o ONLY": um
+    `UPDATE` na tabela alcançaria as linhas que o resultado não mostra.
+  - Se o outro banco não responde (a conta não tem permissão nele, o servidor está fora, ou ele é ANSI e o da sessão não, que
+    o Informix não deixa ler), não há erro: o resultado fica como antes, sem a origem das colunas do `*`.
+  - Só no Informix. Nos outros bancos, e no nome de três partes do SQL Server (`banco.esquema.tabela`), o resultado continua
+    sem origem, com o motivo de hoje.
+- **RN-EDIT-025.** As colunas que o `SELECT *` não traz.
+  - No Informix, as colunas que o servidor acrescenta escondidas (`WITH REPLCHECK`, `WITH ERKEY`, `WITH VERCOLS`) não existem
+    para o Prism: não aparecem na Estrutura, no autocompletar, no diagrama, na importação, no modo Construir nem no alvo da
+    edição. Antes, o `*` contava uma coluna a mais do que o banco devolvia, e o resultado inteiro ficava sem origem. A chave
+    única que tem uma delas (a do `ERKEY`, ou a que a replicação faz com o `ifx_replcheck`) não serve de chave da edição, porque
+    o resultado não a mostra. A Estrutura continua a listar o índice delas, que existe; o "CREATE" e o modelo do Construir não o
+    escrevem, porque a tabela do texto não tem essas colunas.
+  - Nos outros bancos a coluna oculta é da tabela, e a pessoa a criou assim: `IMPLICITLY HIDDEN` no Db2, `INVISIBLE` no MySQL,
+    no MariaDB e no Oracle, `HIDDEN` (as do período) no SQL Server, `MATERIALIZED`, `ALIAS` e `EPHEMERAL` no ClickHouse. Ela
+    fica na Estrutura, com "Oculta: o SELECT * não a traz" embaixo do tipo, e a API a marca com `hidden` (RN-CAT-001). O `*`
+    da leitura do comando a pula, e a escrita pelo nome (`SELECT p.*, p.segredo`) a acha.
+- **RN-EDIT-026.** O sinônimo e o apelido de tabela.
+  - O sinônimo do Informix, do Oracle e do SQL Server e o apelido (`ALIAS`) do Db2 trazem, no alvo, as colunas e a chave da
+    tabela por trás deles. O sinônimo de um sinônimo é seguido até oito passos; o que volta a um nome já visto para ali. No
+    Informix e no SQL Server ele pode levar a uma tabela de outro banco, e as colunas vêm do catálogo de lá. No Oracle, vale o do esquema atual e, sem
+    ele, o público; o que passa por um link (`DB_LINK`) não é seguido, e o público de mesmo nome não toma o lugar dele. *Corrigida em 2026-12-29, na revisão
+    da seção 47: o sinônimo do Oracle que passa por um link.*
+  - O "Gerar SQL" escreve o `SELECT`, o `INSERT`, o `UPDATE` e o `DELETE` com o nome do SINÔNIMO, como a pessoa consultou, e a
+    condição pela chave da tabela por trás dele. O "CREATE" continua desabilitado ("<nome> não é uma tabela: o Prism só monta o
+    DDL de tabelas").
+  - No Informix, o sinônimo privado é só do dono dele: escrito sem o dono (`beta`, `outro:beta`), vale a tabela, o sinônimo
+    público ou o privado de quem consulta, e nunca o privado de outra pessoa, que o banco também não usa. Escrito com o dono,
+    vale o dele. *Corrigida em 2026-12-29, na revisão da seção 47: o sinônimo privado de outra pessoa.*
+  - A edição não muda: "<nome> não é uma tabela". O `kind` do alvo continua `other`.
+  - O sinônimo que não leva a uma tabela que se leia (a tabela foi apagada, a conta não a vê, o servidor está fora) fica como
+    antes, sem erro: as colunas do resultado são dele, sem a origem.
+  - A importação de dados não o segue: o destino continua sendo uma tabela.
+
+### 47.2. As rotinas: ver o código e os parâmetros de procedures, funções e packages
+
+**Pedido do dono em 2026-12-28:** "ver as procedures de rotinas em todos os bancos que suportam procedures e rotinas". O
+navegador e a aba do esquema listavam as rotinas, sem abrir nada. Agora cada uma tem uma aba, com o tipo, a linguagem, o
+retorno, os parâmetros e o código. Fica de fora: executar a rotina, gerar a chamada, criar e alterar.
+
+- **RN-ROTINA-001.** As rotinas na lista e a rota de uma delas.
+  - A lista (`…/objects?kind=routines`) traz `procedure`, `function` e `package`, com `signature` e `identifier`. A
+    assinatura são os tipos dos parâmetros entre parênteses, como o banco os usa para separar duas rotinas de mesmo nome. O
+    identificador é o do banco: o `oid` no PostgreSQL, o nome específico no Db2, o `procid` no Informix. No DuckDB só há o
+    identificador, porque uma macro de valor e uma de tabela podem ter o mesmo nome. Nos outros bancos o nome e o tipo bastam,
+    e os dois são nulos. No Db2 a assinatura muito comprida sai encurtada: o nome de tipo que passa de 62 bytes acaba em `...`,
+    e depois de 60 parâmetros vem quantos faltam (`, ... +5`). Os parâmetros da aba continuam inteiros. *Corrigida em
+    2026-12-29, na revisão da seção 47: a assinatura comprida demais derrubava a lista inteira do Db2.*
+  - O que entra na lista: as rotinas do usuário. A de dentro de um package é dele, e não aparece sozinha. No Db2 ficam de fora
+    as de um módulo. No ClickHouse as funções valem no servidor inteiro e não têm banco: aparecem no banco da conexão. Antes
+    da versão 21.11 ele não conta quais funções são do usuário, e a lista vem vazia. *Corrigida em 2026-12-29, na revisão da
+    seção 47: a árvore inteira falhava no ClickHouse de antes da 22.9.*
+  - `GET api/user/database-sessions/{id}/schemas/{schema}/routines/{routine}?kind=&identifier=` devolve uma rotina, pela
+    sessão, esperando a vez como o resto do catálogo. Só lê, e vale também na conexão somente leitura.
+  - O tipo que não é um dos três dá 422 `ROUTINE_KIND_INVALID`. A que não existe dá 404 `ROUTINE_NOT_FOUND`. Entre várias de
+    mesmo nome, sem o identificador ou com um que não existe mais, também: a rota não escolhe uma por conta própria. Com uma só
+    de mesmo nome, ela vale, mesmo com outro identificador: é a rotina apagada e criada de novo.
+- **RN-ROTINA-002.** O código (`definition`) é o comando de criação inteiro, sem corte.
+  - PostgreSQL: o do `pg_get_functiondef`. A função de agregação, que ele recusa, sai num `CREATE AGGREGATE` montado do
+    catálogo, e `definitionNote` é `assembled`.
+  - Db2, Informix, MySQL, MariaDB e SQL Server: o texto que o banco guarda, com as linhas e os espaços dele. No Informix em
+    UTF-8, o banco completa com espaços o pedaço em que uma palavra com acento não coube, e o Prism os tira; as frases do
+    `DOCUMENT` vêm uma por linha. *Corrigida em 2026-12-29, na revisão da seção 47: o código do Informix em UTF-8 vinha com
+    espaços a mais, até no meio de um texto.*
+  - Oracle: o `ALL_SOURCE`, com `CREATE OR REPLACE` na frente. O package é a especificação e o corpo, separados por `/`.
+  - MariaDB, no package: a especificação e o corpo, um depois do outro. A procedure ou a função com o mesmo nome de um package
+    mostra o código dela. *Corrigida em 2026-12-29, na revisão da seção 47: ela mostrava o do package.*
+  - ClickHouse: o `CREATE FUNCTION` que o servidor guarda.
+  - Firebird: o banco guarda só o corpo. O Prism monta o `CREATE OR ALTER` com os parâmetros, os tipos e os padrões do
+    catálogo, e `definitionNote` é `assembled`.
+  - DuckDB: o banco guarda a expressão e os nomes dos parâmetros. O Prism monta o `CREATE MACRO`, sem o valor padrão, que o
+    catálogo não conta, e `definitionNote` é `assembledWithoutDefaults`. Ele vai sem `OR REPLACE`, para não trocar a macro por
+    outra sem o padrão.
+  - SQLite não tem rotina. BigQuery e Databricks ainda não conectam (RN-DRIVER-002): entram quando conectarem.
+- **RN-ROTINA-003.** Os parâmetros (`parameters`), na ordem da declaração: posição, nome, tipo, direção e padrão.
+  - A direção é `in`, `out`, `inout`, `variadic` (o último, que recebe quantos valores vierem) ou `return` (uma coluna do que a
+    rotina devolve, numerada à parte). `returns` é o tipo do retorno de uma função.
+  - O que o catálogo do banco não guarda vem nulo, e nada é adivinhado: o padrão no Informix, no SQL Server, no Oracle e no
+    DuckDB, que só aparece no código; o tipo no ClickHouse, e no DuckDB quando a macro não o declara; o nome do
+    parâmetro declarado sem nome.
+- **RN-ROTINA-004.** A rotina sem código diz o motivo (`definitionMissing`), e a aba o mostra no lugar do editor.
+  - `external`: foi escrita fora do banco (C, Java, .NET), e o catálogo só tem o endereço. "O banco não guarda o código desta
+    rotina: ela é um programa externo."
+  - `encrypted`: quem a criou cifrou o código (`WITH ENCRYPTION` no SQL Server, `WRAPPED` no Oracle e no Db2). "O código desta
+    rotina está cifrado no banco, e não há como mostrá-lo."
+  - `noPermission`: "O banco não mostrou o código desta rotina. Esta conta pode não ter permissão para vê-lo."
+  - `notStored`: "O banco não guarda o código desta rotina."
+  - O que se sabe dela (o tipo, os parâmetros, o retorno) aparece do mesmo jeito.
+- **RN-ROTINA-005.** A aba de uma rotina.
+  - Abre pelo duplo clique e pelo Enter na linha dela no navegador, por "Ver código" no menu da linha, antes de "Copiar nome", e
+    pelo clique no nome na lista de Rotinas da aba do esquema.
+  - Uma aba por rotina: abrir de novo volta para a que já existe. É a mesma rotina quando a conexão, o banco, o esquema, o
+    nome, o tipo e a assinatura são os mesmos: a rotina criada de novo, com outro identificador, é a mesma aba. Sem assinatura
+    vale o identificador.
+  - A linha do navegador mostra a assinatura e o tipo em texto apagado; a da lista, a assinatura ao lado do nome.
+  - O título é `esquema.rotina`, com o banco na frente quando ele não é o da conexão. A aba não troca de conexão nem de banco,
+    não tem resultado, vai para outra janela como as outras (RN-ABAS-002) e não é gravada no cofre (RN-ABAS-006).
+- **RN-ROTINA-006.** O que a aba mostra.
+  - No cabeçalho, como na aba do esquema: o banco, o nome com a assinatura, o tipo, a conexão, o banco e o esquema, e o
+    ambiente. Abaixo, a linguagem, o retorno e a descrição, quando o banco os tem.
+  - A tabela de parâmetros: nome, tipo, direção e padrão. Sem parâmetro nenhum, ela não aparece. A coluna do padrão só aparece
+    quando o banco diz o de algum.
+  - O código num editor só de leitura, com o realce do banco, os números das linhas e a fonte do editor (RN-CONFIG-008). No
+    PostgreSQL, o corpo em SQL e em PL/pgSQL também ganha o realce, em vez de ser pintado como um texto só.
+  - Ctrl+F abre a busca do editor de consulta, sem a parte de substituir, de qualquer ponto da aba. F3 e Shift+F3 andam nos
+    achados, e Esc fecha.
+  - O código montado pelo Prism (`definitionNote`) diz isso numa linha acima do editor.
+  - Carregando, com erro e desconectada, a aba é como a do esquema: a mensagem do banco com "Tentar de novo", e o clique que
+    reconecta.
+- **RN-ROTINA-007.** O que a aba faz.
+  - "Copiar código" leva o código inteiro, e avisa.
+  - "Abrir numa aba de consulta" abre uma consulta nova na mesma conexão e no mesmo banco, com o código já
+    selecionado. Nada é executado. O corpo tem `;`, e sem a seleção o Ctrl+Enter mandaria só o começo dele (RN-SQL-002), que
+    alguns bancos gravam por cima da rotina boa. O código inteiro selecionado é um comando só (RN-SQL-001), e volta ao banco como saiu; no Oracle, o package são dois
+    comandos, separados pela linha com `/`, e vão pelo "Executar script". *Corrigida em 2026-12-29, na revisão da seção 47:
+    no SQL Server, no Oracle, no Firebird e no MariaDB o código era recusado como mais de um comando, ou chegava ao Oracle
+    sem o `;` do fim, que deixava a rotina inválida.*
+  - "Atualizar" (F5) busca de novo a rotina, e só ela. O "Atualizar" da aba do esquema a busca também.
+  - Se a rotina de agora tem outra assinatura, a aba avisa: "A rotina mudou no banco depois que esta aba abriu. Agora ela é
+    (...)."
+  - Sem código, os dois primeiros ficam desabilitados.
+
+**Corrigido no caminho:** no Firebird a lista de rotinas falhava em todas as versões, e a rotina de dentro de um package
+aparecia como se fosse solta.
+
+### 47.3. Os replicates do Informix
+
+**Pedido do dono em 2026-12-28:** ver no Prism os replicates (a Enterprise Replication, o que o `cdr list replicate` mostra),
+só no Informix. É só ver: nada se cria, se inicia, se para nem se suspende.
+
+- **RN-REPL-001.** `GET api/user/database-sessions/{id}/replicates` devolve `{ configured, databaseLogged, running,
+  server, replicates }`: se o servidor usa replicação, se o banco da sessão tem log, se a replicação está no ar, o nome do
+  grupo deste servidor nela (nulo quando o banco não o diz) e a lista dos replicates do SERVIDOR, em ordem de nome, com os
+  participantes de cada um.
+  - A leitura é do catálogo do próprio Informix (`sysmaster` e `syscdr`), numa vez só da sessão, sem o comando `cdr` e sem
+    acesso ao sistema do servidor.
+  - O servidor sem replicação não é erro: `configured` falso e a lista vazia.
+  - A replicação parada (o `cdr stop`, ou o servidor que subiu sem ligá-la) também não: os replicates, os participantes e o
+    `SELECT` vêm da definição, que continua lá, e `running` é falso. A vista da aba do banco e a seção da Estrutura avisam: "A
+    replicação está parada neste servidor: nada é enviado nem recebido. O que aparece aqui é a definição de cada
+    replicate.", e na árvore a primeira linha do grupo diz "A replicação está parada neste servidor.".
+  - Só no Informix. Nos outros bancos a rota recusa com 422 `SQL_EXECUTION_FAILED`, sem ir ao banco, e a tela não a
+    oferece.
+  - Os replicates internos do Informix (os que ele cria para a própria replicação, com nome em `_ifx_`) não aparecem.
+- **RN-REPL-002.** O que se vê de cada replicate, por extenso:
+  - **Estado**: Ativo, Inativo, Suspenso, Definição falhou, Exclusão pendente, Em repouso ou Só no catálogo.
+  - **Tipo**: Mestre, Comum ou "Sombra de" outro replicate.
+  - **Conflito**: "Sempre aplica", "Pela data e hora", "Ignora a alteração em conflito", "A exclusão vence" ou "Pela
+    rotina" tal. Com uma segunda regra, as duas: "Pela data e hora; no empate: pela rotina regra_cliente". O escopo é "A
+    transação inteira" ou "Linha a linha".
+  - **Frequência**: "Imediata", "A cada 30 minutos", "Todo dia às 20:15", "Toda segunda-feira às 08:00" ou "Todo dia 31 do
+    mês às 23:59".
+  - Se guarda em arquivo as transações (ATS) e as linhas (RIS) recusadas, se dispara os gatilhos no destino, se envia a
+    linha inteira, os conjuntos de que faz parte, quando foi criado e alterado (no relógio do servidor) e o identificador.
+  - De cada **participante**: o servidor, o estado, o modo ("Envia e recebe", "Só recebe" ou "Só envia"), a tabela com o
+    banco e o dono, com que usuário as alterações são aplicadas e o `SELECT` do replicate naquele servidor, inteiro.
+  - A API manda os códigos como o banco os guarda, e quem os escreve por extenso é a tela. Um código que o Prism não
+    conhece aparece como veio.
+- **RN-REPL-003.** A conta comum, sem ser a `informix`, vê a mesma coisa. O que o banco recusar além da lista e dos
+  participantes (o grupo deste servidor, as datas, o `SELECT` e os conjuntos) vem nulo, a tela diz "O banco não informou", e
+  o resto continua. A recusa da lista ou dos participantes é a falha da leitura, com a mensagem do banco.
+- **RN-REPL-004.** O Informix só deixa ler os replicates a partir de um banco com log. Num banco sem log a rota responde
+  `databaseLogged` falso, sem tentar, e a tela diz "Este banco não tem log, e o Informix só mostra os replicates a partir de
+  um banco com log.".
+- **RN-REPL-005.** Na árvore, cada banco do Informix tem o grupo "Replicates" depois dos esquemas, com a contagem quando
+  aberto. Ele mostra os replicates com um participante naquele banco deste servidor, pelo nome, com o estado ao lado.
+  - O catálogo traz também os replicates entre outros servidores, que podem ter um banco de mesmo nome: esses só aparecem em
+    "Todos do servidor" (RN-REPL-007). Quando o banco não diz qual é este servidor, contam os participantes de todos.
+  - O estado que não é Ativo leva um sinal de atenção além da cor.
+  - Sem nada para mostrar, uma linha diz por quê: "Nenhum replicate neste banco.", "Este servidor não usa replicação
+    (Enterprise Replication)." ou a frase do banco sem log. A falha aparece no grupo, com "Tentar de novo" (RN-ARVORE-005).
+  - O duplo clique, o Enter e o "Ver detalhes" do menu abrem a aba do banco na vista Replicates, com aquele escolhido. O menu
+    tem também "Atualizar" e "Copiar nome".
+  - A busca do navegador acha o replicate que já foi carregado (RN-BUSCA-001). Ela não vai ao banco por ele.
+- **RN-REPL-006.** A leitura é uma só por banco aberto, a mesma para a árvore, a aba do banco e a Estrutura das tabelas, e
+  fica guardada até o "Atualizar" de uma das três, que a renova para todas, ou até "Desconectar". A sessão que caiu abre de
+  novo no "Atualizar" e no "Tentar de novo" (RN-AVISO-003).
+- **RN-REPL-007.** A aba do banco do Informix ganha a vista "Replicates": uma tabela com nome, estado, tabela, servidores,
+  conflito, frequência e tipo, o filtro por texto (nome, tabela, servidor e estado, sem diferenciar maiúsculas nem acentos), a
+  escolha entre "Deste banco" (o padrão) e "Todos do servidor" e, embaixo, o detalhe do escolhido, com tudo da RN-REPL-002.
+  - O `SELECT` de cada participante aparece com o realce do SQL e o botão "Copiar".
+  - O escolhido continua à mostra com o filtro ou a escolha escondendo a linha dele, e fica lembrado enquanto a aba estiver
+    aberta, também quando ela vai para outra janela.
+  - "Atualizar" e o F5 buscam de novo (RN-GRADE-012).
+- **RN-REPL-008.** A Estrutura de uma tabela do Informix ganha a seção "Replicates", antes do DDL, com os replicates
+  daquela tabela (este servidor, o banco, o dono e o nome dela no mesmo participante, RN-REPL-005), o estado e os
+  servidores. O clique no nome abre a aba do banco na vista Replicates, com ele escolhido. Sem nenhum: "Nenhum replicate
+  usa esta tabela.". Nos outros bancos a Estrutura fica como era.
+
+### 47.4. O que muda nas regras existentes
+
+As regras abaixo foram alteradas no lugar:
+
+- **RN-EDIT-002 e 003**: a tabela de outro banco, o `ONLY`, os parênteses, o dono entre aspas simples, as colunas ocultas e o
+  sinônimo na leitura do comando.
+- **RN-EDIT-010**: o sinônimo e a tabela de outro banco na consulta do catálogo.
+- **RN-GRADE-006, 016 e 018 a 020**: o `database` do alvo, o prefixo em todo comando, o motivo do "CREATE" e o sinônimo.
+- **RN-TABELA-007**: a tabela de outro banco não é link.
+- **RN-CAT-001**: o `hidden`.
+- **RN-ARVORE-001**: a linha de uma rotina, que abre a aba dela, e o grupo Replicates.
+- **RN-ESQUEMA-002, RN-CAT-009 e RN-MENU-001**: a assinatura das rotinas, os packages e o "Ver código".
+- **RN-ABAS-006 e 019**: a aba de uma rotina não volta na próxima entrada, e o foco nela.
+- **RN-BANCO-001**: a vista Replicates da aba do banco.
+- **RN-TABELA-003 e 009**: a seção Replicates da Estrutura.
+- **Seção 6**: as rotas novas.
+
+### 47.5. Fica para depois
+
+- Executar a rotina e gerar a chamada; as rotinas dos módulos do Db2; as de dentro de um package uma a uma; a aba de rotina na
+  volta das abas; e as rotinas do BigQuery e do Databricks, que ainda não conectam.
+- Criar, iniciar, parar e suspender um replicate; os conjuntos de replicates numa lista própria; a fila e a latência da
+  replicação; e os replicates no modo Construir.
+- O nome de três partes do SQL Server (`banco.esquema.tabela`) no "Gerar SQL".
+- As colunas de `outro:pedido p` no autocompletar.

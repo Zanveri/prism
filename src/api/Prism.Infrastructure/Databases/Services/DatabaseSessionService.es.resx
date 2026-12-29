@@ -48,6 +48,15 @@
   <data name="SchemaMayHaveChanged" xml:space="preserve">
     <value>Una sentencia ejecutada después de este resultado (como un SET o un CALL) puede haber cambiado el esquema actual de la sesión, y {0}, escrita sin esquema, puede ser otra tabla ahora. No se escribió nada; escribe el esquema en la sentencia (esquema.tabla), o ejecútala de nuevo.</value>
   </data>
+  <data name="DatabaseMayHaveChanged" xml:space="preserve">
+    <value>Una sentencia ejecutada después de este resultado (como un DATABASE o un USE) puede haber cambiado la base de datos actual de la sesión, y {0} puede ser la tabla de otra base de datos ahora, incluso con el esquema escrito. No se escribió nada; vuelve a la base de datos de este resultado y ejecuta la sentencia de nuevo.</value>
+  </data>
+  <data name="PlaceUnknown" xml:space="preserve">
+    <value>Un comando anterior puede haber cambiado el esquema o la base actual de la sesión, y ella no dijo en cuál está: Prism no sabe de qué tabla es este resultado. Ejecute el comando de nuevo.</value>
+  </data>
+  <data name="NameMayHaveChanged" xml:space="preserve">
+    <value>Una sentencia ejecutada después de este resultado (como un ATTACH o un USE) puede haber cambiado lo que {0} significa en esta sesión, y puede ser otra tabla ahora. No se escribió nada; ejecuta la sentencia de nuevo.</value>
+  </data>
   <data name="ReadsAnotherTable" xml:space="preserve">
     <value>La sentencia ahora lee otra tabla ({0}.{1}, y no {2}.{3}): el esquema actual de la sesión cambió desde la consulta. No se escribió nada; ejecuta la sentencia de nuevo.</value>
   </data>
@@ -80,5 +89,8 @@
   </data>
   <data name="PermissionsNotSupported" xml:space="preserve">
     <value>Los permisos de tabla solo están disponibles para PostgreSQL.</value>
+  </data>
+  <data name="ReplicatesNotSupported" xml:space="preserve">
+    <value>Los replicates solo existen en Informix.</value>
   </data>
 </root>

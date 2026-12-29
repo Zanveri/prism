@@ -63,7 +63,7 @@ internal sealed class StartCopyHandler(IConnectionQueries connectionQueries, IVa
 
         var parameters = QueryParameterRules.Read(source.Params);
         var sql = source.Kind == "table"
-            ? ExportSql.Table(source.Schema!, source.Table!, columns.OrderBy(column => column.Position).Select(column => column.Name!))
+            ? ExportSql.Table(source.Schema!, source.Table!, columns.OrderBy(column => column.Position).Select(column => column.Name!), sourceRecord.Value.Engine)
             : ExportSql.Query(source.Sql!, source.Filter, sourceRecord.Value.Engine, parameters.Count > 0);
         if (sql.IsFailure)
             return Result.Failure<TransferStartedDto, ApiErrorDto>(TransferJobErrors.From(sql.Error));

@@ -3,7 +3,7 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { unwrap, type ApiResult } from "@/lib/api/prism-api";
 
 import { forgetFailedLists } from "./catalog-fetch-failures";
-import type { DatabaseObject, DatabaseProperty, DatabaseSchema, SchemaDiagram } from "./database-sessions.schema";
+import type { DatabaseObject, DatabaseProperty, DatabaseSchema, Routine, SchemaDiagram } from "./database-sessions.schema";
 import {
   databaseMark,
   databaseOfKey,
@@ -15,16 +15,21 @@ import {
   getIndexes,
   getObjects,
   getReferencedBy,
+  getReplicates,
+  getRoutine,
   getSchemaDiagram,
   getSchemas,
   getTableChecks,
   getTablePermissions,
   getViewDefinition,
   isSessionLost,
+  keepUntilRefreshed,
   keepUntilRefreshedOrUnused,
   reopenDatabaseSession,
 } from "./database-sessions.service";
 import type { NavPath, ObjectsKind } from "./navigator-model";
+import type { ReplicatesInfo } from "./replicates.schema";
+import type { RoutineTarget } from "./workbench-model";
 
 /**
  * As colunas, as chaves estrangeiras e os índices de uma tabela, como a Estrutura e o Diagrama os
@@ -53,9 +58,27 @@ export const schemaDiagramKey = (connectionId: string, schema: string, database?
 
 export const schemaObjectsKey = (connectionId: string, schema: string, kind: ObjectsKind, database?: string) => [...schemaPrefix(connectionId, schema, database), { schemaObjects: kind }] as const;
 
+export const routineKey = (connectionId: string, { schema, name, kind, identifier }: RoutineTarget, database?: string) => [...schemaPrefix(connectionId, schema, database), { routine: { name, kind, identifier } }] as const;
+
 export const databaseSchemasKey = (connectionId: string, database?: string) => ["table-structure", connectionId, ...databaseMark(database), { databaseView: "schemas" as const }] as const;
 
 export const databasePropertiesKey = (connectionId: string, database?: string) => ["table-structure", connectionId, ...databaseMark(database), { databaseView: "properties" as const }] as const;
+
+/**
+ * RN-REPL-006: os replicates do servidor, como a sessão de um banco os leu. É uma consulta só, da árvore, da aba do banco e da Estrutura das tabelas. O servidor é o
+ * mesmo para todos os bancos da conexão, mas cada banco tem a sessão dele, e a que está num banco sem log não os lê (RN-REPL-004).
+ */
+export const replicatesKey = (connectionId: string, database?: string) => ["table-structure", connectionId, ...databaseMark(database), { databaseView: "replicates" as const }] as const;
+
+/** A conexão e o banco de uma chave de replicates (o inverso de `replicatesKey`), ou `null` se a chave é de outra coisa. */
+export function replicatesOfKey(queryKey: readonly unknown[]): { connectionId: string; database?: string } | null {
+  const [root, connectionId] = queryKey;
+  const view = queryKey.at(-1);
+  if (root !== "table-structure" || typeof connectionId !== "string" || typeof view !== "object" || view === null || !("databaseView" in view) || view.databaseView !== "replicates") return null;
+
+  const database = databaseOfKey(queryKey);
+  return { connectionId, ...(database === undefined ? {} : { database }) };
+}
 
 /** O que "Atualizar" invalida em um prefixo: o prefixo e, quando o prefixo sozinho pega mais do que o nó, o que filtra. */
 export type StructureScope = { queryKey: readonly unknown[]; predicate?: (query: { queryKey: readonly unknown[] }) => boolean };
@@ -75,6 +98,8 @@ export function structureScopes(path: NavPath): readonly StructureScope[] {
       return [{ queryKey: ["table-structure", path.connectionId] }];
     case "database":
       return [path.database === undefined ? { queryKey: ["table-structure", path.connectionId], predicate: (query) => databaseOfKey(query.queryKey) === undefined } : { queryKey: ["table-structure", path.connectionId, ...databaseMark(path.database)] }];
+    case "replicates":
+      return [{ queryKey: replicatesKey(path.connectionId, path.database) }];
     case "schema":
       return [{ queryKey: ["table-structure", path.connectionId, ...databaseMark(path.database), path.schema] }];
     case "table":
@@ -159,6 +184,19 @@ export function schemaObjectsQuery(connectionId: string, schema: string, kind: O
   });
 }
 
+/** RN-ROTINA-005: o código e os parâmetros de uma rotina, na família da Estrutura. */
+export function routineQuery(connectionId: string, routine: RoutineTarget, queryClient: QueryClient, enabled = true, database?: string) {
+  return queryOptions({
+    queryKey: routineKey(connectionId, routine, database),
+    queryFn: async (): Promise<Routine> => {
+      const { id } = await queryClient.ensureQueryData(databaseSessionQuery(connectionId, database));
+      return unwrap(await getRoutine(id, routine));
+    },
+    enabled,
+    ...keepUntilRefreshedOrUnused,
+  });
+}
+
 /** RN-BANCO-001 e RN-CAT-010: os esquemas do banco com contagens de tabelas, visões e rotinas, na família da Estrutura. */
 export function databaseSchemasQuery(connectionId: string, queryClient: QueryClient, database?: string, enabled = true) {
   return queryOptions({
@@ -182,6 +220,22 @@ export function databasePropertiesQuery(connectionId: string, queryClient: Query
     },
     enabled,
     ...keepUntilRefreshedOrUnused,
+  });
+}
+
+/**
+ * RN-REPL-001: os replicates do servidor do Informix, com os participantes e o estado de cada um. Em outro banco a API recusa: quem chama confere antes
+ * (`supportsReplicates`). Fica em memória como um nível da árvore, até o "Atualizar" (RN-ARVORE-002) ou o "Desconectar" (`purgeDisconnectedCaches`).
+ */
+export function replicatesQuery(connectionId: string, queryClient: QueryClient, database?: string, enabled = true) {
+  return queryOptions({
+    queryKey: replicatesKey(connectionId, database),
+    queryFn: async (): Promise<ReplicatesInfo> => {
+      const { id } = await queryClient.ensureQueryData(databaseSessionQuery(connectionId, database));
+      return unwrap(await getReplicates(id));
+    },
+    enabled,
+    ...keepUntilRefreshed,
   });
 }
 
@@ -213,13 +267,16 @@ type TableName = { schema: string; name: string };
 export async function refreshStructure(queryClient: QueryClient, connectionId: string, tables: readonly TableName[], database?: string): Promise<{ sessionReopened: boolean }> {
   // A pessoa mandou refazer: as listas que o autocompletar não conseguiu buscar voltam a ser tentadas.
   forgetFailedLists(queryClient, connectionId);
+  // RN-REPL-008: os replicates são do servidor, e não da tabela, mas a seção deles é da Estrutura. Só com alguém mostrando-os: sem o Informix, não há consulta.
+  const replicates = { queryKey: replicatesKey(connectionId, database), type: "active" } as const;
   const keys = tables.map((table) => structurePrefix(connectionId, table.schema, table.name, database));
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
   // Só conta o erro do que o `refetchQueries` refaz: o da consulta desligada (o código da visão com a seção escondida) ficaria, e cada "Atualizar" abriria outra sessão.
-  const lost = () => keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey }).some((query) => !query.isDisabled() && isSessionLost(query.state.error)));
+  const lost = () => [...keys.map((queryKey) => ({ queryKey })), replicates].some((filters) => queryClient.getQueryCache().findAll(filters).some((query) => !query.isDisabled() && isSessionLost(query.state.error)));
   const refetch = () =>
     Promise.all([
       ...keys.map((queryKey) => queryClient.refetchQueries({ queryKey })),
+      queryClient.refetchQueries(replicates),
       ...tables.map((table) => queryClient.refetchQueries({ queryKey: ["plugin-table-enrichment", connectionId, ...databaseMark(database), table.schema, table.name] })),
       ...tables.map((table) => queryClient.refetchQueries({ queryKey: ["internal-table-description", connectionId, ...databaseMark(database), table.name.trim().toLowerCase()] })),
     ]);
@@ -244,9 +301,17 @@ export async function refreshStructure(queryClient: QueryClient, connectionId: s
 }
 
 /** "Atualizar" e "Tentar de novo" de uma aba de Esquema: invalida e refaz tudo sob o esquema, recuperando sessão caída como em `refreshStructure`. */
-export async function refreshSchema(queryClient: QueryClient, connectionId: string, schema: string, database?: string): Promise<{ sessionReopened: boolean }> {
+export function refreshSchema(queryClient: QueryClient, connectionId: string, schema: string, database?: string): Promise<{ sessionReopened: boolean }> {
+  return refreshUnder(queryClient, connectionId, schemaPrefix(connectionId, schema, database), database);
+}
+
+/** "Atualizar" e "Tentar de novo" da aba de uma rotina (RN-ROTINA-007): só ela, e não o resto do esquema. */
+export function refreshRoutine(queryClient: QueryClient, connectionId: string, routine: RoutineTarget, database?: string): Promise<{ sessionReopened: boolean }> {
+  return refreshUnder(queryClient, connectionId, routineKey(connectionId, routine, database), database);
+}
+
+async function refreshUnder(queryClient: QueryClient, connectionId: string, queryKey: readonly unknown[], database: string | undefined): Promise<{ sessionReopened: boolean }> {
   forgetFailedLists(queryClient, connectionId);
-  const queryKey = schemaPrefix(connectionId, schema, database);
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
   // `active`, como o que o `invalidateQueries` refaz: o erro da lista que ninguém mostra ficaria, e cada "Atualizar" abriria outra sessão.
   const lost = () => queryClient.getQueryCache().findAll({ queryKey, type: "active" }).some((query) => isSessionLost(query.state.error));
@@ -268,9 +333,17 @@ export async function refreshSchema(queryClient: QueryClient, connectionId: stri
 }
 
 /** "Atualizar" e "Tentar de novo" de uma aba de Banco: invalida e refaz tudo sob o banco, recuperando sessão caída como em `refreshStructure`. */
-export async function refreshDatabase(queryClient: QueryClient, connectionId: string, database?: string): Promise<{ sessionReopened: boolean }> {
+export function refreshDatabase(queryClient: QueryClient, connectionId: string, database?: string): Promise<{ sessionReopened: boolean }> {
   forgetFailedLists(queryClient, connectionId);
-  const scopes = structureScopes({ type: "database", connectionId, ...(database === undefined ? {} : { database }) });
+  return refreshScopes(queryClient, structureScopes({ type: "database", connectionId, ...(database === undefined ? {} : { database }) }), connectionId, database);
+}
+
+/** RN-REPL-006: "Atualizar" e "Tentar de novo" dos replicates, na árvore e na vista da aba do banco: só a consulta deles, para as três telas de uma vez. */
+export function refreshReplicates(queryClient: QueryClient, connectionId: string, database?: string): Promise<{ sessionReopened: boolean }> {
+  return refreshScopes(queryClient, structureScopes({ type: "replicates", connectionId, ...(database === undefined ? {} : { database }) }), connectionId, database);
+}
+
+async function refreshScopes(queryClient: QueryClient, scopes: readonly StructureScope[], connectionId: string, database?: string): Promise<{ sessionReopened: boolean }> {
   const sessionId = () => queryClient.getQueryData<{ id: string }>(databaseSessionKey(connectionId, database))?.id;
   // `active`, como em `refreshSchema`.
   const lost = () =>

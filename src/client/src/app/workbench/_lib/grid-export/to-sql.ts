@@ -1,5 +1,5 @@
 import { integerIn } from "../data-export/export-options";
-import { quoteIdentifier } from "../table-sql";
+import { qualifiedTable, quoteIdentifier } from "../table-sql";
 import { emptyCounts, type DocumentContext, type DocumentWriter } from "./document";
 import { documentCopy } from "./document.copy";
 import { binaryDigitsOf, binaryLiteral, scriptLiteral } from "./script-literal";
@@ -21,11 +21,12 @@ const reasons = documentCopy.sql.reasons;
  * que não vira literal, a data e hora do Informix) e as que só a tela escreve (RN-GRADE-016): a linha nova ainda não salva, sem número; a célula "gerado
  * pelo banco"; e o valor cortado que não veio inteiro. Na linha, a primeira coluna com um desses, da esquerda para a direita, decide a frase.
  */
-export function sqlWriter({ engine, columns, options }: DocumentContext): DocumentWriter {
+export function sqlWriter({ engine, columns, options, database }: DocumentContext): DocumentWriter {
   const o = options.sql;
   const counts = emptyCounts();
   const schema = o.omitSchema ? "" : o.schema;
-  const table = schema === "" ? quoteIdentifier(o.table, engine) : `${quoteIdentifier(schema, engine)}.${quoteIdentifier(o.table, engine)}`;
+  const name = schema === "" ? quoteIdentifier(o.table, engine) : qualifiedTable(schema, o.table, engine);
+  const table = database === undefined ? name : `${database}:${name}`;
   const insert = `INSERT INTO ${table} (${columns.map((column) => quoteIdentifier(column.name, engine)).join(", ")}) VALUES`;
   // O Informix não aceita várias linhas num `INSERT … VALUES`: a tela já mostra 1 no campo, e o escritor não as junta.
   const perStatement = engine === 3 ? 1 : (integerIn(o.rowsPerStatement, 1, 1000) ?? 10);

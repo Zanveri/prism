@@ -59,6 +59,8 @@ export type QueryPage = {
    * "Exportar…" do resultado (RN-EXPORT-001). Nulo quando a API não o diz: na dúvida, não é leitura.
    */
   read?: boolean | null;
+  /** RN-GRADE-020: a identidade das tabelas que o comando leu, como a API a manda; ausente quando nada mudou desde a abertura da sessão. */
+  tablesRead?: string;
   /** RN-TX-003: o estado da transação da sessão depois do comando; só vem quando a API o manda. */
   transaction?: TransactionWire;
   /** RN-TX-008 e 009: a transação manual que estava aberta foi desfeita sem a pessoa pedir. */
@@ -96,6 +98,8 @@ const responseSchema = z.object({
   filterApplied: z.enum(["merged", "wrapped"]).nullish().catch(null),
   // RN-EXPORT-002: fora do formato não recusa a página; só o "Exportar…" fica desabilitado, como na dúvida.
   read: z.boolean().nullish().catch(null),
+  // RN-GRADE-020: fora do formato não recusa a página; vale como nada mudou.
+  tablesRead: z.string().nullish().catch(null),
   // RN-TX-003: fora do formato não recusa o resultado, que o banco já entregou; o estado da aba fica como estava.
   transaction: transactionSchema.nullish().catch(null),
   transactionUndone: z.boolean().nullish().catch(null),
@@ -116,7 +120,7 @@ export const queryResultSchema = responseSchema.transform((response, context): Q
   if (rows.some((row) => row.length !== columns.length)) return refuse("Há linha com tamanho diferente do número de colunas.");
 
   const readOnly = response.editable?.known === true ? (response.editable.reason ?? null) : null;
-  return { kind: "rows", columns, rows, hasMore: response.hasMore ?? false, elapsedMs, truncatedCells: response.truncatedCells ?? [], totalRows: response.totalRows ?? null, resultId: response.resultID ?? null, readOnly, filterApplied: response.filterApplied ?? null, read: response.read ?? null, ...withTransaction(response) };
+  return { kind: "rows", columns, rows, hasMore: response.hasMore ?? false, elapsedMs, truncatedCells: response.truncatedCells ?? [], totalRows: response.totalRows ?? null, resultId: response.resultID ?? null, readOnly, filterApplied: response.filterApplied ?? null, read: response.read ?? null, ...(response.tablesRead ? { tablesRead: response.tablesRead } : {}), ...withTransaction(response) };
 });
 
 /**

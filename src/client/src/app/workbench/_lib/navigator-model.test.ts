@@ -4,7 +4,7 @@ import { buildConnectionTree } from "@/app/connections/_lib/connection-tree";
 import { newVerification, unprotected, type Connection, type Folder } from "@/app/connections/_lib/connections.schema";
 
 import type { DatabaseObject } from "./database-sessions.schema";
-import { childrenKey, clickEffect, columnNodes, databaseNodes, databaseRefOf, databaseTargetOf, flattenVisible, foreignKeyNodes, indexNodes, isFocusable, navKey, objectNode, objectNodes, ownerConnectionId, parentRowIndex, parseNavKey, schemaGroupNodes, schemaNodes, schemaTargetOf, tabbableKey, tableGroupNodes, tableTargetOf, treeNodes, typeAheadLabels, type LevelState, type NavNode, type NavPath } from "./navigator-model";
+import { childrenKey, clickEffect, columnNodes, databaseNodes, databaseRefOf, databaseTargetOf, flattenVisible, foreignKeyNodes, indexNodes, isFocusable, navKey, objectNode, objectNodes, ownerConnectionId, parentRowIndex, parseNavKey, routineTargetOf, schemaGroupNodes, schemaNodes, schemaTargetOf, tabbableKey, tableGroupNodes, tableTargetOf, treeNodes, typeAheadLabels, type LevelState, type NavNode, type NavPath } from "./navigator-model";
 import { workbenchCopy } from "./workbench.copy";
 
 const connectionPath: NavPath = { type: "connection", connectionId: "c1" };
@@ -565,5 +565,31 @@ describe("schemaTargetOf e databaseTargetOf (RN-ESQUEMA-001 e RN-BANCO-001)", ()
     expect(databaseTargetOf(current)).toEqual({ connectionId: "c1", name: "mes" });
     expect(databaseTargetOf(other)).toEqual({ connectionId: "c1", database: "alfa", name: "alfa" });
     expect(databaseTargetOf(connection)).toBeNull();
+  });
+});
+
+describe("a linha de uma rotina (RN-ROTINA-005)", () => {
+  const soma: DatabaseObject = { name: "soma", kind: "function", signature: "(integer, integer)", identifier: "16402" };
+
+  it("mostra a assinatura antes do tipo; sem assinatura, só o tipo", () => {
+    const [byInteger, plain, pack] = objectNodes("c1", "vendas", "routines", [soma, { name: "soma", kind: "function", signature: null, identifier: null }, { name: "zelo", kind: "package" }]);
+
+    expect(byInteger.detail).toBe("(integer, integer) · função");
+    expect(plain.detail).toBe("função");
+    expect(pack.detail).toBe("package");
+  });
+
+  it("routineTargetOf traz a conexão, o banco, o esquema e o que separa a rotina de outra de mesmo nome", () => {
+    const [inDefault] = objectNodes("c1", "vendas", "routines", [soma]);
+    const [inOther] = objectNodes("c1", "vendas", "routines", [{ name: "grava", kind: "procedure" }], "alfa");
+
+    expect(routineTargetOf(inDefault)).toEqual({ connectionId: "c1", schema: "vendas", name: "soma", kind: "function", identifier: "16402", signature: "(integer, integer)" });
+    expect(routineTargetOf(inOther)).toEqual({ connectionId: "c1", database: "alfa", schema: "vendas", name: "grava", kind: "procedure", identifier: null, signature: null });
+  });
+
+  it("as outras linhas não são de rotina", () => {
+    const [table] = objectNodes("c1", "vendas", "tables", [{ name: "pedido", kind: "table" }]);
+
+    for (const other of [connection, table]) expect(routineTargetOf(other)).toBeNull();
   });
 });

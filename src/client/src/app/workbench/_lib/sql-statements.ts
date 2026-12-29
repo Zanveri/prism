@@ -1,5 +1,7 @@
 import type { Engine } from "@/components/ui/engine-tag";
 
+import { blockBody, endlessBody, informixBody, isRoutine, mysqlBody, standardBody, standardRoutine, triggerOnly, type Body } from "./sql-routine-body";
+
 /**
  * Um comando dentro do texto do editor: `text` é `sql.slice(start, end)`, sem os espaços em volta e
  * sem o `;`. O comentário que vem antes do comando, no mesmo trecho, vai com ele.
@@ -76,8 +78,10 @@ type Dialect = {
   wideSpaces: boolean;
   /** O que cada banco entende por bloco com `;` no corpo (RN-SQL-001). */
   body: () => Body;
-  /** O `BEGIN` abre um bloco que vai até o fim do texto (`db2Body`): para a linha em branco (RN-SQL-018), também quando ele não é a primeira palavra do comando. */
+  /** O `BEGIN` abre um bloco também quando não é a primeira palavra do comando: dali em diante a linha em branco (RN-SQL-018) não separa. */
   beginBlock: boolean;
+  /** A linha só com uma barra acaba o bloco, e não faz parte dele nem do comando seguinte (Oracle). No meio de outro comando ela é uma divisão. */
+  slashEndsBlock: boolean;
 };
 
 /** O Db2, que é também o que os outros têm em comum: `'...'` e `"..."` com a aspa dobrada, e o `--` até a quebra de linha. */
@@ -107,11 +111,12 @@ const db2Dialect: Dialect = {
   quotePrefixes: [],
   parameterArguments: false,
   wideSpaces: false,
-  body: db2Body,
+  body: endlessBody(/^(?:begin|create (?:or replace )?(?:procedure|function|trigger))$/, true),
   beginBlock: true,
+  slashEndsBlock: false,
 };
 
-const postgres: Dialect = { ...db2Dialect, carriageReturnEndsComment: true, dollarQuotes: "tag", escapePrefixes: ["e"], body: standardBody, beginBlock: false };
+const postgres: Dialect = { ...db2Dialect, carriageReturnEndsComment: true, dollarQuotes: "tag", escapePrefixes: ["e"], body: standardBody(standardRoutine), beginBlock: false };
 
 const mysqlDialect: Dialect = {
   ...db2Dialect,
@@ -130,17 +135,24 @@ const dialects: Record<Engine, Dialect> = {
   1: postgres,
   2: db2Dialect,
   3: { ...db2Dialect, nestedComments: false, braceComments: true, body: informixBody, beginBlock: false },
-  4: { ...db2Dialect, nestedComments: false, backtickIdentifiers: true, bracketIdentifiers: "plain", parameterArguments: true, body: standardBody, beginBlock: false },
+  4: { ...db2Dialect, nestedComments: false, backtickIdentifiers: true, bracketIdentifiers: "plain", parameterArguments: true, body: standardBody(triggerOnly), beginBlock: false },
   5: mysqlDialect,
   6: mysqlDialect,
   // SQL Server.
-  7: { ...db2Dialect, carriageReturnEndsComment: true, exponentTakesDash: true, currencySigns: true, bracketIdentifiers: "doubled" },
+  7: {
+    ...db2Dialect,
+    carriageReturnEndsComment: true,
+    exponentTakesDash: true,
+    currencySigns: true,
+    bracketIdentifiers: "doubled",
+    body: endlessBody(/^(?:begin|(?:create (?:or alter )?|alter )(?:proc|procedure|function|trigger))$/, false),
+  },
   // Oracle.
-  8: { ...db2Dialect, nestedComments: false, quotePrefixes: ["q", "nq"] },
+  8: { ...db2Dialect, nestedComments: false, quotePrefixes: ["q", "nq"], body: blockBody("oracle"), slashEndsBlock: true },
   // Firebird.
-  9: { ...db2Dialect, nestedComments: false, carriageReturnEndsComment: true, quotePrefixes: ["q"] },
-  // DuckDB: o leitor dele nasceu do leitor do PostgreSQL.
-  10: { ...postgres, body: routineBody },
+  9: { ...db2Dialect, nestedComments: false, carriageReturnEndsComment: true, quotePrefixes: ["q"], body: blockBody("firebird") },
+  // DuckDB: o leitor dele nasceu do leitor do PostgreSQL. A função é uma expressão ou uma consulta, sem `;` dentro, também no ClickHouse.
+  10: { ...postgres, body: standardBody(triggerOnly) },
   // ClickHouse.
   11: {
     ...db2Dialect,
@@ -150,7 +162,7 @@ const dialects: Record<Engine, Dialect> = {
     backtickIdentifiers: true,
     curlyQuotes: true,
     backslashQuotes: "'\"`",
-    body: routineBody,
+    body: standardBody(triggerOnly),
     beginBlock: false,
   },
   // BigQuery.
@@ -533,12 +545,13 @@ function spanReader(sql: string, dialect: Dialect): { at: (position: number) => 
  * texto de 1 MB separar em poucos milissegundos. Trecho que só tem espaços e comentários não é
  * comando: depois do último `;`, um comentário solto não vira o "comando do cursor".
  *
- * `cuts` são as linhas em branco que também separam (RN-SQL-018, de `blankLineCuts`), em ordem: o começo de cada uma. O comando de cima
+ * `cuts` são as linhas em branco que também separam (RN-SQL-018, de `itemCuts`), em ordem: o começo de cada uma. O comando de cima
  * acaba no fim da linha anterior (o `\n` logo antes do corte), que é também até onde vai o cursor dele.
  *
- * `inner` são os `;` que não separam, por estarem no corpo de um bloco (RN-SQL-001, de `innerSemicolons`): só o script os passa (RN-SQL-019).
+ * `semicolons` são os `;` dos blocos (RN-SQL-001, de `blockSemicolons`), que não separam (`inner`) ou que separam e ficam com o comando de cima (`last`): só o script
+ * os passa (RN-SQL-019).
  */
-function scan(sql: string, dialect: Dialect, cuts: readonly number[] = [], inner: ReadonlySet<number> = noSemicolons): Scanned[] {
+function scan(sql: string, dialect: Dialect, cuts: readonly number[] = [], semicolons: ReadonlyMap<number, "inner" | "last"> = noSemicolons): Scanned[] {
   const statements: Scanned[] = [];
   let segmentStart = 0;
   let hasCode = false;
@@ -567,8 +580,9 @@ function scan(sql: string, dialect: Dialect, cuts: readonly number[] = [], inner
     const code = sql.charCodeAt(position);
 
     if (code === 59) {
-      if (inner.has(position)) hasCode = true;
-      else close(position, position + 1);
+      const kind = semicolons.get(position);
+      if (kind === "inner") hasCode = true;
+      else close(kind === "last" ? position + 1 : position, position + 1);
       position++;
       continue;
     }
@@ -605,28 +619,34 @@ export type StatementOptions = { blankLines?: boolean; declarations?: Declaratio
  */
 export type ScriptItem = SqlStatement & { kind: "statement" | "declaration" | "reassignment" | "type" };
 
-const noSemicolons: ReadonlySet<number> = new Set();
+const noSemicolons: ReadonlyMap<number, "inner" | "last"> = new Map();
 
 /** Onde começa e acaba uma declaração, uma reatribuição ou um tipo com nome no texto, com o `;` e os comentários da mesma linha, e os `//` de cima. */
 type Region = { start: number; end: number; kind: "declaration" | "reassignment" | "type" };
 
+/** Uma linha só com uma barra. É a pergunta barata, que não sabe de texto nem de comentário: quem decide é o `itemCuts`. */
+const slashLine = /^[^\S\n]*\/[^\S\n]*$/m;
+
 /**
- * O texto como o leitor o vê, nas opções dadas: sem declarações, o próprio texto e as linhas em branco de `blankLineCuts`, como sempre. Com elas, o texto com cada
+ * O texto como o leitor o vê, nas opções dadas: sem declarações, o próprio texto e as linhas em branco de `itemCuts`, como sempre. Com elas, o texto com cada
  * declaração trocada por um `;` seguido de espaços (do mesmo tamanho: as posições não mudam), que termina o comando de cima como a pessoa terminaria, e o `//` do
- * começo da linha como comentário.
+ * começo da linha como comentário. No Oracle a barra sozinha na linha, a que acaba um bloco (`slashEndsBlock`), vira um espaço, e onde ela estava há um corte.
  */
 function viewOf(sql: string, dialect: Dialect, { blankLines = false, declarations }: StatementOptions): { text: string; dialect: Dialect; cuts: number[]; regions: Region[] } {
-  if (declarations === undefined) return { text: sql, dialect, cuts: blankLines ? blankLineCuts(sql, dialect) : [], regions: [] };
+  const slashed: Dialect = declarations === undefined ? dialect : { ...dialect, slashComments: true };
+  if (declarations === undefined && !blankLines && !(dialect.slashEndsBlock && slashLine.test(sql))) return { text: sql, dialect, cuts: [], regions: [] };
 
-  const slashed: Dialect = { ...dialect, slashComments: true };
-  const { cuts, regions } = itemCuts(sql, slashed, declarations, blankLines);
-  if (regions.length === 0) return { text: sql, dialect: slashed, cuts, regions };
+  const { cuts, slashes, regions } = itemCuts(sql, slashed, declarations, blankLines);
+  if (regions.length === 0 && slashes.length === 0) return { text: sql, dialect: slashed, cuts, regions };
 
+  // Os pedaços entre um e outro num vetor só, e uma junção no fim: refazer o texto a cada barra custava o texto inteiro vezes o número delas.
+  const swaps = [...regions.map(({ start, end }) => ({ start, end, text: `;${" ".repeat(end - start - 1)}` })), ...slashes.map((start) => ({ start, end: start + 1, text: " " }))];
+  swaps.sort((first, second) => first.start - second.start);
   const pieces: string[] = [];
   let from = 0;
-  for (const region of regions) {
-    pieces.push(sql.slice(from, region.start), ";", " ".repeat(region.end - region.start - 1));
-    from = region.end;
+  for (const swap of swaps) {
+    pieces.push(sql.slice(from, swap.start), swap.text);
+    from = swap.end;
   }
   pieces.push(sql.slice(from));
   return { text: pieces.join(""), dialect: slashed, cuts, regions };
@@ -669,10 +689,10 @@ function* tokens(sql: string, dialect: Dialect, from = 0): Generator<SqlToken> {
     else if (isNameChar(code) && !isSign(position)) {
       // Onde há `$tag$`, o `$` continua o nome (`a$b`), como em `dollarTag`.
       while (position < sql.length && !isWide(position) && !isSign(position) && (isNameChar(sql.charCodeAt(position)) || (takesDollar && sql.charCodeAt(position) === 36))) position++;
-      // O banco só iguala maiúsculas e minúsculas do ASCII, e `toLowerCase` basta: nenhum caractere de fora do ASCII vira uma palavra da
-      // regra (o İ do turco vira `i` mais um acento, `BEGİN` não é `begin`; o K de Kelvin, U+212A, vira `k`, e nenhuma delas tem `k`).
-      // Se uma palavra com `k` entrar na regra, comparar só palavras inteiras de ASCII.
-      yield { text: sql.slice(start, position).toLowerCase(), word: true, start, end: position };
+      // O banco só iguala maiúsculas e minúsculas do ASCII, e `toLowerCase` quase basta: o İ do turco vira `i` mais um acento (`BEGİN` não é `begin`), e o único
+      // caractere de fora do ASCII que vira uma letra dele é o K de Kelvin (U+212A), que faria uma palavra da regra (`package`, `block`) do que é um nome.
+      const written = sql.slice(start, position);
+      yield { text: written.includes("\u212a") ? written : written.toLowerCase(), word: true, start, end: position };
     } else {
       position++;
       yield piece(sql[start], start, position);
@@ -720,175 +740,18 @@ export function sqlReadings(sql: string, engine?: Engine): SqlToken[][] {
 }
 
 /**
- * O corpo de um comando que pode ter `;` dentro (RN-SQL-001), um novo a cada comando. `next` recebe os pedaços do
- * comando, `;` inclusive; `open` diz se um `;` agora ainda é do corpo e não separa; `extra` são os comandos a mais que um
- * corpo ainda aberto no fim do texto tem (a rotina do Informix sem fim, em que todo `;` separa).
- */
-type Body = { next: (token: SqlToken) => void; open: () => boolean; extra: () => number };
-
-/** O que fica entre `CREATE` e o tipo do objeto não conta como palavra do começo do comando (`SqlText.HasSeveralStatements`). */
-const beforeKind = new Set([";", "or", "replace", "dba"]);
-
-const isRoutine = (kind: string | undefined) => kind === "procedure" || kind === "function";
-
-/**
- * Db2: o texto que começa por `CREATE [OR REPLACE] PROCEDURE|FUNCTION|TRIGGER`, ou por `BEGIN`, é um comando só até o fim do
- * texto. O driver da IBM manda inteiro o que começa assim, e o banco recusa, sem executar nada, o que vier depois do fim do bloco.
- */
-function db2Body(): Body {
-  return routineBody(true);
-}
-
-/** O corpo do `CREATE [OR REPLACE] PROCEDURE|FUNCTION|TRIGGER`, do Db2 e dos bancos em que o `BEGIN` só abre a transação, e o `;` depois dele separa (DuckDB e ClickHouse). */
-function routineBody(begin = false): Body {
-  const words: string[] = [];
-  let block = false;
-
-  return {
-    next({ text }) {
-      if (block || words.length === 2 || beforeKind.has(text)) return;
-      words.push(text);
-      block = (begin && words[0] === "begin") || (words[0] === "create" && (isRoutine(words[1]) || words[1] === "trigger"));
-    },
-    open: () => block,
-    extra: () => 0,
-  };
-}
-
-/**
- * Informix: `CREATE [OR REPLACE] [DBA] PROCEDURE|FUNCTION` vai até o `END PROCEDURE` ou o `END FUNCTION`, e depois dele o `;` volta a
- * separar. Sem o fim (a rotina externa não tem corpo) todo `;` separa, e `extra` conta os que têm mais texto atrás. O gatilho do
- * Informix não tem `;` no corpo, e o `BEGIN` não abre bloco.
- */
-function informixBody(): Body {
-  const words: string[] = [];
-  let routine = false;
-  let previous = "";
-  let afterSemicolon = false;
-  let held = 0;
-
-  return {
-    next({ text }) {
-      if (text === ";") {
-        afterSemicolon = routine;
-        return;
-      }
-      if (afterSemicolon) held++;
-      afterSemicolon = false;
-
-      if (routine && previous === "end" && isRoutine(text)) {
-        routine = false;
-        held = 0;
-      } else if (words.length < 2 && !beforeKind.has(text)) {
-        words.push(text);
-        routine = words.length === 2 && words[0] === "create" && isRoutine(words[1]);
-      }
-      previous = text;
-    },
-    open: () => routine,
-    extra: () => held,
-  };
-}
-
-/**
- * PostgreSQL: o corpo no padrão SQL, `CREATE [OR REPLACE] FUNCTION|PROCEDURE ... BEGIN ATOMIC ... END`, pela regra do `psql`. Dentro
- * desse comando `BEGIN` soma um à profundidade, `CASE` soma um quando ela já passa de zero e `END` tira um; o `;` só separa com
- * profundidade zero. O `psql` olha só as quatro primeiras palavras do comando, não conta as que estão entre aspas e só mexe na
- * profundidade com os parênteses em zero: `begin` é palavra não reservada e serve de nome de parâmetro e de coluna (`f(begin int)`).
- * O `)` sem `(` antes não leva a conta abaixo de zero.
- */
-function standardBody(): Body {
-  const words: string[] = [];
-  let routine = false;
-  let depth = 0;
-  let parentheses = 0;
-
-  return {
-    next({ text, word }) {
-      if (!word) {
-        if (text === "(") parentheses++;
-        else if (text === ")" && parentheses > 0) parentheses--;
-        return;
-      }
-      if (words.length < 4) {
-        words.push(text);
-        routine = words[0] === "create" && (isRoutine(words[1]) || (words[1] === "or" && words[2] === "replace" && isRoutine(words[3])));
-      }
-
-      if (!routine || parentheses > 0) return;
-      if (text === "begin") depth++;
-      else if (text === "case" && depth > 0) depth++;
-      else if (text === "end" && depth > 0) depth--;
-    },
-    open: () => depth > 0,
-    extra: () => 0,
-  };
-}
-
-/**
- * MySQL e MariaDB: `CREATE [DEFINER=...] PROCEDURE|FUNCTION|TRIGGER|EVENT ... BEGIN ... END`, com profundidade de
- * `BEGIN`/`CASE`/`IF`/`LOOP`/`REPEAT`/`WHILE` até o `END` correspondente (igual a `SqlText.HasSeveralMySqlStatements`).
- */
-function mysqlBody(): Body {
-  let first = "";
-  let routine = false;
-  let seenSemicolon = false;
-  let depth = 0;
-  let previous = "";
-
-  return {
-    next({ text, word }) {
-      if (text === ";") {
-        if (depth === 0) seenSemicolon = true;
-        previous = text;
-        return;
-      }
-      if (word) {
-        if (first === "") first = text;
-        if (!seenSemicolon && first === "create" && (text === "procedure" || text === "function" || text === "trigger" || text === "event")) {
-          routine = true;
-        }
-        if (routine) {
-          if (text === "begin" && previous !== "end") depth++;
-          else if ((text === "case" || text === "if" || text === "loop" || text === "repeat" || text === "while") && depth > 0 && previous !== "end") depth++;
-          else if (text === "end" && depth > 0) depth--;
-        }
-      }
-      previous = text;
-    },
-    open: () => depth > 0,
-    extra: () => 0,
-  };
-}
-
-/**
  * Quantos comandos o texto tem. Uma execução leva um só (RN-SQL-001): com mais de um na seleção a
  * tela avisa e não envia; com nenhum, não há o que enviar. O que separa é o `;`, menos o que está num
  * bloco com `;` no corpo (procedimento, função, gatilho, bloco composto): ele é um comando só, pelas
- * regras do banco da aba, as mesmas que a API aplica (`SqlText.HasSeveralStatements`). A regra vale
- * aqui e nos comandos do script (`scriptStatements`, RN-SQL-019, pelo mesmo corpo): `splitStatements` e
+ * regras do banco da aba (`sql-routine-body.ts`), as mesmas que a API aplica (`SqlText.HasSeveralStatements`). A
+ * conta é a dos comandos do script (`scriptStatements`, RN-SQL-019): `splitStatements` e
  * `statementAt`, que acham o comando do cursor, seguem separando pelo `;` (a linha em branco, RN-SQL-018,
  * é que nunca separa dentro do bloco). A conta é sempre só pelo `;`: a linha em branco não divide a seleção.
  */
 export function statementCount(sql: string, engine?: Engine, { declarations }: Pick<StatementOptions, "declarations"> = {}): number {
   // A conta é só pelo `;`, mais as declarações (RN-VAR-020): cada uma é um item, com `;` ou sem ele.
   const view = viewOf(sql, dialectOf(engine), { declarations });
-  const dialect = view.dialect;
-  let count = view.regions.length;
-  let started = false;
-  let body = dialect.body();
-
-  for (const token of tokens(view.text, dialect)) {
-    body.next(token);
-
-    if (token.text !== ";") started = true;
-    else if (!body.open()) {
-      if (started) count++;
-      started = false;
-      body = dialect.body();
-    }
-  }
-  return count + (started ? 1 : 0) + body.extra();
+  return view.regions.length + scriptScan(view).length;
 }
 
 /*
@@ -933,17 +796,6 @@ function blankLinesBetween(sql: string, from: number, to: number, dialect: Diale
   return first === null ? null : { first, loose };
 }
 
-/**
- * Onde a linha em branco separa os comandos (RN-SQL-018), em ordem: o começo da primeira linha em branco entre o comando de cima e o de baixo, e
- * o da última antes do comando de baixo quando há comentário entre elas (o comentário logo acima do comando vai com ele; o que tem uma linha em
- * branco antes do comando, não). Nunca dentro de texto, de nome entre aspas, de comentário nem de `$tag$ ... $tag$` (os pedaços de `tokens` já
- * os pulam), nem dentro de um bloco com `;` no corpo: o corpo é o mesmo de `statementCount`, que só recomeça num `;` fora dele (no Db2, o bloco
- * vai até o fim do texto, e começa também no `BEGIN` que não é a primeira palavra do comando).
- */
-function blankLineCuts(sql: string, dialect: Dialect): number[] {
-  return itemCuts(sql, dialect, undefined, true).cuts;
-}
-
 /** Se depois dos espaços e das tabulações a partir de `at` vem um `=`: a pergunta barata antes de ler uma reatribuição. */
 function followedByEquals(sql: string, at: number): boolean {
   let position = at;
@@ -972,16 +824,27 @@ function regionStart(sql: string, at: number, floor: number): number {
 }
 
 /**
- * As linhas em branco que separam (`blankLineCuts`) e, com o leitor das declarações, onde elas estão (RN-VAR-001). Cada declaração termina o comando de cima como um
- * `;` e recomeça a leitura do zero depois dela: o comando e o corpo de antes não passam por ela. O texto dela foi lido pelo SQL e pode ter pedaços que ele lê de outro
- * jeito (um `\'` de JavaScript), por isso, se um pedaço atravessa o fim dela, o resto do texto se lê de novo dali.
+ * Onde o texto se separa além do `;`: em `cuts`, em ordem, o começo de cada corte.
+ *
+ * A linha em branco (RN-SQL-018, `blankLines`): o começo da primeira linha em branco entre o comando de cima e o de baixo, e o da última antes do comando de baixo quando
+ * há comentário entre elas (o comentário logo acima do comando vai com ele; o que tem uma linha em branco antes do comando, não). Nunca dentro de texto, de nome entre
+ * aspas, de comentário nem de `$tag$ ... $tag$` (os pedaços de `tokens` já os pulam), nem dentro de um bloco com `;` no corpo, que é o mesmo de `statementCount`.
+ *
+ * A linha só com uma barra, no Oracle: `slashes` são as que acabam um comando, e saem do texto.
+ *
+ * E, com o leitor das declarações, onde elas estão (RN-VAR-001), em `regions`. Cada declaração termina o comando de cima como um `;` e recomeça a leitura do zero depois
+ * dela: o comando e o corpo de antes não passam por ela. O texto dela foi lido pelo SQL e pode ter pedaços que ele lê de outro jeito (um `\'` de JavaScript), por isso,
+ * se um pedaço atravessa o fim dela, o resto do texto se lê de novo dali.
  */
-function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | undefined, blankLines: boolean): { cuts: number[]; regions: Region[] } {
+function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | undefined, blankLines: boolean): { cuts: number[]; slashes: number[]; regions: Region[] } {
   const list: SqlToken[] = [];
   for (const token of tokens(sql, dialect)) list.push(token);
   const cuts: number[] = [];
+  const slashes: number[] = [];
   const regions: Region[] = [];
   let body = dialect.body();
+  // Depois de um `BEGIN` que não é de um bloco que o leitor conhece (abaixo).
+  let begun = false;
   let started = false;
   // Onde o espaço entre dois pedaços começa: o fim do pedaço de cima, ou o fim da última declaração.
   let floor = 0;
@@ -993,7 +856,17 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
     const from = floor;
     const gap = token.start - from > 1;
 
-    if (reader !== undefined && token.word && !body.open()) {
+    // No Oracle a barra sozinha na linha acaba o bloco. A que vem depois do `;`, ou de outra barra, também sai: comando nenhum começa por ela.
+    if (dialect.slashEndsBlock && token.text === "/" && (!started || body.open()) && isAloneInLine(sql, token.start)) {
+      cuts.push(token.end);
+      slashes.push(token.start);
+      floor = token.end;
+      boundary = true;
+      body = dialect.body();
+      begun = started = false;
+      continue;
+    }
+    if (!begun && reader !== undefined && token.word && !body.open()) {
       const lexeme = sql.slice(token.start, token.end);
       const keyword = lexeme === "let" || lexeme === "const" || lexeme === "interface";
       // A linha que começa por `let`, `const` ou `interface` termina o comando de cima; a reatribuição e o `type Nome =` só começam um item no começo, depois do `;`,
@@ -1024,7 +897,7 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
     }
 
     // Uma linha em branco precisa de duas quebras de linha: fora de strings, comentários e blocos abertos (procedures/BEGIN), ela sempre separa o comando.
-    if (blankLines && gap && started && !body.open() && token.text !== ";") {
+    if (blankLines && !begun && gap && started && !body.open() && token.text !== ";") {
       const blank = blankLinesBetween(sql, from, token.start, dialect);
       if (blank !== null) {
         cuts.push(blank.first);
@@ -1033,17 +906,18 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
       }
     }
 
-    if (blankLines && !started && !body.open() && token.text !== ";") {
+    if (blankLines && !begun && !started && !body.open() && token.text !== ";") {
       const loose = blankLinesBetween(sql, from, token.start, dialect)?.loose ?? null;
       if (loose !== null && loose > (cuts.at(-1) ?? 0)) cuts.push(loose);
     }
 
-    // O `db2Body` só vê o bloco nas primeiras palavras do comando, e o `BEGIN` não começa comando: depois de uma linha em branco (`SELECT …`, a
-    // linha em branco e `BEGIN … END`), de um rótulo (`nome: BEGIN`) ou do `ALTER MODULE … ADD PROCEDURE`, o primeiro `;` do bloco recomeçaria a
-    // conta, e a linha em branco seguinte separaria o `DELETE` de dentro dele. O bloco vai até o fim do texto: dali em diante, nada separa.
-    if (dialect.beginBlock && token.text === "begin") return { cuts, regions };
-
     body.next(token);
+
+    // O corpo só vê o bloco nas primeiras palavras do comando, e o `BEGIN` não começa comando: depois de um rótulo do Db2 (`nome: BEGIN`) ou de outro comando sem o `;`,
+    // o primeiro `;` do bloco recomeçaria a conta, e a linha em branco seguinte separaria o `DELETE` de dentro dele. Dali em diante nada separa (no Oracle, até a linha
+    // da barra).
+    if (dialect.beginBlock && token.text === "begin" && !body.open()) begun = true;
+
     if (token.text === ";") {
       if (!body.open()) body = dialect.body();
       started = false;
@@ -1054,7 +928,16 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
     }
     floor = token.end;
   }
-  return { cuts, regions };
+  return { cuts, slashes, regions };
+}
+
+/** Se o caractere em `at` é o único da linha dele, além de espaços. */
+function isAloneInLine(sql: string, at: number): boolean {
+  let before = at - 1;
+  while (before >= 0 && sql[before] !== "\n" && isWhitespace(sql.charCodeAt(before))) before--;
+  let after = at + 1;
+  while (after < sql.length && sql[after] !== "\n" && isWhitespace(sql.charCodeAt(after))) after++;
+  return (before < 0 || sql[before] === "\n") && (after === sql.length || sql[after] === "\n");
 }
 
 /** Se de `from` até `to` só há espaços e quebras de linha. */
@@ -1198,37 +1081,42 @@ export function itemAt(sql: string, offset: number, engine?: Engine, options: St
 }
 
 /**
- * Os `;` que ficam no corpo de um bloco e não separam (RN-SQL-001): o corpo é o mesmo de `statementCount` (`dialect.body()`), que recomeça no `;` que
- * fecha e em cada corte da linha em branco (RN-SQL-018: `blankLineCuts` nunca corta com o corpo aberto, e o comando de baixo começa um corpo novo, como
- * lá). Um corpo que chega aberto ao fim do texto prende os `;` dele, menos quando o banco diz que eles separam (`extra`: a rotina do Informix sem o
- * `END PROCEDURE`, em que todo `;` separa, a mesma conta de `statementCount`).
+ * Os `;` dos blocos (RN-SQL-001, `sql-routine-body.ts`): os do corpo não separam (`inner`), e o que acaba um bloco do Oracle separa, mas é dele (`last`). O corpo recomeça
+ * no `;` que fecha e em cada corte da linha em branco (RN-SQL-018: `itemCuts` nunca corta com o corpo aberto) e da barra do Oracle. O corpo que o comando acaba sem
+ * fechar devolve os `;` dele, que separam: nada do que vem depois passa por corpo.
  */
-function innerSemicolons(sql: string, dialect: Dialect, cuts: readonly number[]): Set<number> {
-  const inner = new Set<number>();
+function blockSemicolons(sql: string, dialect: Dialect, cuts: readonly number[]): Map<number, "inner" | "last"> {
+  const semicolons = new Map<number, "inner" | "last">();
   let held: number[] = [];
   let body = dialect.body();
   let cut = 0;
 
+  function finish() {
+    if (!body.unfinished()) for (const position of held) semicolons.set(position, "inner");
+    held = [];
+    body = dialect.body();
+  }
+
   for (const token of tokens(sql, dialect)) {
     if (cut < cuts.length && token.start >= cuts[cut]) {
       while (cut < cuts.length && token.start >= cuts[cut]) cut++;
-      for (const position of held) inner.add(position);
-      held = [];
-      body = dialect.body();
+      finish();
     }
 
     body.next(token);
     if (token.text !== ";") continue;
     if (body.open()) held.push(token.start);
     else {
-      for (const position of held) inner.add(position);
-      held = [];
-      body = dialect.body();
+      if (body.keepsSemicolon()) semicolons.set(token.start, "last");
+      finish();
     }
   }
-  if (body.extra() === 0) for (const position of held) inner.add(position);
-  return inner;
+  finish();
+  return semicolons;
 }
+
+/** Os comandos do script no texto que o leitor vê. */
+const scriptScan = ({ text, dialect, cuts }: ReturnType<typeof viewOf>) => scan(text, dialect, cuts, blockSemicolons(text, dialect, cuts));
 
 /**
  * Os comandos do script (RN-SQL-019), na ordem: o texto inteiro do editor, ou a seleção, dividido pelas regras do Ctrl+Enter, com o mesmo leitor
@@ -1238,8 +1126,7 @@ function innerSemicolons(sql: string, dialect: Dialect, cuts: readonly number[])
  * comando. `start` e `end` são posições em `sql`.
  */
 export function scriptStatements(sql: string, engine?: Engine, options: StatementOptions = {}): SqlStatement[] {
-  const view = viewOf(sql, dialectOf(engine), options);
-  return scan(view.text, view.dialect, view.cuts, innerSemicolons(view.text, view.dialect, view.cuts)).map(toStatement);
+  return scriptScan(viewOf(sql, dialectOf(engine), options)).map(toStatement);
 }
 
 /**
@@ -1248,7 +1135,7 @@ export function scriptStatements(sql: string, engine?: Engine, options: Statemen
  */
 export function scriptItems(sql: string, engine?: Engine, options: StatementOptions = {}): ScriptItem[] {
   const view = viewOf(sql, dialectOf(engine), options);
-  const statements: ScriptItem[] = scan(view.text, view.dialect, view.cuts, innerSemicolons(view.text, view.dialect, view.cuts)).map((statement) => ({ ...toStatement(statement), kind: "statement" }));
+  const statements: ScriptItem[] = scriptScan(view).map((statement) => ({ ...toStatement(statement), kind: "statement" }));
 
   // No topo do script, antes do primeiro comando, o `//` é comentário (RN-VAR-001): o primeiro comando começa depois deles.
   const first = statements[0];
@@ -1375,6 +1262,9 @@ function unclosedIn(sql: string, dialect: Dialect): Unclosed | null {
   }
   return spans.open() ? "comment" : null;
 }
+
+/** O que fica entre `CREATE` e o tipo do objeto não conta como palavra do começo do comando. */
+const beforeKind = new Set([";", "or", "replace", "dba"]);
 
 /**
  * Se o comando tem um corpo que o banco guarda e executa depois: a rotina, o gatilho e o bloco composto (RN-VAR-001 e 015). Ali o `@nome` vai como está. É o corpo de

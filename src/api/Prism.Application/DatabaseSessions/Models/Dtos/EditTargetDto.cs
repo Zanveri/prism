@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace Prism.Application.DatabaseSessions.Models.Dtos;
 
 /// <summary>A resposta do `edit-target` (seção 22): o que se edita no resultado, sem o tipo de catálogo de cada coluna, que só a API usa.</summary>
-public sealed record EditTargetDto(IReadOnlyList<EditTableDto> Tables, IReadOnlyList<EditColumnDto> Columns, bool RowOperations, bool OneAtATime);
+public sealed record EditTargetDto(IReadOnlyList<EditTableDto> Tables, IReadOnlyList<EditColumnDto> Columns, bool RowOperations, bool OneAtATime, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Database = null);
 
 /// <summary>Chave primária virtual escolhida pelo usuário para uma tabela sem chave real no resultado.</summary>
 public sealed record VirtualTableKeyDto(int Table, IReadOnlyList<int> Columns);
@@ -13,6 +13,7 @@ public sealed record VirtualTableKeyDto(int Table, IReadOnlyList<int> Columns);
 /// <param name="KeyColumns">RN-GRADE-020: os nomes, na tabela, das colunas da chave da edição, ou da primeira candidata; vazia sem chave ou fora de uma tabela.</param>
 /// <param name="VirtualKey">Verdadeiro quando a chave atual é uma chave primária virtual escolhida pelo usuário.</param>
 /// <param name="VirtualKeyCandidates">As colunas desta tabela no resultado que podem compor uma chave primária virtual.</param>
+/// <param name="Database">RN-EDIT-024: só no Informix, o banco que o comando escreveu na frente da tabela, já como se escreve num comando (`outro` ou `outro@servidor`); fora do JSON quando a tabela é do banco da sessão.</param>
 public sealed record EditTableDto(
     string Schema,
     string Name,
@@ -22,7 +23,8 @@ public sealed record EditTableDto(
     string Kind,
     IReadOnlyList<string> KeyColumns,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool VirtualKey = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? VirtualKeyCandidates = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? VirtualKeyCandidates = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Database = null);
 
 /// <param name="Table">A posição da tabela em `tables`; nulo na coluna calculada.</param>
 public sealed record EditColumnDto(

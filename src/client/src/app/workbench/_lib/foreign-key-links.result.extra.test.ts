@@ -47,6 +47,16 @@ describe("resultLinks e foreignKeyLinks: a mesma coluna de origem em mais de uma
   });
 });
 
+describe("a tabela de outro banco (RN-EDIT-024)", () => {
+  it("não pede as chaves ao catálogo do banco da sessão nem ganha o link da tabela de mesmo nome dele", () => {
+    const target = sqlTarget([{ ...table("apontamento"), database: "outro" }, table("apontamento")], [origin(0, "ordem_id"), origin(1, "ordem_id")]);
+
+    expect(sourceTables(1, target)).toEqual([]);
+    expect(sourceTables(2, target)).toEqual([{ schema: "producao", name: "apontamento" }]);
+    expect([...resultLinks(2, target, catalogOf({ apontamento: chaveOrdem })).keys()]).toEqual([1]);
+  });
+});
+
 describe("resultLinks: duas tabelas com a mesma coluna, e a chave em só uma delas (RN-TABELA-007)", () => {
   const duas = sqlTarget([table("apontamento"), table("ordem_producao")], [origin(0, "ordem_id"), origin(1, "ordem_id")]);
 

@@ -1,4 +1,5 @@
 using Prism.Core.Extensions;
+using Prism.Infrastructure.Databases.Clients.Routines;
 using Prism.Infrastructure.Databases.Models;
 using System.Data;
 using System.Data.Common;
@@ -100,15 +101,16 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                             GROUP BY TABLE_SCHEMA) AS t ON t.TABLE_SCHEMA = s.SCHEMA_NAME
                                                                 LEFT JOIN (SELECT ROUTINE_SCHEMA, COUNT(*) AS routines
                                                                              FROM information_schema.ROUTINES
+                                                                            WHERE ROUTINE_TYPE <> 'PACKAGE BODY'
                                                                             GROUP BY ROUTINE_SCHEMA) AS r ON r.ROUTINE_SCHEMA = s.SCHEMA_NAME
                                                                ORDER BY is_system, s.SCHEMA_NAME",
-        EDatabaseEngine.SqlServer => @"SELECT s.name AS schema_name,
+        EDatabaseEngine.SqlServer => $@"SELECT s.name AS schema_name,
                                               CASE WHEN s.name IN ('sys', 'INFORMATION_SCHEMA', 'guest') OR s.name LIKE 'db[_]%' THEN 1 ELSE 0 END AS is_system,
                                               COALESCE(SUM(CASE WHEN o.type = 'U' THEN 1 ELSE 0 END), 0) AS tables,
                                               COALESCE(SUM(CASE WHEN o.type = 'V' THEN 1 ELSE 0 END), 0) AS views,
-                                              COALESCE(SUM(CASE WHEN o.type IN ('P', 'FN', 'IF', 'TF') THEN 1 ELSE 0 END), 0) AS routines
+                                              COALESCE(SUM(CASE WHEN o.type IN ({SqlServerRoutines.ProcedureTypes}, {SqlServerRoutines.FunctionTypes}) THEN 1 ELSE 0 END), 0) AS routines
                                          FROM sys.schemas AS s
-                                         LEFT JOIN sys.objects AS o ON o.schema_id = s.schema_id AND o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')
+                                         LEFT JOIN sys.objects AS o ON o.schema_id = s.schema_id AND o.type IN ('U', 'V', {SqlServerRoutines.ProcedureTypes}, {SqlServerRoutines.FunctionTypes})
                                         GROUP BY s.name
                                         ORDER BY is_system, s.name",
         EDatabaseEngine.Oracle => @"SELECT u.USERNAME AS schema_name,
@@ -119,23 +121,36 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                       FROM ALL_USERS u
                                       LEFT JOIN (SELECT OWNER, COUNT(*) AS tables FROM ALL_TABLES GROUP BY OWNER) t ON t.OWNER = u.USERNAME
                                       LEFT JOIN (SELECT OWNER, COUNT(*) AS views FROM ALL_VIEWS GROUP BY OWNER) v ON v.OWNER = u.USERNAME
-                                      LEFT JOIN (SELECT OWNER, COUNT(*) AS routines FROM ALL_PROCEDURES WHERE OBJECT_TYPE IN ('PROCEDURE', 'FUNCTION') GROUP BY OWNER) r ON r.OWNER = u.USERNAME
+                                      LEFT JOIN (SELECT OWNER, COUNT(*) AS routines FROM ALL_OBJECTS WHERE OBJECT_TYPE IN ('PROCEDURE', 'FUNCTION', 'PACKAGE') GROUP BY OWNER) r ON r.OWNER = u.USERNAME
                                      ORDER BY is_system, u.USERNAME",
-        EDatabaseEngine.Firebird => @"SELECT 'PUBLIC' AS schema_name,
+        EDatabaseEngine.Firebird => $@"SELECT 'PUBLIC' AS schema_name,
                                              0 AS is_system,
                                              (SELECT COUNT(*) FROM RDB$RELATIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$VIEW_BLR IS NULL) AS tables,
                                              (SELECT COUNT(*) FROM RDB$RELATIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$VIEW_BLR IS NOT NULL) AS views,
-                                             (SELECT COUNT(*) FROM RDB$PROCEDURES WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0) + (SELECT COUNT(*) FROM RDB$FUNCTIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0) AS routines
+                                             {Firebird.CountSql} AS routines
                                         FROM RDB$DATABASE",
-        EDatabaseEngine.ClickHouse => @"SELECT d.name AS schema_name,
+        EDatabaseEngine.ClickHouse => $@"SELECT d.name AS schema_name,
                                                CASE WHEN d.name IN ('system', 'information_schema', 'INFORMATION_SCHEMA') THEN 1 ELSE 0 END AS is_system,
                                                COALESCE(SUM(CASE WHEN t.engine NOT IN ('View', 'MaterializedView') AND t.name IS NOT NULL THEN 1 ELSE 0 END), 0) AS tables,
                                                COALESCE(SUM(CASE WHEN t.engine IN ('View', 'MaterializedView') THEN 1 ELSE 0 END), 0) AS views,
-                                               0 AS routines
+                                               CASE WHEN d.name = currentDatabase() THEN {ClickHouse.CountSql} ELSE 0 END AS routines
                                           FROM system.databases AS d
                                           LEFT JOIN system.tables AS t ON t.database = d.name
                                          GROUP BY d.name
                                          ORDER BY is_system, d.name",
+        EDatabaseEngine.DuckDb => $@"SELECT s.schema_name AS schema_name,
+                                            CASE WHEN LOWER(s.schema_name) IN ('information_schema', 'pg_catalog') THEN 1 ELSE 0 END AS is_system,
+                                            CAST(COALESCE(t.tables, 0) AS BIGINT) AS tables,
+                                            CAST(COALESCE(t.views, 0) AS BIGINT) AS views,
+                                            CAST(COALESCE(r.routines, 0) AS BIGINT) AS routines
+                                       FROM information_schema.schemata AS s
+                                       LEFT JOIN (SELECT table_schema,
+                                                         SUM(CASE WHEN table_type = 'BASE TABLE' THEN 1 ELSE 0 END) AS tables,
+                                                         SUM(CASE WHEN table_type = 'VIEW' THEN 1 ELSE 0 END) AS views
+                                                    FROM information_schema.tables
+                                                   GROUP BY table_schema) AS t ON t.table_schema = s.schema_name
+                                       LEFT JOIN ({DuckDbRoutines.CountSql}) AS r ON r.schema_name = s.schema_name
+                                      ORDER BY is_system, s.schema_name",
         _ => @"SELECT s.schema_name AS schema_name,
                       CASE WHEN LOWER(s.schema_name) IN ('information_schema', 'pg_catalog', 'sys') THEN 1 ELSE 0 END AS is_system,
                       CAST(COALESCE(t.tables, 0) AS BIGINT) AS tables,
@@ -160,7 +175,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                            p.cid + 1 AS column_position,
                                            p.dflt_value AS default_value,
                                            CASE WHEN p.hidden IN (2, 3) THEN '{ColumnGeneration.Always}' END AS generated
-                                      FROM pragma_table_xinfo((SELECT name FROM sqlite_master WHERE 'main' = ? AND name = ?)) AS p
+                                      FROM {SqliteTable}
+                                     CROSS JOIN pragma_table_xinfo(w.table_name, d.name) AS p
                                      WHERE p.hidden <> 1
                                      ORDER BY p.cid",
         EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => $@"SELECT COLUMN_NAME AS column_name,
@@ -171,31 +187,14 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                       COLUMN_DEFAULT AS default_value,
                                                                       CASE WHEN EXTRA LIKE '% GENERATED%' THEN '{ColumnGeneration.Always}'
                                                                            WHEN EXTRA LIKE '%auto_increment%' THEN '{ColumnGeneration.ByDefault}'
-                                                                       END AS generated_by, NULLIF(COLUMN_COMMENT, '') AS column_comment
+                                                                       END AS generated_by, NULLIF(COLUMN_COMMENT, '') AS column_comment,
+                                                                      CASE WHEN EXTRA LIKE '%INVISIBLE%' THEN 1 ELSE 0 END AS is_hidden
                                                                  FROM information_schema.COLUMNS
                                                                 WHERE TABLE_SCHEMA = ?
                                                                   AND TABLE_NAME = ?
                                                                 ORDER BY ORDINAL_POSITION",
-        EDatabaseEngine.SqlServer => $@"SELECT c.name AS column_name,
-                                               t.name AS column_type,
-                                               CAST(c.is_nullable AS INT) AS is_nullable,
-                                               CASE WHEN EXISTS (SELECT 1
-                                                                   FROM sys.indexes AS i
-                                                                   JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-                                                                  WHERE i.object_id = c.object_id AND i.is_primary_key = 1 AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS is_primary_key,
-                                               c.column_id AS column_position,
-                                               COALESCE(dc.definition, (SELECT cc.definition FROM sys.computed_columns AS cc WHERE cc.object_id = c.object_id AND cc.column_id = c.column_id)) AS default_value,
-                                               CASE WHEN c.is_computed = 1 THEN '{ColumnGeneration.Always}'
-                                                    WHEN c.is_identity = 1 THEN '{ColumnGeneration.ByDefault}'
-                                                END AS generated, (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM sys.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment
-                                          FROM sys.columns AS c
-                                          JOIN sys.objects AS o ON o.object_id = c.object_id
-                                          JOIN sys.schemas AS s ON s.schema_id = o.schema_id
-                                          JOIN sys.types AS t ON t.user_type_id = c.user_type_id
-                                          LEFT JOIN sys.default_constraints AS dc ON dc.object_id = c.default_object_id
-                                         WHERE s.name = ?
-                                           AND o.name = ?
-                                         ORDER BY c.column_id",
+        EDatabaseEngine.SqlServer => SqlServerColumnsSql(database: null),
+        // A coluna `INVISIBLE` não tem `COLUMN_ID`, e fica no fim; `USER_GENERATED` a separa das que o próprio banco cria escondidas (a de um índice de expressão).
         EDatabaseEngine.Oracle => $@"SELECT c.COLUMN_NAME AS column_name,
                                             c.DATA_TYPE AS column_type,
                                             CASE c.NULLABLE WHEN 'Y' THEN 1 ELSE 0 END AS is_nullable,
@@ -203,7 +202,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                 FROM ALL_CONSTRAINTS cons
                                                                 JOIN ALL_CONS_COLUMNS cols ON cols.OWNER = cons.OWNER AND cols.CONSTRAINT_NAME = cons.CONSTRAINT_NAME
                                                                WHERE cons.OWNER = c.OWNER AND cons.TABLE_NAME = c.TABLE_NAME AND cons.CONSTRAINT_TYPE = 'P' AND cols.COLUMN_NAME = c.COLUMN_NAME) THEN 1 ELSE 0 END AS is_primary_key,
-                                            c.COLUMN_ID AS column_position,
+                                            ROW_NUMBER() OVER (ORDER BY c.COLUMN_ID, c.INTERNAL_COLUMN_ID) AS column_position,
                                             c.DATA_DEFAULT AS default_value,
                                             CASE WHEN c.VIRTUAL_COLUMN = 'YES' THEN '{ColumnGeneration.Always}'
                                                  WHEN c.IDENTITY_COLUMN = 'YES' THEN (SELECT CASE i.GENERATION_TYPE WHEN 'ALWAYS' THEN '{ColumnGeneration.Always}' ELSE '{ColumnGeneration.ByDefault}' END
@@ -211,12 +210,13 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                                        WHERE i.OWNER = c.OWNER AND i.TABLE_NAME = c.TABLE_NAME AND i.COLUMN_NAME = c.COLUMN_NAME)
                                              END AS generated_by,
                                             (SELECT cc.COMMENTS FROM ALL_COL_COMMENTS cc WHERE cc.OWNER = c.OWNER AND cc.TABLE_NAME = c.TABLE_NAME AND cc.COLUMN_NAME = c.COLUMN_NAME) AS column_comment,
-                                            CASE c.IDENTITY_COLUMN WHEN 'YES' THEN 1 ELSE 0 END AS is_identity
+                                            CASE c.IDENTITY_COLUMN WHEN 'YES' THEN 1 ELSE 0 END AS is_identity,
+                                            CASE c.HIDDEN_COLUMN WHEN 'YES' THEN 1 ELSE 0 END AS is_hidden
                                        FROM ALL_TAB_COLS c
                                       WHERE c.OWNER = ?
                                         AND c.TABLE_NAME = ?
-                                        AND c.HIDDEN_COLUMN = 'NO'
-                                      ORDER BY c.COLUMN_ID",
+                                        AND c.USER_GENERATED = 'YES'
+                                      ORDER BY c.COLUMN_ID, c.INTERNAL_COLUMN_ID",
         // `RDB$IDENTITY_TYPE` é 0 na identidade "sempre", que só existe do Firebird 4 em diante, e 1 na "por padrão".
         EDatabaseEngine.Firebird => $@"SELECT TRIM(rf.RDB$FIELD_NAME) AS column_name,
                                               CASE f.RDB$FIELD_TYPE
@@ -259,27 +259,15 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                is_in_primary_key AS is_primary_key,
                                                position AS column_position,
                                                NULLIF(default_expression, '') AS default_value,
-                                               CASE WHEN default_kind IN ('MATERIALIZED', 'ALIAS') THEN '{ColumnGeneration.Always}' END AS generated, NULLIF(comment, '') AS comment
+                                               CASE WHEN default_kind IN ('MATERIALIZED', 'ALIAS') THEN '{ColumnGeneration.Always}' END AS generated, NULLIF(comment, '') AS comment,
+                                               CASE WHEN default_kind IN ('MATERIALIZED', 'ALIAS', 'EPHEMERAL') THEN 1 ELSE 0 END AS is_hidden
                                           FROM system.columns
                                          WHERE database = ?
                                            AND table = ?
                                          ORDER BY position",
         // O DuckDB põe a expressão da coluna calculada no lugar do padrão, e nenhuma coluna do catálogo separa as duas: quem separa é o texto da tabela, que ele mesmo
         // escreve (`nome TIPO GENERATED ALWAYS AS(...)`, com o nome entre aspas só quando precisa).
-        EDatabaseEngine.DuckDb => $@"SELECT c.column_name AS column_name,
-                                            c.data_type AS column_type,
-                                            CASE c.is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
-                                            0 AS is_primary_key,
-                                            c.ordinal_position AS column_position,
-                                            c.column_default AS default_value,
-                                            CASE WHEN regexp_matches(t.sql, '[( ](' || regexp_escape(c.column_name) || '|' || regexp_escape('""' || replace(c.column_name, '""', '""""') || '""') || ') '
-                                                                            || regexp_escape(c.data_type) || ' GENERATED ALWAYS AS[(]') THEN '{ColumnGeneration.Always}'
-                                             END AS generated
-                                       FROM information_schema.columns AS c
-                                       LEFT JOIN duckdb_tables() AS t ON t.database_name = c.table_catalog AND t.schema_name = c.table_schema AND t.table_name = c.table_name
-                                      WHERE c.table_schema = ?
-                                        AND c.table_name = ?
-                                      ORDER BY c.ordinal_position",
+        EDatabaseEngine.DuckDb => DuckDbColumnsSql("c.table_schema = ? AND c.table_name = ?"),
         _ => @"SELECT column_name AS column_name,
                       data_type AS column_type,
                       CASE is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
@@ -292,6 +280,30 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                   AND table_name = ?
                 ORDER BY ordinal_position"
     };
+
+    /// <param name="scope">De que tabela são as colunas: a condição, com os parâmetros do esquema e da tabela, nessa ordem.</param>
+    private static string DuckDbColumnsSql(string scope)
+        => $@"SELECT c.column_name AS column_name,
+                                            c.data_type AS column_type,
+                                            CASE c.is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
+                                            0 AS is_primary_key,
+                                            c.ordinal_position AS column_position,
+                                            c.column_default AS default_value,
+                                            CASE WHEN regexp_matches(t.sql, '[( ](' || regexp_escape(c.column_name) || '|' || regexp_escape('""' || replace(c.column_name, '""', '""""') || '""') || ') '
+                                                                            || regexp_escape(c.data_type) || ' GENERATED ALWAYS AS[(]') THEN '{ColumnGeneration.Always}'
+                                             END AS generated
+                                       FROM information_schema.columns AS c
+                                       LEFT JOIN duckdb_tables() AS t ON t.database_name = c.table_catalog AND t.schema_name = c.table_schema AND t.table_name = c.table_name
+                                      WHERE {scope}
+                                      ORDER BY c.ordinal_position";
+
+    /// <summary>RN-EDIT-003: a tabela de um esquema do SQLite, que é um arquivo da sessão (`main`, `temp` ou o nome do `ATTACH`): o que não existe não devolve nada.</summary>
+    private const string SqliteTable = @"(SELECT ? AS schema_name, ? AS table_name) AS w
+                                     CROSS JOIN pragma_database_list AS d ON d.name = w.schema_name COLLATE NOCASE";
+
+    /// <summary>O DuckDB só iguala as letras do ASCII, e o `lower` dele iguala todas.</summary>
+    private static string DuckDbFold(string name)
+        => $"translate({name}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')";
 
     protected override string IndexesSql => engine switch
     {
@@ -492,44 +504,58 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
 
     protected override IReadOnlyList<string> PropertiesSql => [];
 
+    protected override string? PlaceSql => engine switch
+    {
+        EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => "SELECT NULL, DATABASE()",
+        EDatabaseEngine.SqlServer => "SELECT DB_NAME(), SCHEMA_NAME()",
+        // O banco fica nulo: a troca de `CONTAINER` leva a um serviço que a sessão não diz qual é, e o que se lê depois dela não tem alvo.
+        EDatabaseEngine.Oracle => "SELECT CAST(NULL AS VARCHAR2(1)), SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL",
+        EDatabaseEngine.ClickHouse => "SELECT CAST(NULL AS Nullable(String)), currentDatabase()",
+        EDatabaseEngine.Databricks => "SELECT current_catalog(), current_schema()",
+        _ => null
+    };
+
     protected override (string Sql, IReadOnlyList<object> Parameters) EditRelationQuery(EditTableName table)
         => engine switch
         {
-            EDatabaseEngine.Sqlite => (@"SELECT 'main',
-                                                name,
-                                                CASE type WHEN 'table' THEN 'table' WHEN 'view' THEN 'view' ELSE 'other' END,
-                                                CAST(NULL AS INTEGER),
-                                                0
-                                           FROM sqlite_master
-                                          WHERE type IN ('table', 'view')
-                                            AND name = ?", [table.Name]),
+            // Como o SQLite procura o nome sem esquema: na temporária, na `main` e nos arquivos anexados, na ordem do `ATTACH`.
+            EDatabaseEngine.Sqlite => ($@"SELECT t.schema,
+                                                 t.name,
+                                                 CASE t.type WHEN 'view' THEN 'view' ELSE 'table' END,
+                                                 CAST(NULL AS INTEGER),
+                                                 0
+                                            FROM pragma_table_list(?) AS t
+                                            JOIN pragma_database_list AS d ON d.name = t.schema
+                                           WHERE t.name NOT IN ('sqlite_schema', 'sqlite_temp_schema'){(table.Schema is null ? string.Empty : " AND t.schema = ? COLLATE NOCASE")}
+                                           ORDER BY CASE t.schema WHEN 'temp' THEN -1 ELSE d.seq END
+                                           LIMIT 1", table.Schema is null ? [table.Name] : [table.Name, table.Schema]),
             EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => ($@"SELECT TABLE_SCHEMA,
                                                                            TABLE_NAME,
                                                                            CASE TABLE_TYPE WHEN 'BASE TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' ELSE 'other' END,
                                                                            CAST(NULL AS SIGNED),
                                                                            0
                                                                       FROM information_schema.TABLES
-                                                                     WHERE TABLE_SCHEMA = {(table.Schema is null ? "DATABASE()" : "?")}
-                                                                       AND TABLE_NAME = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
+                                                                     WHERE TABLE_SCHEMA = {(table.SchemaOrCurrent is null ? "DATABASE()" : "?")}
+                                                                       AND TABLE_NAME = ?", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]),
             EDatabaseEngine.SqlServer => ($@"SELECT s.name,
                                                     o.name,
                                                     CASE o.type WHEN 'U' THEN 'table' WHEN 'V' THEN 'view' ELSE 'other' END,
                                                     CAST(NULL AS BIGINT),
                                                     0
-                                               FROM sys.objects AS o
-                                               JOIN sys.schemas AS s ON s.schema_id = o.schema_id
-                                              WHERE s.name = {(table.Schema is null ? "SCHEMA_NAME()" : "?")}
+                                               FROM {SqlServerCatalog(table.Database)}.objects AS o
+                                               JOIN {SqlServerCatalog(table.Database)}.schemas AS s ON s.schema_id = o.schema_id
+                                              WHERE s.name = {(table.SchemaOrCurrent is null ? "SCHEMA_NAME()" : "?")}
                                                 AND o.name = ?
-                                                AND o.type IN ('U', 'V')", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
+                                                AND o.type IN ('U', 'V')", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]),
             EDatabaseEngine.Oracle => ($@"SELECT OWNER,
                                                  OBJECT_NAME,
                                                  CASE OBJECT_TYPE WHEN 'TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' WHEN 'MATERIALIZED VIEW' THEN 'materializedView' ELSE 'other' END,
                                                  CAST(NULL AS NUMBER(19)),
                                                  0
                                             FROM ALL_OBJECTS
-                                           WHERE OWNER = {(table.Schema is null ? "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')" : "?")}
+                                           WHERE OWNER = {(table.SchemaOrCurrent is null ? "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')" : "?")}
                                              AND OBJECT_NAME = ?
-                                             AND OBJECT_TYPE IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
+                                             AND OBJECT_TYPE IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]),
             EDatabaseEngine.Firebird => (@"SELECT 'PUBLIC',
                                                   TRIM(RDB$RELATION_NAME),
                                                   CASE WHEN RDB$VIEW_BLR IS NULL THEN 'table' ELSE 'view' END,
@@ -545,24 +571,154 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                      CAST(NULL AS Nullable(Int64)),
                                                      0
                                                 FROM information_schema.tables
-                                               WHERE table_schema = {(table.Schema is null ? "currentDatabase()" : "?")}
-                                                 AND table_name = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
+                                               WHERE table_schema = {(table.SchemaOrCurrent is null ? "currentDatabase()" : "?")}
+                                                 AND table_name = ?", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]),
+            // Como o DuckDB procura: na temporária (também a escrita com `main`), nos esquemas do caminho de busca, na ordem dele, e na `main`. Só no banco atual: o nome
+            // de duas partes que o Prism escreve é dele. O caminho que passa por mais de um banco não é seguido.
+            EDatabaseEngine.DuckDb => ($@"SELECT CASE t.table_catalog WHEN 'temp' THEN 'temp' ELSE t.table_schema END,
+                                                 t.table_name,
+                                                 CASE t.table_type WHEN 'BASE TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' WHEN 'LOCAL TEMPORARY' THEN '{EditCatalogTable.Temporary}' ELSE 'other' END,
+                                                 CAST(NULL AS BIGINT),
+                                                 0
+                                            FROM (SELECT *,
+                                                         {DuckDbFold("table_schema")} AS schema_key,
+                                                         table_catalog <> 'temp' AND {DuckDbFold("table_catalog")} = {DuckDbFold("current_database()")} AS is_current,
+                                                         list_position(string_split({DuckDbFold("array_to_string(current_schemas(false), chr(31))")}, chr(31)), {DuckDbFold("table_schema")}) AS path_position
+                                                    FROM information_schema.tables
+                                                   WHERE {DuckDbFold("table_name")} = {DuckDbFold("CAST(? AS VARCHAR)")}
+                                                     AND NOT (contains(current_setting('search_path'), '.') AND contains(current_setting('search_path'), ','))) AS t
+                                           WHERE {(table.Schema is null
+                                                     ? "t.table_catalog = 'temp' OR (t.is_current AND (t.path_position > 0 OR t.schema_key = 'main'))"
+                                                     : $"(t.table_catalog = 'temp' AND {DuckDbFold("CAST(? AS VARCHAR)")} IN ('temp', 'main')) OR (t.is_current AND t.schema_key = {DuckDbFold("CAST(? AS VARCHAR)")})")}
+                                           ORDER BY CASE WHEN t.table_catalog = 'temp' THEN 0 WHEN t.path_position > 0 THEN t.path_position ELSE 2147483647 END
+                                           LIMIT 1", table.Schema is null ? [table.Name] : [table.Name, table.Schema, table.Schema]),
             _ => ($@"SELECT table_schema,
                             table_name,
                             CASE table_type WHEN 'BASE TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' ELSE 'other' END,
                             CAST(NULL AS BIGINT),
                             0
                        FROM information_schema.tables
-                      WHERE {(table.Schema is null ? "1 = 1" : "table_schema = ?")}
-                        AND table_name = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name])
+                      WHERE {(table.SchemaOrCurrent is null ? "1 = 1" : "table_schema = ?")}
+                        AND table_name = ?", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name])
         };
+
+    /// <summary>
+    /// RN-EDIT-026: o sinônimo do Oracle (o do esquema e, sem esquema no comando, também o público) e o do SQL Server, que pode levar a outro banco do mesmo
+    /// servidor. O que passa por outro servidor (`DB_LINK`, o nome de quatro partes) não é seguido: no Oracle o link vem na linha, porque é o sinônimo do esquema
+    /// que vale, e não o público de mesmo nome.
+    /// </summary>
+    protected override (string Sql, IReadOnlyList<object> Parameters)? SynonymQuery(EditTableName table)
+        => engine switch
+        {
+            EDatabaseEngine.Oracle => ($@"SELECT OWNER,
+                                                 SYNONYM_NAME,
+                                                 TABLE_OWNER,
+                                                 TABLE_NAME,
+                                                 CAST(NULL AS VARCHAR2(1)),
+                                                 DB_LINK
+                                            FROM ALL_SYNONYMS
+                                           WHERE SYNONYM_NAME = ?
+                                             AND {(table.Schema is null ? $"OWNER IN ({(table.CurrentSchema is null ? "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')" : "?")}, 'PUBLIC')" : "OWNER = ?")}
+                                           ORDER BY CASE OWNER WHEN 'PUBLIC' THEN 1 ELSE 0 END", table.SchemaOrCurrent is { } schema ? [table.Name, schema] : [table.Name]),
+            EDatabaseEngine.SqlServer => ($@"SELECT s.name,
+                                                    y.name,
+                                                    COALESCE(PARSENAME(y.base_object_name, 2), CASE WHEN PARSENAME(y.base_object_name, 3) IS NULL THEN {(table.CurrentSchema is null ? "SCHEMA_NAME()" : "?")} ELSE 'dbo' END),
+                                                    PARSENAME(y.base_object_name, 1),
+                                                    PARSENAME(y.base_object_name, 3),
+                                                    CAST(NULL AS NVARCHAR(1))
+                                               FROM sys.synonyms AS y
+                                               JOIN sys.schemas AS s ON s.schema_id = y.schema_id
+                                              WHERE y.name = ?
+                                                AND s.name = {(table.SchemaOrCurrent is null ? "SCHEMA_NAME()" : "?")}
+                                                AND PARSENAME(y.base_object_name, 4) IS NULL", [.. table.CurrentSchema is { } current ? [current] : Array.Empty<object>(), table.Name, .. table.SchemaOrCurrent is { } schema ? [schema] : Array.Empty<object>()]),
+            _ => null
+        };
+
+    protected override (string Columns, string Keys) CatalogSql(EditDatabaseName? database)
+        => engine switch
+        {
+            EDatabaseEngine.SqlServer => (SqlServerColumnsSql(database), SqlServerEditKeysSql(database)),
+            // A árvore lista os esquemas de todos os bancos anexados; a edição, só o da tabela que `EditRelationQuery` achou.
+            EDatabaseEngine.DuckDb => (DuckDbColumnsSql($@"EXISTS (SELECT 1
+                                                      FROM (SELECT CAST(? AS VARCHAR) AS schema_name, CAST(? AS VARCHAR) AS table_name) AS w
+                                                     WHERE c.table_name = w.table_name
+                                                       AND CASE w.schema_name
+                                                                WHEN 'temp' THEN c.table_catalog = 'temp'
+                                                                ELSE c.table_schema = w.schema_name AND {DuckDbFold("c.table_catalog")} = {DuckDbFold("current_database()")}
+                                                            END)"), EditKeysSql),
+            _ => base.CatalogSql(database)
+        };
+
+    /// <summary>RN-EDIT-026: o catálogo do SQL Server do banco da sessão (nulo) ou do banco de um sinônimo, com o nome dele entre colchetes, que é como ele entra no comando.</summary>
+    private static string SqlServerCatalog(EditDatabaseName? database)
+        => database is null ? "sys" : $"[{database.Name.Replace("]", "]]", StringComparison.Ordinal)}].sys";
+
+    /// <summary>
+    /// RN-EDIT-025: `is_hidden` é a coluna `HIDDEN` de uma tabela com histórico, e `generated_always_type`, a que o banco preenche nela sempre. As duas só
+    /// existem do SQL Server 2016 em diante: num anterior, o nome sem a tabela é o do zero de `absent`, no lugar de um erro.
+    /// </summary>
+    private static string SqlServerColumnsSql(EditDatabaseName? database)
+    {
+        var sys = SqlServerCatalog(database);
+
+        return $@"SELECT c.name AS column_name,
+                         t.name AS column_type,
+                         CAST(c.is_nullable AS INT) AS is_nullable,
+                         CASE WHEN EXISTS (SELECT 1
+                                             FROM {sys}.indexes AS i
+                                             JOIN {sys}.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                                            WHERE i.object_id = c.object_id AND i.is_primary_key = 1 AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS is_primary_key,
+                         c.column_id AS column_position,
+                         COALESCE(dc.definition, (SELECT cc.definition FROM {sys}.computed_columns AS cc WHERE cc.object_id = c.object_id AND cc.column_id = c.column_id)) AS default_value,
+                         CASE WHEN c.is_computed = 1 OR period.generated_type <> 0 THEN '{ColumnGeneration.Always}'
+                              WHEN c.is_identity = 1 THEN '{ColumnGeneration.ByDefault}'
+                          END AS generated,
+                         (SELECT CAST(ep.value AS NVARCHAR(4000)) FROM {sys}.extended_properties AS ep WHERE ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.class = 1 AND ep.name = 'MS_Description') AS comment,
+                         c.is_identity AS is_identity,
+                         CAST(period.hidden AS INT) AS is_hidden
+                    FROM (SELECT 0 AS is_hidden, 0 AS generated_always_type) AS absent
+                   CROSS JOIN {sys}.columns AS c
+                   CROSS APPLY (SELECT is_hidden AS hidden, generated_always_type AS generated_type FROM {sys}.columns AS named WHERE named.object_id = c.object_id AND named.column_id = c.column_id) AS period
+                    JOIN {sys}.objects AS o ON o.object_id = c.object_id
+                    JOIN {sys}.schemas AS s ON s.schema_id = o.schema_id
+                    JOIN {sys}.types AS t ON t.user_type_id = c.user_type_id
+                    LEFT JOIN {sys}.default_constraints AS dc ON dc.object_id = c.default_object_id
+                   WHERE s.name = ?
+                     AND o.name = ?
+                   ORDER BY c.column_id";
+    }
+
+    private static string SqlServerEditKeysSql(EditDatabaseName? database)
+    {
+        var sys = SqlServerCatalog(database);
+
+        return $@"SELECT i.name,
+                         CAST(i.is_primary_key AS INT) AS is_primary,
+                         c.name
+                    FROM {sys}.indexes AS i
+                    JOIN {sys}.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+                    JOIN {sys}.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                    JOIN {sys}.objects AS o ON o.object_id = i.object_id
+                    JOIN {sys}.schemas AS s ON s.schema_id = o.schema_id
+                   WHERE s.name = ?
+                     AND o.name = ?
+                     AND i.is_unique = 1
+                     AND i.has_filter = 0
+                   ORDER BY is_primary DESC, i.name, ic.key_ordinal";
+    }
 
     protected override string EditKeysSql => engine switch
     {
-        EDatabaseEngine.Sqlite => @"SELECT 'pk',
+        // A `INTEGER PRIMARY KEY` sozinha é o próprio número da linha (o `rowid`) e nunca é nula, mas o catálogo não o diz. Quem a separa da que aceita nulo é a falta
+        // do índice da chave: a `INTEGER PRIMARY KEY DESC`, a `INT`, a composta e a `WITHOUT ROWID` têm um (a última já vem como não nula no catálogo).
+        EDatabaseEngine.Sqlite => $@"SELECT 'pk',
                                            1,
-                                           p.name
-                                      FROM pragma_table_info((SELECT name FROM sqlite_master WHERE 'main' = ? AND name = ?)) AS p
+                                           p.name,
+                                           CASE WHEN COUNT(*) OVER () = 1
+                                                 AND p.type = 'INTEGER' COLLATE NOCASE
+                                                 AND NOT EXISTS (SELECT 1 FROM pragma_index_list(w.table_name, d.name) AS i WHERE i.origin = 'pk') THEN 1 ELSE 0 END AS never_null
+                                      FROM {SqliteTable}
+                                     CROSS JOIN pragma_table_info(w.table_name, d.name) AS p
                                      WHERE p.pk > 0
                                      ORDER BY p.pk",
         EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => @"SELECT INDEX_NAME,
@@ -573,19 +729,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                  AND TABLE_NAME = ?
                                                                  AND NON_UNIQUE = 0
                                                                ORDER BY is_primary DESC, INDEX_NAME, SEQ_IN_INDEX",
-        EDatabaseEngine.SqlServer => @"SELECT i.name,
-                                              CAST(i.is_primary_key AS INT) AS is_primary,
-                                              c.name
-                                         FROM sys.indexes AS i
-                                         JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
-                                         JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-                                         JOIN sys.objects AS o ON o.object_id = i.object_id
-                                         JOIN sys.schemas AS s ON s.schema_id = o.schema_id
-                                        WHERE s.name = ?
-                                          AND o.name = ?
-                                          AND i.is_unique = 1
-                                          AND i.has_filter = 0
-                                        ORDER BY is_primary DESC, i.name, ic.key_ordinal",
+        EDatabaseEngine.SqlServer => SqlServerEditKeysSql(database: null),
         EDatabaseEngine.Oracle => @"SELECT cons.CONSTRAINT_NAME,
                                            CASE cons.CONSTRAINT_TYPE WHEN 'P' THEN 1 ELSE 0 END AS is_primary,
                                            cols.COLUMN_NAME
@@ -607,6 +751,24 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                        ORDER BY is_primary DESC, rc.RDB$CONSTRAINT_NAME, s.RDB$FIELD_POSITION",
         _ => "SELECT '' AS key_name, 0 AS is_primary, '' AS column_name WHERE 1 = 0 AND ? IS NOT NULL AND ? IS NOT NULL"
     };
+
+    /// <summary>RN-ROTINA-002: nulo no SQLite, que não tem rotina.</summary>
+    protected override RoutineCatalog? Routines => _routines ??= engine switch
+    {
+        EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => new MySqlRoutines(),
+        EDatabaseEngine.SqlServer => new SqlServerRoutines(),
+        EDatabaseEngine.Oracle => new OracleRoutines(),
+        EDatabaseEngine.Firebird => new FirebirdRoutines(ServerVersion),
+        EDatabaseEngine.ClickHouse => new ClickHouseRoutines(ServerVersion),
+        EDatabaseEngine.DuckDb => new DuckDbRoutines(),
+        _ => null
+    };
+
+    private FirebirdRoutines Firebird => (FirebirdRoutines)Routines!;
+
+    private ClickHouseRoutines ClickHouse => (ClickHouseRoutines)Routines!;
+
+    private RoutineCatalog? _routines;
 
     protected override string? ObjectsSql(string kind)
         => (engine, kind) switch
@@ -682,11 +844,12 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                                 AND TABLE_TYPE = 'VIEW'
                                                                               ORDER BY TABLE_NAME",
             (EDatabaseEngine.MySql or EDatabaseEngine.MariaDb, "routines") => @"SELECT ROUTINE_NAME AS object_name,
-                                                                                       CASE ROUTINE_TYPE WHEN 'PROCEDURE' THEN 'procedure' ELSE 'function' END AS object_kind,
+                                                                                       LOWER(ROUTINE_TYPE) AS object_kind,
                                                                                        CAST(NULL AS SIGNED) AS estimated_rows,
                                                                                        NULLIF(ROUTINE_COMMENT, '') AS object_comment
                                                                                   FROM information_schema.ROUTINES
                                                                                  WHERE ROUTINE_SCHEMA = ?
+                                                                                   AND ROUTINE_TYPE <> 'PACKAGE BODY'
                                                                                  ORDER BY ROUTINE_NAME",
             (EDatabaseEngine.SqlServer, "tables") => @"SELECT o.name AS object_name,
                                                               'table' AS object_kind,
@@ -708,14 +871,14 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                        WHERE s.name = ?
                                                          AND o.type = 'V'
                                                        ORDER BY o.name",
-            (EDatabaseEngine.SqlServer, "routines") => @"SELECT o.name AS object_name,
-                                                                CASE WHEN o.type = 'P' THEN 'procedure' ELSE 'function' END AS object_kind,
+            (EDatabaseEngine.SqlServer, "routines") => $@"SELECT o.name AS object_name,
+                                                                CASE WHEN o.type IN ({SqlServerRoutines.ProcedureTypes}) THEN 'procedure' ELSE 'function' END AS object_kind,
                                                                 CAST(NULL AS BIGINT) AS estimated_rows,
                                                                 CAST(NULL AS NVARCHAR(1)) AS object_comment
                                                            FROM sys.objects AS o
                                                            JOIN sys.schemas AS s ON s.schema_id = o.schema_id
                                                           WHERE s.name = ?
-                                                            AND o.type IN ('P', 'FN', 'IF', 'TF')
+                                                            AND o.type IN ({SqlServerRoutines.ProcedureTypes}, {SqlServerRoutines.FunctionTypes})
                                                           ORDER BY o.name",
             (EDatabaseEngine.Oracle, "tables") => @"SELECT TABLE_NAME AS object_name,
                                                            'table' AS object_kind,
@@ -732,12 +895,12 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                     WHERE OWNER = ?
                                                     ORDER BY VIEW_NAME",
             (EDatabaseEngine.Oracle, "routines") => @"SELECT OBJECT_NAME AS object_name,
-                                                             CASE OBJECT_TYPE WHEN 'PROCEDURE' THEN 'procedure' ELSE 'function' END AS object_kind,
+                                                             LOWER(OBJECT_TYPE) AS object_kind,
                                                              CAST(NULL AS NUMBER(19)) AS estimated_rows,
                                                              CAST(NULL AS VARCHAR2(1)) AS object_comment
-                                                        FROM ALL_PROCEDURES
+                                                        FROM ALL_OBJECTS
                                                        WHERE OWNER = ?
-                                                         AND OBJECT_TYPE IN ('PROCEDURE', 'FUNCTION')
+                                                         AND OBJECT_TYPE IN ('PROCEDURE', 'FUNCTION', 'PACKAGE')
                                                        ORDER BY OBJECT_NAME",
             (EDatabaseEngine.Firebird, "tables") => @"SELECT TRIM(RDB$RELATION_NAME) AS object_name,
                                                              'table' AS object_kind,
@@ -757,22 +920,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                         AND COALESCE(RDB$SYSTEM_FLAG, 0) = 0
                                                         AND RDB$VIEW_BLR IS NOT NULL
                                                       ORDER BY RDB$RELATION_NAME",
-            (EDatabaseEngine.Firebird, "routines") => @"SELECT TRIM(RDB$PROCEDURE_NAME) AS object_name,
-                                                               'procedure' AS object_kind,
-                                                               CAST(NULL AS BIGINT) AS estimated_rows,
-                                                               TRIM(RDB$DESCRIPTION) AS object_comment
-                                                          FROM RDB$PROCEDURES
-                                                         WHERE 'PUBLIC' = ?
-                                                           AND COALESCE(RDB$SYSTEM_FLAG, 0) = 0
-                                                         UNION ALL
-                                                        SELECT TRIM(RDB$FUNCTION_NAME) AS object_name,
-                                                               'function' AS object_kind,
-                                                               CAST(NULL AS BIGINT) AS estimated_rows,
-                                                               TRIM(RDB$DESCRIPTION) AS object_comment
-                                                          FROM RDB$FUNCTIONS
-                                                         WHERE 'PUBLIC' = ?
-                                                           AND COALESCE(RDB$SYSTEM_FLAG, 0) = 0
-                                                         ORDER BY 1",
+            (EDatabaseEngine.Firebird, "routines") => Firebird.ObjectsSql,
             (EDatabaseEngine.ClickHouse, "tables") => @"SELECT name AS object_name,
                                                                'table' AS object_kind,
                                                                total_rows AS estimated_rows,
@@ -789,7 +937,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                         WHERE database = ?
                                                           AND engine IN ('View', 'MaterializedView')
                                                         ORDER BY name",
-            (EDatabaseEngine.ClickHouse, "routines") => "SELECT '' AS object_name, 'function' AS object_kind, CAST(NULL AS Nullable(Int64)) AS estimated_rows, CAST(NULL AS Nullable(String)) AS object_comment WHERE 1 = 0 AND ? IS NOT NULL",
+            (EDatabaseEngine.ClickHouse, "routines") => ClickHouse.ObjectsSql,
+            (EDatabaseEngine.DuckDb, "routines") => DuckDbRoutines.ObjectsSql,
             (_, "tables") => @"SELECT table_name AS object_name,
                                       'table' AS object_kind,
                                       CAST(NULL AS BIGINT) AS estimated_rows,

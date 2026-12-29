@@ -35,7 +35,7 @@ import { isBusyState } from "../_lib/use-query-runner";
 import { useTabWalk } from "../_lib/use-tab-walk";
 import { useWorkbenchOnScreen } from "../_lib/use-workbench-on-screen";
 import { useWorkbench } from "../_lib/workbench-state";
-import { isDatabaseTab, isSchemaTab, isTableTab, type ResultPlace, type SchemaView, type TableView } from "../_lib/workbench-model";
+import { isDatabaseTab, isRoutineTab, isSchemaTab, isTableTab, type ResultPlace, type RoutineTarget, type SchemaView, type TableView } from "../_lib/workbench-model";
 import { workbenchCopy } from "../_lib/workbench.copy";
 import { QueryTabPanel } from "./query-tab";
 import { focusResultIn, releaseFocusIn, resultHostOf } from "./result-host";
@@ -45,6 +45,7 @@ import { ScriptWaitingMark } from "./script-tabs";
 import { TabDragVeil } from "./tab-drag-veil";
 import { panelElementId, tabElementId, TabStrip } from "./tab-strip";
 import { DatabaseTabPanel } from "./database-tab/database-tab";
+import { RoutineTabPanel } from "./routine-tab/routine-tab";
 import { SchemaTabPanel } from "./schema-tab/schema-tab";
 import { TableTabPanel } from "./table-tab/table-tab";
 import { UnsavedEditsDialog } from "./unsaved-edits-dialog";
@@ -85,7 +86,7 @@ function ResultTabPanel({ tabId, label, hidden }: { tabId: string; label: string
  * fica montada enquanto a área de trabalho existir. `empty`: o que mostrar sem aba nenhuma, no lugar da tela inicial (o primeiro uso, RN-NAV-007).
  */
 export function WorkbenchTabs({ empty }: { empty?: ReactNode } = {}) {
-  const { tabs, activeTabId, resultActive, showEntry, setResultPlace, setActiveTab, closeTab, updateTab, setTableView, openTableTab, setSchemaView, openSchemaTab, setDatabaseView, openQueryTab, runnerOf, reorderTab, shiftTab, detachTab, releaseWindow, markScriptEdited, switchConnection, switchDatabase, disconnectLog, holdForWindowClose, releaseWindowClose } = useWorkbench();
+  const { tabs, activeTabId, resultActive, showEntry, setResultPlace, setActiveTab, closeTab, updateTab, setTableView, openTableTab, setSchemaView, openSchemaTab, openRoutineTab, setDatabaseView, openDatabaseTab, openQueryTab, runnerOf, reorderTab, shiftTab, detachTab, releaseWindow, markScriptEdited, switchConnection, switchDatabase, disconnectLog, holdForWindowClose, releaseWindowClose } = useWorkbench();
   const toast = useToast();
   // RN-ABAS-008: o nome curto das abas (o do painel da aba do resultado também).
   const shortTitles = useMemo(() => stripTitles(tabs), [tabs]);
@@ -123,6 +124,8 @@ export function WorkbenchTabs({ empty }: { empty?: ReactNode } = {}) {
   // O mesmo com a troca do banco (RN-ARVORE-007) e da conexão (RN-ARVORE-008) da aba de consulta, que também consultam a lista de abas.
   const latestOpenTable = useRef(openTableTab);
   const latestOpenSchema = useRef(openSchemaTab);
+  const latestOpenRoutine = useRef(openRoutineTab);
+  const latestOpenDatabase = useRef(openDatabaseTab);
   const latestOpenQuery = useRef(openQueryTab);
   const latestSwitchDatabase = useRef(switchDatabase);
   const latestSwitchConnection = useRef(switchConnection);
@@ -131,6 +134,8 @@ export function WorkbenchTabs({ empty }: { empty?: ReactNode } = {}) {
   useEffect(() => {
     latestOpenTable.current = openTableTab;
     latestOpenSchema.current = openSchemaTab;
+    latestOpenRoutine.current = openRoutineTab;
+    latestOpenDatabase.current = openDatabaseTab;
     latestOpenQuery.current = openQueryTab;
     latestSwitchDatabase.current = switchDatabase;
     latestSwitchConnection.current = switchConnection;
@@ -138,8 +143,13 @@ export function WorkbenchTabs({ empty }: { empty?: ReactNode } = {}) {
   });
   const handleOpenTable = useCallback((connectionId: string, table: TableRef & { view?: TableView; database?: string }) => latestOpenTable.current(connectionId, table), []);
   const handleOpenSchema = useCallback((connectionId: string, target: { schema: string; view?: SchemaView; database?: string }) => latestOpenSchema.current(connectionId, target), []);
+  const handleOpenRoutine = useCallback((connectionId: string, routine: RoutineTarget & { database?: string }) => latestOpenRoutine.current(connectionId, routine), []);
+  // RN-REPL-008: o replicate clicado na Estrutura de uma tabela, na aba do banco dela.
+  const handleOpenReplicate = useCallback((connectionId: string, target: { name: string; database?: string; replicate: string }) => latestOpenDatabase.current(connectionId, { ...target, view: "replicates" }), []);
   // RN-GRADE-018: o "Abrir numa aba de consulta" do "Gerar SQL", nos Registros e no resultado.
   const handleOpenQuery = useCallback((connectionId: string | null, sql: string, database?: string) => latestOpenQuery.current(connectionId, sql, database), []);
+  // RN-ROTINA-007: o corpo tem `;`, e sem seleção o Ctrl+Enter mandaria só até o primeiro (RN-SQL-002), gravando a rotina cortada por cima da boa.
+  const handleOpenRoutineCode = useCallback((connectionId: string, code: string, database?: string) => latestOpenQuery.current(connectionId, code, database, undefined, true), []);
   const handleSwitchDatabase = useCallback((tabId: string, database: string | undefined) => latestSwitchDatabase.current(tabId, database), []);
   const handleSwitchConnection = useCallback((tabId: string, connectionId: string) => latestSwitchConnection.current(tabId, connectionId), []);
 
@@ -713,11 +723,13 @@ export function WorkbenchTabs({ empty }: { empty?: ReactNode } = {}) {
               <Fragment key={tab.id}>
                 <div role="tabpanel" id={panelElementId(tab.id)} aria-labelledby={tabElementId(tab.id)} hidden={!queryShown} data-tab-content="" className={queryShown ? "flex min-h-0 flex-1 flex-col" : undefined}>
                   {isTableTab(tab) ? (
-                    <TableTabPanel tab={tab} table={tab.table} runner={runnerOf(tab.id)} connection={connectionOf(tab.connectionId)} environment={environmentOf(tab.connectionId)} visible={selected && onScreen} disconnected={disconnected.has(tab.connectionId)} onView={setTableView} onOpenTable={handleOpenTable} onOpenQuery={handleOpenQuery} />
+                    <TableTabPanel tab={tab} table={tab.table} runner={runnerOf(tab.id)} connection={connectionOf(tab.connectionId)} environment={environmentOf(tab.connectionId)} visible={selected && onScreen} disconnected={disconnected.has(tab.connectionId)} onView={setTableView} onOpenTable={handleOpenTable} onOpenQuery={handleOpenQuery} onOpenReplicate={handleOpenReplicate} />
                   ) : isSchemaTab(tab) ? (
-                    <SchemaTabPanel tab={tab} schemaTarget={tab.schemaTarget} connection={connectionOf(tab.connectionId)} environment={environmentOf(tab.connectionId)} visible={selected && onScreen} disconnected={disconnected.has(tab.connectionId)} onView={setSchemaView} onOpenTable={handleOpenTable} />
+                    <SchemaTabPanel tab={tab} schemaTarget={tab.schemaTarget} connection={connectionOf(tab.connectionId)} environment={environmentOf(tab.connectionId)} visible={selected && onScreen} disconnected={disconnected.has(tab.connectionId)} onView={setSchemaView} onOpenTable={handleOpenTable} onOpenRoutine={handleOpenRoutine} />
                   ) : isDatabaseTab(tab) ? (
                     <DatabaseTabPanel tab={tab} databaseTarget={tab.databaseTarget} connection={connectionOf(tab.connectionId)} environment={environmentOf(tab.connectionId)} visible={selected && onScreen} disconnected={disconnected.has(tab.connectionId)} onView={setDatabaseView} onOpenSchema={handleOpenSchema} onOpenTable={handleOpenTable} />
+                  ) : isRoutineTab(tab) ? (
+                    <RoutineTabPanel tab={tab} routineTarget={tab.routineTarget} connection={connectionOf(tab.connectionId)} environment={environmentOf(tab.connectionId)} visible={selected && onScreen} disconnected={disconnected.has(tab.connectionId)} onOpenQuery={handleOpenRoutineCode} />
                   ) : (
                     <QueryTabPanel
                       tab={tab}

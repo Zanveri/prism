@@ -38,6 +38,7 @@ vi.mock("./result-host", () => rt.host);
 vi.mock("./use-script-saving", () => ({ useScriptSaving: () => ({ save: async () => true, dialog: null }) }));
 vi.mock("./query-tab", () => ({ QueryTabPanel: () => null }));
 vi.mock("./table-tab/table-tab", () => ({ TableTabPanel: () => null }));
+vi.mock("./routine-tab/routine-tab", () => ({ RoutineTabPanel: () => null }));
 vi.mock("./script-dialogs", () => ({ UnsavedScriptsDialog: () => null }));
 vi.mock("./unsaved-edits-dialog", () => ({ UnsavedEditsDialog: () => null }));
 vi.mock("./tab-strip", () => ({ TabStrip: () => null, panelElementId: (id: string) => `painel-${id}`, tabElementId: (id: string) => `aba-${id}` }));
@@ -46,6 +47,7 @@ import { createFakePage } from "@/lib/testing/fake-page";
 import { elementsOf, type Found } from "@/lib/testing/react-tree";
 
 import { QueryTabPanel } from "./query-tab";
+import { RoutineTabPanel } from "./routine-tab/routine-tab";
 import { TableTabPanel } from "./table-tab/table-tab";
 import { WorkbenchTabs } from "./workbench-tabs";
 
@@ -215,5 +217,20 @@ describe("a aba de tabela recebe o ambiente, com a cor, que desce até os Regist
 
     expect(first).not.toBeNull();
     expect(second).toBe(first);
+  });
+});
+
+describe("a aba de uma rotina (RN-ROTINA-005 e 007)", () => {
+  it("tem o painel dela, com o ambiente da conexão, e o Abrir numa aba de consulta abre uma consulta nova, com o código selecionado e sem executar", () => {
+    const openQueryTab = vi.fn();
+    Object.assign(rt.workbench, { openQueryTab });
+    const routine: QueryTab = { ...queryTab("r", "c1"), database: "vendas", routineTarget: { schema: "loja", name: "calcula", kind: "function", identifier: "16402", signature: "(integer)" } };
+
+    const panel = show([routine, queryTab("a", "c1")], [connection("c1", "producao")]).filter((element) => element.type === RoutineTabPanel);
+    expect(panel).toHaveLength(1);
+    expect(panel[0].props).toMatchObject({ tab: routine, routineTarget: routine.routineTarget, environment: { name: "Produção", color: "#FF8A7A" }, visible: true, disconnected: false });
+
+    (panel[0].props.onOpenQuery as (...args: unknown[]) => void)("c1", "CREATE …", "vendas");
+    expect(openQueryTab).toHaveBeenCalledExactlyOnceWith("c1", "CREATE …", "vendas", undefined, true);
   });
 });

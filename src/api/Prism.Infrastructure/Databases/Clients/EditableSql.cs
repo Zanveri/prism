@@ -16,8 +16,10 @@ namespace Prism.Infrastructure.Databases.Clients;
 /// O `FROM` é uma lista de `[esquema.]tabela [[AS] apelido]` ligadas por vírgula, por `[INNER | LEFT | RIGHT | FULL [OUTER]] JOIN ...
 /// ON` ou `USING (...)`, `CROSS JOIN`, `NATURAL ... JOIN` e, no Informix, `, OUTER tabela`. O que ela não reconhece deixa o resultado
 /// inteiro só leitura (o Prism só edita quando sabe de onde vem cada coluna): a junção entre parênteses, o `OUTER (...)` do Informix,
-/// `LATERAL`, função, três partes, `banco:tabela`, a lista de nomes de coluna depois do apelido. No Db2 e no Informix, o `*` sobre um
-/// `NATURAL JOIN` ou um `USING` também, porque a coluna da junção aparece uma vez só e a lista do `SELECT` não diz de que tabela.
+/// `LATERAL`, função, três partes, a lista de nomes de coluna depois do apelido. No Db2 e no Informix, o `*` sobre um `NATURAL JOIN` ou um
+/// `USING` também, porque a coluna da junção aparece uma vez só e a lista do `SELECT` não diz de que tabela. Só no Informix (RN-EDIT-024), a
+/// tabela pode ter o banco e o servidor na frente (`banco@servidor:dono.tabela`), o dono entre aspas simples, e vir entre parênteses, também
+/// com `ONLY`.
 /// </summary>
 internal static class EditableSql
 {
@@ -75,6 +77,10 @@ internal static class EditableSql
         if (!tokens[0].IsWord("SELECT"))
             return ResultSource.ReadOnly(NotASelect);
 
+        // No SQL Server os comandos de um envio não precisam do `;` entre eles: o que vem depois do `SELECT` pode ter trocado o banco ou gravado.
+        if (dialect == ESqlDialect.SqlServer && ReadOnlyRules.ChainedCommand(sql) is not null)
+            return ResultSource.ReadOnly(NotASelect);
+
         var from = -1;
         var depth = 0;
         for (var index = 1; index < tokens.Count; index++)
@@ -85,7 +91,7 @@ internal static class EditableSql
             else if (token.Is(")"))
                 depth--;
 
-            if (depth > 0 || token.Kind != ETokenKind.Word && !token.Is(";"))
+            if (depth > 0 || token.Kind != ETokenKind.Word && !token.Is(";") || NamesADatabase(tokens, index, dialect))
                 continue;
 
             if (token.Is(";"))
@@ -134,7 +140,7 @@ internal static class EditableSql
                 depth++;
             else if (token.Is(")"))
                 depth--;
-            else if (depth == 0 && token.Kind == ETokenKind.Word && FromEnd.Contains(token.Upper) && !tokens[fromEnd - 1].Is("."))
+            else if (depth == 0 && token.Kind == ETokenKind.Word && FromEnd.Contains(token.Upper) && !tokens[fromEnd - 1].Is(".") && !NamesADatabase(tokens, fromEnd, dialect))
                 break;
         }
 
@@ -153,20 +159,100 @@ internal static class EditableSql
     }
 
     /// <summary>
-    /// RN-SQL-024: o comando pode ter trocado a tabela que um nome escrito sem esquema leva, no Db2 e no Informix: começa, depois dos
-    /// comentários, dos `;` soltos e dos parênteses de abertura (o leitor da RN-PROT-005), por `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`,
-    /// `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`...), `CALL` ou `EXECUTE` (a rotina pode trocá-lo por dentro) e, no Informix,
-    /// `DATABASE`. No Db2 vale a leitura do comentário de bloco do banco e a do driver: basta uma delas. Na dúvida, sim: todo `SET` conta.
+    /// RN-SQL-024: o comando pode ter trocado a tabela que um nome escrito sem esquema leva: começa, depois dos comentários, dos `;` soltos e dos parênteses
+    /// de abertura (o leitor da RN-PROT-005), por `USE`, `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`, `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`...),
+    /// `CALL` ou `EXECUTE` (a rotina pode trocá-lo por dentro), é o `ALTER SESSION SET CURRENT_SCHEMA` ou um bloco do Oracle, um bloco do Db2, o `RESET`, o `DISCARD` ou o `DO`
+    /// do PostgreSQL, ou troca o banco inteiro (<see cref="MayChangeTheDatabase"/>). No SQL Server, que não pede `;` entre os comandos de um envio, o `EXEC` e o que troca o usuário contam em qualquer lugar
+    /// dele. Onde o texto tem mais de uma leitura (o comentário de bloco do Db2, do banco e do driver), basta uma delas. Na dúvida, sim: do `SET`, só não conta o que com certeza mexe em outra coisa
+    /// (<see cref="SetsSomethingElse"/>).
     /// </summary>
     internal static bool MayChangeTheCurrentSchema(string sql, ESqlDialect dialect)
-        => StartsBySchemaChange(Lex(sql, dialect), dialect) || (dialect == ESqlDialect.Db2 && StartsBySchemaChange(Lex(sql, dialect, asTheDriver: true), dialect));
+        => AnyReading(sql, dialect, tokens => ChangesTheSchema(tokens, dialect) || ChangesTheDatabase(tokens, dialect));
 
-    private static bool StartsBySchemaChange(IEnumerable<Token> tokens, ESqlDialect dialect)
+    /// <summary>
+    /// RN-SQL-024: o comando pode ter trocado o banco atual da sessão, e com ele a tabela de todo nome sem o banco na frente, também o que tem o esquema: o
+    /// `DATABASE`, o `CREATE DATABASE` (que entra no banco que cria) e o `CLOSE DATABASE` do Informix; o `USE` do SQL Server, em qualquer lugar do envio, do
+    /// DuckDB e do Databricks; no DuckDB, também o `SET`, o `RESET` e o `PRAGMA` do esquema (o `SET schema` aceita `banco.esquema`); nele e no SQLite, o
+    /// `ATTACH`, o `DETACH` e o que cria ou apaga uma tabela temporária, que cobre a de mesmo nome; e o `ALTER SESSION SET CONTAINER` do Oracle. No MySQL, no MariaDB e no ClickHouse o banco É o esquema: o `USE` deles troca só o nome
+    /// sem ele (<see cref="MayChangeTheCurrentSchema"/>).
+    /// </summary>
+    internal static bool MayChangeTheDatabase(string sql, ESqlDialect dialect)
+        => AnyReading(sql, dialect, tokens => ChangesTheDatabase(tokens, dialect));
+
+    private static bool AnyReading(string sql, ESqlDialect dialect, Func<IEnumerable<Token>, bool> changes)
+        => SqlLexis.ReadingsOf(sql, dialect).Any(reading => changes(dialect == ESqlDialect.SqlServer ? ReadOnlyRules.Unglue(Lex(sql, reading)) : Lex(sql, reading)));
+
+    /// <summary>As três primeiras palavras do comando, vazias quando ele não começa por elas.</summary>
+    private static (string First, string Second, string Third) StartOf(IEnumerable<Token> tokens)
     {
-        var first = tokens.FirstOrDefault(token => !token.Is("(") && !token.Is(";"));
+        string[] words = [.. tokens.SkipWhile(token => token.Is("(") || token.Is(";")).Take(3).Select(token => token.Upper), string.Empty, string.Empty, string.Empty];
 
-        return first.Kind == ETokenKind.Word && (first.Upper is "SET" or "CALL" or "EXECUTE" || (dialect == ESqlDialect.Informix && first.Upper == "DATABASE"));
+        return (words[0], words[1], words[2]);
     }
+
+    /// <summary>
+    /// O `SET` que não troca o esquema nem o banco: no MySQL, no SQL Server e no ClickHouse ele só muda variáveis e opções; no Informix e no Db2, os da espera de
+    /// trava, do isolamento e do plano, comuns no começo de um script.
+    /// </summary>
+    private static bool SetsSomethingElse(string second, string third, ESqlDialect dialect)
+        => dialect switch
+        {
+            ESqlDialect.MySql or ESqlDialect.SqlServer or ESqlDialect.ClickHouse => true,
+            ESqlDialect.Informix => second is "ISOLATION" or "LOCK" or "EXPLAIN" or "PDQPRIORITY" or "OPTIMIZATION" or "TRANSACTION",
+            ESqlDialect.Db2 => second == "ISOLATION" || (second == "CURRENT" && third is "ISOLATION" or "LOCK" or "DEGREE"),
+            _ => false
+        };
+
+    private static bool ChangesTheSchema(IEnumerable<Token> tokens, ESqlDialect dialect)
+    {
+        var (first, second, third) = StartOf(tokens);
+
+        // O Firebird não tem esquemas, e a rotina do MySQL e do MariaDB volta ao banco de quem a chamou: nela o `USE` não vale, e só o `EXECUTE` de um texto o roda.
+        if (dialect == ESqlDialect.Firebird || dialect == ESqlDialect.MySql && first == "CALL")
+            return false;
+
+        return first is "USE" or "CALL" or "EXECUTE" or "EXEC" || (first == "SET" && !SetsSomethingElse(second, third, dialect)) || dialect switch
+        {
+            ESqlDialect.Oracle => first is "BEGIN" or "DECLARE" || (first == "ALTER" && second == "SESSION" && tokens.Any(token => token.IsWord("CURRENT_SCHEMA"))),
+            ESqlDialect.Db2 => first == "BEGIN",
+            ESqlDialect.PostgreSql => first is "RESET" or "DISCARD" or "DO",
+            ESqlDialect.SqlServer => tokens.Any(token => token.Kind == ETokenKind.Word && token.Upper is "EXEC" or "EXECUTE" or "SETUSER" or "REVERT" or "DEFAULT_SCHEMA"),
+            _ => false
+        };
+    }
+
+    private static bool ChangesTheDatabase(IEnumerable<Token> tokens, ESqlDialect dialect)
+    {
+        var (first, second, _) = StartOf(tokens);
+
+        return dialect switch
+        {
+            ESqlDialect.Informix => first is "DATABASE" or "CONNECT" || (first is "CREATE" or "CLOSE" && second == "DATABASE"),
+
+            // O `USE` do `OPTION (USE HINT(...))` e do `OPTION (USE PLAN N'...')` é de uma orientação da consulta.
+            ESqlDialect.SqlServer => tokens.Prepend(default).Zip(tokens).Any(pair => pair.Second.IsWord("USE") && !pair.First.Is("(") && !pair.First.Is(",")),
+            ESqlDialect.DuckDb => first is "USE" or "SET" or "RESET" or "CALL" or "EXECUTE" or "ATTACH" or "DETACH" || (first == "PRAGMA" && tokens.Any(token => token.Upper is "SCHEMA" or "SEARCH_PATH")) || ChangesATemporary(first, tokens),
+            ESqlDialect.Sqlite => first is "ATTACH" or "DETACH" || ChangesATemporary(first, tokens),
+            ESqlDialect.Databricks => first == "USE" || (first == "SET" && second == "CATALOG"),
+            ESqlDialect.Oracle => first == "ALTER" && second == "SESSION" && tokens.Any(token => token.IsWord("CONTAINER")),
+            _ => false
+        };
+    }
+
+    /// <summary>A tabela temporária do SQLite e do DuckDB cobre a de mesmo nome da sessão inteira: criá-la ou apagá-la troca o que o nome diz.</summary>
+    private static bool ChangesATemporary(string first, IEnumerable<Token> tokens)
+        => first is "CREATE" or "ALTER" or "DROP" && tokens.Any(IsTemporary);
+
+    /// <summary>`TEMP`, `TEMPORARY`, ou o esquema `temp`, também entre aspas.</summary>
+    private static bool IsTemporary(Token token)
+        => token.Kind is ETokenKind.Word or ETokenKind.Identifier && (token.Text.Equals("TEMP", StringComparison.OrdinalIgnoreCase) || token.Text.Equals("TEMPORARY", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// RN-SQL-024: depois de um comando de <see cref="MayChangeTheDatabase"/>, o nome pode levar a outra tabela, com ou sem o esquema escrito. O com o banco na
+    /// frente (RN-EDIT-024) é sempre o daquele banco, e no SQLite `main` e `temp` são sempre os da sessão.
+    /// </summary>
+    internal static bool MayBeInAnotherDatabase(EditTableName table, ESqlDialect dialect)
+        => table.Database is null && !(dialect == ESqlDialect.Sqlite && (dialect.SameName(table.Schema, "main") || dialect.SameName(table.Schema, "temp")));
 
     /// <summary>
     /// As tabelas do `FROM`, na ordem em que aparecem, ou o motivo de o resultado inteiro ficar só leitura. `Merged` diz se há `USING` ou
@@ -276,29 +362,114 @@ internal static class EditableSql
     }
 
     /// <summary>
-    /// `[esquema.]tabela [[AS] apelido]`, a partir de `position`, que fica depois dela. Três partes, o `banco:tabela` do Informix, uma
-    /// função e a lista de nomes de coluna depois do apelido não são reconhecidos (nulo).
+    /// `[esquema.]tabela [[AS] apelido]`, a partir de `position`, que fica depois dela. Três partes, uma função e a lista de nomes de coluna
+    /// depois do apelido não são reconhecidas (nulo). No Informix (RN-EDIT-024) a tabela pode vir entre parênteses, uma ou mais vezes, e com
+    /// `ONLY (...)`, com o apelido dentro ou fora deles.
     /// </summary>
-    private static FromTable? ReadTable(List<Token> tokens, ref int position, ESqlDialect dialect)
+    /// <param name="wrapped">A tabela está entre parênteses: depois dela pode vir o que os fecha.</param>
+    private static FromTable? ReadTable(List<Token> tokens, ref int position, ESqlDialect dialect, bool wrapped = false)
     {
-        var parts = ReadDotted(tokens, ref position, dialect);
-        if (parts is not { Count: 1 or 2 } || position < tokens.Count && (tokens[position].Is(".") || tokens[position].Is("(")))
+        FromTable? table;
+        var opening = position < tokens.Count && tokens[position].IsWord("ONLY") ? position + 1 : position;
+        if (dialect == ESqlDialect.Informix && opening < tokens.Count && tokens[opening].Is("("))
+        {
+            var inside = opening + 1;
+            table = ReadTable(tokens, ref inside, dialect, wrapped: true);
+            if (table is null || inside >= tokens.Count || !tokens[inside].Is(")"))
+                return null;
+
+            table = table with { Only = table.Only || opening > position };
+            position = inside + 1;
+        }
+        else
+            table = ReadTableName(tokens, ref position, dialect);
+
+        if (table is null)
             return null;
 
-        string? alias = null;
         if (position < tokens.Count && tokens[position].IsWord("AS"))
             position++;
 
         if (position < tokens.Count && IsName(tokens[position]))
-            alias = Fold(tokens[position++], dialect);
+        {
+            // Um apelido dentro dos parênteses e outro fora: o Prism não diz qual vale.
+            if (table.Alias is not null)
+                return null;
 
-        if (position < tokens.Count && !tokens[position].Is(",") && !IsJoinStart(tokens, position) && !tokens[position].IsWord("ON") && !tokens[position].IsWord("USING"))
+            table = table with { Alias = Fold(tokens[position++], dialect) };
+        }
+
+        var ended = position >= tokens.Count || tokens[position].Is(",") || (wrapped && tokens[position].Is(")")) || IsJoinStart(tokens, position) || tokens[position].IsWord("ON") || tokens[position].IsWord("USING");
+
+        return ended ? table : null;
+    }
+
+    /// <summary>`[esquema.]tabela`, sem o apelido; no Informix, `[banco[@servidor]:][dono.]tabela`. Uma função e três partes não são uma tabela (nulo).</summary>
+    private static FromTable? ReadTableName(List<Token> tokens, ref int position, ESqlDialect dialect)
+    {
+        var database = ReadDatabase(tokens, ref position, dialect);
+        var unquoted = dialect == ESqlDialect.Informix && position < tokens.Count && tokens[position].Kind == ETokenKind.Word;
+        var parts = ReadDotted(tokens, ref position, dialect);
+        if (parts is not { Count: 1 or 2 } || position < tokens.Count && (tokens[position].Is(".") || tokens[position].Is("(")))
             return null;
 
         var schema = parts.Count == 2 ? parts[0] : null;
         var written = string.Join('.', parts.Select(part => Quote(part, dialect)));
 
-        return new FromTable(new EditTableName(schema, parts[^1], written), alias);
+        // O `informix` é o único dono sem aspas que o banco `MODE ANSI` não passa às maiúsculas.
+        return new FromTable(new EditTableName(schema, parts[^1], written, database, unquoted && schema is not (null or "informix")), null);
+    }
+
+    /// <summary>
+    /// RN-EDIT-024: a palavra é o nome de um banco do Informix (`order:pedido`, `limit@servidor:pedido`). Com os dois pontos depois, a palavra do comando também
+    /// é um nome: não encerra o `FROM` nem diz nada dele. `FROM @servidor:pedido`, sem o banco, continua malformado.
+    /// </summary>
+    private static bool NamesADatabase(List<Token> tokens, int position, ESqlDialect dialect)
+        => dialect == ESqlDialect.Informix
+           && tokens[position].Kind == ETokenKind.Word
+           && (position + 1 < tokens.Count && tokens[position + 1].Is(":") || position + 3 < tokens.Count && tokens[position].Upper != "FROM" && tokens[position + 1].Is("@") && tokens[position + 3].Is(":"));
+
+    /// <summary>
+    /// RN-EDIT-024: o `banco:` e o `banco@servidor:` na frente de uma tabela do Informix. `position` só anda quando eles estão ali; fora do Informix, ou sem
+    /// eles, nulo.
+    /// </summary>
+    private static EditDatabaseName? ReadDatabase(List<Token> tokens, ref int position, ESqlDialect dialect)
+    {
+        if (dialect != ESqlDialect.Informix || position >= tokens.Count)
+            return null;
+
+        if ((NamesADatabase(tokens, position, dialect) ? Fold(tokens[position], dialect) : PrefixName(tokens[position], dialect)) is not { } name)
+            return null;
+
+        var next = position + 1;
+        string? server = null;
+        if (next + 1 < tokens.Count && tokens[next].Is("@"))
+        {
+            server = PrefixName(tokens[next + 1], dialect);
+            if (server is null)
+                return null;
+
+            next += 2;
+        }
+
+        if (next >= tokens.Count || !tokens[next].Is(":"))
+            return null;
+
+        position = next + 1;
+
+        return new EditDatabaseName(name, server);
+    }
+
+    /// <summary>
+    /// O nome que vem na frente de outro: o do banco, o do servidor e o do dono. No Informix ele também se escreve entre aspas simples (`'dono'.tabela`), e
+    /// vale como está.
+    /// </summary>
+    private static string? PrefixName(Token token, ESqlDialect dialect)
+    {
+        if (IsName(token))
+            return Fold(token, dialect);
+
+        return dialect == ESqlDialect.Informix && token.Kind == ETokenKind.Text && token.Text is ['\'', .., _, '\''] ? token.Text[1..^1].Replace("''", "'", StringComparison.Ordinal) : null;
     }
 
     /// <summary>Um item da lista do `SELECT`, sem a vírgula.</summary>
@@ -312,11 +483,12 @@ internal static class EditableSql
             return new SelectItem.Computed();
 
         var position = 0;
+        var database = ReadDatabase(tokens, ref position, dialect);
         if (ReadDotted(tokens, ref position, dialect) is not { Count: > 0 } parts)
             return new SelectItem.Computed();
 
         if (position + 2 == tokens.Count && tokens[position].Is(".") && tokens[position + 1].Is("*"))
-            return new SelectItem.AllOf(parts);
+            return new SelectItem.AllOf(parts, database);
 
         string? output = null;
         if (position < tokens.Count && tokens[position].IsWord("AS"))
@@ -325,16 +497,23 @@ internal static class EditableSql
         if (position < tokens.Count && IsName(tokens[position]))
             output = Fold(tokens[position++], dialect);
 
-        return position == tokens.Count ? new SelectItem.Column(parts[..^1], parts[^1], output ?? parts[^1]) : new SelectItem.Computed();
+        return position == tokens.Count ? new SelectItem.Column(parts[..^1], parts[^1], output ?? parts[^1], database) : new SelectItem.Computed();
     }
 
-    /// <summary>Nomes separados por ponto, já com a regra de maiúsculas do banco. Para no primeiro que não for nome.</summary>
+    /// <summary>
+    /// Nomes separados por ponto, já com a regra de maiúsculas do banco. Para no primeiro que não for nome. No Informix o primeiro pode ser o dono entre aspas
+    /// simples (<see cref="PrefixName"/>), que só é um nome com o ponto depois.
+    /// </summary>
     private static List<string>? ReadDotted(List<Token> tokens, ref int position, ESqlDialect dialect)
     {
-        if (position >= tokens.Count || !IsName(tokens[position]))
+        if (position >= tokens.Count || !IsName(tokens[position]) && !(position + 2 < tokens.Count && tokens[position + 1].Is(".") && IsName(tokens[position + 2])))
             return null;
 
-        var parts = new List<string> { Fold(tokens[position++], dialect) };
+        if (PrefixName(tokens[position], dialect) is not { } first)
+            return null;
+
+        position++;
+        var parts = new List<string> { first };
         while (position + 1 < tokens.Count && tokens[position].Is(".") && IsName(tokens[position + 1]))
         {
             parts.Add(Fold(tokens[position + 1], dialect));
@@ -349,7 +528,8 @@ internal static class EditableSql
 
     /// <summary>
     /// O nome como o banco o guarda: entre aspas, como está; sem aspas, em minúsculas no PostgreSQL (só as letras do ASCII, como ele
-    /// faz num banco UTF-8) e no Informix, e em maiúsculas no Db2.
+    /// faz num banco UTF-8) e no Informix, em maiúsculas no Db2, no Oracle e no Firebird, e como foi escrito nos que não o trocam
+    /// (MySQL, SQL Server, SQLite, DuckDB e ClickHouse).
     /// </summary>
     private static string Fold(Token token, ESqlDialect dialect)
     {
@@ -358,9 +538,9 @@ internal static class EditableSql
 
         return dialect switch
         {
-            _ when dialect.UsesDb2Rules() => token.Text.ToUpperInvariant(),
+            ESqlDialect.MySql or ESqlDialect.SqlServer or ESqlDialect.Sqlite or ESqlDialect.DuckDb or ESqlDialect.ClickHouse => token.Text,
             ESqlDialect.Informix => token.Text.ToLowerInvariant(),
-            ESqlDialect.MySql => token.Text,
+            _ when dialect.UsesDb2Rules() => token.Text.ToUpperInvariant(),
             _ => string.Create(token.Text.Length, token.Text, (characters, text) =>
             {
                 for (var index = 0; index < text.Length; index++)

@@ -8,4 +8,8 @@ namespace Prism.Infrastructure.Databases.Models;
 /// <param name="Comment">Descrição/comentário da coluna no catálogo do banco, quando suportado e preenchido.</param>
 /// <param name="Identity">RN-CAT-012: o banco numera a coluna (a identidade, o `SERIAL` do Informix, o `AUTO_INCREMENT` do MySQL). <paramref name="Generated"/> diz se ele aceita outro valor.</param>
 /// <param name="Collation">RN-CAT-013: a collation da coluna, só quando ela não é a que a coluna teria sem dizer nenhuma; nula no resto.</param>
-public sealed record ColumnInfo(string Name, string Type, bool IsNullable, bool IsPrimaryKey, int Position, string? DefaultValue, string? Generated, string? Comment = null, bool Identity = false, string? Collation = null);
+/// <param name="Hidden">
+/// RN-EDIT-025: a coluna existe na tabela e não sai no `SELECT *` (`IMPLICITLY HIDDEN` do Db2, `INVISIBLE` do MySQL, do MariaDB e do Oracle, `HIDDEN` do SQL
+/// Server, `MATERIALIZED`, `ALIAS` e `EPHEMERAL` do ClickHouse). As ocultas do Informix são do próprio banco, e não vêm do catálogo.
+/// </param>
+public sealed record ColumnInfo(string Name, string Type, bool IsNullable, bool IsPrimaryKey, int Position, string? DefaultValue, string? Generated, string? Comment = null, bool Identity = false, string? Collation = null, bool Hidden = false);

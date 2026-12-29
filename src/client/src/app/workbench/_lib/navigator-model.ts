@@ -1,15 +1,16 @@
 import { byName, type TreeNode } from "@/app/connections/_lib/connection-tree";
 
-import type { Column, DatabaseObject, DatabaseSchema, ForeignKey, ServerDatabase, TableIndex } from "./database-sessions.schema";
+import type { Column, DatabaseObject, DatabaseSchema, ForeignKey, RoutineKind, ServerDatabase, TableIndex } from "./database-sessions.schema";
 import { workbenchCopy } from "./workbench.copy";
 
 const copy = workbenchCopy.navigator;
 
 /**
  * Uma linha da árvore (RN-ARVORE-001). `loading` e `error` são as linhas que o modelo cria no
- * lugar dos filhos de um nó aberto que ainda não carregou ou que falhou (RN-ARVORE-005).
+ * lugar dos filhos de um nó aberto que ainda não carregou ou que falhou (RN-ARVORE-005). `replicate` e `notice` são do grupo "Replicates" do
+ * Informix (RN-REPL-005, `navigator-replicates.ts`): o replicate, e a frase que fica no lugar da lista quando não há nenhum.
  */
-export type NavKind = "folder" | "connection" | "database" | "schema" | "group" | "table" | "view" | "routine" | "sequence" | "column" | "index" | "foreignKey" | "error" | "loading";
+export type NavKind = "folder" | "connection" | "database" | "schema" | "group" | "table" | "view" | "routine" | "sequence" | "column" | "index" | "foreignKey" | "replicate" | "notice" | "error" | "loading";
 
 export type NavNode = {
   key: string;
@@ -21,12 +22,16 @@ export type NavNode = {
   detail?: string;
   /** Uma marca curta ao lado do detalhe: `PK` na coluna, `único` no índice. */
   badge?: string;
+  /** O detalhe pede atenção, com um sinal antes dele: o replicate que não está ativo (RN-REPL-005). */
+  attention?: boolean;
   /** Só na linha de erro: a chave do nó que falhou, para "Tentar de novo". */
   retryKey?: string;
   /** Só na linha de erro: o código que a API deu à falha. É por ele que a linha oferece mais que "Tentar de novo" ("Instalar driver"). */
   errorCode?: string;
   /** Só na linha de erro do driver que falta: o `driverID` do 422, para o "Instalar driver" apontar a linha dele. */
   errorDriverID?: string;
+  /** Só na rotina (RN-ROTINA-005): o que a separa de outra com o mesmo nome, para a aba dela. */
+  routine?: { kind: RoutineKind; identifier: string | null; signature: string | null };
 };
 
 export type ObjectsKind = "tables" | "views" | "routines" | "sequences";
@@ -49,6 +54,7 @@ export type NavPath =
   | { type: "folder"; id: string }
   | { type: "connection"; connectionId: string }
   | { type: "database"; connectionId: string; database?: string }
+  | { type: "replicates"; connectionId: string; database?: string }
   | { type: "schema"; connectionId: string; database?: string; schema: string }
   | { type: "objects"; connectionId: string; database?: string; schema: string; objects: ObjectsKind }
   | { type: "table"; connectionId: string; database?: string; schema: string; table: string }
@@ -93,7 +99,7 @@ export function flattenVisible(roots: NavNode[], expanded: ReadonlySet<string>, 
       const open = node.hasChildren && expanded.has(node.key);
       const level = open ? loaded.get(childrenKey(node)) : undefined;
       const placed = depth === null || node.depth === depth ? node : { ...node, depth };
-      const row = node.kind === "group" && level?.status === "loaded" ? { ...placed, detail: String(level.children.length) } : placed;
+      const row = node.kind === "group" && level?.status === "loaded" ? { ...placed, detail: String(level.children.filter((child) => child.kind !== "notice").length) } : placed;
       rows.push(row);
 
       if (!open) continue;
@@ -149,6 +155,15 @@ export function databaseTargetOf(node: NavNode): DatabaseNodeRef | null {
   if (node.kind !== "database" || !node.key.startsWith("{")) return null;
   const path = parseNavKey(node.key);
   return path.type === "database" ? { connectionId: path.connectionId, ...inDatabase(path.database), name: node.label } : null;
+}
+
+/** A conexão, o banco (quando é outro do servidor), o esquema e a rotina de uma linha de rotina (RN-ROTINA-005). Como na visão, o esquema sai da chave do pai. */
+export type RoutineRef = DatabaseRef & { schema: string; name: string; kind: RoutineKind; identifier: string | null; signature: string | null };
+
+export function routineTargetOf(node: NavNode): RoutineRef | null {
+  if (node.kind !== "routine" || node.routine === undefined) return null;
+  const parent = parseNavKey(node.key.slice(0, node.key.lastIndexOf("#")));
+  return parent.type === "objects" ? { connectionId: parent.connectionId, ...inDatabase(parent.database), schema: parent.schema, name: node.label, ...node.routine } : null;
 }
 
 export function ownerConnectionId(node: NavNode): string | null {
@@ -222,7 +237,7 @@ export const isFocusable = (node: NavNode | undefined): node is NavNode => node 
  * Os nomes que o type-ahead compara (RN-ARVORE-009), um por linha: o que a linha mostra como nome (`label`), sem o selo, o detalhe nem a contagem. A linha
  * de "Carregando…" e a de erro não têm nome (`""`): a mensagem delas não é item que se procure.
  */
-export const typeAheadLabels = (rows: readonly NavNode[]): string[] => rows.map((row) => (row.kind === "loading" || row.kind === "error" ? "" : row.label));
+export const typeAheadLabels = (rows: readonly NavNode[]): string[] => rows.map((row) => (row.kind === "loading" || row.kind === "error" || row.kind === "notice" ? "" : row.label));
 
 /**
  * A única linha que o Tab alcança na lista (as demais só pelas setas): a selecionada, se está entre
@@ -260,7 +275,7 @@ export function treeNodes(tree: TreeNode[]): { roots: NavNode[]; levels: Map<str
 }
 
 /** Uma folha é identificada pela posição na lista que a trouxe: sobrecarga de rotina repete o nome. */
-const leafKey = (parent: NavPath, kind: NavKind, index: number) => `${navKey(parent)}#${kind}:${index}`;
+export const leafKey = (parent: NavPath, kind: NavKind, index: number) => `${navKey(parent)}#${kind}:${index}`;
 
 /**
  * Os bancos do servidor que a API listou (RN-ARVORE-006), os filhos da conexão: o da conexão primeiro, marcado como o padrão, com a
@@ -304,7 +319,9 @@ export function objectNode(parent: ObjectsPath, item: DatabaseObject, index: num
   if (item.kind === "table") return { key: navKey({ type: "table", connectionId: parent.connectionId, ...inDatabase(parent.database), schema: parent.schema, table: item.name }), kind: "table", label: item.name, depth: 0, hasChildren: true };
   if (item.kind === "view") return { key: leafKey(parent, "view", index), kind: "view", label: item.name, depth: 0, hasChildren: false };
   if (item.kind === "sequence") return { key: leafKey(parent, "sequence", index), kind: "sequence", label: item.name, depth: 0, hasChildren: false };
-  return { key: leafKey(parent, "routine", index), kind: "routine", label: item.name, depth: 0, hasChildren: false, detail: copy.routineKinds[item.kind] };
+  // RN-ROTINA-005: a assinatura é o que se vê de diferente entre duas rotinas de mesmo nome.
+  const signature = item.signature ?? null;
+  return { key: leafKey(parent, "routine", index), kind: "routine", label: item.name, depth: 0, hasChildren: false, detail: signature === null ? copy.routineKinds[item.kind] : `${signature} · ${copy.routineKinds[item.kind]}`, routine: { kind: item.kind, identifier: item.identifier ?? null, signature } };
 }
 
 /** Colunas, Índices e Chaves estrangeiras de uma tabela: fixos, sem ir ao banco. */

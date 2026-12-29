@@ -31,7 +31,7 @@ type GenerateCase = {
   name: string;
   item: RowSqlItem;
   engine: string;
-  table: { schema: string; name: string } | null;
+  table: { database?: string; schema: string; name: string } | null;
   columns: { name: string; type: string; kind: QueryColumn["kind"]; generated: SqlColumn["generated"] }[];
   key: string[];
   options: SqlOptions;

@@ -2,7 +2,7 @@ import type { Engine } from "@/components/ui/engine-tag";
 
 import type { Column, ForeignKey, TableCheck, TableIndex, ViewDefinition } from "./database-sessions.schema";
 import type { ObjectKind } from "./object-kind";
-import { quoteIdentifier } from "./table-sql";
+import { qualifiedTable, quoteIdentifier } from "./table-sql";
 import { defaultExpression, levelView, type LevelView } from "./table-structure";
 import { workbenchCopy } from "./workbench.copy";
 
@@ -27,7 +27,7 @@ const nameList = (names: readonly string[], engine: Engine) => `(${names.map((na
 
 /** O que a API devolveu para uma chave estrangeira, como cláusula da tabela. O Informix escreve o nome da restrição DEPOIS da definição. */
 function foreignKeyClause(engine: Engine, foreignKey: ForeignKey): string {
-  const definition = `FOREIGN KEY ${nameList(foreignKey.columns, engine)} REFERENCES ${quoteIdentifier(foreignKey.referencedSchema, engine)}.${quoteIdentifier(foreignKey.referencedTable, engine)} ${nameList(foreignKey.referencedColumns, engine)}`;
+  const definition = `FOREIGN KEY ${nameList(foreignKey.columns, engine)} REFERENCES ${qualifiedTable(foreignKey.referencedSchema, foreignKey.referencedTable, engine)} ${nameList(foreignKey.referencedColumns, engine)}`;
   return engine === 3 ? `${definition} CONSTRAINT ${quoteIdentifier(foreignKey.name, engine)}` : `CONSTRAINT ${quoteIdentifier(foreignKey.name, engine)} ${definition}`;
 }
 
@@ -96,7 +96,7 @@ export function approximateDdl({ engine, schema, name, kind, columns, foreignKey
 
   const ordered = [...columns].sort((a, b) => a.position - b.position);
   const primaryKey = ordered.filter((column) => column.isPrimaryKey).map((column) => column.name);
-  const table = `${quoteIdentifier(schema, engine)}.${quoteIdentifier(name, engine)}`;
+  const table = qualifiedTable(schema, name, engine);
   const written = ordered.map((column) => ({ column, generated: column.generated == null ? null : generatedPart(column, engine, column.name === primaryKey[0]) }));
   const unwritten = written.filter(({ column, generated }) => column.generated != null && generated === null).map(({ column }) => inComment(column.name, engine));
 
@@ -114,7 +114,10 @@ export function approximateDdl({ engine, schema, name, kind, columns, foreignKey
     ...checks.filter((check) => check.expression.trim() !== "").map((check) => checkClause(engine, check)),
   ];
 
+  // RN-EDIT-025: no Informix, as colunas da replicação (`ERKEY`, `REPLCHECK`) não estão nas da tabela, e o índice que o banco faz delas daria um comando que ele recusa.
+  const known = new Set(ordered.map((column) => column.name));
   const indexStatements = indexes
+    .filter((index) => engine !== 3 || index.columns.every((column) => known.has(column)))
     .filter((index) => index.columns.length > 0 && !(index.isUnique && primaryKey.length > 0 && sameNames(index.columns, primaryKey)))
     .map((index) => `CREATE${index.isUnique ? " UNIQUE" : ""} INDEX ${quoteIdentifier(index.name, engine)} ON ${table} ${nameList(index.columns, engine)};`);
 

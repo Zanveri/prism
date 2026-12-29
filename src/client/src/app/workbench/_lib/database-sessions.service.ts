@@ -16,6 +16,7 @@ import {
   indexesSchema,
   objectNamesSchema,
   referencingForeignKeysSchema,
+  routineSchema,
   schemaDiagramSchema,
   serverDatabasesSchema,
   tablePermissionsAppliedSchema,
@@ -31,6 +32,7 @@ import {
   type ForeignKey,
   type ObjectNames,
   type ReferencingForeignKey,
+  type Routine,
   type SchemaDiagram,
   type ServerDatabase,
   type TableCheck,
@@ -42,8 +44,10 @@ import {
   type TransactionEnded,
   type ViewDefinition,
 } from "./database-sessions.schema";
-import { columnNodes, databaseNodes, foreignKeyNodes, inDatabase, indexNodes, objectNodes, schemaNodes, type DatabaseRef, type NavNode, type NavPath, type ObjectsKind } from "./navigator-model";
+import { columnNodes, databaseNodes, foreignKeyNodes, inDatabase, indexNodes, navKey, objectNodes, schemaNodes, type DatabaseRef, type NavNode, type NavPath, type ObjectsKind } from "./navigator-model";
+import { replicatesInfoSchema, type ReplicatesInfo } from "./replicates.schema";
 import type { IsolationLevel, TransactionMode } from "./transaction";
+import type { RoutineTarget } from "./workbench-model";
 
 /**
  * Uma função por rota de `api/user/database-sessions`. Devolvem `ApiResult`; quem as chama numa
@@ -92,8 +96,18 @@ export function getDatabaseProperties(sessionId: string): Promise<ApiResult<Data
   return apiRequest(prismEndpoints.userDatabaseSessionProperties(sessionId), { schema: databasePropertiesSchema });
 }
 
+/** RN-REPL-001: os replicates do servidor do Informix, com os participantes. */
+export function getReplicates(sessionId: string): Promise<ApiResult<ReplicatesInfo>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionReplicates(sessionId), { schema: replicatesInfoSchema });
+}
+
 export function getObjects(sessionId: string, schema: string, kind: ObjectsKind, signal?: AbortSignal): Promise<ApiResult<DatabaseObject[]>> {
   return apiRequest(prismEndpoints.userDatabaseSessionObjects(sessionId, schema, kind), { schema: databaseObjectsSchema, signal });
+}
+
+/** RN-ROTINA-001: o código e os parâmetros de uma rotina. Recusa: 404 `ROUTINE_NOT_FOUND`, quando ela não existe mais ou é uma entre várias de mesmo nome. */
+export function getRoutine(sessionId: string, { schema, name, kind, identifier }: Pick<RoutineTarget, "schema" | "name" | "kind" | "identifier">, signal?: AbortSignal): Promise<ApiResult<Routine>> {
+  return apiRequest(prismEndpoints.userDatabaseSessionRoutine(sessionId, schema, name, kind, identifier), { schema: routineSchema, signal });
 }
 
 /** RN-ESQUEMA-003 e RN-CAT-008: todas as tabelas, colunas e chaves estrangeiras do esquema de uma vez. */
@@ -244,6 +258,18 @@ export function isSessionLost(error: unknown): boolean {
   return error instanceof ApiRequestError && error.error.code === "DATABASE_SESSION_NOT_FOUND";
 }
 
+/**
+ * O nome de um banco de uma conexão, como a árvore o mostra e a aba dele o leva (RN-BANCO-001): o do outro banco é o do caminho; o da conexão (sem `database`,
+ * RN-ARVORE-006) é o da lista dos bancos ou, antes dela, o da sessão. Só lê o cache; `undefined` com a conexão ainda por abrir.
+ */
+export function databaseNameOf(queryClient: QueryClient, connectionId: string, database?: string): string | undefined {
+  if (database !== undefined) return database;
+
+  const own = navKey({ type: "database", connectionId });
+  const listed = queryClient.getQueryData<NavNode[]>(treeKey({ type: "connection", connectionId }))?.find((node) => node.key === own);
+  return listed?.label ?? queryClient.getQueryData<DatabaseSession>(databaseSessionKey(connectionId))?.database;
+}
+
 /** O banco cujas sessão e árvore uma consulta da árvore usa: a lista dos bancos (`["tree", conexão, "databases"]`) é da sessão da conexão. */
 const ofDatabase = (connectionId: string, database: string | undefined) => ({ queryKey: ["tree", connectionId], predicate: (query: { queryKey: readonly unknown[] }) => databaseOfKey(query.queryKey) === database });
 
@@ -342,6 +368,9 @@ export function treeKey(path: FetchedPath): readonly unknown[] {
 export function treePrefixes(path: NavPath): readonly (readonly unknown[])[] {
   switch (path.type) {
     case "folder":
+      return [];
+    // RN-REPL-006: os replicates são da família da Estrutura, com a aba do banco e a Estrutura da tabela (`refreshReplicates`).
+    case "replicates":
       return [];
     case "connection":
       return [["tree", path.connectionId]];

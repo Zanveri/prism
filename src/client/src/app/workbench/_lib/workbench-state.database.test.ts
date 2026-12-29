@@ -216,3 +216,27 @@ describe("WorkbenchProvider.switchDatabase: a aba de consulta passa a outro banc
     expect(value.tabs[0].script?.dirty).toBe(true);
   });
 });
+
+describe("WorkbenchProvider.openDatabaseTab com um replicate (RN-REPL-007)", () => {
+  it("abre a aba do banco na vista Replicates com ele escolhido, e a mesma aba troca de escolhido", () => {
+    render().openDatabaseTab("c1", { name: "loja", view: "replicates", replicate: "r_cliente" });
+    render().openDatabaseTab("c1", { name: "loja", view: "replicates", replicate: "r_pedido" });
+    render().openDatabaseTab("c1", { name: "filial", database: "filial" });
+    const value = render();
+
+    expect(value.tabs.map((tab) => tab.databaseTarget)).toEqual([
+      { name: "loja", view: "replicates", replicate: "r_pedido" },
+      { name: "filial", view: "schemas" },
+    ]);
+  });
+
+  it("trocar de vista não esquece o escolhido, e escolher outro na lista o troca", () => {
+    render().openDatabaseTab("c1", { name: "loja", view: "replicates", replicate: "r_cliente" });
+    const [{ id }] = render().tabs;
+
+    render().setDatabaseView(id, "schemas");
+    expect(render().tabs[0].databaseTarget).toEqual({ name: "loja", view: "schemas", replicate: "r_cliente" });
+    render().setDatabaseView(id, "replicates", "r_pedido");
+    expect(render().tabs[0].databaseTarget).toEqual({ name: "loja", view: "replicates", replicate: "r_pedido" });
+  });
+});

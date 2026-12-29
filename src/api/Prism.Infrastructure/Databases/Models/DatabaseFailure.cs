@@ -107,7 +107,10 @@ public enum EDatabaseFailure
     ValuesInvalid,
 
     /// <summary>RN-VAR-035: a tabela (ou a visão) dos valores de uma coluna não está no catálogo da sessão.</summary>
-    ValuesTableNotFound
+    ValuesTableNotFound,
+
+    /// <summary>RN-ROTINA-002: a rotina não está no catálogo da sessão, ou há mais de uma com o nome e o pedido não disse qual.</summary>
+    RoutineNotFound
 }
 
 /// <summary>

@@ -102,11 +102,17 @@ public interface IDatabaseSessionService
     /// <summary>RN-CAT-006.</summary>
     Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(Guid sessionID, string schema, string view, CancellationToken cancellationToken);
 
+    /// <summary>RN-ROTINA-002: o código e os parâmetros de uma rotina, que o identificador da lista escolhe entre as de mesmo nome.</summary>
+    Task<Result<RoutineInfo, DatabaseFailure>> GetRoutineAsync(Guid sessionID, string schema, string routine, string kind, string? identifier, CancellationToken cancellationToken);
+
     /// <summary>RN-CAT-008: o diagrama do esquema inteiro, numa vez só da sessão.</summary>
     Task<Result<SchemaDiagramInfo, DatabaseFailure>> GetDiagramAsync(Guid sessionID, string schema, CancellationToken cancellationToken);
 
     /// <summary>RN-CAT-010.</summary>
     Task<Result<IReadOnlyList<DatabasePropertyInfo>, DatabaseFailure>> GetPropertiesAsync(Guid sessionID, CancellationToken cancellationToken);
+
+    /// <summary>RN-REPL-001: os replicates do servidor da sessão, só no Informix; nos outros bancos, `ExecutionFailed`, sem ir ao banco.</summary>
+    Task<Result<ReplicatesInfo, DatabaseFailure>> GetReplicatesAsync(Guid sessionID, CancellationToken cancellationToken);
 
     /// <summary>RN-ARVORE-006: os bancos do servidor da sessão, com o dela primeiro. Espera a vez, como as outras consultas de catálogo.</summary>
     Task<Result<IReadOnlyList<DatabaseInfo>, DatabaseFailure>> GetDatabasesAsync(Guid sessionID, CancellationToken cancellationToken);

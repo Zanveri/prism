@@ -2,7 +2,7 @@ import { fitsSavedSqlLimit, type SavedTab, type SavedWorkspace } from "../../../
 
 import { inDatabase } from "./navigator-model";
 import { isScriptDirty, scriptPlace, type ScriptRef } from "./saved-scripts";
-import { isDatabaseTab, isSchemaTab, isTableTab, type QueryTab } from "./workbench-model";
+import { isDatabaseTab, isRoutineTab, isSchemaTab, isTableTab, type QueryTab } from "./workbench-model";
 
 /**
  * As abas que voltam na próxima entrada (seção 24 da especificação, RN-ABAS-006), sem tocar a página nem a API: o que de cada aba vai para o cofre e o que
@@ -16,7 +16,8 @@ import { isDatabaseTab, isSchemaTab, isTableTab, type QueryTab } from "./workben
 export type LiveSql = (tabId: string) => string | null;
 
 // RN-VAR-029: a aba de execução não volta: o que ela tem é resultado, e os valores ficam lembrados no script (RN-VAR-028).
-const isPersistableTab = (tab: QueryTab): boolean => !isSchemaTab(tab) && !isDatabaseTab(tab) && tab.execution === undefined;
+// RN-ROTINA-005: a aba de uma rotina também não, como a do esquema e a do banco: o cofre não a conhece.
+const isPersistableTab = (tab: QueryTab): boolean => !isSchemaTab(tab) && !isDatabaseTab(tab) && !isRoutineTab(tab) && tab.execution === undefined;
 
 /**
  * Uma aba como vai para o cofre. A vista da tabela é a enumeração da tela (`TableView`) e a do schema (`workspace-messages.ts`) ao mesmo tempo: a ida (aqui)

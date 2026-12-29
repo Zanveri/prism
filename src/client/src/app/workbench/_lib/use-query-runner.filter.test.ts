@@ -53,6 +53,15 @@ const command = { sql: "select * from pedidos", offset: 12, engine: 1 as const }
 beforeEach(() => vi.stubGlobal("window", { prism: bridge }));
 afterEach(() => vi.unstubAllGlobals());
 
+describe("a página diz que tabelas o comando leu (tablesRead, RN-GRADE-020)", () => {
+  const body = { columns: [{ name: "id", type: "int4", kind: "number" }], rows: [["1"]], elapsedMs: 1 };
+
+  it("a identidade vem quando algo mudou; vazia, ausente ou fora do formato é nenhuma", () => {
+    expect(queryResultSchema.parse({ ...body, tablesRead: "outro.dbo" })).toMatchObject({ kind: "rows", tablesRead: "outro.dbo" });
+    for (const tablesRead of ["", null, undefined, 2]) expect(queryResultSchema.parse({ ...body, tablesRead })).not.toHaveProperty("tablesRead");
+  });
+});
+
 describe("a página diz como o filtro entrou (filterApplied)", () => {
   it("merged e wrapped passam; ausente, nulo ou outro valor viram nulo (a página não é recusada)", () => {
     const body = { columns, rows: [["1", "a"]], hasMore: false, elapsedMs: 1 };

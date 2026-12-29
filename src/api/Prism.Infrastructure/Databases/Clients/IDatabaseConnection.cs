@@ -159,11 +159,22 @@ public interface IDatabaseConnection : IAsyncDisposable
     /// <summary>RN-CAT-006: o texto que o banco guarda para a visão, ou nulo.</summary>
     Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(string schema, string view, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// RN-ROTINA-002: o código, os parâmetros e o que mais o catálogo diz de uma rotina, só com leitura. O identificador é o da lista
+    /// (`GetObjectsAsync` com `routines`), e escolhe entre as sobrecargas.
+    /// </summary>
+    /// <param name="kind">Um de <see cref="RoutineKind"/>.</param>
+    Task<Result<RoutineInfo, DatabaseFailure>> GetRoutineAsync(string schema, string routine, string kind, string? identifier, CancellationToken cancellationToken);
+
     /// <summary>RN-CAT-008: as tabelas do esquema e as chaves que saem delas, por consultas do esquema inteiro.</summary>
     Task<Result<SchemaDiagramInfo, DatabaseFailure>> GetDiagramAsync(string schema, CancellationToken cancellationToken);
 
     /// <summary>RN-CAT-010: o que o servidor informa do banco conectado a esta conta.</summary>
     Task<Result<IReadOnlyList<DatabasePropertyInfo>, DatabaseFailure>> GetPropertiesAsync(CancellationToken cancellationToken);
+
+    /// <summary>RN-REPL-001: os replicates do servidor, onde o banco os tem (Informix); nos outros, nada configurado, sem ir ao banco.</summary>
+    Task<Result<ReplicatesInfo, DatabaseFailure>> GetReplicatesAsync(CancellationToken cancellationToken)
+        => Task.FromResult(Result.Success<ReplicatesInfo, DatabaseFailure>(ReplicatesInfo.NotConfigured));
 
     /// <summary>RN-ARVORE-006: os bancos do servidor a que a conta pode se conectar, por nome, com o da sessão primeiro.</summary>
     Task<Result<IReadOnlyList<DatabaseInfo>, DatabaseFailure>> GetDatabasesAsync(CancellationToken cancellationToken);
@@ -175,6 +186,14 @@ public interface IDatabaseConnection : IAsyncDisposable
     /// (PostgreSQL).
     /// </summary>
     Task<Result<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>> DescribeEditTablesAsync(EditTables tables, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// RN-EDIT-003 e 010: o banco e o esquema atuais desta sessão, numa consulta de uma linha que não toca em tabela de usuário nem abre transação. Nulo, sem ir ao
+    /// banco, no que não tem um esquema atual a perguntar: o PostgreSQL diz a tabela na resposta do comando, o Firebird não tem esquemas, e no SQLite e no DuckDB
+    /// quem responde é o catálogo da própria sessão.
+    /// </summary>
+    Task<Result<SessionPlace?, DatabaseFailure>> ReadPlaceAsync(CancellationToken cancellationToken)
+        => Task.FromResult(Result.Success<SessionPlace?, DatabaseFailure>(null));
 
     /// <summary>RN-EDIT-010: o catálogo da edição numa conexão à parte espera uma trava por um prazo, e não para sempre.</summary>
     Task<UnitResult<DatabaseFailure>> LimitLockWaitAsync(CancellationToken cancellationToken);

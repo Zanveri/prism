@@ -7,11 +7,12 @@ import type { Connection } from "@/app/connections/_lib/connections.schema";
 import type { ShownEnvironment } from "@/app/connections/_lib/environment";
 import { type Preferences } from "@/app/settings/_lib/preferences";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
-import { Button, EngineTag, RefreshIcon, useToast } from "@/components/ui";
+import { Button, EngineTag, RefreshIcon, useToast, type Engine } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
 import type { DatabaseProperty, DatabaseSchema, SchemaDiagram } from "../../_lib/database-sessions.schema";
 import { inDatabase } from "../../_lib/navigator-model";
+import { supportsReplicates } from "../../_lib/replicates";
 import { layoutDatabaseDiagram, type ColumnsMode } from "../../_lib/schema-diagram";
 import { tabEntries } from "../../_lib/tab-focus";
 import { recall, remember, type DiagramMemory } from "../../_lib/tab-memory";
@@ -24,13 +25,17 @@ import type { DatabaseTab, DatabaseTarget, DatabaseView, SchemaView, TableView }
 import { workbenchCopy } from "../../_lib/workbench.copy";
 import { DiagramCanvas } from "../table-tab/diagram-canvas";
 import { DisconnectedView } from "../table-tab/disconnected-view";
+import { ReplicatesView } from "./replicates-view";
 
 const copy = workbenchCopy.databaseTab;
 
-export const databaseViews: readonly DatabaseView[] = ["schemas", "diagram", "properties"];
+/** As vistas da aba: a Replicates é só do Informix (RN-REPL-007). */
+export function databaseViewsOf(engine: Engine | undefined): readonly DatabaseView[] {
+  return supportsReplicates(engine) ? ["schemas", "diagram", "properties", "replicates"] : ["schemas", "diagram", "properties"];
+}
 
-export function databaseViewOf(requested: DatabaseView): DatabaseView {
-  return databaseViews.includes(requested) ? requested : "schemas";
+export function databaseViewOf(requested: DatabaseView, engine: Engine | undefined): DatabaseView {
+  return databaseViewsOf(engine).includes(requested) ? requested : "schemas";
 }
 
 export const databaseViewTabId = (tabId: string, view: DatabaseView) => `database-view-${tabId}-${view}`;
@@ -38,15 +43,19 @@ export const databaseViewPanelId = (tabId: string) => `database-view-panel-${tab
 
 export function DatabaseViewTabs({
   tabId,
+  engine,
   view,
   onChange,
 }: {
   tabId: string;
+  engine?: Engine;
   view: DatabaseView;
   onChange: (view: DatabaseView) => void;
 }) {
+  const views = databaseViewsOf(engine);
+
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    const next = tabForKey(databaseViews, view, event.key);
+    const next = tabForKey(views, view, event.key);
     if (next === null) return;
     event.preventDefault();
     onChange(next);
@@ -55,7 +64,7 @@ export function DatabaseViewTabs({
 
   return (
     <div role="tablist" aria-label={copy.viewsLabel} className="flex gap-1 rounded-lg border border-border bg-background p-[3px]">
-      {databaseViews.map((item) => {
+      {views.map((item) => {
         const selected = item === view;
         return (
           <button
@@ -183,6 +192,7 @@ export function DatabaseDiagramBody({
   initial,
   onViewChange,
   preferences,
+  engine,
 }: {
   database: string;
   schemas: readonly { schema: string; diagram: SchemaDiagram }[];
@@ -194,6 +204,7 @@ export function DatabaseDiagramBody({
   initial?: DiagramMemory;
   onViewChange?: (view: DiagramMemory) => void;
   preferences?: Preferences;
+  engine?: Engine;
 }) {
   const layout = useMemo(() => layoutDatabaseDiagram(schemas, { columnsMode }), [schemas, columnsMode]);
   const tableCount = useMemo(() => schemas.reduce((sum, item) => sum + item.diagram.tables.length, 0), [schemas]);
@@ -226,6 +237,7 @@ export function DatabaseDiagramBody({
       initial={initial}
       onViewChange={onViewChange}
       preferences={preferences}
+      engine={engine}
       columnsMode={columnsMode}
       onColumnsModeChange={onColumnsModeChange}
       showIncomingNotice={false}
@@ -344,6 +356,7 @@ function DatabaseDiagramView({
   visible,
   onOpenTable,
   refreshSlot,
+  engine,
 }: {
   tabId: string;
   connectionId: string;
@@ -352,6 +365,7 @@ function DatabaseDiagramView({
   visible: boolean;
   onOpenTable: (ref: TableRef) => void;
   refreshSlot?: RefreshSlot;
+  engine?: Engine;
 }) {
   const queryClient = useQueryClient();
   const { preferences } = usePreferences();
@@ -424,6 +438,7 @@ function DatabaseDiagramView({
       initial={recall(tabId, "diagram")}
       onViewChange={rememberView}
       preferences={preferences}
+      engine={engine}
     />
   );
 }
@@ -476,7 +491,8 @@ type DatabaseTabPanelProps = {
   environment: ShownEnvironment | null;
   visible: boolean;
   disconnected: boolean;
-  onView: (tabId: string, view: DatabaseView) => void;
+  /** Com `replicate`, o escolhido na vista Replicates (RN-REPL-007). */
+  onView: (tabId: string, view: DatabaseView, replicate?: string) => void;
   onOpenSchema: (connectionId: string, target: { schema: string; view?: SchemaView; database?: string }) => void;
   onOpenTable: (connectionId: string, table: TableRef & { view?: TableView; database?: string }) => void;
 };
@@ -493,7 +509,7 @@ export const DatabaseTabPanel = memo(function DatabaseTabPanel({
   onOpenTable,
 }: DatabaseTabPanelProps) {
   const { name } = databaseTarget;
-  const view = databaseViewOf(databaseTarget.view);
+  const view = databaseViewOf(databaseTarget.view, connection?.engine);
 
   const panel = useRef<HTMLDivElement>(null);
   const wasDisconnected = useRef(disconnected);
@@ -524,7 +540,7 @@ export const DatabaseTabPanel = memo(function DatabaseTabPanel({
         <h2 className="font-mono text-[15px] leading-[22px] font-semibold text-ink">{name}</h2>
         {connection ? <span className="text-xs text-muted">{copy.location(connection.name)}</span> : null}
         {connection ? <ShownEnvironmentPill environment={environment} /> : null}
-        <DatabaseViewTabs tabId={tab.id} view={view} onChange={(next) => onView(tab.id, next)} />
+        <DatabaseViewTabs tabId={tab.id} engine={connection?.engine} view={view} onChange={(next) => onView(tab.id, next)} />
       </header>
 
       <div ref={panel} tabIndex={-1} role="tabpanel" id={databaseViewPanelId(tab.id)} aria-labelledby={databaseViewTabId(tab.id, view)} className="flex min-h-0 flex-1 flex-col">
@@ -547,12 +563,24 @@ export const DatabaseTabPanel = memo(function DatabaseTabPanel({
             visible={visible}
             onOpenTable={(ref) => onOpenTable(tab.connectionId, { ...ref, ...inDatabase(tab.database) })}
             refreshSlot={refreshSlot}
+            engine={connection?.engine}
           />
         ) : null}
         {!disconnected && view === "properties" ? (
           <DatabasePropertiesView
             connectionId={tab.connectionId}
             database={tab.database}
+            visible={visible}
+            refreshSlot={refreshSlot}
+          />
+        ) : null}
+        {!disconnected && view === "replicates" ? (
+          <ReplicatesView
+            connectionId={tab.connectionId}
+            database={tab.database}
+            databaseName={name}
+            selected={databaseTarget.replicate}
+            onSelect={(replicate) => onView(tab.id, "replicates", replicate)}
             visible={visible}
             refreshSlot={refreshSlot}
           />

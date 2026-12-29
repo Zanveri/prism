@@ -250,12 +250,18 @@ describe("menuFor: tabela ou visão que o menu não sabe localizar", () => {
 
 describe("menuFor: o resto da árvore", () => {
   it.each([
-    ["rotina", routine, "calcula"],
     ["coluna", column, "id"],
     ["índice", index, "pk_pedido"],
     ["chave estrangeira", foreignKey, "fk_cliente"],
   ])("%s: só Copiar nome", (_kind, node, name) => {
     expect(menuFor(node, idle)).toEqual([[expect.objectContaining({ id: "copyName", action: { type: "copy", text: name } })]]);
+  });
+
+  it("rotina: Ver código (RN-ROTINA-005), com o Enter, e Copiar nome, cada um no seu grupo", () => {
+    expect(menuFor(routine, idle)).toEqual([
+      [expect.objectContaining({ id: "openRoutine", label: "Ver código", shortcut: "Enter", action: { type: "openRoutine" } })],
+      [expect.objectContaining({ id: "copyName", action: { type: "copy", text: "calcula" } })],
+    ]);
   });
 
   it("pasta: Nova conexão e Nova pasta (criam dentro dela), Renomear, Editar pasta…, Mover, Excluir, Exportar conexões…, Importar conexões aqui… e Copiar nome (RN-NAV-003 e RN-TRANSF-001)", () => {
@@ -334,6 +340,14 @@ describe("keyActionFor: as teclas da linha que são ações do menu (RN-NAV-009)
 
   it("outras teclas não são ação do menu por aqui (Enter, setas e o menu têm o tratamento delas na árvore)", () => {
     for (const key of ["Enter", "F1", "F3", "Delete", "ArrowLeft", "ContextMenu"]) expect(keyActionFor(connectionNode, { ...f2, key })).toBeNull();
+  });
+
+  it("o Enter na rotina abre a aba dela, como o Ver código e o duplo clique (RN-ROTINA-005); com modificador, não", () => {
+    const enter = { ...f2, key: "Enter" };
+
+    expect(keyActionFor(routine, enter)).toEqual({ type: "openRoutine" });
+    for (const modifier of ["shiftKey", "ctrlKey", "altKey", "metaKey"] as const) expect(keyActionFor(routine, { ...enter, [modifier]: true })).toBeNull();
+    for (const node of [databaseNode, schemaNode, group, column, index, foreignKey]) expect(keyActionFor(node, enter)).toBeNull();
   });
 
   it("a tecla faz o mesmo que o item do menu que a mostra como atalho", () => {

@@ -4,6 +4,7 @@ import type { Engine } from "@/components/ui";
 import type { ForeignKey, ReferencingForeignKey } from "./database-sessions.schema";
 import { sqlName } from "./sql-completion";
 import { isAliasWord } from "./sql-references";
+import { hasSchemas } from "./table-sql";
 
 /**
  * RN-SQL-025: o que o autocompletar sugere depois de `JOIN` e depois de `JOIN tabela ON`. Tudo puro: recebe as tabelas do comando com as chaves estrangeiras
@@ -62,7 +63,7 @@ export function aliasFor(name: string, taken: ReadonlySet<string>): string {
  * esquema vai sempre, como na lista de tabelas).
  */
 export function writtenTable(table: TableName, engine: Engine | undefined, defaultSchemas: readonly string[] | null): string {
-  const standard = defaultSchemas !== null && defaultSchemas.includes(table.schema);
+  const standard = !hasSchemas(engine) || (defaultSchemas !== null && defaultSchemas.includes(table.schema));
   return `${standard ? "" : `${sqlName(table.schema, engine)}.`}${sqlName(table.name, engine)}`;
 }
 
@@ -111,7 +112,7 @@ export function joinSuggestions({ tables, used, usesAliases, engine, defaultSche
 
       const sameNameOtherSchema = tables.some((table) => table.name === link.table.name && table.schema !== link.table.schema);
       const plain = sqlName(link.table.name, engine);
-      const full = `${sqlName(link.table.schema, engine)}.${plain}`;
+      const full = hasSchemas(engine) ? `${sqlName(link.table.schema, engine)}.${plain}` : plain;
       let written: string;
       if (schemaCompletion === "always") {
         written = full;

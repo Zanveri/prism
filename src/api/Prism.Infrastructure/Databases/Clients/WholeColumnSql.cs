@@ -630,7 +630,7 @@ internal static class WholeColumnSql
     /// <summary>A coluna inteira já conferida: a tabela, as colunas do `SET` (com a posição no resultado e o valor), o `<Q>` e a forma.</summary>
     private sealed record WholeColumnShape(ESqlDialect Dialect, EditTable Table, EditTarget Target, IReadOnlyList<QueryColumn> Columns, IReadOnlyList<(EditColumn Column, int Position, string? Value)> Set, string Q, EForm Form, string? Condition, int ConditionStart, IReadOnlyList<QueryParameter> Parameters, IReadOnlyList<ParameterMarker> Markers)
     {
-        public string Name => $"{EditPlanner.Quote(Table.Schema, Dialect)}.{EditPlanner.Quote(Table.Name, Dialect)}";
+        public string Name => EditPlanner.TableName(Table.Schema, Table.Name, Dialect);
 
         /// <summary>RN-LOG-001: o comando e os valores não se imprimem.</summary>
         public override string ToString()

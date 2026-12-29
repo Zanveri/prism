@@ -109,6 +109,7 @@ describe("withConnection: a aba de consulta passa a outra conexão (RN-ARVORE-00
   it("a mesma conexão e a aba de uma tabela não trocam; a aba sem conexão recebe a escolhida", () => {
     expect(withConnection(tab, "c1")).toBeNull();
     expect(withConnection({ ...tab, table: { schema: "loja", name: "pedido", view: "data" } }, "c2")).toBeNull();
+    expect(withConnection({ ...tab, routineTarget: { schema: "loja", name: "calcula", kind: "function", identifier: "16402", signature: "(integer)" } }, "c2")).toBeNull();
     expect(withConnection({ ...tab, connectionId: null, database: undefined }, "c2")).toMatchObject({ connectionId: "c2", sessionId: null });
   });
 

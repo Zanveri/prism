@@ -151,7 +151,7 @@ const memorySchema = z.object({
   layout: z.object({ mode: z.enum(["split", "collapsed", "maximized"]), resultPercent: z.number().min(0).max(100) }).optional(),
   diagram: z.object({ zoom: z.number().positive().max(100), left: z.number().finite(), top: z.number().finite() }).optional(),
   records: z.object({ draft: z.string().max(1_000_000), query: z.object({ where: z.string().max(1_000_000), sort: z.object({ column: name, direction: z.enum(["asc", "desc"]) }).nullable() }) }).optional(),
-  structure: z.enum(["columns", "foreignKeys", "indexes", "permissions", "ddl"]).optional(),
+  structure: z.enum(["columns", "foreignKeys", "indexes", "permissions", "replicates", "ddl"]).optional(),
   grid: z.object({ key: z.string().max(1_000_000), widths: z.record(z.string().regex(/^\d{1,6}$/), z.number().positive().max(100_000)) }).optional(),
 });
 
@@ -169,7 +169,8 @@ export const tabTransferSchema = z.object({
     sql: z.string().max(maxSqlLength),
     table: z.object({ schema: name, name, view: z.enum(["data", "structure", "diagram"]) }).optional(),
     schemaTarget: z.object({ schema: name, view: z.enum(["tables", "views", "routines", "diagram"]) }).optional(),
-    databaseTarget: z.object({ name, view: z.enum(["schemas", "diagram", "properties"]) }).optional(),
+    databaseTarget: z.object({ name, view: z.enum(["schemas", "diagram", "properties", "replicates"]), replicate: name.optional() }).optional(),
+    routineTarget: z.object({ schema: name, name, kind: z.enum(["procedure", "function", "package"]), identifier: name.nullable(), signature: name.nullable() }).optional(),
     /** RN-ABAS-016: o lugar do resultado da aba de consulta vai com ela (a aba do resultado logo depois dela, na janela que a recebe). */
     resultPlace: z.enum(["panel", "tab", "window"]).optional(),
     /**

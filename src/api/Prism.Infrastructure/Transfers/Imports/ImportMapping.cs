@@ -19,7 +19,7 @@ public static class ImportMapping
     /// <summary>
     /// O mapeamento automático. Pelo nome: primeiro a coluna de nome igual, letra por letra; sem ela, a igual sem diferenciar maiúsculas nem acentos, com o
     /// espaço, o hífen e o sublinhado contando como iguais, quando só uma casa assim (com mais de uma, a coluna do arquivo fica em "Não importar"). Pela
-    /// posição: a coluna N do arquivo vai para a coluna N da tabela, na ordem do catálogo. Duas colunas do arquivo para a mesma da tabela: a primeira fica
+    /// posição: a coluna N do arquivo vai para a coluna N da tabela, na ordem do catálogo e sem contar as ocultas, como o `SELECT *`. Duas colunas do arquivo para a mesma da tabela: a primeira fica
     /// com ela. Só as colunas do arquivo que receberam uma da tabela entram, na ordem do arquivo.
     /// </summary>
     public static IReadOnlyList<ImportMappingEntry> Suggest(IReadOnlyList<string> fileColumns, bool byName, IReadOnlyList<ImportTargetColumn> table)
@@ -27,6 +27,7 @@ public static class ImportMapping
         var taken = new HashSet<string>(StringComparer.Ordinal);
         var mapping = new List<ImportMappingEntry>();
         var importable = table.Where(column => column.Importable).ToList();
+        var visible = table.Where(column => !column.Hidden).ToList();
 
         for (var source = 0; source < fileColumns.Count; source++)
         {
@@ -42,7 +43,7 @@ public static class ImportMapping
                 }
             }
             else
-                target = source < table.Count && table[source].Importable ? table[source] : null;
+                target = source < visible.Count && visible[source].Importable ? visible[source] : null;
 
             if (target is not null && taken.Add(target.Name))
                 mapping.Add(new ImportMappingEntry(source, target.Name));

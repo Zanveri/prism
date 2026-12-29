@@ -8,13 +8,13 @@ import type { TabOrientation } from "./table-view";
  */
 export const structureSections = ["columns", "foreignKeys", "indexes", "ddl"] as const;
 
-export const allStructureSections = ["columns", "foreignKeys", "indexes", "permissions", "ddl"] as const;
+export const allStructureSections = ["columns", "foreignKeys", "indexes", "permissions", "replicates", "ddl"] as const;
 
 export type StructureSection = (typeof allStructureSections)[number];
 
-/** As seções exibidas na lista lateral: inclui Permissões logo antes do DDL quando o banco suporta. */
-export function visibleStructureSections(includePermissions: boolean): readonly StructureSection[] {
-  return includePermissions ? allStructureSections : structureSections;
+/** As seções exibidas na lista lateral: Permissões e Replicates (RN-REPL-008) entram logo antes do DDL, só no banco que as tem. */
+export function visibleStructureSections(includePermissions: boolean, includeReplicates = false): readonly StructureSection[] {
+  return allStructureSections.filter((section) => (section !== "permissions" || includePermissions) && (section !== "replicates" || includeReplicates));
 }
 
 /** A seção com que a Estrutura abre, até a pessoa escolher outra: a primeira. */

@@ -30,7 +30,7 @@ const pt = {
     unique: "único",
     // RN-ARVORE-006: a marca do banco da conexão na lista dos bancos do servidor.
     defaultDatabase: "padrão",
-    routineKinds: { procedure: "procedimento", function: "função" },
+    routineKinds: { procedure: "procedimento", function: "função", package: "package" },
 
     // A dica da linha de uma tabela, visão, esquema ou banco (o canvas a põe na linha selecionada). Abre a ABA: com ela já aberta noutra vista, o
     // duplo clique volta a ela como está.
@@ -39,6 +39,7 @@ const pt = {
       view: "Duplo clique abre a aba da visão",
       schema: "Duplo clique abre a aba do esquema",
       database: "Duplo clique abre a aba do banco",
+      routine: "Duplo clique abre a aba da rotina",
     },
 
     // RN-BUSCA-001: o campo de busca do navegador; o texto do campo é o do canvas.
@@ -80,6 +81,7 @@ const pt = {
       openSchemaDiagram: "Ver diagrama do esquema",
       openDatabase: "Abrir banco",
       openDatabaseDiagram: "Ver diagrama do banco",
+      openRoutine: "Ver código",
       generateSelect: "Gerar SELECT",
       copyName: "Copiar nome",
       copyQualifiedName: "Copiar nome qualificado",
@@ -380,6 +382,8 @@ const pt = {
       columns: { title: "Colunas", empty: "A API não achou colunas para esta tabela.", number: "#", name: "Nome", type: "Tipo", nullable: "Aceita nulo", defaultValue: "Padrão", key: "Chave", description: "Descrição", yes: "sim", no: "não",
         // RN-CAT-013: embaixo do tipo, só quando a coluna não usa a padrão do banco.
         collation: (name: string) => `Collation: ${name}`,
+        // RN-EDIT-025: embaixo do tipo, só na coluna que o `SELECT *` não traz.
+        hidden: "Oculta: o SELECT * não a traz",
         // RN-CAT-012: de onde vem o valor da coluna quando ele não é informado.
         fill: {
           identityAlways: "Identidade (sempre)",
@@ -504,6 +508,7 @@ const pt = {
     },
     openTable: "Abrir tabela",
     openView: "Abrir visão",
+    openRoutine: "Abrir a aba da rotina",
     openDiagram: "Ver diagrama",
     largeDiagramNotice: (count: number) => `Este esquema tem ${formatCount(count, "tabela", "tabelas")}. Recomendamos “Mostrar só chaves” para facilitar a leitura.`,
     renderAnyway: "Desenhar diagrama",
@@ -512,7 +517,7 @@ const pt = {
 
   // RN-BANCO-001: a aba de um banco de dados.
   databaseTab: {
-    views: { schemas: "Esquemas", diagram: "Diagrama", properties: "Propriedades" },
+    views: { schemas: "Esquemas", diagram: "Diagrama", properties: "Propriedades", replicates: "Replicates" },
     viewsLabel: "Vistas do banco",
     location: (connection: string) => connection,
     refresh: "Atualizar",

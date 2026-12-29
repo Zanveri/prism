@@ -5,8 +5,9 @@ import { transferCopy } from "@/app/connections/_lib/transfer.copy";
 
 import { dataExportCopy } from "./data-export/data-export.copy";
 import { dataImportCopy } from "./data-import/data-import.copy";
-import { databaseTargetOf, schemaTargetOf, tableTargetOf, type NavNode } from "./navigator-model";
-import { quoteIdentifier } from "./table-sql";
+import { databaseTargetOf, routineTargetOf, schemaTargetOf, tableTargetOf, type NavNode } from "./navigator-model";
+import { replicatesCopy } from "./replicates.copy";
+import { qualifiedTable } from "./table-sql";
 import { navigatorCopy } from "./navigator.copy";
 import type { DatabaseView, SchemaView, TableView } from "./workbench-model";
 import { workbenchCopy } from "./workbench.copy";
@@ -36,6 +37,9 @@ export type MenuAction =
   | { type: "openTable"; view: TableView }
   | { type: "openSchema"; view: SchemaView }
   | { type: "openDatabase"; view: DatabaseView }
+  | { type: "openRoutine" }
+  /** RN-REPL-005: a vista Replicates da aba do banco, com o replicate da linha escolhido. */
+  | { type: "openReplicate" }
   | { type: "generateSelect" }
   /** RN-EXPORT-001: o assistente "Exportar dados", com a tabela (ou a visão) inteira como origem. */
   | { type: "exportData" }
@@ -95,7 +99,10 @@ export type KeyPress = { key: string; shiftKey: boolean; ctrlKey: boolean; altKe
  * outras teclas da árvore (setas, Enter, o menu) são tratadas por ela: `null`.
  */
 export function keyActionFor(node: NavNode, press: KeyPress): MenuAction | null {
-  if (press.key !== renameShortcut || press.shiftKey || press.ctrlKey || press.altKey || press.metaKey) return null;
+  if (press.shiftKey || press.ctrlKey || press.altKey || press.metaKey) return null;
+  // RN-ROTINA-005: o Enter numa rotina abre a aba dela.
+  if (press.key === "Enter") return routineTargetOf(node) === null ? null : { type: "openRoutine" };
+  if (press.key !== renameShortcut) return null;
   if (node.kind === "folder") return { type: "renameFolder" };
   if (node.kind === "connection") return { type: "renameConnection" };
   return null;
@@ -215,7 +222,7 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
       // aplicam, e não somem; o nome cru continua habilitado.
       const target = tableTargetOf(node);
       const disabled = target === null;
-      const qualified = target === null ? "" : `${quoteIdentifier(target.schema, state.engine)}.${quoteIdentifier(target.name, state.engine)}`;
+      const qualified = target === null ? "" : qualifiedTable(target.schema, target.name, state.engine);
 
       return [
         [
@@ -258,13 +265,21 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
         [copyName],
       ];
 
+    // RN-ROTINA-005: num grupo próprio, antes de "Copiar nome". É o mesmo do Enter e do duplo clique.
     case "routine":
+      return [[item("openRoutine", copy.openRoutine, { type: "openRoutine" }, { shortcut: "Enter", disabled: routineTargetOf(node) === null })], [copyName]];
+
     case "sequence":
     case "column":
     case "index":
     case "foreignKey":
       return [[copyName]];
 
+    // RN-REPL-005: só ver. "Atualizar" busca de novo a lista inteira, que vem numa consulta só.
+    case "replicate":
+      return [[item("openReplicate", replicatesCopy.openDetails, { type: "openReplicate" }, { shortcut: "Enter" })], [refresh()], [copyName]];
+
+    case "notice":
     case "loading":
     case "error":
       return [];

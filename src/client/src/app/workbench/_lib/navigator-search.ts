@@ -3,6 +3,9 @@ import type { QueryClient } from "@tanstack/react-query";
 import { databaseOfKey, databaseSessionKey, objectNamesOf, type FetchedPath } from "./database-sessions.service";
 import type { DatabaseSession, ObjectNames } from "./database-sessions.schema";
 import { childrenKey, inDatabase, navKey, schemaGroupNodes, tableGroupNodes, type LevelState, type LoadedLevels, type NavNode, type NavPath, type ObjectsKind, type TableLevel } from "./navigator-model";
+import { replicateNodes, replicatesGroupNode, type ReplicatesPath } from "./navigator-replicates";
+import type { ReplicatesInfo } from "./replicates.schema";
+import { replicatesOfKey } from "./table-structure.service";
 
 /** O trecho do rótulo que casou: posições `[início, fim)` no texto do rótulo, como `slice` as lê. */
 export type MatchRange = readonly [start: number, end: number];
@@ -103,14 +106,19 @@ export type CachedLevel = { key: readonly unknown[]; nodes: NavNode[] };
  */
 export type CachedNames = { connectionId: string; database?: string; databaseName?: string; names: ObjectNames };
 
+/** Os replicates de um servidor do Informix já respondidos à sessão de um banco (RN-REPL-005), com o banco como em `CachedNames`. São da família da Estrutura, e não da árvore. */
+export type CachedReplicates = { connectionId: string; database?: string; databaseName?: string; info: ReplicatesInfo };
+
 export type CachedTree = {
   /** Os níveis respondidos (`levelPathOf` os entende). */
   cached: CachedLevel[];
   /** Os índices de nomes respondidos, um por banco. */
   indexes: CachedNames[];
+  /** Os replicates respondidos, um por banco. */
+  replicates: CachedReplicates[];
 };
 
-const snapshots = new WeakMap<QueryClient, { levels: string; names: string; value: CachedTree }>();
+const snapshots = new WeakMap<QueryClient, { levels: string; names: string; replicates: string; value: CachedTree }>();
 
 /** Um número para cada dado que o cache já entregou (o objeto que a consulta guarda): a consulta removida e refeita volta com o mesmo hash e a mesma contagem, mas com outro dado. */
 const dataIds = new WeakMap<object, number>();
@@ -142,18 +150,24 @@ export function cachedTree(queryClient: QueryClient): CachedTree {
   const queries = queryClient.getQueryCache();
   const answered = queries.findAll({ queryKey: ["tree"] }).filter((query) => query.state.data !== undefined);
   const levels = answered.filter((query) => levelPathOf(query.queryKey) !== null);
+  const sessionName = (of: { connectionId: string; database?: string }) => of.database ?? queryClient.getQueryData<DatabaseSession>(databaseSessionKey(of.connectionId))?.database;
   const names = answered.flatMap((query) => {
     const of = objectNamesOf(query.queryKey);
-    return of === null ? [] : [{ query, of, databaseName: of.database ?? queryClient.getQueryData<DatabaseSession>(databaseSessionKey(of.connectionId))?.database }];
+    return of === null ? [] : [{ query, of, databaseName: sessionName(of) }];
+  });
+  const replicates = queries.findAll({ queryKey: ["table-structure"] }).flatMap((query) => {
+    const of = query.state.data === undefined ? null : replicatesOfKey(query.queryKey);
+    return of === null ? [] : [{ query, of, databaseName: sessionName(of) }];
   });
 
   const signature = {
     levels: levels.map(stamp).join("|"),
     names: names.map(({ query, databaseName }) => `${stamp(query)}#${databaseName ?? ""}`).join("|"),
+    replicates: replicates.map(({ query, databaseName }) => `${stamp(query)}#${databaseName ?? ""}`).join("|"),
   };
 
   const previous = snapshots.get(queryClient);
-  if (previous?.levels === signature.levels && previous.names === signature.names) return previous.value;
+  if (previous?.levels === signature.levels && previous.names === signature.names && previous.replicates === signature.replicates) return previous.value;
 
   const value: CachedTree = {
     cached: previous?.levels === signature.levels ? previous.value.cached : levels.map((query) => ({ key: query.queryKey, nodes: query.state.data as NavNode[] })),
@@ -161,6 +175,10 @@ export function cachedTree(queryClient: QueryClient): CachedTree {
       previous?.names === signature.names
         ? previous.value.indexes
         : names.map(({ query, of, databaseName }) => ({ ...of, ...(databaseName === undefined ? {} : { databaseName }), names: query.state.data as ObjectNames })),
+    replicates:
+      previous?.replicates === signature.replicates
+        ? previous.value.replicates
+        : replicates.map(({ query, of, databaseName }) => ({ ...of, ...(databaseName === undefined ? {} : { databaseName }), info: query.state.data as ReplicatesInfo })),
   };
   snapshots.set(queryClient, { ...signature, value });
   return value;
@@ -170,9 +188,10 @@ export function cachedTree(queryClient: QueryClient): CachedTree {
  * Tudo o que a árvore já carregou, nível por nível, aberto ou não (a busca olha o que está em memória, não só o que está à vista).
  * Parte dos níveis que o navegador já tem (`base`: as pastas e os nós abertos, que valem mais) e acrescenta, sem ir à API, o que cada
  * consulta guardada trouxe (os bancos de cada conexão, os esquemas de cada banco…), com os grupos fixos (Tabelas, Visões, Colunas…)
- * que ligam um ao outro. Só cria o grupo fixo de quem tem algo carregado abaixo: nenhum nível é inventado.
+ * que ligam um ao outro. Só cria o grupo fixo de quem tem algo carregado abaixo: nenhum nível é inventado. Os replicates (RN-REPL-005) entram no banco deles, no
+ * fim, como na árvore.
  */
-export function loadedLevels(base: LoadedLevels, cached: readonly CachedLevel[]): Map<string, LevelState> {
+export function loadedLevels(base: LoadedLevels, cached: readonly CachedLevel[], replicates: readonly CachedReplicates[] = []): Map<string, LevelState> {
   const levels = new Map(base);
   const add = (path: NavPath, children: NavNode[]) => {
     const key = childrenKey({ key: navKey(path) });
@@ -187,6 +206,17 @@ export function loadedLevels(base: LoadedLevels, cached: readonly CachedLevel[])
     add(path, nodes);
     if (path.type === "objects") add({ type: "schema", connectionId: path.connectionId, ...inDatabase(path.database), schema: path.schema }, schemaGroupNodes(path.connectionId, path.schema, path.database));
     if (path.type === "tableLevel") add({ type: "table", connectionId: path.connectionId, ...inDatabase(path.database), schema: path.schema, table: path.table }, tableGroupNodes(path.connectionId, path.schema, path.table, path.database));
+  }
+
+  for (const { connectionId, database, databaseName, info } of replicates) {
+    const path: ReplicatesPath = { type: "replicates", connectionId, ...inDatabase(database) };
+    const databaseKey = childrenKey({ key: navKey({ type: "database", connectionId, ...inDatabase(database) }) });
+    const level = levels.get(databaseKey);
+    const nodes = databaseName === undefined ? [] : replicateNodes(info, path, databaseName).filter((node) => node.kind === "replicate");
+    if (level?.status !== "loaded" || nodes.length === 0) continue;
+
+    add(path, nodes);
+    levels.set(databaseKey, { ...level, children: [...level.children, replicatesGroupNode(path)] });
   }
 
   return levels;

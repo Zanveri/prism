@@ -75,7 +75,7 @@ export function serializeTab({ tab, sessionId, editor, state, memory, values = e
   const result = resultOf(state);
   if (result === undefined) return null;
 
-  const { table, schemaTarget, databaseTarget, database, script, resultPlace, execution } = tab;
+  const { table, schemaTarget, databaseTarget, routineTarget, database, script, resultPlace, execution } = tab;
   return {
     version: 1,
     tab: {
@@ -88,6 +88,7 @@ export function serializeTab({ tab, sessionId, editor, state, memory, values = e
       ...(table === undefined ? {} : { table }),
       ...(schemaTarget === undefined ? {} : { schemaTarget }),
       ...(databaseTarget === undefined ? {} : { databaseTarget }),
+      ...(routineTarget === undefined ? {} : { routineTarget }),
       ...(resultPlace === undefined ? {} : { resultPlace }),
       ...(script === undefined
         ? {}
@@ -143,6 +144,7 @@ export function readTransfer(raw: unknown): AdoptedTab | null {
     ...(tab.table === undefined ? {} : { table: tab.table }),
     ...(tab.schemaTarget === undefined ? {} : { schemaTarget: tab.schemaTarget }),
     ...(tab.databaseTarget === undefined ? {} : { databaseTarget: tab.databaseTarget }),
+    ...(tab.routineTarget === undefined ? {} : { routineTarget: tab.routineTarget }),
     // RN-ABAS-016: a aba chega no lugar do resultado que tinha, e não no da preferência desta janela.
     ...(tab.resultPlace === undefined ? {} : { resultPlace: tab.resultPlace }),
     // RN-SCRIPT-003: o ponto da faixa é o texto que chegou e o lugar da aba contra o que foi salvo (a aba pode ter trocado de conexão ou de banco).

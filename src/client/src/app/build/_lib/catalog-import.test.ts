@@ -160,6 +160,28 @@ describe("catalog-import", () => {
     expect(db2Table.columns[1].exactName).toBe(true);
   });
 
+  it("RN-EDIT-025: no Informix, o índice das colunas ocultas da replicação fica fora do modelo, que não tem as colunas dele", () => {
+    const column = { isNullable: false, defaultValue: null, generated: null };
+    const table = tableFromCatalog("informix", {
+      schema: "informix",
+      name: "pedido",
+      comment: null,
+      columns: [
+        { ...column, name: "id", type: "INTEGER", isPrimaryKey: true },
+        { ...column, name: "status", type: "VARCHAR(20)", isPrimaryKey: false },
+      ],
+      foreignKeys: [],
+      indexes: [
+        { name: "ix_status", columns: ["status"], isUnique: false },
+        { name: "ifx_erkey_100", columns: ["ifx_erkey_1", "ifx_erkey_2", "ifx_erkey_3"], isUnique: true },
+      ],
+      checks: [],
+    });
+
+    expect(table.indexes.map((index) => index.name)).toEqual(["ix_status"]);
+    expect(table.origin?.indexes.map((index) => index.name)).toEqual(["ix_status"]);
+  });
+
   it("readCatalog lê com progresso de (0, n) a (n, n) e isola falha de uma tabela", async () => {
     const progress: [number, number][] = [];
     vi.stubGlobal(

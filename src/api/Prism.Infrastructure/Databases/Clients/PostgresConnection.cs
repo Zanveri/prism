@@ -1,5 +1,6 @@
 using Npgsql;
 using NpgsqlTypes;
+using Prism.Infrastructure.Databases.Clients.Routines;
 using Prism.Infrastructure.Databases.Models;
 using System.Data;
 using System.Data.Common;
@@ -626,6 +627,9 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
             builder.SslKey = ssl.ClientKeyPath;
     }
 
+    /// <summary>RN-ROTINA-002.</summary>
+    protected override RoutineCatalog Routines { get; } = new PostgresRoutines();
+
     /// <summary>
     /// Tabela particionada e tabela estrangeira aparecem como tabela; visão materializada, como visão; função de agregação e de janela, como
     /// função. RN-CAT-009: a estimativa é o `reltuples` que o `ANALYZE` e o `VACUUM` gravam, sem contar nada. Do 14 em diante a tabela
@@ -643,10 +647,12 @@ internal sealed class PostgresConnection(ConnectionSettings settings, ILogger lo
                                                              END"),
             "views" => RelationsSql(ViewKinds, "view", "NULL::bigint"),
             "sequences" => RelationsSql(SequenceKinds, "sequence", "NULL::bigint"),
-            "routines" => @"SELECT pg_proc.proname AS name,
+            "routines" => $@"SELECT pg_proc.proname AS name,
                                    CASE pg_proc.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END AS kind,
                                    NULL::bigint AS estimated_rows,
-                                   NULL::text AS comment
+                                   NULL::text AS comment,
+                                   {PostgresRoutines.Signature} AS signature,
+                                   pg_proc.oid::text AS identifier
                               FROM pg_catalog.pg_proc
                               JOIN pg_catalog.pg_namespace ON pg_namespace.oid = pg_proc.pronamespace
                              WHERE pg_namespace.nspname = $1

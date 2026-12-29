@@ -146,6 +146,6 @@ internal sealed class StartExportHandler(IConnectionQueries connectionQueries, I
     /// </summary>
     private static Result<string, ExportSqlRefusal> CommandOf(ExportSourceDto source, IReadOnlyList<ExportColumnDto> columns, EDatabaseEngine engine, bool hasParameters)
         => source.Kind == "table"
-            ? ExportSql.Table(source.Schema!, source.Table!, columns.OrderBy(column => column.Position).Select(column => column.Name!))
+            ? ExportSql.Table(source.Schema!, source.Table!, columns.OrderBy(column => column.Position).Select(column => column.Name!), engine)
             : ExportSql.Query(source.Sql!, source.Filter, engine, hasParameters);
 }
