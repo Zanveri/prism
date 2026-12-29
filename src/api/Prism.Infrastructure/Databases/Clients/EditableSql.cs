@@ -77,6 +77,10 @@ internal static class EditableSql
         if (!tokens[0].IsWord("SELECT"))
             return ResultSource.ReadOnly(NotASelect);
 
+        // No SQL Server os comandos de um envio não precisam do `;` entre eles: o que vem depois do `SELECT` pode ter trocado o banco ou gravado.
+        if (dialect == ESqlDialect.SqlServer && ReadOnlyRules.ChainedCommand(sql) is not null)
+            return ResultSource.ReadOnly(NotASelect);
+
         var from = -1;
         var depth = 0;
         for (var index = 1; index < tokens.Count; index++)
@@ -155,19 +159,66 @@ internal static class EditableSql
     }
 
     /// <summary>
-    /// RN-SQL-024: o comando pode ter trocado a tabela que um nome escrito sem esquema leva, no Db2 e no Informix: começa, depois dos
-    /// comentários, dos `;` soltos e dos parênteses de abertura (o leitor da RN-PROT-005), por `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`,
-    /// `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`...), `CALL` ou `EXECUTE` (a rotina pode trocá-lo por dentro) e, no Informix,
-    /// `DATABASE`. No Db2 vale a leitura do comentário de bloco do banco e a do driver: basta uma delas. Na dúvida, sim: todo `SET` conta.
+    /// RN-SQL-024: o comando pode ter trocado a tabela que um nome escrito sem esquema leva: começa, depois dos comentários, dos `;` soltos e dos parênteses
+    /// de abertura (o leitor da RN-PROT-005), por `USE`, `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`, `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`...),
+    /// `CALL` ou `EXECUTE` (a rotina pode trocá-lo por dentro), é o `ALTER SESSION` ou um bloco do Oracle, um bloco do Db2, ou troca o banco inteiro (<see
+    /// cref="MayChangeTheDatabase"/>). No SQL Server, que não pede `;` entre os comandos de um envio, o `EXEC` e o que troca o usuário contam em qualquer lugar
+    /// dele. Onde o texto tem mais de uma leitura (o comentário de bloco do Db2, do banco e do driver), basta uma delas. Na dúvida, sim: todo `SET` conta.
     /// </summary>
     internal static bool MayChangeTheCurrentSchema(string sql, ESqlDialect dialect)
-        => StartsBySchemaChange(Lex(sql, dialect), dialect) || (dialect == ESqlDialect.Db2 && StartsBySchemaChange(Lex(sql, dialect, asTheDriver: true), dialect));
+        => AnyReading(sql, dialect, tokens => ChangesTheSchema(tokens, dialect) || ChangesTheDatabase(tokens, dialect));
 
-    private static bool StartsBySchemaChange(IEnumerable<Token> tokens, ESqlDialect dialect)
+    /// <summary>
+    /// RN-SQL-024: o comando pode ter trocado o banco atual da sessão, e com ele a tabela de todo nome sem o banco na frente, também o que tem o esquema: o
+    /// `DATABASE`, o `CREATE DATABASE` (que entra no banco que cria) e o `CLOSE DATABASE` do Informix; o `USE` do SQL Server, em qualquer lugar do envio, do
+    /// DuckDB e do Databricks; no DuckDB, também o `SET`, o `RESET` e o `PRAGMA` (o `SET schema` aceita `banco.esquema`), o `ATTACH` e o `DETACH`, que também
+    /// são os do SQLite; e o `ALTER SESSION SET CONTAINER` do Oracle. No MySQL, no MariaDB e no ClickHouse o banco É o esquema: o `USE` deles troca só o nome
+    /// sem ele (<see cref="MayChangeTheCurrentSchema"/>).
+    /// </summary>
+    internal static bool MayChangeTheDatabase(string sql, ESqlDialect dialect)
+        => AnyReading(sql, dialect, tokens => ChangesTheDatabase(tokens, dialect));
+
+    private static bool AnyReading(string sql, ESqlDialect dialect, Func<IEnumerable<Token>, bool> changes)
+        => SqlLexis.ReadingsOf(sql, dialect).Any(reading => changes(dialect == ESqlDialect.SqlServer ? ReadOnlyRules.Unglue(Lex(sql, reading)) : Lex(sql, reading)));
+
+    /// <summary>As duas primeiras palavras do comando, vazias quando ele não começa por elas.</summary>
+    private static (string First, string Second) StartOf(IEnumerable<Token> tokens)
+        => tokens.SkipWhile(token => token.Is("(") || token.Is(";")).Take(2).ToArray() switch
+        {
+            [var first, var second] => (first.Upper, second.Upper),
+            [var only] => (only.Upper, string.Empty),
+            _ => (string.Empty, string.Empty)
+        };
+
+    private static bool ChangesTheSchema(IEnumerable<Token> tokens, ESqlDialect dialect)
     {
-        var first = tokens.FirstOrDefault(token => !token.Is("(") && !token.Is(";"));
+        var (first, second) = StartOf(tokens);
 
-        return first.Kind == ETokenKind.Word && (first.Upper is "SET" or "CALL" or "EXECUTE" || (dialect == ESqlDialect.Informix && first.Upper == "DATABASE"));
+        return first is "USE" or "SET" or "CALL" or "EXECUTE" or "EXEC" || dialect switch
+        {
+            ESqlDialect.Oracle => first is "BEGIN" or "DECLARE" || (first == "ALTER" && second == "SESSION"),
+            ESqlDialect.Db2 => first == "BEGIN",
+            ESqlDialect.SqlServer => tokens.Any(token => token.Kind == ETokenKind.Word && token.Upper is "EXEC" or "EXECUTE" or "SETUSER" or "REVERT" or "DEFAULT_SCHEMA"),
+            _ => false
+        };
+    }
+
+    private static bool ChangesTheDatabase(IEnumerable<Token> tokens, ESqlDialect dialect)
+    {
+        var (first, second) = StartOf(tokens);
+
+        return dialect switch
+        {
+            ESqlDialect.Informix => first is "DATABASE" or "CONNECT" || (first is "CREATE" or "CLOSE" && second == "DATABASE"),
+
+            // O `USE` do `OPTION (USE HINT(...))` e do `OPTION (USE PLAN N'...')` é de uma orientação da consulta.
+            ESqlDialect.SqlServer => tokens.Prepend(default).Zip(tokens).Any(pair => pair.Second.IsWord("USE") && !pair.First.Is("(") && !pair.First.Is(",")),
+            ESqlDialect.DuckDb => first is "USE" or "SET" or "RESET" or "PRAGMA" or "ATTACH" or "DETACH",
+            ESqlDialect.Sqlite => first is "ATTACH" or "DETACH",
+            ESqlDialect.Databricks => first == "USE" || (first == "SET" && second == "CATALOG"),
+            ESqlDialect.Oracle => first == "ALTER" && second == "SESSION" && tokens.Any(token => token.IsWord("CONTAINER")),
+            _ => false
+        };
     }
 
     /// <summary>

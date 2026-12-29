@@ -354,14 +354,13 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             outcome = outcome.Error with { Position = null };
 
         // RN-SQL-024: o comando que foi ao banco (deu certo, o banco recusou, ou rodou e foi desfeito) guarda os resultados da lista, entre o
-        // atual e os já guardados, antes de o atual ser trocado, e conta, no Db2 e no Informix, o que pode ter trocado o esquema atual da
-        // sessão. A recusa pelo texto, antes de executar, não muda nada.
+        // atual e os já guardados, antes de o atual ser trocado, e conta o que pode ter trocado o esquema ou o banco atual da sessão. A recusa
+        // pelo texto, antes de executar, não muda nada.
         var ran = outcome.IsSuccess || outcome.Error.Kind == EDatabaseFailure.ExecutionFailed || outcome.Error.Executed;
         if (ran)
         {
             Keep(session, keep);
-            if (dialect != ESqlDialect.PostgreSql && EditableSql.MayChangeTheCurrentSchema(sent, dialect))
-                session.SchemaChanges++;
+            CountChanges(session, sent);
         }
 
         // RN-SQL-006: "contar total" vale para o último comando que devolveu linhas, mesmo que outros sem linhas venham depois.
@@ -379,7 +378,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
                 : EditableSql.Read(sent, dialect);
             // RN-EXPORT-001 e 002: exportar executa o comando de novo, numa conexão à parte; só vale para a leitura só, pelo comando montado, que não gravou.
             var read = page.TotalRows is null && ReadOnlySql.ExportRefusal(sent, session.Info.Engine) is null;
-            var result = new ResultState(source, page.Columns, session.SchemaChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget);
+            var result = new ResultState(source, page.Columns, session.SchemaChanges, session.DatabaseChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget);
             var withoutFullValue = result.Cells.Add(page);
             ReplaceResult(session, result);
 
@@ -392,6 +391,21 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             ReplaceResult(session, null);
 
         return outcome;
+    }
+
+    /// <summary>
+    /// RN-SQL-024: conta, com a vez tomada, o comando que foi ao banco e pode ter trocado o esquema ou o banco atual da sessão. No PostgreSQL não: a sessão é de
+    /// um banco só, e a tabela de um resultado é a do identificador que a resposta trouxe.
+    /// </summary>
+    private static void CountChanges(Session session, string sent)
+    {
+        var dialect = DialectOf(session);
+        if (dialect == ESqlDialect.PostgreSql || !EditableSql.MayChangeTheCurrentSchema(sent, dialect))
+            return;
+
+        session.SchemaChanges++;
+        if (EditableSql.MayChangeTheDatabase(sent, dialect))
+            session.DatabaseChanges++;
     }
 
     /// <summary>"um DELETE não é leitura" vira "um DELETE não é": o detalhe já diz "tem de ser uma leitura". O fim de cada idioma está no `.resx`.</summary>
@@ -523,6 +537,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             // RN-PROT-002: com e sem ANALYZE, porque é o texto que diz se o EXPLAIN alcança tudo o que o banco vai ler.
             if (readOnly && ReadOnlySql.Refusal(sql, session.Info.Engine) is { } reason)
                 return new DatabaseFailure(EDatabaseFailure.ConnectionReadOnly, ReadOnlySql.Message(reason));
+
+            // RN-SQL-024: o plano não troca o resultado da grade, e o Informix executa, para dar o plano, o que não é uma leitura (o `DATABASE` também).
+            CountChanges(session, sql);
 
             return await InTheTransactionAsync(
                 session,
@@ -849,6 +866,13 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (changed.IsFailure)
             return changed.Error with { Transaction = TransactionOf(session) };
 
+        // RN-SQL-024: no Informix o nível novo vale numa ligação nova, que volta ao banco da conexão: o que um `DATABASE` trocou antes se desfaz aqui.
+        if (DialectOf(session) == ESqlDialect.Informix && session.SchemaChanges > 0)
+        {
+            session.SchemaChanges++;
+            session.DatabaseChanges++;
+        }
+
         _logger.Information("Sessão {SessionID}: nível de isolamento {IsolationLevel}.", session.Info.ID, session.Connection.IsolationLevel);
 
         return TransactionOf(session);
@@ -1000,11 +1024,12 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         => new(EDatabaseFailure.ResultChanged, Texts.Get("ResultNoLongerKept"));
 
     /// <summary>
-    /// RN-SQL-024: o resultado que a edição pede, o atual ou um dos guardados. Um que não é nenhum dos dois é `ResultChanged`. No Db2 e no
-    /// Informix, o guardado que lê uma tabela escrita sem esquema também é, quando a sessão executou depois dele um comando que pode ter
-    /// trocado o esquema atual (ou o banco, no Informix): a tabela que o nome leva agora pode ser outra, e o driver não diz o esquema sem uma
-    /// consulta. Na dúvida, recusa. A escrita com o banco na frente (RN-EDIT-024) é sempre a daquele banco. O atual nunca tem comando depois dele:
-    /// o seguinte o substitui.
+    /// RN-SQL-024: o resultado que a edição pede, o atual ou um dos guardados. Um que não é nenhum dos dois é `ResultChanged`. Fora do
+    /// PostgreSQL, também é o que lê uma tabela escrita sem esquema, quando a sessão executou depois dele um comando que pode ter trocado o
+    /// esquema atual, e o que lê qualquer tabela sem o banco na frente, com ou sem o esquema, quando o comando pode ter trocado o banco: o
+    /// nome pode levar agora a outra tabela, e o driver não diz qual sem uma consulta. Na dúvida, recusa. A escrita com o banco na frente
+    /// (RN-EDIT-024) é sempre a daquele banco. O comando seguinte substitui o atual, mas o plano de execução e a troca do nível de isolamento
+    /// não: por isso ele também é conferido.
     /// </summary>
     private static Result<ResultState, DatabaseFailure> EditableResult(Session session, Guid resultID)
     {
@@ -1012,7 +1037,10 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (result is null)
             return ResultChanged();
 
-        if (DialectOf(session) == ESqlDialect.PostgreSql || result.SchemaChanges == session.SchemaChanges)
+        if (result.DatabaseChanges != session.DatabaseChanges && result.Source.Tables.FirstOrDefault(table => table.Name.Database is null) is { } ofTheSession)
+            return new DatabaseFailure(EDatabaseFailure.ResultChanged, Texts.Get("DatabaseMayHaveChanged", ofTheSession.Name.Name));
+
+        if (result.SchemaChanges == session.SchemaChanges)
             return result;
 
         return result.Source.Tables.FirstOrDefault(table => table.Name is { Schema: null, Database: null }) is { } unqualified
@@ -1390,10 +1418,16 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         public volatile IReadOnlyDictionary<Guid, ResultState> Kept = new Dictionary<Guid, ResultState>();
 
         /// <summary>
-        /// RN-SQL-024: quantos comandos que podem trocar o esquema atual da sessão (`SET`, `CALL`, `EXECUTE` e, no Informix, `DATABASE`) ela
-        /// executou, no Db2 e no Informix. Cada resultado guarda o número de quando foi lido; um guardado com número menor teve um deles depois.
+        /// RN-SQL-024: quantos comandos que podem trocar o esquema atual da sessão ela executou, fora do PostgreSQL (<see
+        /// cref="EditableSql.MayChangeTheCurrentSchema"/>). Cada resultado guarda o número de quando foi lido; um com número menor teve um deles depois.
         /// </summary>
         public volatile int SchemaChanges;
+
+        /// <summary>
+        /// RN-SQL-024: destes, quantos podem ter trocado o banco atual (<see cref="EditableSql.MayChangeTheDatabase"/>): depois de um deles, nem o nome com o
+        /// esquema é o da mesma tabela.
+        /// </summary>
+        public volatile int DatabaseChanges;
 
         /// <summary>O último comando que devolveu linhas (RN-SQL-006). Lido pela contagem sem a vez da sessão.</summary>
         public volatile RowQuery? LastRowQuery;
@@ -1454,6 +1488,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// guarda também o valor completo das células cortadas das páginas entregues, enquanto é o atual.
     /// </summary>
     /// <param name="schemaChanges">RN-SQL-024: o <see cref="Session.SchemaChanges"/> da sessão quando o resultado foi lido.</param>
+    /// <param name="databaseChanges">RN-SQL-024: o <see cref="Session.DatabaseChanges"/> da sessão quando o resultado foi lido.</param>
     /// <param name="filterApplied">RN-GRADE-011: como o filtro entrou no comando do resultado; nulo sem filtro.</param>
     /// <param name="read">RN-EXPORT-002: o comando do resultado, com o filtro, é uma leitura só e não gravou: o resultado inteiro se exporta.</param>
     /// <param name="sql">RN-EDIT-023: o comando executado, com o filtro junto.</param>
@@ -1463,7 +1498,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// <paramref name="source"/>: o alvo do "Gerar SQL" nela (RN-GRADE-020) e o da edição, quando ela deixa de ser somente leitura, saem dele. Quem recusa
     /// a edição na conexão somente leitura é a rota, pela opção de agora.
     /// </param>
-    private sealed class ResultState(ResultSource source, IReadOnlyList<QueryColumn> columns, int schemaChanges, EFilterApplied? filterApplied = null, bool read = false, string? readOnlyReason = null, string? sql = null, IReadOnlyList<QueryParameter>? parameters = null, ResultCellsBudget? cellsBudget = null)
+    private sealed class ResultState(ResultSource source, IReadOnlyList<QueryColumn> columns, int schemaChanges, int databaseChanges, EFilterApplied? filterApplied = null, bool read = false, string? readOnlyReason = null, string? sql = null, IReadOnlyList<QueryParameter>? parameters = null, ResultCellsBudget? cellsBudget = null)
     {
         public bool Read => read;
 
@@ -1480,6 +1515,8 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         public string? Sql => sql;
 
         public int SchemaChanges => schemaChanges;
+
+        public int DatabaseChanges => databaseChanges;
 
         private volatile EditTarget? _target;
         private volatile IReadOnlyList<EditCatalogTable?>? _catalogs;
