@@ -44,6 +44,14 @@ describe("o grupo Replicates na árvore (RN-REPL-005)", () => {
     ]);
   });
 
+  it("com a replicação parada, a primeira linha diz isso; sem replicate no banco, basta a frase de sempre", () => {
+    const rows = replicateNodes(infoOf({ running: false }), own, "loja");
+    expect(rowsOf(rows).map(({ kind, label }) => [kind, label])).toEqual([["notice", "A replicação está parada neste servidor."], ["replicate", "r_cliente"], ["replicate", "r_pedido"]]);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(3);
+    expect(rowsOf(replicateNodes(infoOf({ running: null }), own, "loja"))[0]).toMatchObject({ kind: "replicate" });
+    expect(rowsOf(replicateNodes(infoOf({ running: false }), own, "vazio"))).toEqual([{ kind: "notice", label: "Nenhum replicate neste banco." }]);
+  });
+
   it("sem nenhum, uma linha diz por quê", () => {
     expect(rowsOf(replicateNodes(infoOf(), own, "vazio"))).toEqual([{ kind: "notice", label: "Nenhum replicate neste banco." }]);
     expect(rowsOf(replicateNodes(infoOf({ configured: false, server: null, replicates: [] }), own, "loja"))).toEqual([{ kind: "notice", label: "Este servidor não usa replicação (Enterprise Replication)." }]);

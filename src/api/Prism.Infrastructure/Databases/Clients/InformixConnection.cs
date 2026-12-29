@@ -405,7 +405,12 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                            LEFT JOIN sysmaster:flags_text AS states ON states.tabname = 'cdrstate' AND states.flags = participants.partstate
                           WHERE {IsNotInternal("definitions.repname")}
                           ORDER BY 1, 2",
-        Servers: "SELECT TRIM(servers.servername) AS server_name, CASE WHEN servers.connstate = 'L' THEN 1 ELSE 0 END AS is_local FROM sysmaster:syscdrserver AS servers",
+        Servers: @"SELECT TRIM(servers.servername) AS server_name, CASE WHEN servers.connstate = 'L' THEN 1 ELSE 0 END AS is_local, 1 AS is_running
+                     FROM sysmaster:syscdrserver AS servers
+                    UNION ALL
+                   SELECT TRIM(hosts.groupname), 1, 0
+                     FROM syscdr:hostdef AS hosts
+                    WHERE hosts.name = DBSERVERNAME",
         Dates: $@"SELECT definitions.repid, TO_CHAR(definitions.create_time, '%Y-%m-%d %H:%M:%S') AS created_at, TO_CHAR(definitions.modify_time, '%Y-%m-%d %H:%M:%S') AS modified_at
                     FROM syscdr:repdef AS definitions
                    WHERE {IsNotInternal("definitions.repname")}",

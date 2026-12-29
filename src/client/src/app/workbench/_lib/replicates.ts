@@ -3,7 +3,7 @@ import { locale } from "@/lib/i18n";
 
 import { fold } from "./navigator-search";
 import { replicatesCopy as copy } from "./replicates.copy";
-import type { Replicate } from "./replicates.schema";
+import type { Replicate, ReplicateParticipant, ReplicatesInfo } from "./replicates.schema";
 
 /** RN-REPL-001: só o Informix tem replicates (Enterprise Replication). */
 export function supportsReplicates(engine: Engine | undefined): boolean {
@@ -15,14 +15,17 @@ const databaseName = (name: string) => name.split("@")[0]!.trim().toLowerCase();
 
 export const isSameDatabase = (left: string | null, right: string): boolean => left !== null && databaseName(left) === databaseName(right);
 
-/** RN-REPL-005: os replicates que têm um participante no banco. */
-export function replicatesOfDatabase(replicates: readonly Replicate[], database: string): Replicate[] {
-  return replicates.filter((replicate) => replicate.participants.some((participant) => isSameDatabase(participant.database, database)));
+/** O catálogo do servidor tem também os replicates entre outros servidores, que podem ter um banco e uma tabela de mesmo nome. Sem o nome deste servidor, não há como separá-los. */
+const isLocal = ({ server }: Pick<ReplicatesInfo, "server">, participant: ReplicateParticipant) => server === null || participant.server === server;
+
+/** RN-REPL-005: os replicates que têm um participante no banco, neste servidor. */
+export function replicatesOfDatabase(info: Pick<ReplicatesInfo, "server" | "replicates">, database: string): Replicate[] {
+  return info.replicates.filter((replicate) => replicate.participants.some((participant) => isLocal(info, participant) && isSameDatabase(participant.database, database)));
 }
 
-/** RN-REPL-008: os replicates de uma tabela: o banco, o dono e o nome dela no mesmo participante. */
-export function replicatesOfTable(replicates: readonly Replicate[], table: { database: string; schema: string; name: string }): Replicate[] {
-  return replicates.filter((replicate) => replicate.participants.some((participant) => isSameDatabase(participant.database, table.database) && participant.owner === table.schema && participant.table === table.name));
+/** RN-REPL-008: os replicates de uma tabela: este servidor, o banco, o dono e o nome dela no mesmo participante. */
+export function replicatesOfTable(info: Pick<ReplicatesInfo, "server" | "replicates">, table: { database: string; schema: string; name: string }): Replicate[] {
+  return info.replicates.filter((replicate) => replicate.participants.some((participant) => isLocal(info, participant) && isSameDatabase(participant.database, table.database) && participant.owner === table.schema && participant.table === table.name));
 }
 
 /** O que está em `texts`, na ordem e sem repetir, numa linha. */

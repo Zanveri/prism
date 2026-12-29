@@ -13,6 +13,7 @@ const pt = {
   notConfigured: "Este servidor não usa replicação (Enterprise Replication).",
   noLog: "Este banco não tem log, e o Informix só mostra os replicates a partir de um banco com log.",
   stopped: "A replicação está parada neste servidor: nada é enviado nem recebido. O que aparece aqui é a definição de cada replicate.",
+  stoppedShort: "A replicação está parada neste servidor.",
 
   // O menu e a dica da linha, na árvore.
   openDetails: "Ver detalhes",

@@ -34,7 +34,7 @@ public sealed partial class AdoDatabaseConnectionTests
             ["r_cliente", "g_matriz", "Active", "P", 1, "matriz", "loja", "cliente"],
             ["r_sombra", "g_matriz", "Inactive", "P", 0, "matriz", "loja", "cliente"]
         ];
-        _catalog["REPL SERVERS"] = [["g_filial", 0], ["g_matriz", 1]];
+        _catalog["REPL SERVERS"] = [["g_filial", 0, 1], ["g_matriz", 1, 1]];
         _catalog["REPL DATES"] = [[65537, "2026-12-28 09:30:00", "2026-12-28 10:15:20"], [65538, "2026-12-28 11:00:00", null]];
         _catalog["REPL SELECTS"] = [[65537, "g_filial", "select id from"], [65537, "g_filial", " cliente"], [65537, "g_matriz", "select * from cliente"]];
         _catalog["REPL SETS"] = [["r_cliente", "diario"], ["r_cliente", "vendas"]];
@@ -100,6 +100,25 @@ public sealed partial class AdoDatabaseConnectionTests
         Assert.Equal(["REPL STATUS"], _sent);
     }
 
+    /// <summary>RN-REPL-001: `databaseLogged` é do banco da sessão, também num servidor que não replica.</summary>
+    [Trait("AdoDatabaseConnection", "GetReplicatesAsync")]
+    [Fact(DisplayName = "OK o servidor sem replicação ainda diz que o banco não tem log")]
+    public async Task GetReplicates_ShouldSayTheDatabaseHasNoLog_WithoutReplication()
+    {
+        //Arrange
+        _catalog["REPL STATUS"] = [[0, 0]];
+        var connection = await OpenReplicatingAsync();
+
+        //Act
+        var read = await connection.GetReplicatesAsync(CancellationToken.None);
+
+        //Assert
+        Assert.True(read.IsSuccess, read.IsFailure ? read.Error.Message : null);
+        Assert.False(read.Value.Configured);
+        Assert.False(read.Value.DatabaseLogged);
+        Assert.Equal(["REPL STATUS"], _sent);
+    }
+
     /// <summary>RN-REPL-004: num banco sem log, o servidor recusa toda leitura da replicação: a resposta diz isso, em vez da recusa dele.</summary>
     [Trait("AdoDatabaseConnection", "GetReplicatesAsync")]
     [Fact(DisplayName = "OK o banco sem log responde que não tem log, sem outra consulta")]
@@ -150,7 +169,7 @@ public sealed partial class AdoDatabaseConnectionTests
     {
         //Arrange
         SetUpReplicates();
-        _catalog["REPL SERVERS"] = [];
+        _catalog["REPL SERVERS"] = [["g_matriz", 1, 0]];
         var connection = await OpenReplicatingAsync();
 
         //Act
@@ -159,7 +178,7 @@ public sealed partial class AdoDatabaseConnectionTests
         //Assert
         Assert.True(read.IsSuccess, read.IsFailure ? read.Error.Message : null);
         Assert.False(read.Value.Running);
-        Assert.Null(read.Value.Server);
+        Assert.Equal("g_matriz", read.Value.Server);
         Assert.Equal([2, 1], read.Value.Replicates.Select(replicate => replicate.Participants.Count));
     }
 

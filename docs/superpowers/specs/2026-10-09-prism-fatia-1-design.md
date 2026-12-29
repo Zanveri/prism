@@ -13802,16 +13802,17 @@ aparecia como se fosse solta.
 **Pedido do dono em 2026-12-28:** ver no Prism os replicates (a Enterprise Replication, o que o `cdr list replicate` mostra),
 só no Informix. É só ver: nada se cria, se inicia, se para nem se suspende.
 
-- **RN-REPL-001.** `GET api/user/database-sessions/{id}/replicates` devolve
-  `{ configured, databaseLogged, running, server, replicates }`: se o servidor usa replicação, se o banco da sessão tem log,
-  se a replicação está no ar, o nome do grupo deste servidor nela e a lista dos replicates do SERVIDOR, em ordem de nome, com
-  os participantes de cada um.
+- **RN-REPL-001.** `GET api/user/database-sessions/{id}/replicates` devolve `{ configured, databaseLogged, running,
+  server, replicates }`: se o servidor usa replicação, se o banco da sessão tem log, se a replicação está no ar, o nome do
+  grupo deste servidor nela (nulo quando o banco não o diz) e a lista dos replicates do SERVIDOR, em ordem de nome, com os
+  participantes de cada um.
   - A leitura é do catálogo do próprio Informix (`sysmaster` e `syscdr`), numa vez só da sessão, sem o comando `cdr` e sem
     acesso ao sistema do servidor.
   - O servidor sem replicação não é erro: `configured` falso e a lista vazia.
   - A replicação parada (o `cdr stop`, ou o servidor que subiu sem ligá-la) também não: os replicates, os participantes e o
-    `SELECT` vêm da definição, que continua lá, `running` é falso e a vista da aba do banco avisa: "A replicação está parada
-    neste servidor: nada é enviado nem recebido. O que aparece aqui é a definição de cada replicate.".
+    `SELECT` vêm da definição, que continua lá, e `running` é falso. A vista da aba do banco e a seção da Estrutura avisam: "A
+    replicação está parada neste servidor: nada é enviado nem recebido. O que aparece aqui é a definição de cada
+    replicate.", e na árvore a primeira linha do grupo diz "A replicação está parada neste servidor.".
   - Só no Informix. Nos outros bancos a rota recusa com 422 `SQL_EXECUTION_FAILED`, sem ir ao banco, e a tela não a
     oferece.
   - Os replicates internos do Informix (os que ele cria para a própria replicação, com nome em `_ifx_`) não aparecem.
@@ -13836,7 +13837,9 @@ só no Informix. É só ver: nada se cria, se inicia, se para nem se suspende.
   `databaseLogged` falso, sem tentar, e a tela diz "Este banco não tem log, e o Informix só mostra os replicates a partir de
   um banco com log.".
 - **RN-REPL-005.** Na árvore, cada banco do Informix tem o grupo "Replicates" depois dos esquemas, com a contagem quando
-  aberto. Ele mostra os replicates com um participante naquele banco, pelo nome, com o estado ao lado.
+  aberto. Ele mostra os replicates com um participante naquele banco deste servidor, pelo nome, com o estado ao lado.
+  - O catálogo traz também os replicates entre outros servidores, que podem ter um banco de mesmo nome: esses só aparecem em
+    "Todos do servidor" (RN-REPL-007). Quando o banco não diz qual é este servidor, contam os participantes de todos.
   - O estado que não é Ativo leva um sinal de atenção além da cor.
   - Sem nada para mostrar, uma linha diz por quê: "Nenhum replicate neste banco.", "Este servidor não usa replicação
     (Enterprise Replication)." ou a frase do banco sem log. A falha aparece no grupo, com "Tentar de novo" (RN-ARVORE-005).
@@ -13853,10 +13856,10 @@ só no Informix. É só ver: nada se cria, se inicia, se para nem se suspende.
   - O escolhido continua à mostra com o filtro ou a escolha escondendo a linha dele, e fica lembrado enquanto a aba estiver
     aberta, também quando ela vai para outra janela.
   - "Atualizar" e o F5 buscam de novo (RN-GRADE-012).
-- **RN-REPL-008.** A Estrutura de uma tabela do Informix ganha a seção "Replicates", antes do DDL, com os replicates daquela
-  tabela (o banco, o dono e o nome dela no mesmo participante), o estado e os servidores. O clique no nome abre a aba do banco
-  na vista Replicates, com ele escolhido. Sem nenhum: "Nenhum replicate usa esta tabela.". Nos outros bancos a Estrutura fica
-  como era.
+- **RN-REPL-008.** A Estrutura de uma tabela do Informix ganha a seção "Replicates", antes do DDL, com os replicates
+  daquela tabela (este servidor, o banco, o dono e o nome dela no mesmo participante, RN-REPL-005), o estado e os
+  servidores. O clique no nome abre a aba do banco na vista Replicates, com ele escolhido. Sem nenhum: "Nenhum replicate
+  usa esta tabela.". Nos outros bancos a Estrutura fica como era.
 
 ### 47.4. O que muda nas regras existentes
 

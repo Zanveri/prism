@@ -96,7 +96,7 @@ cdr suspend replicate --connect=informix r_horario";
     {
         Assert.That(_replicates.Running, Is.True);
         Assert.That(_stopped.Running, Is.False);
-        Assert.That(_stopped.Server, Is.Null);
+        Assert.That(_stopped.Server, Is.EqualTo(InformixSingleton.ReplicationGroup));
         Assert.That(JsonSerializer.Serialize(_stopped.Replicates.Select(replicate => replicate.Participants)), Is.EqualTo(JsonSerializer.Serialize(_replicates.Replicates.Select(replicate => replicate.Participants))));
         Assert.That(_stopped.Replicates.SelectMany(replicate => replicate.Participants), Is.Not.Empty);
     }

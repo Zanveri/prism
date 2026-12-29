@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button, DuplicateIcon, RefreshIcon, useToast } from "@/components/ui";
@@ -37,8 +37,10 @@ type ReplicatesBodyProps = {
 
 /** RN-REPL-007: a lista dos replicates, com o filtro e o escopo, e o detalhe do escolhido embaixo dela. */
 export function ReplicatesBody({ info, databaseName, scope, onScopeChange, filter, onFilterChange, selected, onSelect, fetching, onRefresh, onCopySelect }: ReplicatesBodyProps) {
+  // As abas escondidas continuam montadas: com o mesmo nome, os botões de todas elas seriam um grupo só, e uma desmarcaria a outra.
+  const scopeName = useId();
   const notice = noticeOf(info);
-  const inScope = scope === "database" ? replicatesOfDatabase(info.replicates, databaseName) : info.replicates;
+  const inScope = scope === "database" ? replicatesOfDatabase(info, databaseName) : info.replicates;
   const shown = filterReplicates(inScope, filter);
   const chosen = info.replicates.find((replicate) => replicate.name === selected);
 
@@ -66,7 +68,7 @@ export function ReplicatesBody({ info, databaseName, scope, onScopeChange, filte
                 <legend className="sr-only">{copy.scope.label}</legend>
                 {(["database", "server"] as const).map((item) => (
                   <label key={item} className="inline-flex cursor-pointer items-center gap-1.5 text-muted select-none hover:text-ink">
-                    <input type="radio" name="replicates-scope" checked={scope === item} onChange={() => onScopeChange(item)} />
+                    <input type="radio" name={scopeName} checked={scope === item} onChange={() => onScopeChange(item)} />
                     {copy.scope[item]}
                   </label>
                 ))}

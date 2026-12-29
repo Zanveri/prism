@@ -170,11 +170,12 @@ export function StructureView({ tabId, connectionId, database, engine, schema, n
   /** RN-REPL-008: os replicates desta tabela, pelo nome que o banco dela tem na árvore; a lista vazia diz por quê, como nas outras telas. */
   function replicatesSection() {
     const databaseName = databaseNameOf(queryClient, connectionId, database) ?? "";
-    const rows = replicates.data === undefined ? [] : replicatesOfTable(replicates.data.replicates, { database: databaseName, schema, name });
+    const rows = replicates.data === undefined ? [] : replicatesOfTable(replicates.data, { database: databaseName, schema, name });
     return {
       view: levelView({ data: replicates.data === undefined ? undefined : rows, error: replicates.error, isError: replicates.isError, isFetching: replicates.isFetching }),
       rows,
       empty: (replicates.data === undefined ? null : noticeOf(replicates.data)) ?? replicatesCopy.emptyTable,
+      stopped: replicates.data?.running === false,
       onOpen: (replicate: string) => onOpenReplicate?.(connectionId, { name: databaseName, replicate, ...inDatabase(database) }),
     };
   }

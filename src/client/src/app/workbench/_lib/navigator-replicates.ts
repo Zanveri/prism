@@ -15,16 +15,16 @@ export function replicatesGroupNode({ connectionId, database }: DatabaseRef): Na
 
 /**
  * RN-REPL-005: os replicates do servidor que têm um participante neste banco, em ordem de nome, com o estado; o que não está ativo chama a atenção (`attention`), com o
- * sinal e a palavra, e não só com a cor. Sem nenhum, a linha que diz por quê: o servidor não replica, o banco não tem log, ou o banco não está em replicate nenhum.
+ * sinal e a palavra, e não só com a cor. Com a replicação parada, a primeira linha diz isso. Sem nenhum, a linha que diz por quê: o servidor não replica, o banco não tem log, ou o banco não está em replicate nenhum.
  */
 export function replicateNodes(info: ReplicatesInfo, parent: ReplicatesPath, databaseName: string): NavNode[] {
   const notice = noticeOf(info);
   if (notice !== null) return [noticeNode(parent, notice)];
 
-  const replicates = replicatesOfDatabase(info.replicates, databaseName);
+  const replicates = replicatesOfDatabase(info, databaseName);
   if (replicates.length === 0) return [noticeNode(parent, copy.emptyDatabase)];
 
-  return [...replicates].sort(byName).map((replicate, index): NavNode => ({
+  const rows = [...replicates].sort(byName).map((replicate, index): NavNode => ({
     key: leafKey(parent, "replicate", index),
     kind: "replicate",
     label: replicate.name,
@@ -33,6 +33,8 @@ export function replicateNodes(info: ReplicatesInfo, parent: ReplicatesPath, dat
     detail: stateText(replicate.state),
     ...(isReplicateActive(replicate.state) ? {} : { attention: true }),
   }));
+  // O estado é o da definição: com a replicação parada, um "Ativo" sem esta linha diria que ele está enviando.
+  return info.running === false ? [noticeNode(parent, copy.stoppedShort), ...rows] : rows;
 }
 
 /** O que o servidor diz quando não há lista: ele não replica, ou não a mostra a partir deste banco (RN-REPL-004). */

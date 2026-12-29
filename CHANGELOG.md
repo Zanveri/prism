@@ -14,7 +14,7 @@ A 0.10.0 mostra o código e os parâmetros das procedures e das funções, os re
 
 - **O código das procedures e das funções:** dois cliques numa rotina, na árvore ou na aba do esquema, abrem uma aba com o código, os parâmetros, o retorno e a linguagem. Ela tem "Copiar código" e "Abrir numa aba de consulta", que não executa nada. Vale no PostgreSQL, Db2, Informix, MySQL, MariaDB, SQL Server, Oracle, Firebird, ClickHouse e DuckDB. Quando o banco não entrega o código, a aba diz por quê.
 - **Rotinas de mesmo nome:** a lista mostra a assinatura de cada uma, e os packages do Oracle, do Firebird e do MariaDB também aparecem.
-- **Replicates do Informix:** cada banco ganhou o grupo "Replicates" na árvore e a vista "Replicates" na aba dele, com o estado, a regra de conflito, a frequência, os servidores e o `SELECT` de cada participante. A Estrutura da tabela mostra os replicates que a usam. É só para ver.
+- **Replicates do Informix:** cada banco ganhou o grupo "Replicates" na árvore e a vista "Replicates" na aba dele, com o estado, a regra de conflito, a frequência, os servidores e o `SELECT` de cada participante. A Estrutura da tabela mostra os replicates que a usam. Com a replicação parada, o Prism mostra a definição e avisa que nada está sendo enviado. É só para ver.
 - **Colunas ocultas:** a Estrutura avisa quando o `SELECT *` não traz uma coluna, no Db2, MySQL, MariaDB, SQL Server, Oracle e ClickHouse.
 
 ### Corrigido

@@ -287,6 +287,14 @@ describe("StructureView: os replicates da tabela, só no Informix (RN-REPL-008)"
     ]);
   });
 
+  it("diz à seção quando a replicação está parada", () => {
+    const stoppedOf = (running: boolean | null) => {
+      rt.replicates = info({ running });
+      return mount({ engine: informix }).show().replicates!.stopped;
+    };
+    expect([stoppedOf(false), stoppedOf(true), stoppedOf(null)]).toEqual([true, false, false]);
+  });
+
   it("sem nenhum, diz se é a tabela, o servidor ou o banco sem log", () => {
     const emptyOf = (value: ReplicatesInfo) => {
       rt.replicates = value;

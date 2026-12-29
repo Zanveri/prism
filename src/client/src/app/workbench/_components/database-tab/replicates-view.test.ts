@@ -60,6 +60,15 @@ describe("a vista Replicates, só no Informix (RN-REPL-007)", () => {
 });
 
 describe("a lista", () => {
+  it("cada aba tem o seu grupo de botões: a escolha de uma não desmarca a da outra, que continua montada", () => {
+    const both = renderToStaticMarkup(createElement("div", null, createElement(ReplicatesBody, bodyProps()), createElement(ReplicatesBody, bodyProps({ databaseName: "estoque" }))));
+    const names = [...both.matchAll(/<input type="radio" name="([^"]+)"/g)].map((match) => match[1]);
+    expect(names).toHaveLength(4);
+    expect(names[0]).toBe(names[1]);
+    expect(names[2]).toBe(names[3]);
+    expect(names[0]).not.toBe(names[2]);
+  });
+
   it("mostra os do banco, com tudo por extenso; 'Todos do servidor' mostra os outros também", () => {
     const own = text(draw());
     expect(own).toContain("|r_cliente|Ativo|dono.cliente|g_matriz, g_filial|Sempre aplica|Imediata|Comum|");

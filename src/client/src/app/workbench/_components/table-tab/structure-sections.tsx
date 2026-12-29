@@ -222,8 +222,8 @@ type StructureSectionsProps = {
     onPreviewSql: (changes: readonly TablePermissionChange[]) => Promise<string[] | null>;
     onApply: (changes: readonly TablePermissionChange[]) => Promise<boolean>;
   };
-  /** RN-REPL-008: os replicates da tabela, só no Informix: quando fornecidos, a seção "Replicates" entra na lista lateral logo antes de DDL. `empty`: o que dizer sem nenhum. */
-  replicates?: Level<Replicate> & { empty: string; onOpen: (name: string) => void };
+  /** RN-REPL-008: os replicates da tabela, só no Informix: quando fornecidos, a seção "Replicates" entra na lista lateral logo antes de DDL. `empty`: o que dizer sem nenhum; `stopped`: a replicação está parada. */
+  replicates?: Level<Replicate> & { empty: string; stopped: boolean; onOpen: (name: string) => void };
   /** O DDL aproximado (RN-TABELA-008), montado de tudo o que a Estrutura já carregou, e o botão de copiá-lo. */
   ddl: DdlState;
   onCopyDdl: (ddl: string) => void;
@@ -571,7 +571,7 @@ export function StructureSections({
         if (replicates === undefined) return null;
         return (
           <LevelBody view={replicates.view} empty={replicates.empty} onRetry={onRetry}>
-            <ReplicatesSection rows={replicates.rows} onOpen={replicates.onOpen} classes={{ table: tableClass, header: headerCell, cell: textCell }} />
+            <ReplicatesSection rows={replicates.rows} stopped={replicates.stopped} onOpen={replicates.onOpen} classes={{ table: tableClass, header: headerCell, cell: textCell }} />
           </LevelBody>
         );
       case "ddl":

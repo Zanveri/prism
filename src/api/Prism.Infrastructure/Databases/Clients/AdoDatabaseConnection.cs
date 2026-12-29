@@ -1806,10 +1806,11 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (status.IsFailure)
             return status.Error;
 
+        var logged = status.Value.Any(row => row.Logged);
         if (!status.Value.Any(row => row.Configured))
-            return ReplicatesInfo.NotConfigured;
+            return ReplicatesInfo.NotConfigured with { DatabaseLogged = logged };
 
-        if (!status.Value[0].Logged)
+        if (!logged)
             return new ReplicatesInfo(true, false, null, null, []);
 
         var replicates = await QueryAsync(nameof(GetReplicatesAsync), EDatabaseFailure.ExecutionFailed, sql.Replicates, [], ReadReplicate, cancellationToken);
@@ -1820,7 +1821,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (participants.IsFailure)
             return participants.Error;
 
-        var servers = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Servers, reader => (Name: FilledText(reader, 0), Local: Flag(reader, 1)), cancellationToken);
+        var servers = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Servers, reader => (Name: FilledText(reader, 0), Local: Flag(reader, 1), Running: Flag(reader, 2)), cancellationToken);
         if (servers.IsFailure)
             return servers.Error;
 
@@ -1841,7 +1842,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         var setsByReplicate = sets.Value?.ToLookup(row => row.Replicate, row => row.Set, StringComparer.Ordinal);
         var participantsByReplicate = participants.Value.ToLookup(row => row.Replicate, row => row.Participant, StringComparer.Ordinal);
 
-        return new ReplicatesInfo(true, true, servers.Value is null ? null : servers.Value.Count > 0, servers.Value?.FirstOrDefault(row => row.Local).Name, [.. replicates.Value.Select(replicate => replicate with
+        return new ReplicatesInfo(true, true, servers.Value?.Any(row => row.Running), servers.Value?.FirstOrDefault(row => row.Local).Name, [.. replicates.Value.Select(replicate => replicate with
         {
             CreatedAt = datesByID?.GetValueOrDefault(replicate.ID).Created,
             ModifiedAt = datesByID?.GetValueOrDefault(replicate.ID).Modified,

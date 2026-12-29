@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // A lista dos replicates com os ganchos do React simulados (`createHookRuntime`: o vitest deste projeto não tem DOM): o que os cliques, o filtro e o escopo avisam. O
 // que se desenha está em `replicates-view.test.ts`.
 const rt = await vi.hoisted(async () => (await import("@/lib/testing/react-hooks")).createHookRuntime());
-vi.mock("react", async (importOriginal) => ({ ...(await importOriginal<typeof import("react")>()), ...rt.hooks }));
+vi.mock("react", async (importOriginal) => ({ ...(await importOriginal<typeof import("react")>()), ...rt.hooks, useId: () => "vista-1" }));
 
 import { elementsOf } from "@/lib/testing/react-tree";
 

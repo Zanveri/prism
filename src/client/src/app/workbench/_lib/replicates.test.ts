@@ -45,6 +45,9 @@ const replicate = (over: Partial<Replicate> = {}): Replicate => ({
 
 const at = (type: string | null, days: number | null = 0, hours: number | null = 0, minutes: number | null = 0) => frequencyText({ type, days, hours, minutes });
 
+/** Sem o nome deste servidor, os participantes de todos contam. */
+const all = (replicates: Replicate[]) => ({ server: null, replicates });
+
 describe("os replicates de onde (RN-REPL-005 e 008)", () => {
   it("só o Informix os tem", () => {
     expect([1, 2, 3, 4, 5, undefined].map((engine) => supportsReplicates(engine as never))).toEqual([false, false, true, false, false, false]);
@@ -53,9 +56,9 @@ describe("os replicates de onde (RN-REPL-005 e 008)", () => {
   it("do banco: os que têm um participante nele, sem diferenciar a caixa nem o servidor escrito depois do nome", () => {
     const list = [replicate(), replicate({ name: "r_outro", participants: [{ ...participant, database: "estoque" }] })];
 
-    expect(replicatesOfDatabase(list, "filial").map((item) => item.name)).toEqual(["r_cliente"]);
-    expect(replicatesOfDatabase(list, "ESTOQUE@servidor").map((item) => item.name)).toEqual(["r_outro"]);
-    expect(replicatesOfDatabase(list, "nenhum")).toEqual([]);
+    expect(replicatesOfDatabase(all(list), "filial").map((item) => item.name)).toEqual(["r_cliente"]);
+    expect(replicatesOfDatabase(all(list), "ESTOQUE@servidor").map((item) => item.name)).toEqual(["r_outro"]);
+    expect(replicatesOfDatabase(all(list), "nenhum")).toEqual([]);
     expect(isSameDatabase(null, "matriz")).toBe(false);
   });
 
@@ -67,8 +70,19 @@ describe("os replicates de onde (RN-REPL-005 e 008)", () => {
       replicate({ name: "r_cruzado", participants: [{ ...participant, table: "pedido" }, { ...participant, database: "filial" }] }),
     ];
 
-    expect(replicatesOfTable(list, { database: "matriz", schema: "loja", name: "cliente" }).map((item) => item.name)).toEqual(["r_cliente"]);
-    expect(replicatesOfTable(list, { database: "matriz", schema: "loja", name: "Cliente" })).toEqual([]);
+    expect(replicatesOfTable(all(list), { database: "matriz", schema: "loja", name: "cliente" }).map((item) => item.name)).toEqual(["r_cliente"]);
+    expect(replicatesOfTable(all(list), { database: "matriz", schema: "loja", name: "Cliente" })).toEqual([]);
+  });
+
+  it("o replicate entre outros servidores não é deste, mesmo com o banco, o dono e a tabela de mesmo nome", () => {
+    const list = [replicate(), replicate({ name: "r_das_filiais", participants: ["g_filial", "g_deposito"].map((server) => ({ ...participant, server })) })];
+    const table = { database: "matriz", schema: "loja", name: "cliente" };
+
+    expect(replicatesOfDatabase({ server: "g_matriz", replicates: list }, "matriz").map((item) => item.name)).toEqual(["r_cliente"]);
+    expect(replicatesOfTable({ server: "g_matriz", replicates: list }, table).map((item) => item.name)).toEqual(["r_cliente"]);
+    // Sem o banco dizer qual é este servidor, nenhum se esconde.
+    expect(replicatesOfDatabase(all(list), "matriz")).toHaveLength(2);
+    expect(replicatesOfTable(all(list), table)).toHaveLength(2);
   });
 
   it("o filtro procura no nome, na tabela, no servidor e no estado, sem caixa nem acento", () => {

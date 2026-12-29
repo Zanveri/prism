@@ -10,6 +10,7 @@ export const replicatesCopyEn: ReplicatesCopy = {
   notConfigured: "This server does not use replication (Enterprise Replication).",
   noLog: "This database has no log, and Informix only shows replicates from a database with a log.",
   stopped: "Replication is stopped on this server: nothing is sent or received. What you see here is the definition of each replicate.",
+  stoppedShort: "Replication is stopped on this server.",
   openDetails: "View details",
   openHint: "Double-click opens the replicate details",
   filter: "Filter replicates…",

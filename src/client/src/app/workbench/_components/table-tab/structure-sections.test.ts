@@ -635,8 +635,8 @@ describe("a seção Replicates, só no Informix (RN-REPL-008)", () => {
     ...{ ats: false, ris: false, fireTriggers: false, fullRow: true, createdAt: null, modifiedAt: null, sets: null },
     participants: ["g_matriz", "g_filial"].map((server) => ({ server, state, mode: "P", asTableOwner: false, database: "loja", owner: "dono", table: "cliente", select: null })),
   });
-  const withReplicates = (view: LevelView, rows: Replicate[], section: StructureSection = "replicates") =>
-    withoutBreaks(renderToStaticMarkup(createElement(StructureSections, { ...propsOf({ section }), replicates: { view, rows, empty: "Nenhum replicate usa esta tabela.", onOpen: noop } })));
+  const withReplicates = (view: LevelView, rows: Replicate[], section: StructureSection = "replicates", stopped = false) =>
+    withoutBreaks(renderToStaticMarkup(createElement(StructureSections, { ...propsOf({ section }), replicates: { view, rows, empty: "Nenhum replicate usa esta tabela.", stopped, onOpen: noop } })));
 
   it("entra logo antes do DDL, com a contagem; sem ela, a lista é a de sempre", () => {
     const tabs = tabsOf(withReplicates(ready, [replicate("r_cliente", "Active")], "columns"));
@@ -654,6 +654,12 @@ describe("a seção Replicates, só no Informix (RN-REPL-008)", () => {
     expect(panel).toMatch(/<button[^>]*title="Abrir r_parado na aba do banco"[^>]*>r_parado<\/button>/);
     // O sinal, e não só a cor, no que não está ativo.
     expect(panel.match(/data-icon="alert"/g)).toHaveLength(1);
+  });
+
+  it("com a replicação parada, avisa em cima da lista", () => {
+    const rows = [replicate("r_cliente", "Active")];
+    expect(panelOf(withReplicates(ready, rows, "replicates", true))).toMatch(/A replicação está parada neste servidor.*r_cliente/);
+    expect(panelOf(withReplicates(ready, rows))).not.toContain("parada");
   });
 
   it("vazia, com erro e carregando, como as outras seções", () => {
