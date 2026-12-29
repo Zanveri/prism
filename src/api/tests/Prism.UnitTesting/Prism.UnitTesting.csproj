@@ -37,6 +37,7 @@
     <Content Include="../../../test-fixtures/variables/*.json" Link="test-fixtures/variables/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../test-fixtures/audit/*.json" Link="test-fixtures/audit/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../test-fixtures/read-only/*.json" Link="test-fixtures/read-only/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../test-fixtures/statements/*.json" Link="test-fixtures/statements/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

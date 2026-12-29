@@ -567,8 +567,8 @@ describe("statementCount: bloco com `;` no corpo é um comando só (RN-SQL-001)"
       expect(statementCount("create function f() returns int language sql begin atomic select 1); select (select 1 end); select 2; end", postgres)).toBe(1);
     });
 
-    it("sem o `END` o bloco fica aberto até o fim do texto: é um comando só (e o banco responde o erro de sintaxe)", () => {
-      expect(statementCount("create function f() returns int language sql begin atomic select 1; select 2", postgres)).toBe(1);
+    it("sem o `END` não há corpo, e todo `;` separa: o que vem depois dele não passa por parte da função", () => {
+      expect(statementCount("create function f() returns int language sql begin atomic select 1; select 2", postgres)).toBe(2);
     });
 
     it("o comentário `--` acaba no retorno de carro", () => {
