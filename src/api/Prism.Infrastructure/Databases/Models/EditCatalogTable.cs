@@ -46,7 +46,11 @@ public sealed record EditCatalogTable(string Schema, string Name, string Kind, l
     /// do resultado: o caminho de busca dela mudou depois do comando. Não se edita.
     /// </summary>
     public const string Elsewhere = "elsewhere";
+
+    /// <summary>RN-EDIT-003: a tabela temporária do DuckDB, que cobre a de mesmo nome da `main`, mesmo escrita com o esquema. Não se edita.</summary>
+    public const string Temporary = "temporary";
 }
 
 /// <summary>Uma chave primária, restrição única ou índice único sem condição e só de colunas, com as colunas na ordem dela.</summary>
-public sealed record EditKey(string Name, bool Primary, IReadOnlyList<string> Columns);
+/// <param name="NeverNull">O banco nunca guarda nulo nela, mesmo que o catálogo diga que a coluna aceita (a `INTEGER PRIMARY KEY` do SQLite, que é o número da linha).</param>
+public sealed record EditKey(string Name, bool Primary, IReadOnlyList<string> Columns, bool NeverNull = false);

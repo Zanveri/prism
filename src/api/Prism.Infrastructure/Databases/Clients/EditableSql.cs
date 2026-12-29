@@ -159,16 +159,37 @@ internal static class EditableSql
     /// comentários, dos `;` soltos e dos parênteses de abertura (o leitor da RN-PROT-005), por `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`,
     /// `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`...), `CALL` ou `EXECUTE` (a rotina pode trocá-lo por dentro) e, no Informix,
     /// `DATABASE`. No Db2 vale a leitura do comentário de bloco do banco e a do driver: basta uma delas. Na dúvida, sim: todo `SET` conta.
+    /// No SQLite e no DuckDB também o que anexa ou solta um arquivo, o que troca o banco ou o esquema e o que mexe numa tabela temporária, que cobre a
+    /// de mesmo nome.
     /// </summary>
     internal static bool MayChangeTheCurrentSchema(string sql, ESqlDialect dialect)
         => StartsBySchemaChange(Lex(sql, dialect), dialect) || (dialect == ESqlDialect.Db2 && StartsBySchemaChange(Lex(sql, dialect, asTheDriver: true), dialect));
 
     private static bool StartsBySchemaChange(IEnumerable<Token> tokens, ESqlDialect dialect)
     {
-        var first = tokens.FirstOrDefault(token => !token.Is("(") && !token.Is(";"));
+        var words = tokens.SkipWhile(token => token.Is("(") || token.Is(";"));
+        var first = words.FirstOrDefault();
+        if (first.Kind != ETokenKind.Word)
+            return false;
 
-        return first.Kind == ETokenKind.Word && (first.Upper is "SET" or "CALL" or "EXECUTE" || (dialect == ESqlDialect.Informix && first.Upper == "DATABASE"));
+        return first.Upper is "SET" or "CALL" or "EXECUTE"
+               || (dialect == ESqlDialect.Informix && first.Upper == "DATABASE")
+               || (dialect.NamesBelongToTheSession() && (first.Upper is "ATTACH" or "DETACH" or "USE" or "RESET"
+                                                         || (first.Upper == "PRAGMA" && words.Any(token => token.Upper is "SCHEMA" or "SEARCH_PATH"))
+                                                         || (first.Upper is "CREATE" or "ALTER" or "DROP" && words.Any(IsTemporary))));
     }
+
+    /// <summary>`TEMP`, `TEMPORARY`, ou o esquema `temp`, também entre aspas.</summary>
+    private static bool IsTemporary(Token token)
+        => token.Kind is ETokenKind.Word or ETokenKind.Identifier && (token.Text.Equals("TEMP", StringComparison.OrdinalIgnoreCase) || token.Text.Equals("TEMPORARY", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// RN-SQL-024: depois de um comando de <see cref="MayChangeTheCurrentSchema"/>, o nome pode levar a outra tabela: o escrito sem esquema e, no SQLite e no
+    /// DuckDB, também o com esquema, que pode ser o de outro arquivo ou banco. No SQLite, `main` e `temp` são sempre os da sessão. O escrito com o banco na
+    /// frente (RN-EDIT-024) é sempre o daquele banco.
+    /// </summary>
+    internal static bool MayNameAnotherTable(EditTableName table, ESqlDialect dialect)
+        => table.Database is null && (table.Schema is null || (dialect.NamesBelongToTheSession() && !(dialect == ESqlDialect.Sqlite && (dialect.SameName(table.Schema, "main") || dialect.SameName(table.Schema, "temp")))));
 
     /// <summary>
     /// As tabelas do `FROM`, na ordem em que aparecem, ou o motivo de o resultado inteiro ficar só leitura. `Merged` diz se há `USING` ou

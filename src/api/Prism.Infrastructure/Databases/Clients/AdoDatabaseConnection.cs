@@ -489,7 +489,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>
     /// RN-EDIT-002: as chaves da tabela que servem à edição (a primária, as restrições únicas e os índices únicos sem condição e só de
     /// colunas), uma coluna por linha: o nome da chave, se ela é a primária (0 ou 1) e a coluna, a primária primeiro e as colunas na ordem
-    /// da chave. Os parâmetros são o esquema e a tabela, como em <see cref="ColumnsSql"/>.
+    /// da chave; e, no banco cujo catálogo não o diz na coluna, se ela nunca é nula (0 ou 1). Os parâmetros são o esquema e a tabela, como em <see cref="ColumnsSql"/>.
     /// </summary>
     protected abstract string EditKeysSql { get; }
 
@@ -503,7 +503,8 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>
     /// RN-EDIT-026: a consulta que diz aonde leva um sinônimo (ou o apelido de tabela do Db2), com os parâmetros dela, e devolve uma linha com o esquema e o
     /// nome dele e o esquema, o nome, o banco e o servidor da tabela, os dois últimos nulos quando ela é do mesmo banco. Nenhuma linha quando o nome não é
-    /// de um sinônimo; nula no banco que não os tem.
+    /// de um sinônimo; nula no banco que não os tem. A primeira linha é a do sinônimo que o banco escolhe. O servidor sem o banco é um caminho que não se segue
+    /// (o link do Oracle): vem na linha para que nenhum outro sinônimo tome o lugar dele.
     /// </summary>
     protected virtual (string Sql, IReadOnlyList<object> Parameters)? SynonymQuery(EditTableName table)
         => null;
@@ -2600,6 +2601,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
                 return null;
 
             var target = targets[0];
+            if (string.IsNullOrEmpty(target.Database) && !string.IsNullOrEmpty(target.Server))
+                return null;
+
             synonym ??= target.Synonym;
             var database = string.IsNullOrEmpty(target.Database) ? table.Database : new EditDatabaseName(target.Database, string.IsNullOrEmpty(target.Server) ? table.Database?.Server : target.Server);
             table = new EditTableName(string.IsNullOrEmpty(target.Schema) ? null : target.Schema, target.Name, string.Empty, database);
@@ -2655,9 +2659,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
         var relation = relations[0];
         var columns = await ReadAllAsync(columnsSql, [relation.Schema, relation.Name], ReadColumn, cancellationToken);
-        var keys = await ReadAllAsync(keysSql, [relation.Schema, relation.Name], reader => (Name: Text(reader, 0), Primary: Flag(reader, 1), Column: Text(reader, 2)), cancellationToken);
+        var keys = await ReadAllAsync(keysSql, [relation.Schema, relation.Name], reader => (Name: Text(reader, 0), Primary: Flag(reader, 1), Column: Text(reader, 2), NeverNull: reader.FieldCount > 3 && Flag(reader, 3)), cancellationToken);
 
-        return new EditCatalogTable(relation.Schema, relation.Name, relation.Kind, relation.ID, relation.OneAtATime, columns, [.. keys.GroupBy(key => key.Name).Select(key => new EditKey(key.Key, key.First().Primary, [.. key.Select(row => row.Column)]))]);
+        return new EditCatalogTable(relation.Schema, relation.Name, relation.Kind, relation.ID, relation.OneAtATime, columns, [.. keys.GroupBy(key => key.Name).Select(key => new EditKey(key.Key, key.First().Primary, [.. key.Select(row => row.Column)], key.First().NeverNull))]);
     }
 
     /// <summary>Um comando do "Salvar", com os valores em parâmetros, dentro da transação dele quando há uma. Devolve as linhas afetadas.</summary>
