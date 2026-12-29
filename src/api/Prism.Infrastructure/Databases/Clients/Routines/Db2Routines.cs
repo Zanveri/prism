@@ -12,8 +12,9 @@ namespace Prism.Infrastructure.Databases.Clients.Routines;
 internal sealed partial class Db2Routines : RoutineCatalog
 {
     /// <summary>
-    /// Mais parâmetros do que isso, e a assinatura termina em reticências; o tipo com o nome maior que isso (o do usuário, com o esquema), também. O `LISTAGG` recusa
-    /// um texto com mais de 4.000 bytes, e a lista inteira com ele.
+    /// Mais parâmetros do que isso, e a assinatura termina em reticências e em quantos faltam (`+10`), que ainda separam duas sobrecargas: a do Db2 em procedures é pelo
+    /// número deles. O tipo com o nome maior que isso (o do usuário, com o esquema) também é cortado. O `LISTAGG` recusa um texto com mais de 4.000 bytes, e a lista
+    /// inteira com ele.
     /// </summary>
     private const int SignatureParameters = 60;
     private const int SignatureTypeBytes = 62;
@@ -25,7 +26,7 @@ internal sealed partial class Db2Routines : RoutineCatalog
 
     /// <summary>Os tipos dos parâmetros da rotina, do que o <see cref="ParametersJoin"/> trouxe: a consulta agrupa pelas colunas da rotina.</summary>
     public static string Signature => $@"'(' || COALESCE(LISTAGG(CASE WHEN SYSCAT.ROUTINEPARMS.ROWTYPE <> 'C' THEN {ShortTypeName} END, ', ') WITHIN GROUP (ORDER BY SYSCAT.ROUTINEPARMS.ORDINAL), '')
-                                                || CASE WHEN SYSCAT.ROUTINES.PARM_COUNT > {SignatureParameters} THEN ', ...' ELSE '' END || ')'";
+                                                || CASE WHEN SYSCAT.ROUTINES.PARM_COUNT > {SignatureParameters} THEN ', ... +' || (SYSCAT.ROUTINES.PARM_COUNT - {SignatureParameters}) ELSE '' END || ')'";
 
     /// <summary>
     /// Os parâmetros e o retorno (`C`, na posição zero) numa junção só, e não numa subconsulta por rotina: a visão `SYSCAT.ROUTINEPARMS` chama, a cada leitura, uma

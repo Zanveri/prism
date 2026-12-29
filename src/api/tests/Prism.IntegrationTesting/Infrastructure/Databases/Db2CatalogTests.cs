@@ -72,11 +72,12 @@ public sealed class Db2CatalogTests : CatalogContractTests
         $"CREATE FUNCTION {_schema}.LINHAS (VALOR INTEGER) RETURNS TABLE (ID INTEGER, \"Com Espaço\" VARCHAR(10)) LANGUAGE SQL RETURN SELECT 1, 'a' FROM SYSIBM.SYSDUMMY1",
         $"CREATE PROCEDURE {_schema}.\"Externa 'c\" (IN A INTEGER) LANGUAGE C PARAMETER STYLE SQL EXTERNAL NAME 'nao_existe!f'",
         $"CALL SYSIBMADM.DBMS_DDL.CREATE_WRAPPED('CREATE PROCEDURE {_schema}.CIFRADA (IN A INTEGER) LANGUAGE SQL BEGIN DECLARE X INTEGER; SET X = A; END')",
-        $"CREATE DISTINCT TYPE {_schema}.{LongType} AS INTEGER WITH COMPARISONS",
-        $"CREATE PROCEDURE {_schema}.TIPOS_COMPRIDOS ({string.Join(", ", Enumerable.Range(1, 61).Select(position => $"P{position} {_schema}.{LongType}"))}) LANGUAGE SQL BEGIN END",
         $"CREATE MODULE {_schema}.MODULO",
         $"ALTER MODULE {_schema}.MODULO PUBLISH PROCEDURE DE_DENTRO () BEGIN DECLARE X INTEGER; SET X = 1; END",
         $"CREATE SCHEMA {Other}",
+        // O banco cria os operadores de comparação do tipo no esquema dele: ele fica no outro, para a lista deste não ter rotinas que o teste não criou.
+        $"CREATE DISTINCT TYPE {Other}.{LongType} AS INTEGER WITH COMPARISONS",
+        $"CREATE PROCEDURE {_schema}.TIPOS_COMPRIDOS ({string.Join(", ", Enumerable.Range(1, 61).Select(position => $"P{position} {Other}.{LongType}"))}) LANGUAGE SQL BEGIN END",
         $"CREATE TABLE {Other}.DE_FORA (ID INTEGER NOT NULL PRIMARY KEY, PAI_ID INTEGER, CONSTRAINT FK_DE_FORA FOREIGN KEY (PAI_ID) REFERENCES {_schema}.PAI (ID) ON DELETE CASCADE)",
         $"CREATE TABLE {Other}.ALVO (ID INTEGER NOT NULL PRIMARY KEY)",
         $"CREATE TABLE {_schema}.APONTA_FORA (ALVO_ID INTEGER, CONSTRAINT FK_APONTA_FORA FOREIGN KEY (ALVO_ID) REFERENCES {Other}.ALVO (ID))",
@@ -93,7 +94,7 @@ public sealed class Db2CatalogTests : CatalogContractTests
         $"DROP PROCEDURE {_schema}.\"Externa 'c\"",
         $"DROP PROCEDURE {_schema}.CIFRADA",
         $"DROP PROCEDURE {_schema}.TIPOS_COMPRIDOS",
-        $"DROP DISTINCT TYPE {_schema}.{LongType}",
+        $"DROP DISTINCT TYPE {Other}.{LongType}",
         $"DROP MODULE {_schema}.MODULO",
         $"DROP VIEW {_schema}.RESUMO",
         $"DROP VIEW {_schema}.LONGA",
@@ -217,7 +218,7 @@ public sealed class Db2CatalogTests : CatalogContractTests
             new DatabaseObjectInfo("Externa 'c", "procedure", null, null) { Signature = "(INTEGER)" },
             new DatabaseObjectInfo("GRAVA", "procedure", null, null) { Signature = "(INTEGER, DECIMAL, VARCHAR, TIMESTAMP, CHARACTER)" },
             new DatabaseObjectInfo("LINHAS", "function", null, null) { Signature = "(INTEGER)" },
-            new DatabaseObjectInfo("TIPOS_COMPRIDOS", "procedure", null, null) { Signature = $"({string.Concat(Enumerable.Repeat($"{$"{_schema}.{LongType}"[..59]}..., ", 60))}...)" }
+            new DatabaseObjectInfo("TIPOS_COMPRIDOS", "procedure", null, null) { Signature = $"({string.Concat(Enumerable.Repeat($"{$"{Other}.{LongType}"[..59]}..., ", 60))}... +1)" }
         }).AsCollection);
         Assert.That(routines.Select(routine => routine.Identifier), Is.All.Not.Null);
         Assert.That(routines.Select(routine => routine.Identifier), Is.Unique);
