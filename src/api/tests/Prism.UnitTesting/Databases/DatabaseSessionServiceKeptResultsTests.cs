@@ -247,6 +247,36 @@ public sealed partial class DatabaseSessionServiceTests
     }
 
     /// <summary>
+    /// No SQL Server o `USE` troca o banco da sessão, e o `dbo.pedido` do guardado passa a ser o do outro: também com o esquema escrito, nada se grava. O `USE` vale em
+    /// qualquer ponto do lote, porque o T-SQL dispensa o `;`; o da dica de consulta (`USE HINT`) não é ele, e um `SET` não troca o banco.
+    /// </summary>
+    [Trait("DatabaseSessionService", "Keep")]
+    [Theory(DisplayName = "Erro a tabela de um guardado depois de um USE do SQL Server, e OK depois do que não troca o banco")]
+    [InlineData("USE outro", true)]
+    [InlineData("-- troca\nuse [outro]", true)]
+    [InlineData("DECLARE @a INT = 1 USE outro", true)]
+    [InlineData("SET NOCOUNT ON", false)]
+    [InlineData("SELECT 1 OPTION (USE HINT ('RECOMPILE'))", false)]
+    [InlineData("SELECT 'USE outro' AS [use]", false)]
+    public async Task Keep_InSqlServer_IsLockedAfterAUse(string command, bool locked)
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(EDatabaseEngine.SqlServer);
+        var kept = await ReadAsync(service, session, "SELECT ID, STATUS FROM LOJA.PEDIDO");
+        await RunAsync(service, session, command, kept);
+
+        //Act
+        var preview = await service.PreviewEditsAsync(session, kept, [PaidOrder], CancellationToken.None);
+        var saved = await service.ApplyEditsAsync(session, kept, [PaidOrder], CancellationToken.None);
+
+        //Assert
+        Assert.Equal((!locked, !locked), (preview.IsSuccess, saved.IsSuccess));
+        Assert.Equal(locked ? 0 : 1, _connection.Saved.Count);
+        if (locked)
+            Assert.Equal((EDatabaseFailure.ResultChanged, "Um comando executado depois deste resultado (como um ATTACH ou um USE) pode ter trocado o que PEDIDO quer dizer nesta sessão, e ela pode ser outra tabela agora. Nada foi gravado; execute o comando de novo."), (saved.Error.Kind, saved.Error.Message));
+    }
+
+    /// <summary>
     /// RN-EDIT-024: a tabela escrita com o banco na frente é a daquele banco, qualquer que seja o atual da sessão: um `DATABASE` ou um `SET` depois dela
     /// não a troca, e o "Gerar SQL" de um resultado guardado continua valendo.
     /// </summary>

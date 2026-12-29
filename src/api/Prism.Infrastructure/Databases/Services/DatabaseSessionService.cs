@@ -363,6 +363,8 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             Keep(session, keep);
             if (dialect != ESqlDialect.PostgreSql && EditableSql.MayChangeTheCurrentSchema(sent, dialect))
                 session.SchemaChanges++;
+            if (EditableSql.MayChangeTheDatabase(sent, dialect))
+                session.DatabaseChanges++;
         }
 
         // RN-SQL-006: "contar total" vale para o último comando que devolveu linhas, mesmo que outros sem linhas venham depois.
@@ -380,7 +382,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
                 : EditableSql.Read(sent, dialect);
             // RN-EXPORT-001 e 002: exportar executa o comando de novo, numa conexão à parte; só vale para a leitura só, pelo comando montado, que não gravou.
             var read = page.TotalRows is null && ReadOnlySql.ExportRefusal(sent, session.Info.Engine) is null;
-            var result = new ResultState(source, page.Columns, session.SchemaChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget) { Catalogs = source.Tables.Count > 0 ? catalogs : null };
+            var result = new ResultState(source, page.Columns, session.SchemaChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget) { Catalogs = source.Tables.Count > 0 ? catalogs : null, DatabaseChanges = session.DatabaseChanges };
             var withoutFullValue = result.Cells.Add(page);
             ReplaceResult(session, result);
 
@@ -1021,13 +1023,16 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// Informix, o guardado que lê uma tabela escrita sem esquema também é, quando a sessão executou depois dele um comando que pode ter
     /// trocado o esquema atual (ou o banco, no Informix): a tabela que o nome leva agora pode ser outra, e o driver não diz o esquema sem uma
     /// consulta. Na dúvida, recusa. A escrita com o banco na frente (RN-EDIT-024) é sempre a daquele banco. No SQLite e no DuckDB a escrita com o esquema também
-    /// pode ser outra (<see cref="EditableSql.MayNameAnotherTable"/>). O atual nunca tem comando depois dele: o seguinte o substitui.
+    /// pode ser outra (<see cref="EditableSql.MayNameAnotherTable"/>), e no SQL Server, depois de um `USE`. O atual nunca tem comando depois dele: o seguinte o substitui.
     /// </summary>
     private static Result<ResultState, DatabaseFailure> EditableResult(Session session, Guid resultID)
     {
         var result = session.CurrentResult is { } current && current.ID == resultID ? current : session.Kept.GetValueOrDefault(resultID);
         if (result is null)
             return ResultChanged();
+
+        if (result.DatabaseChanges != session.DatabaseChanges && result.Source.Tables.FirstOrDefault(table => table.Name.Database is null) is { } elsewhere)
+            return new DatabaseFailure(EDatabaseFailure.ResultChanged, Texts.Get("DatabaseMayHaveChanged", elsewhere.Name.Name));
 
         var dialect = DialectOf(session);
         if (dialect == ESqlDialect.PostgreSql || result.SchemaChanges == session.SchemaChanges)
@@ -1413,6 +1418,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         /// </summary>
         public volatile int SchemaChanges;
 
+        /// <summary>RN-SQL-024: quantos comandos que podem ter trocado o banco da sessão (<see cref="EditableSql.MayChangeTheDatabase"/>) ela já executou, no SQL Server.</summary>
+        public volatile int DatabaseChanges;
+
         /// <summary>O último comando que devolveu linhas (RN-SQL-006). Lido pela contagem sem a vez da sessão.</summary>
         public volatile RowQuery? LastRowQuery;
 
@@ -1498,6 +1506,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         public string? Sql => sql;
 
         public int SchemaChanges => schemaChanges;
+
+        /// <summary>RN-SQL-024: o <see cref="Session.DatabaseChanges"/> da sessão quando o resultado foi lido.</summary>
+        public int DatabaseChanges { get; init; }
 
         private volatile EditTarget? _target;
         private volatile IReadOnlyList<EditCatalogTable?>? _catalogs;

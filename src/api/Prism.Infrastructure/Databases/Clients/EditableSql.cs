@@ -179,6 +179,20 @@ internal static class EditableSql
                                                          || (first.Upper is "CREATE" or "ALTER" or "DROP" && words.Any(IsTemporary))));
     }
 
+    /// <summary>
+    /// RN-SQL-024: no SQL Server, o comando pode ter trocado o banco da sessão, e o `dbo.pedido` de antes é o do outro. O T-SQL dispensa o `;` entre os comandos:
+    /// conta o `USE` em qualquer ponto, menos o da dica de consulta (`USE HINT`, `USE PLAN`).
+    /// </summary>
+    internal static bool MayChangeTheDatabase(string sql, ESqlDialect dialect)
+    {
+        if (dialect != ESqlDialect.SqlServer)
+            return false;
+
+        var tokens = Lex(sql, dialect).ToList();
+
+        return tokens.Where((token, index) => token is { Kind: ETokenKind.Word, Upper: "USE" } && !(index + 1 < tokens.Count && tokens[index + 1].Upper is "HINT" or "PLAN")).Any();
+    }
+
     /// <summary>`TEMP`, `TEMPORARY`, ou o esquema `temp`, também entre aspas.</summary>
     private static bool IsTemporary(Token token)
         => token.Kind is ETokenKind.Word or ETokenKind.Identifier && (token.Text.Equals("TEMP", StringComparison.OrdinalIgnoreCase) || token.Text.Equals("TEMPORARY", StringComparison.OrdinalIgnoreCase));
