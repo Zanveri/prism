@@ -195,7 +195,14 @@ public sealed partial class DatabaseSessionServiceTests
     [InlineData(EDatabaseEngine.Db2, "-- troca\n  set current schema = 'OUTRO'")]
     [InlineData(EDatabaseEngine.Db2, "CALL LOJA.TROCA_ESQUEMA()")]
     [InlineData(EDatabaseEngine.Informix, "EXECUTE PROCEDURE troca_dono()")]
-    [InlineData(EDatabaseEngine.Informix, "DATABASE outro")]
+    [InlineData(EDatabaseEngine.Informix, "SET SESSION AUTHORIZATION TO 'outro'")]
+    [InlineData(EDatabaseEngine.MySql, "USE outro")]
+    [InlineData(EDatabaseEngine.MariaDb, "/* antes */ use `outro`")]
+    [InlineData(EDatabaseEngine.ClickHouse, "USE outro")]
+    [InlineData(EDatabaseEngine.Oracle, "ALTER SESSION SET CURRENT_SCHEMA = OUTRO")]
+    [InlineData(EDatabaseEngine.Oracle, "BEGIN TROCA_ESQUEMA; END;")]
+    [InlineData(EDatabaseEngine.SqlServer, "EXEC sp_setapprole 'papel', 'x'")]
+    [InlineData(EDatabaseEngine.SqlServer, "PRINT 'antes' EXECUTE AS USER = 'outro'")]
     public async Task Keep_UnqualifiedTable_IsLockedAfterACommandThatMayChangeTheSchema(EDatabaseEngine engine, string command)
     {
         //Arrange
@@ -211,8 +218,8 @@ public sealed partial class DatabaseSessionServiceTests
         var withTheSchema = await service.PreviewEditsAsync(session, qualified, [PaidOrder], CancellationToken.None);
 
         //Assert
-        // O nome como o banco o guarda quando é escrito sem aspas: em maiúsculas no Db2 e em minúsculas no Informix.
-        var message = $"Um comando executado depois deste resultado (como um SET ou um CALL) pode ter trocado o esquema atual da sessão, e {(engine == EDatabaseEngine.Db2 ? "PEDIDO" : "pedido")}, escrita sem esquema, pode ser outra tabela agora. Nada foi gravado; escreva o esquema no comando (esquema.tabela), ou execute-o de novo.";
+        // O nome como o banco o guarda quando é escrito sem aspas: em minúsculas no Informix, e nos outros daqui, em maiúsculas ou como foi escrito.
+        var message = $"Um comando executado depois deste resultado (como um SET ou um CALL) pode ter trocado o esquema atual da sessão, e {(engine == EDatabaseEngine.Informix ? "pedido" : "PEDIDO")}, escrita sem esquema, pode ser outra tabela agora. Nada foi gravado; escreva o esquema no comando (esquema.tabela), ou execute-o de novo.";
         Assert.Equal([(EDatabaseFailure.ResultChanged, message), (EDatabaseFailure.ResultChanged, message), (EDatabaseFailure.ResultChanged, message)], new[] { target.Error, preview.Error, saved.Error }.Select(failure => (failure.Kind, failure.Message)));
         Assert.Empty(_connection.Saved);
         Assert.False(withTheSchema.IsFailure && withTheSchema.Error.Kind == EDatabaseFailure.ResultChanged, withTheSchema.IsFailure ? withTheSchema.Error.Message : null);
@@ -229,6 +236,9 @@ public sealed partial class DatabaseSessionServiceTests
     [InlineData(EDatabaseEngine.Db2, "UPDATE PEDIDO SET STATUS = 'x'")]
     [InlineData(EDatabaseEngine.Db2, "DATABASE OUTRO")]
     [InlineData(EDatabaseEngine.Informix, "SELECT * FROM pedido")]
+    [InlineData(EDatabaseEngine.SqlServer, "UPDATE PEDIDO SET STATUS = 'x' WHERE ID = 1")]
+    [InlineData(EDatabaseEngine.SqlServer, "CREATE DATABASE OUTRO")]
+    [InlineData(EDatabaseEngine.MySql, "UPDATE PEDIDO SET STATUS = 'USE outro'")]
     [InlineData(EDatabaseEngine.PostgreSql, "SET search_path TO outro")]
     public async Task Keep_UnqualifiedTable_StaysEditable_WhenNothingMayHaveChangedTheSchema(EDatabaseEngine engine, string command)
     {
@@ -241,6 +251,89 @@ public sealed partial class DatabaseSessionServiceTests
 
         //Act
         var preview = await service.PreviewEditsAsync(session, unqualified, [PaidOrder], CancellationToken.None);
+
+        //Assert
+        Assert.False(preview.IsFailure && preview.Error.Kind == EDatabaseFailure.ResultChanged, preview.IsFailure ? preview.Error.Message : null);
+    }
+
+    /// <summary>
+    /// O comando que pode ter trocado o banco atual tranca toda tabela sem o banco na frente, também a do esquema escrito: o outro banco pode ter uma igual,
+    /// com as mesmas colunas e a mesma chave, e a conferência do "Salvar" não veria a diferença. O detalhe não manda escrever o esquema, que não resolve.
+    /// </summary>
+    [Trait("DatabaseSessionService", "Keep")]
+    [Theory(DisplayName = "Fail o guardado com o esquema escrito, depois de um comando que pode ter trocado o banco, não se edita nem gera SQL")]
+    [InlineData(EDatabaseEngine.Informix, "DATABASE outro")]
+    [InlineData(EDatabaseEngine.Informix, "{ antes } CREATE DATABASE outro WITH LOG")]
+    [InlineData(EDatabaseEngine.SqlServer, "USE OUTRO")]
+    [InlineData(EDatabaseEngine.SqlServer, "SET NOCOUNT ON USE [OUTRO]")]
+    [InlineData(EDatabaseEngine.DuckDb, "USE outro")]
+    [InlineData(EDatabaseEngine.DuckDb, "SET schema = 'outro.LOJA'")]
+    [InlineData(EDatabaseEngine.Sqlite, "DETACH LOJA")]
+    [InlineData(EDatabaseEngine.Oracle, "ALTER SESSION SET CONTAINER = OUTRO")]
+    [InlineData(EDatabaseEngine.Databricks, "USE CATALOG outro")]
+    public async Task Keep_QualifiedTable_IsLockedAfterACommandThatMayChangeTheDatabase(EDatabaseEngine engine, string command)
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(engine);
+        var qualified = await ReadAsync(service, session, "SELECT ID, STATUS FROM LOJA.PEDIDO");
+        await RunAsync(service, session, command, qualified);
+
+        //Act
+        var target = await service.GetEditTargetAsync(session, qualified, null, CancellationToken.None);
+        var preview = await service.PreviewEditsAsync(session, qualified, [PaidOrder], CancellationToken.None);
+        var saved = await service.ApplyEditsAsync(session, qualified, [PaidOrder], CancellationToken.None);
+
+        //Assert
+        var message = $"Um comando executado depois deste resultado (como um DATABASE ou um USE) pode ter trocado o banco atual da sessão, e {(engine == EDatabaseEngine.Informix ? "pedido" : "PEDIDO")} pode ser a tabela de outro banco agora, mesmo com o esquema escrito. Nada foi gravado; volte ao banco deste resultado e execute o comando de novo.";
+        Assert.Equal([(EDatabaseFailure.ResultChanged, message), (EDatabaseFailure.ResultChanged, message), (EDatabaseFailure.ResultChanged, message)], new[] { target.Error, preview.Error, saved.Error }.Select(failure => (failure.Kind, failure.Message)));
+        Assert.Empty(_connection.Saved);
+    }
+
+    /// <summary>
+    /// O resultado atual não tem comando depois dele, mas o plano de execução e a troca do nível de isolamento não o substituem, e no Informix os dois podem
+    /// trocar o banco: o plano executa o que não é uma leitura, e o nível novo abre outra ligação, no banco da conexão.
+    /// </summary>
+    [Trait("DatabaseSessionService", "Keep")]
+    [Theory(DisplayName = "Fail o resultado atual do Informix não se edita depois do plano de um DATABASE nem da troca do isolamento que desfaz um DATABASE")]
+    [InlineData(null, "DATABASE outro")]
+    [InlineData("DATABASE outro", null)]
+    public async Task CurrentResult_IsLocked_WhenPrismItselfMayHaveChangedTheDatabase(string? before, string? explained)
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(EDatabaseEngine.Informix);
+        if (before is not null)
+            await RunAsync(service, session, before);
+
+        var current = await ReadAsync(service, session, "SELECT ID, STATUS FROM LOJA.PEDIDO");
+        var editable = await service.PreviewEditsAsync(session, current, [PaidOrder], CancellationToken.None);
+
+        //Act
+        if (explained is null)
+            Assert.True((await service.SetIsolationLevelAsync(session, IsolationLevels.RepeatableRead, CancellationToken.None)).IsSuccess);
+        else
+            await service.ExplainAsync(session, explained, new ExplainOptions(), false, [], CancellationToken.None);
+
+        var saved = await service.ApplyEditsAsync(session, current, [PaidOrder], CancellationToken.None);
+
+        //Assert
+        Assert.False(editable.IsFailure && editable.Error.Kind == EDatabaseFailure.ResultChanged, editable.IsFailure ? editable.Error.Message : null);
+        Assert.Equal(EDatabaseFailure.ResultChanged, saved.Error.Kind);
+        Assert.Contains("pode ter trocado o banco atual da sessão", saved.Error.Message);
+        Assert.Empty(_connection.Saved);
+    }
+
+    /// <summary>A troca do nível de isolamento sem nenhum comando que mude a sessão antes não tranca o resultado: a ligação nova é igual à de antes.</summary>
+    [Trait("DatabaseSessionService", "Keep")]
+    [Fact(DisplayName = "OK a troca do isolamento, sozinha, não tranca o resultado atual do Informix")]
+    public async Task CurrentResult_StaysEditable_AfterTheIsolationLevelChanges()
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(EDatabaseEngine.Informix);
+        var current = await ReadAsync(service, session, "SELECT ID, STATUS FROM PEDIDO");
+        await service.SetIsolationLevelAsync(session, IsolationLevels.RepeatableRead, CancellationToken.None);
+
+        //Act
+        var preview = await service.PreviewEditsAsync(session, current, [PaidOrder], CancellationToken.None);
 
         //Assert
         Assert.False(preview.IsFailure && preview.Error.Kind == EDatabaseFailure.ResultChanged, preview.IsFailure ? preview.Error.Message : null);
@@ -266,6 +359,136 @@ public sealed partial class DatabaseSessionServiceTests
 
         //Assert
         Assert.False(target.IsFailure && target.Error.Kind == EDatabaseFailure.ResultChanged, target.IsFailure ? target.Error.Message : null);
+    }
+
+    /// <summary>
+    /// RN-EDIT-003: a conexão à parte está no esquema e no banco da abertura. Depois de um comando que pode ter trocado os da sessão, só ela sabe a que
+    /// tabela o nome leva: o alvo do resultado atual é perguntado nela, e o "Gerar SQL" não escreve a tabela que a consulta não leu.
+    /// </summary>
+    [Trait("DatabaseSessionService", "GetEditTargetAsync")]
+    [Theory(DisplayName = "OK o alvo do resultado lido depois de uma troca de esquema ou de banco é perguntado na própria sessão")]
+    [InlineData(EDatabaseEngine.MySql, "USE LOJA", "SELECT ID, STATUS FROM PEDIDO", "LOJA")]
+    [InlineData(EDatabaseEngine.Db2, "SET SCHEMA LOJA", "SELECT ID, STATUS FROM PEDIDO", "LOJA")]
+    [InlineData(EDatabaseEngine.SqlServer, "USE OUTRO", "SELECT ID, STATUS FROM PEDIDO", "LOJA")]
+    [InlineData(EDatabaseEngine.MySql, "SET NAMES utf8mb4", "SELECT ID, STATUS FROM PEDIDO", "ABERTURA")]
+    [InlineData(EDatabaseEngine.Db2, "SET CURRENT LOCK TIMEOUT 5", "SELECT ID, STATUS FROM PEDIDO", "ABERTURA")]
+    [InlineData(EDatabaseEngine.MySql, null, "SELECT ID, STATUS FROM PEDIDO", "ABERTURA")]
+    public async Task GetEditTarget_OfTheCurrentResult_AsksTheSessionThatChangedItsSchema(EDatabaseEngine engine, string? command, string sql, string schema)
+    {
+        //Arrange
+        var elsewhere = new FakeConnection { Catalog = [Db2Pedido with { Schema = "ABERTURA" }] };
+        _connection.Catalog = [Db2Pedido];
+        var service = new DatabaseSessionService([new TwoPlacesClient(engine, _connection, elsewhere)], _vault.Object, _clock, Logger.None);
+        var session = (await service.OpenAsync(Guid.NewGuid(), Settings with { Engine = engine }, 0, CancellationToken.None)).Value.ID;
+        if (command is not null)
+            await RunAsync(service, session, command);
+
+        var current = await ReadAsync(service, session, sql);
+
+        //Act
+        var target = await service.GetEditTargetAsync(session, current, null, CancellationToken.None);
+
+        //Assert
+        Assert.True(target.IsSuccess, target.IsFailure ? target.Error.Message : null);
+        Assert.Equal(schema, Assert.Single(target.Value.Tables).Schema);
+        Assert.Equal((schema == "LOJA" ? 1 : 0, schema == "LOJA" ? 0 : 1), (_connection.DescribeCalls, elsewhere.DescribeCalls));
+    }
+
+    /// <summary>
+    /// Com o cursor aberto, perguntar na sessão fecharia o "Carregar mais": a resposta diz o que fazer, e não fica guardada: lido até o fim, o alvo vem.
+    /// </summary>
+    [Trait("DatabaseSessionService", "GetEditTargetAsync")]
+    [Fact(DisplayName = "Fail com linhas por ler, o alvo do resultado lido depois da troca de esquema espera a leitura até o fim, e o da tabela com o esquema não")]
+    public async Task GetEditTarget_AfterTheSchemaChanged_WaitsForTheEndOfTheCursor()
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(EDatabaseEngine.MySql);
+        await RunAsync(service, session, "USE LOJA");
+        var qualified = await ReadAsync(service, session, "SELECT ID, STATUS FROM LOJA.PEDIDO", true);
+        var withTheSchema = await service.GetEditTargetAsync(session, qualified, null, CancellationToken.None);
+        var current = await ReadAsync(service, session, "SELECT ID, STATUS FROM PEDIDO", true);
+
+        //Act
+        var open = await service.GetEditTargetAsync(session, current, null, CancellationToken.None);
+        var stillOpen = _connection.HasOpenCursor;
+        await service.FetchNextAsync(session, CancellationToken.None);
+        var atTheEnd = await service.GetEditTargetAsync(session, current, null, CancellationToken.None);
+
+        //Assert
+        Assert.True(withTheSchema.IsSuccess);
+        Assert.Equal((EDatabaseFailure.SessionBusy, "Um comando anterior pode ter trocado o esquema ou o banco atual da sessão, e só ela sabe qual é a tabela PEDIDO. O resultado ainda tem linhas por ler: leia-o até o fim, ou escreva o nome completo da tabela no comando, e tente de novo."), (open.Error.Kind, open.Error.Message));
+        Assert.True(stillOpen);
+        Assert.True(atTheEnd.IsSuccess, atTheEnd.IsFailure ? atTheEnd.Error.Message : null);
+    }
+
+    /// <summary>
+    /// RN-SQL-024: a página diz quantos comandos que podem trocar o esquema a sessão já executou, também no PostgreSQL: a tela, que guarda o alvo do "Gerar SQL"
+    /// por comando, não usa o de antes da troca.
+    /// </summary>
+    [Trait("DatabaseSessionService", "ExecuteAsync")]
+    [Theory(DisplayName = "OK a página traz a conta dos comandos que podem ter trocado o esquema")]
+    [InlineData(EDatabaseEngine.MySql, "USE OUTRO")]
+    [InlineData(EDatabaseEngine.PostgreSql, "SET search_path TO outro")]
+    [InlineData(EDatabaseEngine.Informix, "DATABASE outro")]
+    public async Task ExecuteAsync_ShouldCountTheSchemaChangesInThePage(EDatabaseEngine engine, string command)
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(engine);
+        async Task<int> CountAsync()
+        {
+            _connection.Outcomes.Enqueue(new QueryOutcome(new QueryPage(PedidoColumns, [["1", "aberta"]], false, 1, []), null, 1));
+
+            return (await service.ExecuteAsync(session, "SELECT ID, STATUS FROM PEDIDO", null, QueryPaging.DefaultPageSize, false, [], CancellationToken.None)).Value.Page!.SchemaChanges;
+        }
+
+        //Act
+        var before = await CountAsync();
+        await RunAsync(service, session, command);
+        var after = await CountAsync();
+
+        //Assert
+        Assert.Equal((0, 1), (before, after));
+    }
+
+    /// <summary>No PostgreSQL o Rollback desfaz o `SET search_path` da transação: a conta muda outra vez, e a tela pergunta o alvo de novo.</summary>
+    [Trait("DatabaseSessionService", "RollbackAsync")]
+    [Fact(DisplayName = "OK o Rollback do PostgreSQL, que desfaz o SET da transação, muda a conta da página")]
+    public async Task Rollback_InPostgreSql_CountsAsASchemaChange()
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(EDatabaseEngine.PostgreSql);
+        _connection.ManualCommit = true;
+        async Task<int> CountAsync()
+        {
+            _connection.Outcomes.Enqueue(new QueryOutcome(new QueryPage(PedidoColumns, [["1", "aberta"]], false, 1, []), null, 1));
+
+            return (await service.ExecuteAsync(session, "SELECT ID, STATUS FROM PEDIDO", null, QueryPaging.DefaultPageSize, false, [], CancellationToken.None)).Value.Page!.SchemaChanges;
+        }
+
+        await CountAsync();
+        await service.RollbackAsync(session, CancellationToken.None);
+        var withoutASet = await CountAsync();
+        await RunAsync(service, session, "SET search_path TO outro");
+        var inTheTransaction = await CountAsync();
+
+        //Act
+        var ended = await service.RollbackAsync(session, CancellationToken.None);
+        var afterTheRollback = await CountAsync();
+
+        //Assert
+        Assert.True(ended.IsSuccess);
+        Assert.Equal((0, 1, 2), (withoutASet, inTheTransaction, afterTheRollback));
+    }
+
+    /// <summary>O client de mentira em que a primeira conexão é a da sessão, e as seguintes, as abertas à parte, estão em outro lugar.</summary>
+    private sealed class TwoPlacesClient(EDatabaseEngine engine, FakeConnection session, FakeConnection elsewhere) : IDatabaseClient
+    {
+        private int _opened;
+
+        public EDatabaseEngine Engine => engine;
+
+        public Task<Result<IDatabaseConnection, DatabaseFailure>> OpenAsync(ConnectionSettings settings, CancellationToken cancellationToken)
+            => Task.FromResult(Result.Success<IDatabaseConnection, DatabaseFailure>(Interlocked.Increment(ref _opened) == 1 ? session : elsewhere));
     }
 
     /// <summary>O client de mentira de um banco dado, com a mesma conexão sempre (a da sessão, a do catálogo à parte).</summary>

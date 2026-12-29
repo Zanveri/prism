@@ -48,6 +48,12 @@
   <data name="SchemaMayHaveChanged" xml:space="preserve">
     <value>A statement run after this result (such as a SET or a CALL) may have changed the session's current schema, and {0}, written without a schema, may be another table now. Nothing was written; write the schema in the statement (schema.table), or run it again.</value>
   </data>
+  <data name="DatabaseMayHaveChanged" xml:space="preserve">
+    <value>A statement run after this result (such as a DATABASE or a USE) may have changed the session's current database, and {0} may be the table of another database now, even with the schema written. Nothing was written; go back to this result's database and run the statement again.</value>
+  </data>
+  <data name="OnlyTheSessionKnows" xml:space="preserve">
+    <value>An earlier statement may have changed the session's current schema or database, and only the session knows which table {0} is. The result still has rows to read: read it to the end, or write the full table name in the statement, and try again.</value>
+  </data>
   <data name="ReadsAnotherTable" xml:space="preserve">
     <value>The statement now reads another table ({0}.{1}, and not {2}.{3}): the session's current schema changed since the query. Nothing was written; run the statement again.</value>
   </data>

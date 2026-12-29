@@ -2,8 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Prism.Infrastructure;
 using Prism.Infrastructure.Databases.Clients;
 using Prism.Infrastructure.Databases.Models;
+using Prism.Infrastructure.Databases.Services;
 using Prism.Infrastructure.Drivers.Models;
 using Prism.Infrastructure.Drivers.Services;
+using Prism.Infrastructure.Vault.Services;
 using Prism.IntegrationTesting.Api.Support;
 using Prism.IntegrationTesting.Configurations;
 using Prism.TestingCore.Extensions;
@@ -156,6 +158,51 @@ public sealed class RealDriversTests
         Assert.That(columns.Value.Any(column => column.Identity), Is.False);
         Assert.That(other.Value.Single().Generated, Is.Null);
         Assert.That(view.Value.Select(column => column.Generated), Is.All.Null);
+    }
+
+    /// <summary>
+    /// RN-SQL-024: o `USE` e o `SET schema` do DuckDB trocam o banco da sessão, e com ele a tabela de um nome com o esquema escrito. O resultado guardado de antes
+    /// não se edita nem gera SQL, e o alvo do atual é perguntado na própria sessão: a conexão à parte abre o arquivo da conexão, onde a tabela é outra.
+    /// </summary>
+    [TestCase("USE outro")]
+    [TestCase("SET schema = 'outro.main'")]
+    public async Task DuckDb_AfterTheDatabaseChanges_TheKeptResultIsLocked_AndTheCurrentOneIsOfTheNewDatabase(string change)
+    {
+        var (file, other) = (Path.Combine(_driversDirectory, $"{Guid.NewGuid():N}.duckdb"), Path.Combine(_driversDirectory, $"{Guid.NewGuid():N}.duckdb"));
+        var service = _provider.GetRequiredService<IDatabaseSessionService>();
+        var opened = await service.OpenAsync(Guid.NewGuid(), new ConnectionSettings(EDatabaseEngine.DuckDb, "localhost", 1, file, "duckdb", ServerPassword), _provider.GetRequiredService<IVaultService>().Generation, CancellationToken.None);
+        Assert.That(opened.IsSuccess, Is.True, opened.IsFailure ? opened.Error.Message : null);
+        var session = opened.Value.ID;
+        async Task<QueryPage?> RunAsync(string sql, params Guid[] keep)
+        {
+            var ran = await service.ExecuteAsync(session, sql, null, QueryPaging.DefaultPageSize, false, keep, CancellationToken.None);
+            Assert.That(ran.IsSuccess, Is.True, ran.IsFailure ? $"{sql}: {ran.Error.Message}" : null);
+
+            return ran.Value.Page;
+        }
+
+        await RunAsync($"ATTACH '{other}' AS outro");
+        await RunAsync("CREATE TABLE main.pedido (id INTEGER PRIMARY KEY, status VARCHAR)");
+        await RunAsync("INSERT INTO main.pedido VALUES (1, 'daqui')");
+        await RunAsync("CREATE TABLE outro.main.pedido (id INTEGER PRIMARY KEY, status VARCHAR)");
+        await RunAsync("CREATE TABLE outro.main.so_la (id INTEGER PRIMARY KEY, status VARCHAR)");
+        await RunAsync("INSERT INTO outro.main.pedido VALUES (1, 'do outro')");
+        var kept = (await RunAsync("SELECT id, status FROM main.pedido"))!;
+        await RunAsync(change, kept.ResultID!.Value);
+
+        var target = await service.GetEditTargetAsync(session, kept.ResultID.Value, null, CancellationToken.None);
+        var saved = await service.ApplyEditsAsync(session, kept.ResultID.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "gravada")])], CancellationToken.None);
+        var now = (await RunAsync("SELECT id, status FROM main.pedido"))!;
+        var onlyThere = (await RunAsync("SELECT id, status FROM so_la"))!;
+        var current = await service.GetEditTargetAsync(session, onlyThere.ResultID!.Value, null, CancellationToken.None);
+        await service.CloseAsync(session);
+
+        Assert.That((kept.Rows[0][1], now.Rows[0][1]), Is.EqualTo(("daqui", "do outro")));
+        Assert.That((target.IsFailure, saved.IsFailure), Is.EqualTo((true, true)));
+        Assert.That((target.Error.Kind, saved.Error.Kind), Is.EqualTo((EDatabaseFailure.ResultChanged, EDatabaseFailure.ResultChanged)));
+        Assert.That(saved.Error.Message, Does.Contain("pode ter trocado o banco atual da sessão"));
+        Assert.That(current.IsSuccess, Is.True, current.IsFailure ? current.Error.Message : null);
+        Assert.That((current.Value.Tables.Single().Schema, current.Value.Tables.Single().Name, current.Value.Tables.Single().Kind), Is.EqualTo(("main", "so_la", EditTableKind.Table)));
     }
 
     [TestCase(EDatabaseEngine.SqlServer, "Microsoft.Data.SqlClient")]

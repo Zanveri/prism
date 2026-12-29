@@ -669,7 +669,7 @@ Todas exigem o token de lançamento. Erros no formato `ApiErrorDto` (`applicatio
 | `POST .../schemas/{schema}/tables/{table}/values` `{ column, description?, search?, offset?, limit?, total? }` (os valores de uma coluna, RN-VAR-035, seção 41) | 200 `{ kind, values: [{ value, description, truncated }], hasMore, total }` | 404 `DATABASE_SESSION_NOT_FOUND`, `VALUES_TABLE_NOT_FOUND`; 409 `SESSION_BUSY`; 422 `VALUES_INVALID` (no campo), `SQL_EXECUTION_FAILED` |
 | `POST .../schemas/{schema}/tables/{table}/values/check` `{ column, values }` (RN-VAR-035) | 200 `{ missing }` | as mesmas, mais 422 `QUERY_INVALID` nos `values` |
 | `GET api/user/database-sessions/{id}/properties` | 200 lista de `{ name, value }` (RN-CAT-010) | as mesmas |
-| `POST api/user/database-sessions/{id}/queries` `{ sql, pageSize?, filter?, keep?, params? }` (`filter`: RN-GRADE-011; a página leva `filterApplied`; `keep`: os resultados que continuam guardados para a edição, RN-SQL-024; `params`: os valores dos marcadores, RN-VAR-032, seção 41) | 200 página ou linhas afetadas | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `TRANSACTION_FAILED`; 422 `QUERY_INVALID` (SQL vazio; `keep` com mais de 20 resultados ou com uma entrada que não é um identificador; `params` fora da forma, no campo), `QUERY_PARAMETERS_MISMATCH` (os marcadores do texto e os valores não batem), `SQL_EXECUTION_FAILED`, `TRANSACTION_CONTROL_NOT_SUPPORTED`, `COMMAND_NOT_ALLOWED_IN_TRANSACTION`, `MULTIPLE_STATEMENTS_NOT_SUPPORTED` (também com filtro e mais de um comando), `FILTER_INVALID` (RN-GRADE-011: `;`, aspas, comentário ou parênteses sem par, mais de uma ordem; com `params`, um marcador no filtro), `CONNECTION_READ_ONLY` (RN-PROT-002: o comando não é uma leitura) |
+| `POST api/user/database-sessions/{id}/queries` `{ sql, pageSize?, filter?, keep?, params? }` (`filter`: RN-GRADE-011; a página leva `filterApplied`; `keep`: os resultados que continuam guardados para a edição, e `schemaChanges` na página, RN-SQL-024; `params`: os valores dos marcadores, RN-VAR-032, seção 41) | 200 página ou linhas afetadas | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `TRANSACTION_FAILED`; 422 `QUERY_INVALID` (SQL vazio; `keep` com mais de 20 resultados ou com uma entrada que não é um identificador; `params` fora da forma, no campo), `QUERY_PARAMETERS_MISMATCH` (os marcadores do texto e os valores não batem), `SQL_EXECUTION_FAILED`, `TRANSACTION_CONTROL_NOT_SUPPORTED`, `COMMAND_NOT_ALLOWED_IN_TRANSACTION`, `MULTIPLE_STATEMENTS_NOT_SUPPORTED` (também com filtro e mais de um comando), `FILTER_INVALID` (RN-GRADE-011: `;`, aspas, comentário ou parênteses sem par, mais de uma ordem; com `params`, um marcador no filtro), `CONNECTION_READ_ONLY` (RN-PROT-002: o comando não é uma leitura) |
 | `POST .../queries/next` | 200 página | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_OPEN_CURSOR`, `TRANSACTION_FAILED`; 422 `SQL_EXECUTION_FAILED` |
 | `POST .../queries/count` | 200 `{ total }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_QUERY_TO_COUNT`, `TRANSACTION_FAILED`; 422 `SQL_EXECUTION_FAILED` |
 | `POST .../queries/cancel` | 204 | 404 `DATABASE_SESSION_NOT_FOUND` |
@@ -2721,8 +2721,17 @@ até lá, o que depende delas está a provar.
   - a tabela sem esquema é a do esquema atual da sessão da aba (Db2) ou a do dono que o banco resolver (Informix). O "Salvar"
     confere isso na própria sessão da aba antes do primeiro comando; se o esquema atual mudou desde a consulta, nada é
     executado e a tela diz por quê. Numa aba do script que não é a do último comando, outros comandos já rodaram na sessão
-    depois da leitura: o que pode trocar o esquema atual (`SET`, `CALL`, `EXECUTE` e, no Informix, `DATABASE`), executado
-    depois dela, tranca a edição da tabela sem esquema (RN-SQL-024).
+    depois da leitura: o que pode trocar o esquema atual, executado depois dela, tranca a edição da tabela sem esquema, e o que
+    pode trocar o banco atual tranca a de toda tabela sem o banco na frente (RN-SQL-024);
+  - quando a sessão já executou, ANTES da leitura, um comando desses, só ela sabe a que tabela o nome leva: o alvo da edição e
+    o do "Gerar SQL" são perguntados na própria sessão, e não na da árvore nem numa conexão à parte (RN-EDIT-010), que
+    continuam no esquema e no banco da abertura e diriam outra tabela. Com linhas por ler, a pergunta fecharia o cursor: a tela
+    diz "Um comando anterior pode ter trocado o esquema ou o banco atual da sessão, e só ela sabe qual é a tabela <tabela>. O
+    resultado ainda tem linhas por ler: leia-o até o fim, ou escreva o nome completo da tabela no comando, e tente de novo.";
+  - num banco `MODE ANSI` do Informix, o dono escrito sem aspas no `FROM` é o nome em maiúsculas (`vendas.pedido` é a de
+    `VENDAS`), e o entre aspas, duplas ou simples, vale com as letras como foram escritas. O alvo é a tabela que o banco leu.
+    *Corrigida em 2026-12-29, na revisão da seção 47: o alvo perguntado na própria sessão depois de uma troca de esquema ou de
+    banco, e o dono sem aspas no banco `MODE ANSI`.*
 
   Um sinônimo ou apelido de tabela no `FROM` tem as colunas e a chave da tabela por trás dele (RN-EDIT-026), que o "Gerar SQL"
   usa, e continua só leitura ("não é uma tabela"). *Alterada a pedido do dono em 2026-10-16 (seção 33): entrou a tabela sem esquema nas abas do
@@ -2815,7 +2824,9 @@ até lá, o que depende delas está a provar.
   primeira tentativa de editar um resultado consulta o catálogo uma vez, para todas as tabelas do `FROM` juntas — na
   sessão da árvore daquela conexão, quando ela está aberta, ou numa conexão à parte, com prazo de espera de trava —
   e a resposta vale para aquele resultado; cada "Salvar" consulta de novo, dentro da própria transação
-  (RN-EDIT-005). O "Gerar SQL" e o "Copiar como" do SQL e do DbUnit pedem o mesmo alvo, pela mesma consulta, na
+  (RN-EDIT-005). Depois de um comando que pode ter trocado o esquema ou o banco atual da sessão, a consulta da tabela que só ela
+  sabe qual é vai na própria sessão, sem cursor aberto (RN-EDIT-003). *Corrigida em 2026-12-29, na revisão da seção 47: a consulta na
+  própria sessão.* O "Gerar SQL" e o "Copiar como" do SQL e do DbUnit pedem o mesmo alvo, pela mesma consulta, na
   primeira vez que precisam dele (RN-GRADE-020), e a resposta serve à edição e a eles, menos a que veio com `purpose:
   sql` numa conexão somente leitura, que não serve à edição (RN-GRADE-006). *Alterada a pedido do dono em
   2026-10-17 (seção 37): entraram o "Gerar SQL" e o "Copiar como".* O sinônimo pede mais uma leitura do catálogo por
@@ -4721,15 +4732,17 @@ de scripts (seção 9). O cofre passa ao formato 4 (RN-SCRIPT-011).
   - O "Salvar" de um guardado toma a vez da sessão como qualquer "Salvar" (409 `SESSION_BUSY`) e fecha
     o cursor do resultado atual (RN-EDIT-009). O resultado atual continua o atual, com o `resultID` e os
     valores completos dele, e os guardados continuam guardados.
-  - A tabela sem esquema no Db2 e no Informix (RN-EDIT-003). O texto de um guardado diz a tabela como
+  - A tabela sem esquema, fora do PostgreSQL (RN-EDIT-003). O texto de um guardado diz a tabela como
     foi escrita, e quem a resolve, na hora de editar, é a sessão: pelo esquema atual dela (Db2) ou pelo
     usuário dela (Informix) naquele momento, e não no da leitura. O driver da IBM não diz o esquema
     atual sem uma consulta (o `CurrentSchema` dele é só o da abertura da conexão), e perguntá-lo a cada
     comando seria a consulta a mais que a RN-EDIT-010 proíbe. Por isso a API conta, na sessão, os
     comandos executados que podem mudar essa resolução: os que começam, depois dos comentários e dos
-    parênteses de abertura (o leitor da RN-PROT-005), por `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`,
+    parênteses de abertura (o leitor da RN-PROT-005), por `USE`, `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`,
     `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`…), `CALL` ou `EXECUTE` (a rotina pode mudá-la por
-    dentro) e, no Informix, `DATABASE`. O guardado que tem uma tabela sem esquema no `FROM` deixa de se
+    dentro); o `ALTER SESSION` e o bloco do Oracle, o bloco do Db2 e, em qualquer lugar do envio do SQL
+    Server, o `EXEC` e o que troca o usuário. Não conta o `SET` que mexe em outra coisa: todos no MySQL, no
+    SQL Server e no ClickHouse, e os da espera de trava e do isolamento no Db2 e no Informix. O guardado que tem uma tabela sem esquema no `FROM` deixa de se
     editar quando um deles foi executado depois dele: `edit-target`, `edits/preview`, `edits/count` e `edits` respondem
     409 `RESULT_CHANGED`, sem executar nada, com o detalhe "Um comando executado depois deste resultado
     (como um SET ou um CALL) pode ter trocado o esquema atual da sessão, e <tabela>, escrita sem
@@ -4738,6 +4751,24 @@ de scripts (seção 9). O cofre passa ao formato 4 (RN-SCRIPT-011).
     dúvida, recusa: o script que troca o esquema e volta ao de antes também tranca as abas de antes. O
     resultado atual nunca tem comando depois dele (o comando seguinte o substitui), e o "Salvar" dele
     continua conferindo o esquema na própria sessão (RN-EDIT-003).
+  - O banco atual. O comando que pode trocá-lo tranca TODA tabela sem o banco na frente, também a que tem o
+    esquema escrito: o outro banco pode ter uma tabela de mesmo esquema, mesmo nome, mesmas colunas e mesma
+    chave, e a conferência do "Salvar" não veria a diferença. São eles: no Informix, `DATABASE`, `CREATE
+    DATABASE` (que entra no banco que cria), `CLOSE DATABASE` e `CONNECT`; no SQL Server, `USE` em qualquer
+    lugar do envio; no DuckDB, `USE`, `SET`, `RESET`, `PRAGMA`, `ATTACH` e `DETACH`; no SQLite, `ATTACH` e
+    `DETACH`; no Databricks, `USE` e `SET CATALOG`; no Oracle, `ALTER SESSION SET CONTAINER`. No MySQL, no
+    MariaDB e no ClickHouse o banco é o esquema, e o `USE` só tranca o nome sem ele. As mesmas rotas
+    respondem 409 `RESULT_CHANGED`, com "Um comando executado depois deste resultado (como um DATABASE ou
+    um USE) pode ter trocado o banco atual da sessão, e <tabela> pode ser a tabela de outro banco agora,
+    mesmo com o esquema escrito. Nada foi gravado; volte ao banco deste resultado e execute o comando de
+    novo.": escrever o esquema não resolve, e a frase não o manda.
+  - O resultado atual do Informix também é conferido, porque duas ações do Prism podem trocar o banco sem o
+    substituir: o plano de execução de um `DATABASE`, que o executa, e a troca do nível de isolamento, que
+    abre outra ligação, no banco da conexão, e desfaz o `DATABASE` de antes.
+  - A página traz `schemaChanges`, quantos comandos desses a sessão já tinha executado (zero sem nenhum),
+    também no PostgreSQL: a tela, que guarda o alvo do "Gerar SQL" por comando (RN-GRADE-020), pergunta de
+    novo quando a conta muda, porque o mesmo texto pode ler outra tabela. *Corrigida em 2026-12-29, na revisão
+    da seção 47: a troca de banco à parte, os comandos de cada banco, o resultado atual e o `schemaChanges`.*
   - No PostgreSQL a origem de cada coluna é a tabela pelo identificador interno dela (o OID), que vem
     na resposta do comando, e não pelo nome: o que um guardado edita é sempre a tabela que ele leu. Se o
     nome escrito sem esquema leva agora a outra tabela (um `SET search_path` depois dele), ou se a
@@ -7234,7 +7265,9 @@ desenha nada disto (seção 9).
       nome." Duas colunas do arquivo que casam com a mesma da tabela: a primeira fica com ela, e a outra, em "Não
       importar";
     - sem cabeçalho, pela posição: a coluna N do arquivo vai para a coluna N da tabela, na ordem do catálogo; a que
-      cairia numa coluna desabilitada fica em "Não importar";
+      cairia numa coluna desabilitada fica em "Não importar". A coluna oculta (RN-EDIT-025) não conta, como no `SELECT *` de
+      onde esse arquivo costuma sair; pelo nome e na escolha à mão ela recebe valores como as outras. A prévia a marca com
+      `hidden`. *Corrigida em 2026-12-29, na revisão da seção 47: a coluna oculta fora da conta da posição.*
     - a coluna desabilitada nunca é escolhida.
   - Escolher à mão uma coluna da tabela que já recebe outra coluna do arquivo a tira da outra, que passa a "Não
     importar", e a lista diz, com papel de estado: "total deixou de receber Total (R$)." Ao lado de "Mapear pelo
@@ -13680,7 +13713,9 @@ só o Informix tem, e o sinônimo. As três primeiras deixavam o resultado intei
   - `banco:tabela`, `banco:dono.tabela` e `banco@servidor:dono.tabela` dizem de onde vêm as colunas. O Prism lê as colunas, os
     tipos e a chave no catálogo DAQUELE banco, na mesma consulta do alvo da edição (RN-EDIT-010), e nunca no da sessão, que
     pode ter uma tabela de mesmo nome. O nome do banco não pode ser parâmetro num comando: ele entra na consulta com as
-    letras, os dígitos, o `_` e o `$` de um nome simples, ou entre aspas duplas, com a aspa dobrada.
+    letras, os dígitos, o `_` e o `$` de um nome simples, ou entre aspas duplas, com a aspa dobrada. O banco pode ter o nome de
+    uma palavra do comando (`order:pedido`, `group@servidor:pedido`): antes do `:` ou do `@servidor:` ela é o nome dele, e não o
+    fim do `FROM`. *Corrigida em 2026-12-29, na revisão da seção 47: o banco com nome de palavra do comando.*
   - A tabela do alvo traz `database`, o prefixo como se escreve (`outro` ou `outro@servidor`). A tela o põe em todo comando
     gerado, com e sem "Nomes completos": `UPDATE outro:"vendas"."pedido"`, `UPDATE outro:"pedido"`. O cabeçalho do diálogo
     diz `outro:vendas.pedido`. O "Copiar como SQL" escreve o mesmo prefixo enquanto a tabela de destino for a do resultado;
@@ -13718,6 +13753,9 @@ só o Informix tem, e o sinônimo. As três primeiras deixavam o resultado intei
   - O "Gerar SQL" escreve o `SELECT`, o `INSERT`, o `UPDATE` e o `DELETE` com o nome do SINÔNIMO, como a pessoa consultou, e a
     condição pela chave da tabela por trás dele. O "CREATE" continua desabilitado ("<nome> não é uma tabela: o Prism só monta o
     DDL de tabelas").
+  - No Informix, o sinônimo privado é só do dono dele: escrito sem o dono (`beta`, `outro:beta`), vale a tabela, o sinônimo
+    público ou o privado de quem consulta, e nunca o privado de outra pessoa, que o banco também não usa. Escrito com o dono,
+    vale o dele. *Corrigida em 2026-12-29, na revisão da seção 47: o sinônimo privado de outra pessoa.*
   - A edição não muda: "<nome> não é uma tabela". O `kind` do alvo continua `other`.
   - O sinônimo que não leva a uma tabela que se leia (a tabela foi apagada, a conta não a vê, o servidor está fora) fica como
     antes, sem erro: as colunas do resultado são dele, sem a origem.

@@ -80,17 +80,19 @@ public abstract class SelectOriginTests
         return result.Value;
     }
 
-    protected async Task<Guid> OpenSessionAsync()
+    /// <param name="database">O banco da sessão; nulo é o das <see cref="Settings"/>.</param>
+    protected async Task<Guid> OpenSessionAsync(string? database = null)
     {
-        var session = Value(await Service.OpenAsync(Guid.NewGuid(), Settings, _vault.Generation, CancellationToken.None)).ID;
+        var session = Value(await Service.OpenAsync(Guid.NewGuid(), database is null ? Settings : Settings with { Database = database }, _vault.Generation, CancellationToken.None)).ID;
         _sessions.Add(session);
 
         return session;
     }
 
-    protected async Task<QueryPage> ReadAsync(Guid session, string sql)
+    /// <param name="keep">Os resultados que a sessão continua guardando depois deste comando, como os de um script (RN-SQL-024).</param>
+    protected async Task<QueryPage> ReadAsync(Guid session, string sql, params Guid[] keep)
     {
-        var read = await Service.ExecuteAsync(session, sql, QueryPaging.DefaultPageSize, CancellationToken.None);
+        var read = await Service.ExecuteAsync(session, sql, filter: null, QueryPaging.DefaultPageSize, readOnly: false, keep, CancellationToken.None);
         Assert.That(read.IsSuccess, Is.True, read.IsFailure ? $"{sql}\n{read.Error.Message}" : null);
 
         return read.Value.Page!;

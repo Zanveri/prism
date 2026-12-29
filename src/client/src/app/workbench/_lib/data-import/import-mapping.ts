@@ -67,7 +67,8 @@ export const nameKey = (name: string) => fold(name).replace(/[\s\-_]/g, "_");
 /**
  * O mapeamento automático (RN-IMPORT-009). Pelo nome (com cabeçalho, no JSON e na cópia): primeiro a coluna da tabela de nome igual, letra por letra; sem ela,
  * a igual pelo `nameKey`, quando é uma só (com duas, a coluna do arquivo fica sem, e entra em `ambiguous`, para a dica). Duas colunas do arquivo que casam com
- * a mesma da tabela: a primeira fica com ela. Pela posição (sem cabeçalho): a coluna N do arquivo vai para a N da tabela. A coluna que não pode ser escolhida
+ * a mesma da tabela: a primeira fica com ela. Pela posição (sem cabeçalho): a coluna N do arquivo vai para a N da tabela, sem contar as ocultas, que o
+ * `SELECT *` não traz (RN-EDIT-025). A coluna que não pode ser escolhida
  * (`blocked`, por posição da coluna do arquivo e nome da coluna da tabela) nunca é escolhida.
  */
 export function autoTargets(
@@ -78,11 +79,12 @@ export function autoTargets(
   const targets: (string | null)[] = sources.map(() => null);
   const ambiguous = new Set<number>();
   const taken = new Set<string>();
+  const visible = table.columns.filter((column) => column.hidden !== true);
   const allowed = (source: number, column: TableColumn) => columnBlocker(column, blocked(source, column)) === null;
 
   sources.forEach((name, source) => {
     if (!byName) {
-      const column = table.columns[source];
+      const column = visible[source];
       if (column !== undefined && allowed(source, column) && !taken.has(column.name)) {
         targets[source] = column.name;
         taken.add(column.name);

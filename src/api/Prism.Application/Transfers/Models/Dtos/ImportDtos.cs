@@ -63,9 +63,10 @@ public sealed record ImportReadDto(ImportEncodingDto? Encoding, string? Delimite
 
 /// <summary>
 /// RN-IMPORT-009 e 010: uma coluna da tabela de destino: `class` em `text`, `number`, `date`, `dateTime`, `time`, `boolean`, `binary` ou `other`;
-/// `generated` em `always`, `byDefault` ou nulo; `reason` nulo quando a coluna recebe valores (`importable`).
+/// `generated` em `always`, `byDefault` ou nulo; `reason` nulo quando a coluna recebe valores (`importable`); `hidden` na que o `SELECT *` não traz, que o
+/// mapeamento pela posição pula.
 /// </summary>
-public sealed record ImportTableColumnDto(string Name, string Type, bool Nullable, string? DefaultValue, string? Generated, string Class, bool Importable, string? Reason)
+public sealed record ImportTableColumnDto(string Name, string Type, bool Nullable, string? DefaultValue, string? Generated, string Class, bool Importable, string? Reason, bool Hidden = false)
 {
     public override string ToString()
         => nameof(ImportTableColumnDto);

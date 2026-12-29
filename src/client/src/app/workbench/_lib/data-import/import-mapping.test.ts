@@ -77,6 +77,13 @@ describe("o mapeamento automático (RN-IMPORT-009)", () => {
     expect(autoTargets(["total", "Total", "soma", "faixa"], table, { byName: true }).targets).toEqual(["total", null, null, null]);
   });
 
+  it("sem cabeçalho, pela posição, a coluna oculta não conta, como no SELECT *; pelo nome e na escolha à mão, ela vale (RN-EDIT-025)", () => {
+    const hidden = { columns: [column("id"), column("segredo", { hidden: true }), column("nome")] };
+    expect(autoTargets(["1", "2", "3"], hidden, { byName: false }).targets).toEqual(["id", "nome", null]);
+    expect(autoTargets(["nome", "segredo"], hidden, { byName: true }).targets).toEqual(["nome", "segredo"]);
+    expect(columnBlocker(hidden.columns[1])).toBeNull();
+  });
+
   it("sem cabeçalho, pela posição: a coluna N do arquivo vai para a N da tabela; a que cairia numa desabilitada fica sem; as que sobram, também", () => {
     const sources = ["Coluna 1", "Coluna 2", "Coluna 3", "Coluna 4", "Coluna 5", "Coluna 6", "Coluna 7", "Coluna 8", "Coluna 9"];
     expect(autoTargets(sources, table, { byName: false }).targets).toEqual(["id", "cliente_id", "loja_id", "data_de_criacao", "total", "qtd", null, null, null]);

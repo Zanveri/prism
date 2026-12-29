@@ -48,6 +48,12 @@
   <data name="SchemaMayHaveChanged" xml:space="preserve">
     <value>Una sentencia ejecutada después de este resultado (como un SET o un CALL) puede haber cambiado el esquema actual de la sesión, y {0}, escrita sin esquema, puede ser otra tabla ahora. No se escribió nada; escribe el esquema en la sentencia (esquema.tabla), o ejecútala de nuevo.</value>
   </data>
+  <data name="DatabaseMayHaveChanged" xml:space="preserve">
+    <value>Una sentencia ejecutada después de este resultado (como un DATABASE o un USE) puede haber cambiado la base de datos actual de la sesión, y {0} puede ser la tabla de otra base de datos ahora, incluso con el esquema escrito. No se escribió nada; vuelve a la base de datos de este resultado y ejecuta la sentencia de nuevo.</value>
+  </data>
+  <data name="OnlyTheSessionKnows" xml:space="preserve">
+    <value>Una sentencia anterior puede haber cambiado el esquema o la base de datos actual de la sesión, y solo ella sabe cuál es la tabla {0}. El resultado todavía tiene filas por leer: léelo hasta el final, o escribe el nombre completo de la tabla en la sentencia, e inténtalo de nuevo.</value>
+  </data>
   <data name="ReadsAnotherTable" xml:space="preserve">
     <value>La sentencia ahora lee otra tabla ({0}.{1}, y no {2}.{3}): el esquema actual de la sesión cambió desde la consulta. No se escribió nada; ejecuta la sentencia de nuevo.</value>
   </data>

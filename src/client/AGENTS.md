@@ -2466,7 +2466,7 @@ desenha e avisa.
     `moved()` (o resultado já não é o da seleção), `copying(controller)` (a faixa "Copiando…" passado meio segundo, com o "Cancelar" dela abortando a cópia;
     devolve quem a tira), `ensureTarget()` (o `edit-target` da edição) e o alvo do "Gerar SQL" e do "Copiar como" (abaixo).
   - **O alvo do "Gerar SQL" e do "Copiar como"** (RN-GRADE-020 e RN-EDIT-010): `sqlTarget(notice?)` é o `edit-target` com `purpose: "sql"`, o MESMO para os
-    dois, perguntado uma vez por resultado e uma vez por comando e colunas (`sqlTargetKey`; os 32 mais recentes de cada ficam, um por aba de resultado do script) e na sessão em que o resultado foi lido; `notice` vai à
+    dois, perguntado uma vez por resultado e uma vez por comando e colunas (`sqlTargetKey`, com o `schemaChanges` da página: depois de um `USE` ou de um `SET SCHEMA` o mesmo comando pergunta de novo; os 32 mais recentes de cada ficam, um por aba de resultado do script) e na sessão em que o resultado foi lido; `notice` vai à
     faixa enquanto a API responde ("Conferindo a tabela deste resultado…", do "Copiar como"; o diálogo do "Gerar SQL" diz a dele). `knownSqlTarget()` é o que
     já se sabe sem perguntar (habilitar não custa consulta): o alvo da edição, quando ele traz o `kind` e o `keyColumns` (`sqlTargetOf`); o motivo da página,
     quando ela já disse que o resultado inteiro é só leitura (a união, o `DISTINCT`, o filtro embrulhado), como `notEditable`, menos na conexão somente leitura

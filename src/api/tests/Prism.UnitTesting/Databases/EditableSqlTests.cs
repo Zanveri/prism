@@ -258,6 +258,11 @@ public sealed class EditableSqlTests
     [InlineData("SELECT * FROM 'dono'.pedido", "dono.pedido", null)]
     [InlineData("SELECT * FROM 'd''ono'.pedido p", "d'ono.pedido p", null)]
     [InlineData("SELECT * FROM sysmaster:sysdatabases", "sysdatabases", "sysmaster")]
+    [InlineData("SELECT * FROM order:pedido ORDER BY 1", "pedido", "order")]
+    [InlineData("SELECT * FROM Group:loja.pedido p WHERE p.id = 1", "loja.pedido p", "group")]
+    [InlineData("SELECT * FROM union@servidor:pedido", "pedido", "union@servidor")]
+    [InlineData("SELECT * FROM (into:pedido) p", "pedido p", "into")]
+    [InlineData("SELECT where:pedido.id FROM where:pedido WHERE where:pedido.id > 1", "pedido", "where")]
     public void Read_ShouldReadTheDatabaseInFrontOfAnInformixTable(string sql, string table, string? database)
     {
         //Act
@@ -267,6 +272,28 @@ public sealed class EditableSqlTests
         Assert.Null(source.Reason);
         var read = Assert.Single(source.Tables);
         Assert.Equal((table, database, false), (Written(read), read.Name.Database?.Written, read.Only));
+    }
+
+    /// <summary>
+    /// RN-EDIT-003: num banco `MODE ANSI` do Informix o dono sem aspas vale em maiúsculas, e entre aspas, duplas ou simples, como está. O texto do comando só
+    /// diz qual dos dois ele é; o modo do banco é o catálogo quem diz.
+    /// </summary>
+    [Trait("EditableSql", "Read")]
+    [Theory(DisplayName = "OK no Informix o dono sem aspas é marcado, e o entre aspas, não")]
+    [InlineData("SELECT * FROM Loja.pedido", "Informix", "loja", true)]
+    [InlineData("SELECT * FROM (banco:loja.pedido) p", "Informix", "loja", true)]
+    [InlineData("SELECT * FROM \"loja\".pedido", "Informix", "loja", false)]
+    [InlineData("SELECT * FROM 'loja'.pedido", "Informix", "loja", false)]
+    [InlineData("SELECT * FROM banco:\"loja\".pedido", "Informix", "loja", false)]
+    [InlineData("SELECT * FROM pedido", "Informix", null, false)]
+    [InlineData("SELECT * FROM loja.pedido", "PostgreSql", "loja", false)]
+    public void Read_ShouldMarkTheUnquotedOwnerOfInformix(string sql, string dialect, string? owner, bool unquoted)
+    {
+        //Act
+        var name = Assert.Single(EditableSql.Read(sql, Enum.Parse<ESqlDialect>(dialect)).Tables).Name;
+
+        //Assert
+        Assert.Equal((owner, unquoted), (name.Schema, name.OwnerInCapitalsInAnsi));
     }
 
     /// <summary>RN-EDIT-024: fora do Informix o banco na frente, o dono entre aspas simples, a tabela entre parênteses e o `ONLY` continuam sem origem.</summary>
@@ -372,12 +399,12 @@ public sealed class EditableSqlTests
     }
 
     /// <summary>
-    /// RN-SQL-024: o comando que pode trocar o esquema atual da sessão no Db2 e no Informix começa, depois dos comentários, dos `;` soltos e dos
-    /// parênteses de abertura, por `SET`, `CALL` ou `EXECUTE` e, só no Informix, por `DATABASE`. A palavra dentro de texto, de comentário ou mais
-    /// adiante no comando não conta.
+    /// RN-SQL-024: o comando que pode trocar o esquema atual da sessão começa, depois dos comentários, dos `;` soltos e dos parênteses de abertura, por
+    /// `USE`, `SET`, `CALL` ou `EXECUTE`, é o `ALTER SESSION` ou um bloco do Oracle, um bloco do Db2, ou o que troca o banco. A palavra dentro de texto, de
+    /// comentário ou mais adiante no comando não conta, menos no SQL Server, em que um envio tem vários comandos sem `;` entre eles.
     /// </summary>
     [Trait("EditableSql", "MayChangeTheCurrentSchema")]
-    [Theory(DisplayName = "OK SET, CALL, EXECUTE e o DATABASE do Informix podem trocar o esquema atual, e o resto não")]
+    [Theory(DisplayName = "OK SET, CALL, EXECUTE, USE e o que cada banco tem a mais podem trocar o esquema atual, e o resto não")]
     [InlineData("SET SCHEMA LOJA", "Db2", true)]
     [InlineData("set current schema = 'LOJA'", "Db2", true)]
     [InlineData("SET CURRENT SQLID = 'LOJA'", "Db2", true)]
@@ -395,8 +422,87 @@ public sealed class EditableSqlTests
     [InlineData("'SET SCHEMA x'", "Db2", false)]
     [InlineData("-- SET SCHEMA x\nSELECT 1 FROM SYSIBM.SYSDUMMY1", "Db2", false)]
     [InlineData("", "Informix", false)]
+    [InlineData("SET LOCK MODE TO WAIT 5", "Informix", false)]
+    [InlineData("SET ISOLATION TO DIRTY READ", "Informix", false)]
+    [InlineData("SET ROLE vendedor", "Informix", true)]
+    [InlineData("SET CURRENT LOCK TIMEOUT 5", "Db2", false)]
+    [InlineData("SET CURRENT ISOLATION = UR", "Db2", false)]
+    [InlineData("SET @n = 1", "MySql", false)]
+    [InlineData("SET NOCOUNT ON", "SqlServer", false)]
+    [InlineData("SET search_path TO outro", "PostgreSql", true)]
+    [InlineData("RESET search_path", "PostgreSql", true)]
+    [InlineData("DO $$ BEGIN PERFORM troca(); END $$", "PostgreSql", true)]
+    [InlineData("BEGIN SET SCHEMA LOJA; END", "Db2", true)]
+    [InlineData("BEGIN WORK", "Informix", false)]
+    [InlineData("USE outro", "MySql", true)]
+    [InlineData("/*!50000 USE outro */", "MySql", true)]
+    [InlineData("# USE outro\nSELECT 1", "MySql", false)]
+    [InlineData("USE outro", "ClickHouse", true)]
+    [InlineData("ALTER SESSION SET CURRENT_SCHEMA = OUTRO", "Oracle", true)]
+    [InlineData("BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET CURRENT_SCHEMA = OUTRO'; END;", "Oracle", true)]
+    [InlineData("DECLARE n NUMBER; BEGIN TROCA(n); END;", "Oracle", true)]
+    [InlineData("ALTER TABLE PEDIDO ADD (X NUMBER)", "Oracle", false)]
+    [InlineData("EXEC dbo.troca", "SqlServer", true)]
+    [InlineData("SELECT 1 EXEC dbo.troca", "SqlServer", true)]
+    [InlineData("SELECT 1 REVERT", "SqlServer", true)]
+    [InlineData("ALTER USER ana WITH DEFAULT_SCHEMA = outro", "SqlServer", true)]
+    [InlineData("UPDATE pedido SET status = 'EXEC x'", "SqlServer", false)]
+    [InlineData("SELECT [exec] FROM pedido -- EXEC x", "SqlServer", false)]
     public void MayChangeTheCurrentSchema_ShouldReadTheFirstWord(string sql, string dialect, bool changes)
         => Assert.Equal(changes, EditableSql.MayChangeTheCurrentSchema(sql, Enum.Parse<ESqlDialect>(dialect)));
+
+    /// <summary>
+    /// RN-SQL-024: o comando que pode trocar o banco atual, e com ele a tabela também do nome com o esquema escrito. No MySQL e no ClickHouse o banco é o
+    /// esquema, e o `USE` só troca o nome sem ele.
+    /// </summary>
+    [Trait("EditableSql", "MayChangeTheDatabase")]
+    [Theory(DisplayName = "OK o que cada banco usa para trocar o banco atual é visto, também depois de comentário, de parêntese e no meio de um envio do SQL Server")]
+    [InlineData("DATABASE outro", "Informix", true)]
+    [InlineData("-- antes\n{ e aqui } ;(DATABASE 'outro@servidor' EXCLUSIVE", "Informix", true)]
+    [InlineData("CREATE DATABASE outro WITH LOG MODE ANSI", "Informix", true)]
+    [InlineData("close database", "Informix", true)]
+    [InlineData("CONNECT TO 'outro'", "Informix", true)]
+    [InlineData("SET SESSION AUTHORIZATION TO 'outro'", "Informix", false)]
+    [InlineData("EXECUTE PROCEDURE troca()", "Informix", false)]
+    [InlineData("CREATE TABLE database (id INT)", "Informix", false)]
+    [InlineData("DATABASE outro", "Db2", false)]
+    [InlineData("USE outro", "SqlServer", true)]
+    [InlineData("SET NOCOUNT ON\nUSE outro", "SqlServer", true)]
+    [InlineData("IF DB_ID('outro') IS NOT NULL BEGIN USE [outro] END", "SqlServer", true)]
+    [InlineData("SELECT * FROM dbo.pedido WHERE id = 1USE outro", "SqlServer", true)]
+    [InlineData("SELECT * FROM dbo.pedido OPTION (USE HINT('FORCE_ORDER'), USE PLAN N'<x/>')", "SqlServer", false)]
+    [InlineData("SELECT * FROM dbo.pedido OPTION (RECOMPILE, USE HINT('FORCE_ORDER'))", "SqlServer", false)]
+    [InlineData("EXEC('USE outro') -- USE outro", "SqlServer", false)]
+    [InlineData("SELECT [use] FROM dbo.pedido /* USE outro */", "SqlServer", false)]
+    [InlineData("CREATE DATABASE outro", "SqlServer", false)]
+    [InlineData("USE outro", "MySql", false)]
+    [InlineData("USE outro", "ClickHouse", false)]
+    [InlineData("use outro.main", "DuckDb", true)]
+    [InlineData("SET search_path = 'outro.main'", "DuckDb", true)]
+    [InlineData("RESET schema", "DuckDb", true)]
+    [InlineData("ATTACH 'x.duckdb' AS outro", "DuckDb", true)]
+    [InlineData("DETACH DATABASE outro", "Sqlite", true)]
+    [InlineData("SELECT * FROM pedido", "Sqlite", false)]
+    [InlineData("ALTER SESSION SET CONTAINER = OUTRO", "Oracle", true)]
+    [InlineData("ALTER SESSION SET CURRENT_SCHEMA = OUTRO", "Oracle", false)]
+    [InlineData("USE CATALOG outro", "Databricks", true)]
+    [InlineData("SET CATALOG outro", "Databricks", true)]
+    [InlineData("SET x = 1", "Databricks", false)]
+    public void MayChangeTheDatabase_ShouldKnowTheCommandsOfEachDatabase(string sql, string dialect, bool changes)
+        => Assert.Equal(changes, EditableSql.MayChangeTheDatabase(sql, Enum.Parse<ESqlDialect>(dialect)));
+
+    /// <summary>
+    /// RN-EDIT-002: no SQL Server o que vem emendado no `SELECT`, sem `;`, é outro comando, que pode ter trocado o banco: o resultado é só leitura, como o de
+    /// um envio com `;`. A orientação da consulta não é um comando.
+    /// </summary>
+    [Trait("EditableSql", "Read")]
+    [Theory(DisplayName = "OK no SQL Server o SELECT com outro comando emendado é só leitura")]
+    [InlineData("SELECT * FROM dbo.pedido WHERE id = 1 USE outro", false)]
+    [InlineData("SELECT * FROM dbo.pedido ORDER BY id\nEXEC dbo.troca", false)]
+    [InlineData("SELECT * FROM dbo.pedido WHERE id = 1 OPTION (USE HINT('FORCE_ORDER'))", true)]
+    [InlineData("SELECT [use], [set] FROM dbo.pedido WHERE id = 1", true)]
+    public void Read_InSqlServer_ShouldRefuseAChainedCommand(string sql, bool readable)
+        => Assert.Equal(readable ? null : EditableSql.NotASelect, EditableSql.Read(sql, ESqlDialect.SqlServer).Reason);
 
     /// <summary>
     /// RN-SQL-024: no Db2 o comentário de bloco aninhado é lido como o banco o lê e como o driver o lê, e basta uma das leituras começar pelo

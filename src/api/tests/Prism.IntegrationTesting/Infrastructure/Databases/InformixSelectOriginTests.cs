@@ -19,6 +19,12 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
     /// <summary>O outro banco do mesmo servidor.</summary>
     private string Other => $"outro_{_suffix}";
 
+    /// <summary>Um banco `MODE ANSI`, em que o dono sem aspas vale em maiúsculas: aqui há duas `pedido`, a do dono em maiúsculas e a do em minúsculas.</summary>
+    private string Ansi => $"ansi_{_suffix}";
+
+    /// <summary>Um banco com o nome de uma palavra do comando.</summary>
+    private const string Keyword = "order";
+
     protected override EDatabaseEngine Engine => EDatabaseEngine.Informix;
 
     protected override Task<ConnectionSettings> StartDatabaseAsync()
@@ -31,11 +37,27 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
             CREATE TABLE {_owner}.{Table("pedido")} (id INTEGER NOT NULL PRIMARY KEY, situacao VARCHAR(20), numero SERIAL) WITH REPLCHECK;
             INSERT INTO {_owner}.{Table("pedido")} VALUES (7, 'do outro', 0);
             CREATE TABLE {_owner}.{Table("la")} (id INTEGER NOT NULL PRIMARY KEY);
+            CREATE TABLE {_owner}.{Table("gemea")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20));
+            INSERT INTO {_owner}.{Table("gemea")} VALUES (1, 'do outro');
+            CREATE TABLE {_owner}.{Table("alheia")} (codigo INTEGER NOT NULL PRIMARY KEY);
+            CREATE PRIVATE SYNONYM a_{_owner}.{Table("beta")} FOR {_owner}.{Table("alheia")};
+            CREATE SYNONYM {_owner}.{Table("beta")} FOR {_owner}.{Table("pedido")};
+            CREATE DATABASE {Ansi} WITH LOG MODE ANSI;
+            CREATE TABLE {_owner}.{Table("pedido")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20));
+            CREATE TABLE "{_owner}".{Table("pedido")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20));
+            CREATE TABLE {_owner}.{Table("so_maiusculo")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20));
+            INSERT INTO {_owner}.{Table("pedido")} VALUES (1, 'MAIUSCULO');
+            INSERT INTO "{_owner}".{Table("pedido")} VALUES (1, 'minusculo');
+            COMMIT WORK;
+            CREATE DATABASE {Keyword} WITH LOG;
+            CREATE TABLE {_owner}.{Table("pedido")} (id INTEGER NOT NULL PRIMARY KEY, situacao VARCHAR(20));
             """, new Dictionary<string, byte[]>());
 
         await RunAsync([
             $"CREATE TABLE {_owner}.{Table("pedido")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20))",
             $"INSERT INTO {_owner}.{Table("pedido")} VALUES (1, 'aberta')",
+            $"CREATE TABLE {_owner}.{Table("gemea")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20))",
+            $"INSERT INTO {_owner}.{Table("gemea")} VALUES (1, 'daqui')",
             $"CREATE TABLE {_owner}.{Table("replcheck")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20)) WITH REPLCHECK",
             $"CREATE UNIQUE INDEX {_owner}.ix_{Table("replcheck")} ON {_owner}.{Table("replcheck")} (id, ifx_replcheck)",
             $"CREATE TABLE {_owner}.{Table("erkey")} (id INTEGER, status VARCHAR(20)) WITH ERKEY",
@@ -48,13 +70,19 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
             $"CREATE PRIVATE SYNONYM {Table("sinp")} FOR {_owner}.{Table("pedido")}",
             $"CREATE SYNONYM {_owner}.{Table("sinv")} FOR {_owner}.{Table("resumo")}",
             $"CREATE SYNONYM {_owner}.{Table("sinf")} FOR {Other}:{_owner}.{Table("pedido")}",
-            $"CREATE SYNONYM {_owner}.{Table("sins")} FOR {Other}@informix:{_owner}.{Table("la")}"]);
+            $"CREATE SYNONYM {_owner}.{Table("sins")} FOR {Other}@informix:{_owner}.{Table("la")}",
+            $"CREATE TABLE {_owner}.{Table("alheia")} (codigo INTEGER NOT NULL PRIMARY KEY)",
+            $"CREATE PRIVATE SYNONYM a_{_owner}.{Table("beta")} FOR {_owner}.{Table("alheia")}",
+            $"CREATE PRIVATE SYNONYM z_{_owner}.{Table("beta")} FOR {_owner}.{Table("alheia")}",
+            $"CREATE SYNONYM {_owner}.{Table("beta")} FOR {_owner}.{Table("pedido")}",
+            $"CREATE PRIVATE SYNONYM a_{_owner}.{Table("gama")} FOR {_owner}.{Table("alheia")}",
+            $"CREATE PRIVATE SYNONYM {Table("gama")} FOR {_owner}.{Table("pedido")}"]);
     }
 
     protected override async Task DropAsync()
     {
-        await RunAsync([.. new[] { "sins", "sinf", "sinv", "sinp", "sin" }.Select(name => $"DROP SYNONYM {Table(name)}"), $"DROP VIEW {_owner}.{Table("resumo")}", .. HiddenTables.Append("pedido").Select(table => $"DROP TABLE {_owner}.{Table(table)}")]);
-        await InformixSingleton.RunScriptAsync($"DATABASE sysmaster;\nDROP DATABASE {Other};", new Dictionary<string, byte[]>());
+        await RunAsync([.. new[] { "sins", "sinf", "sinv", "sinp", "sin", $"a_{_owner}.beta", $"z_{_owner}.beta", "beta", $"a_{_owner}.gama", "gama" }.Select(name => $"DROP SYNONYM {Table(name)}"), $"DROP VIEW {_owner}.{Table("resumo")}", .. HiddenTables.Concat(["pedido", "alheia", "gemea"]).Select(table => $"DROP TABLE {_owner}.{Table(table)}")]);
+        await InformixSingleton.RunScriptAsync($"DATABASE sysmaster;\nDROP DATABASE {Other};\nDROP DATABASE {Ansi};\nDROP DATABASE {Keyword};", new Dictionary<string, byte[]>());
     }
 
     private static readonly string[] HiddenTables = ["replcheck", "erkey", "erkeypk", "vercols", "crcols"];
@@ -156,6 +184,139 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
         Assert.That(star.RowOperations, Is.False);
     }
 
+    /// <summary>
+    /// RN-EDIT-026: sem o dono escrito, o sinônimo privado de outra pessoa nunca é o do nome, nem no banco da sessão nem no que vem na frente: o banco lê pelo
+    /// da própria pessoa e, sem ele, pelo público. Com o dono, é o dele. As tabelas têm colunas diferentes, e o alvo diz por qual delas o nome passou.
+    /// </summary>
+    [Test]
+    public async Task EditTarget_OfASynonymWithoutItsOwner_NeverUsesThePrivateOneOfSomeoneElse()
+    {
+        var session = await OpenSessionAsync();
+
+        var ofEveryone = await KnownTargetAsync(session, $"SELECT * FROM {Table("beta")}");
+        var mine = await KnownTargetAsync(session, $"SELECT * FROM {Table("gama")}");
+        var elsewhere = await KnownTargetAsync(session, $"SELECT * FROM {Other}:{Table("beta")}");
+        var ofSomeoneElse = await KnownTargetAsync(session, $"SELECT * FROM a_{_owner}.{Table("beta")}");
+
+        Assert.That((ofEveryone.Tables[0].Schema, string.Join(',', BaseColumns(ofEveryone))), Is.EqualTo((_owner, "id,status")));
+        Assert.That((mine.Tables[0].Schema, string.Join(',', BaseColumns(mine))), Is.EqualTo((Settings.UserName, "id,status")));
+        Assert.That((elsewhere.Tables[0].Database, elsewhere.Tables[0].Schema, string.Join(',', BaseColumns(elsewhere))), Is.EqualTo((Other, _owner, "id,situacao,numero")));
+        Assert.That((ofSomeoneElse.Tables[0].Schema, string.Join(',', BaseColumns(ofSomeoneElse))), Is.EqualTo(($"a_{_owner}", "codigo")));
+    }
+
+    /// <summary>
+    /// RN-SQL-024: o `DATABASE` e o `CREATE DATABASE`, que entra no banco que cria, trocam o banco da sessão, e o outro tem uma tabela de mesmo dono, mesmo
+    /// nome, mesmas colunas e mesma chave: o "Salvar" do resultado guardado gravaria nela. Recusa, também com o dono escrito, e nenhuma das duas muda; o
+    /// resultado lido depois da troca edita a do banco novo.
+    /// </summary>
+    [Test]
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Edits_OfAKeptResult_AreRefusedAfterTheDatabaseChanges(bool creates)
+    {
+        var session = await OpenSessionAsync();
+        var (twin, created) = ($"{_owner}.{Table("gemea")}", $"nova_{_suffix}");
+        EditChange[] change = [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "gravada")])];
+        Assert.That((await KnownTargetAsync(session, $"SELECT * FROM {twin}")).Tables[0].Editable, Is.True);
+        var kept = (await ReadAsync(session, $"SELECT * FROM {twin}")).ResultID!.Value;
+
+        if (creates)
+        {
+            await ReadAsync(session, $"CREATE DATABASE {created} WITH LOG", kept);
+            await ReadAsync(session, $"CREATE TABLE {twin} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20))", kept);
+            await ReadAsync(session, $"INSERT INTO {twin} VALUES (1, 'da nova')", kept);
+        }
+        else
+        {
+            await ReadAsync(session, $"DATABASE {Other}", kept);
+        }
+
+        var target = await Service.GetEditTargetAsync(session, kept, null, CancellationToken.None);
+        var saved = await Service.ApplyEditsAsync(session, kept, change, CancellationToken.None);
+        var current = await ReadAsync(session, $"SELECT * FROM {twin}");
+        var there = Value(await Service.ApplyEditsAsync(session, current.ResultID!.Value, change, CancellationToken.None));
+        var written = (await ReadAsync(session, $"SELECT status FROM {twin}")).Rows[0][0];
+        await ReadAsync(session, $"UPDATE {twin} SET status = 'do outro'");
+        await Service.CloseAsync(session);
+        if (creates)
+            await InformixSingleton.RunScriptAsync($"DATABASE sysmaster;\nDROP DATABASE {created};", new Dictionary<string, byte[]>());
+
+        var here = (await ReadAsync(await OpenSessionAsync(), $"SELECT status FROM {twin}")).Rows[0][0];
+        Assert.That((target.IsFailure, saved.IsFailure), Is.EqualTo((true, true)));
+        Assert.That((target.Error.Kind, saved.Error.Kind), Is.EqualTo((EDatabaseFailure.ResultChanged, EDatabaseFailure.ResultChanged)));
+        Assert.That(saved.Error.Message, Does.Contain("pode ter trocado o banco atual da sessão"));
+        Assert.That(current.Rows[0][1], Is.EqualTo(creates ? "da nova" : "do outro"));
+        Assert.That((there, written, here), Is.EqualTo((1, "gravada", "daqui")));
+    }
+
+    /// <summary>
+    /// RN-SQL-024: o resultado atual também muda de banco sem outro comando: o nível de isolamento novo abre outra ligação, que volta ao banco da conexão, e o
+    /// plano de um `DATABASE` o executa. O "Salvar" dele recusa, e nenhuma das duas tabelas muda.
+    /// </summary>
+    [Test]
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Edits_OfTheCurrentResult_AreRefusedAfterPrismItselfChangesTheDatabase(bool isolation)
+    {
+        var session = await OpenSessionAsync();
+        var twin = $"{_owner}.{Table("gemea")}";
+        if (isolation)
+            await ReadAsync(session, $"DATABASE {Other}");
+
+        var current = await ReadAsync(session, $"SELECT * FROM {twin}");
+        if (isolation)
+            Assert.That((await Service.SetIsolationLevelAsync(session, IsolationLevels.RepeatableRead, CancellationToken.None)).IsSuccess, Is.True);
+        else
+            await Service.ExplainAsync(session, $"DATABASE {Other}", new ExplainOptions(), readOnly: false, [], CancellationToken.None);
+
+        var saved = await Service.ApplyEditsAsync(session, current.ResultID!.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "gravada")])], CancellationToken.None);
+
+        var fresh = await OpenSessionAsync();
+        var (here, there) = ((await ReadAsync(fresh, $"SELECT status FROM {twin}")).Rows[0][0], (await ReadAsync(fresh, $"SELECT status FROM {Other}:{twin}")).Rows[0][0]);
+        Assert.That(current.Rows[0][1], Is.EqualTo(isolation ? "do outro" : "daqui"));
+        Assert.That((here, there), Is.EqualTo(("daqui", "do outro")));
+        Assert.That(saved.IsFailure && saved.Error.Kind == EDatabaseFailure.ResultChanged, Is.True, saved.IsFailure ? saved.Error.Message : null);
+    }
+
+    /// <summary>
+    /// RN-EDIT-003: num banco `MODE ANSI` o dono sem aspas é o em maiúsculas, e o entre aspas, duplas ou simples, vale como está. O "Salvar" grava na tabela que
+    /// a consulta leu, e a outra, do dono em minúsculas, fica como estava.
+    /// </summary>
+    [Test]
+    [TestCase("{0}.{1}", true)]
+    [TestCase("\"{0}\".{1}", false)]
+    [TestCase("'{0}'.{1}", false)]
+    public async Task Edits_InAnAnsiDatabase_ReachTheTableOfTheOwnerAsTheDatabaseReadsIt(string from, bool capitals)
+    {
+        var session = await OpenSessionAsync(Ansi);
+        var (table, value) = (Table("pedido"), $"{Guid.NewGuid():N}"[..10]);
+        var page = await ReadAsync(session, $"SELECT * FROM {string.Format(from, _owner, table)}");
+
+        var target = Value(await Service.GetEditTargetAsync(session, page.ResultID!.Value, null, CancellationToken.None));
+        var saved = await Service.ApplyEditsAsync(session, page.ResultID.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, value)])], CancellationToken.None);
+
+        Assert.That((target.Tables[0].Schema, target.Tables[0].Kind, target.Tables[0].Editable), Is.EqualTo((capitals ? _owner.ToUpperInvariant() : _owner, EditTableKind.Table, true)));
+        Assert.That(Value(saved), Is.EqualTo(1));
+        var (upper, lower) = ((await ReadAsync(session, $"SELECT status FROM \"{_owner.ToUpperInvariant()}\".{table}")).Rows[0][0], (await ReadAsync(session, $"SELECT status FROM \"{_owner}\".{table}")).Rows[0][0]);
+        Assert.That((upper == value, lower == value), Is.EqualTo((capitals, !capitals)));
+    }
+
+    /// <summary>RN-EDIT-003: a tabela que só o dono em maiúsculas tem também diz a chave dela, com o dono escrito sem aspas, e o próprio banco ANSI na frente.</summary>
+    [Test]
+    public async Task EditTarget_InAnAnsiDatabase_FindsTheOwnerWrittenWithoutQuotes()
+    {
+        var session = await OpenSessionAsync(Ansi);
+        var (table, owner) = (Table("so_maiusculo"), _owner.ToUpperInvariant());
+
+        var target = await KnownTargetAsync(session, $"SELECT * FROM {_owner}.{table}");
+        var withTheDatabase = await KnownTargetAsync(session, $"SELECT * FROM {Ansi}:{_owner}.{table}");
+        var qualified = await KnownTargetAsync(session, $"SELECT \"{owner}\".{table}.status FROM {_owner}.{table}");
+
+        Assert.That((target.Tables[0].Schema, target.Tables[0].Editable, target.Tables[0].KeyColumns.Single()), Is.EqualTo((owner, true, "id")));
+        Assert.That((withTheDatabase.Tables[0].Database, withTheDatabase.Tables[0].Schema, withTheDatabase.Tables[0].KeyColumns.Single()), Is.EqualTo((Ansi, owner, "id")));
+        Assert.That(BaseColumns(qualified), Is.EqualTo(new[] { "status" }));
+    }
+
     /// <summary>RN-EDIT-026: o sinônimo com o dono escrito, sem ele e com o banco na frente é o mesmo, e o que o banco grava sozinho (o `SERIAL`) vem marcado.</summary>
     [Test]
     public async Task EditTarget_OfASynonymWithItsOwnerOrItsDatabase_IsTheSame()
@@ -227,6 +388,23 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
         Assert.That(target.Columns.Select(column => (column.Editable, column.Reason)), Is.All.EqualTo((false, (string?)reason)));
         Assert.That(target.Columns[2].Generated, Is.EqualTo(ColumnGeneration.ByDefault));
         Assert.That((target.RowOperations, target.OneAtATime), Is.EqualTo((false, false)));
+    }
+
+    /// <summary>RN-EDIT-024: o banco com o nome de uma palavra do comando também diz de onde vêm as colunas, e o comando que o "Gerar SQL" escreve roda nele.</summary>
+    [Test]
+    [TestCase("SELECT * FROM {0}:{1} ORDER BY 1")]
+    [TestCase("SELECT * FROM ({0}:{2}.{1}) p")]
+    [TestCase("SELECT {0}:{1}.id, {0}:{1}.situacao FROM {0}@informix:{1} WHERE {0}:{1}.id > 0")]
+    public async Task EditTarget_OfADatabaseNamedAsAKeyword_IsReadThere(string sql)
+    {
+        var session = await OpenSessionAsync();
+
+        var target = await KnownTargetAsync(session, string.Format(sql, Keyword, Table("pedido"), _owner));
+        var written = await Service.ExecuteAsync(session, $"UPDATE {target.Tables[0].Database}:\"{_owner}\".\"{Table("pedido")}\"\nSET \"situacao\" = 'x'\nWHERE \"id\" = 1", QueryPaging.DefaultPageSize, CancellationToken.None);
+
+        Assert.That((target.Tables[0].Database!.Split('@')[0], target.Tables[0].Schema, target.Tables[0].KeyColumns.Single()), Is.EqualTo((Keyword, _owner, "id")));
+        Assert.That(BaseColumns(target), Is.EqualTo(new[] { "id", "situacao" }));
+        Value(written);
     }
 
     /// <summary>

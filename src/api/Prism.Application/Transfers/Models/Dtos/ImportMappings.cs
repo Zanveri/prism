@@ -40,5 +40,5 @@ internal static class ImportMappings
         => JsonNamingPolicy.CamelCase.ConvertName(importClass.ToString());
 
     private static ImportTableColumnDto ToDto(ImportTargetColumn column)
-        => new(column.Name, column.Type, column.Nullable, column.DefaultValue, column.Generated, ClassText(column.Class), column.Importable, column.Reason);
+        => new(column.Name, column.Type, column.Nullable, column.DefaultValue, column.Generated, ClassText(column.Class), column.Importable, column.Reason, column.Hidden);
 }
