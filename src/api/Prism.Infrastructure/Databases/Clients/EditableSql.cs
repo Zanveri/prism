@@ -87,7 +87,7 @@ internal static class EditableSql
             else if (token.Is(")"))
                 depth--;
 
-            if (depth > 0 || token.Kind != ETokenKind.Word && !token.Is(";"))
+            if (depth > 0 || token.Kind != ETokenKind.Word && !token.Is(";") || NamesADatabase(tokens, index, dialect))
                 continue;
 
             if (token.Is(";"))
@@ -136,7 +136,7 @@ internal static class EditableSql
                 depth++;
             else if (token.Is(")"))
                 depth--;
-            else if (depth == 0 && token.Kind == ETokenKind.Word && FromEnd.Contains(token.Upper) && !tokens[fromEnd - 1].Is("."))
+            else if (depth == 0 && token.Kind == ETokenKind.Word && FromEnd.Contains(token.Upper) && !tokens[fromEnd - 1].Is(".") && !NamesADatabase(tokens, fromEnd, dialect))
                 break;
         }
 
@@ -324,6 +324,7 @@ internal static class EditableSql
     private static FromTable? ReadTableName(List<Token> tokens, ref int position, ESqlDialect dialect)
     {
         var database = ReadDatabase(tokens, ref position, dialect);
+        var unquoted = dialect == ESqlDialect.Informix && position < tokens.Count && tokens[position].Kind == ETokenKind.Word;
         var parts = ReadDotted(tokens, ref position, dialect);
         if (parts is not { Count: 1 or 2 } || position < tokens.Count && (tokens[position].Is(".") || tokens[position].Is("(")))
             return null;
@@ -331,8 +332,17 @@ internal static class EditableSql
         var schema = parts.Count == 2 ? parts[0] : null;
         var written = string.Join('.', parts.Select(part => Quote(part, dialect)));
 
-        return new FromTable(new EditTableName(schema, parts[^1], written, database), null);
+        return new FromTable(new EditTableName(schema, parts[^1], written, database, unquoted && schema is not null), null);
     }
+
+    /// <summary>
+    /// RN-EDIT-024: a palavra é o nome de um banco do Informix (`order:pedido`, `limit@servidor:pedido`). Com os dois pontos depois, a palavra do comando também
+    /// é um nome: não encerra o `FROM` nem diz nada dele. `FROM @servidor:pedido`, sem o banco, continua malformado.
+    /// </summary>
+    private static bool NamesADatabase(List<Token> tokens, int position, ESqlDialect dialect)
+        => dialect == ESqlDialect.Informix
+           && tokens[position].Kind == ETokenKind.Word
+           && (position + 1 < tokens.Count && tokens[position + 1].Is(":") || position + 3 < tokens.Count && tokens[position].Upper != "FROM" && tokens[position + 1].Is("@") && tokens[position + 3].Is(":"));
 
     /// <summary>
     /// RN-EDIT-024: o `banco:` e o `banco@servidor:` na frente de uma tabela do Informix. `position` só anda quando eles estão ali; fora do Informix, ou sem
@@ -340,7 +350,10 @@ internal static class EditableSql
     /// </summary>
     private static EditDatabaseName? ReadDatabase(List<Token> tokens, ref int position, ESqlDialect dialect)
     {
-        if (dialect != ESqlDialect.Informix || position >= tokens.Count || PrefixName(tokens[position], dialect) is not { } name)
+        if (dialect != ESqlDialect.Informix || position >= tokens.Count)
+            return null;
+
+        if ((NamesADatabase(tokens, position, dialect) ? Fold(tokens[position], dialect) : PrefixName(tokens[position], dialect)) is not { } name)
             return null;
 
         var next = position + 1;

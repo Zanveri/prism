@@ -258,6 +258,11 @@ public sealed class EditableSqlTests
     [InlineData("SELECT * FROM 'dono'.pedido", "dono.pedido", null)]
     [InlineData("SELECT * FROM 'd''ono'.pedido p", "d'ono.pedido p", null)]
     [InlineData("SELECT * FROM sysmaster:sysdatabases", "sysdatabases", "sysmaster")]
+    [InlineData("SELECT * FROM order:pedido ORDER BY 1", "pedido", "order")]
+    [InlineData("SELECT * FROM Group:loja.pedido p WHERE p.id = 1", "loja.pedido p", "group")]
+    [InlineData("SELECT * FROM union@servidor:pedido", "pedido", "union@servidor")]
+    [InlineData("SELECT * FROM (into:pedido) p", "pedido p", "into")]
+    [InlineData("SELECT where:pedido.id FROM where:pedido WHERE where:pedido.id > 1", "pedido", "where")]
     public void Read_ShouldReadTheDatabaseInFrontOfAnInformixTable(string sql, string table, string? database)
     {
         //Act
@@ -267,6 +272,28 @@ public sealed class EditableSqlTests
         Assert.Null(source.Reason);
         var read = Assert.Single(source.Tables);
         Assert.Equal((table, database, false), (Written(read), read.Name.Database?.Written, read.Only));
+    }
+
+    /// <summary>
+    /// RN-EDIT-003: num banco `MODE ANSI` do Informix o dono sem aspas vale em maiúsculas, e entre aspas, duplas ou simples, como está. O texto do comando só
+    /// diz qual dos dois ele é; o modo do banco é o catálogo quem diz.
+    /// </summary>
+    [Trait("EditableSql", "Read")]
+    [Theory(DisplayName = "OK no Informix o dono sem aspas é marcado, e o entre aspas, não")]
+    [InlineData("SELECT * FROM Loja.pedido", "Informix", "loja", true)]
+    [InlineData("SELECT * FROM (banco:loja.pedido) p", "Informix", "loja", true)]
+    [InlineData("SELECT * FROM \"loja\".pedido", "Informix", "loja", false)]
+    [InlineData("SELECT * FROM 'loja'.pedido", "Informix", "loja", false)]
+    [InlineData("SELECT * FROM banco:\"loja\".pedido", "Informix", "loja", false)]
+    [InlineData("SELECT * FROM pedido", "Informix", null, false)]
+    [InlineData("SELECT * FROM loja.pedido", "PostgreSql", "loja", false)]
+    public void Read_ShouldMarkTheUnquotedOwnerOfInformix(string sql, string dialect, string? owner, bool unquoted)
+    {
+        //Act
+        var name = Assert.Single(EditableSql.Read(sql, Enum.Parse<ESqlDialect>(dialect)).Tables).Name;
+
+        //Assert
+        Assert.Equal((owner, unquoted), (name.Schema, name.OwnerInCapitalsInAnsi));
     }
 
     /// <summary>RN-EDIT-024: fora do Informix o banco na frente, o dono entre aspas simples, a tabela entre parênteses e o `ONLY` continuam sem origem.</summary>

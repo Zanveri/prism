@@ -6,7 +6,11 @@ namespace Prism.Infrastructure.Databases.Models;
 /// resolver (Informix) ou o caminho de busca (PostgreSQL). `Written` é o nome entre aspas, como o PostgreSQL o resolve (`to_regclass`).
 /// </summary>
 /// <param name="Database">RN-EDIT-024: o banco que o comando escreveu na frente dela (Informix); nulo quando não escreveu nenhum, que é o banco da sessão.</param>
-public sealed record EditTableName(string? Schema, string Name, string Written, EditDatabaseName? Database = null);
+/// <param name="OwnerInCapitalsInAnsi">
+/// RN-EDIT-003: no Informix, o dono foi escrito sem aspas, e `Schema` o traz em minúsculas. Num banco criado com `MODE ANSI` ele vale em maiúsculas, e só o
+/// catálogo diz de que modo é o banco. O dono entre aspas, duplas ou simples, vale como está em qualquer um.
+/// </param>
+public sealed record EditTableName(string? Schema, string Name, string Written, EditDatabaseName? Database = null, bool OwnerInCapitalsInAnsi = false);
 
 /// <summary>RN-EDIT-024: o banco escrito na frente de uma tabela no Informix, `banco:` ou `banco@servidor:`, com os nomes como o banco os guarda.</summary>
 /// <param name="Server">O servidor; nulo quando o comando não o escreveu, que é o da sessão.</param>

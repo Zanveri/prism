@@ -204,7 +204,7 @@ internal sealed class InformixConnection : IbmDatabaseConnection
 
     /// <summary>
     /// RN-EDIT-003 e 012: a tabela sem dono é a que o banco resolveria, a do usuário da sessão antes das outras (num banco que não é ANSI
-    /// o nome é único no banco inteiro). `T` é tabela e `V` visão; o sinônimo (`S`, `P`) não é uma tabela. O banco sem log de transação
+    /// o nome é único no banco inteiro, menos o do sinônimo privado, <see cref="OwnerCondition"/>). `T` é tabela e `V` visão; o sinônimo (`S`, `P`) não é uma tabela. O banco sem log de transação
     /// (`is_logging` zero no `sysmaster`) grava uma alteração por vez.
     /// </summary>
     protected override (string Sql, IReadOnlyList<object> Parameters) EditRelationQuery(EditTableName table)
@@ -215,8 +215,8 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                       (SELECT CASE WHEN is_logging = 0 THEN 1 ELSE 0 END FROM sysmaster:sysdatabases WHERE name = DBINFO('dbname')),
                       CASE WHEN systables.owner = USER THEN 0 ELSE 1 END AS preference
                  FROM {In(table.Database, "systables")}
-                WHERE systables.tabname = ?{(table.Schema is null ? string.Empty : " AND systables.owner = ?")}
-                ORDER BY 6", table.Schema is null ? [table.Name] : [table.Name, table.Schema]);
+                WHERE systables.tabname = ?{OwnerCondition(table)}
+                ORDER BY 6", ParametersOf(table));
 
     /// <summary>
     /// RN-EDIT-026: `syssyntable` guarda o número da tabela (`btabid`) quando ela é do mesmo banco, e o servidor, o banco, o dono e o nome quando é de fora;
@@ -233,8 +233,31 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                  FROM {In(table.Database, "systables")}
                  JOIN {In(table.Database, "syssyntable")} ON syssyntable.tabid = systables.tabid
                  LEFT JOIN {In(table.Database, "systables", "base_table")} ON base_table.tabid = syssyntable.btabid
-                WHERE systables.tabname = ?{(table.Schema is null ? string.Empty : " AND systables.owner = ?")}
-                ORDER BY 7", table.Schema is null ? [table.Name] : [table.Name, table.Schema]);
+                WHERE systables.tabname = ?{OwnerCondition(table)}
+                ORDER BY 7", ParametersOf(table));
+
+    /// <summary>
+    /// De quem é a tabela ou o sinônimo que o nome escrito leva. Sem o dono, o sinônimo privado (`P`) de outra pessoa nunca é: o banco só o usa para o dono
+    /// dele, e o mesmo nome pode ser de um público ou de uma tabela. Com o dono sem aspas, num banco `MODE ANSI` ele vale em maiúsculas. O Informix só lê, de
+    /// uma sessão, os bancos do mesmo modo que o dela: o modo do banco da sessão é também o do que veio escrito na frente.
+    /// </summary>
+    private static string OwnerCondition(EditTableName table)
+        => table switch
+        {
+            { Schema: null } => " AND NOT (systables.tabtype = 'P' AND systables.owner <> USER)",
+            { OwnerInCapitalsInAnsi: true } => $" AND ((systables.owner = ? AND NOT {IsAnsi}) OR (systables.owner = ? AND {IsAnsi}))",
+            _ => " AND systables.owner = ?"
+        };
+
+    private const string IsAnsi = "EXISTS (SELECT 1 FROM sysmaster:sysdatabases WHERE name = DBINFO('dbname') AND is_ansi = 1)";
+
+    private static IReadOnlyList<object> ParametersOf(EditTableName table)
+        => table switch
+        {
+            { Schema: null } => [table.Name],
+            { OwnerInCapitalsInAnsi: true } => [table.Name, table.Schema, table.Schema.ToUpperInvariant()],
+            _ => [table.Name, table.Schema]
+        };
 
     protected override (string Columns, string Keys) CatalogSql(EditDatabaseName? database)
         => (ColumnsSqlIn(database), EditKeysSqlIn(database));
