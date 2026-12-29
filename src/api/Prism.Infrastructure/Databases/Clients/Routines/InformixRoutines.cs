@@ -12,11 +12,17 @@ namespace Prism.Infrastructure.Databases.Clients.Routines;
 /// </summary>
 internal sealed partial class InformixRoutines : RoutineCatalog
 {
-    /// <summary>O tamanho de um pedaço de `sysprocbody.data`. O texto do `DOCUMENT` tem uma linha por frase, e só a frase maior que isso continua na linha seguinte.</summary>
+    /// <summary>O tamanho de um pedaço de `sysprocbody.data`, em bytes.</summary>
     private const int ChunkBytes = 256;
 
-    /// <summary>Os tipos dos parâmetros, sem o tamanho e com a direção da saída (`inout decimal`), como o servidor os guarda para separar as sobrecargas.</summary>
-    public const string Signature = "'(' || REPLACE(NVL(sysprocedures.paramtypes::LVARCHAR, ''), ',', ', ') || ')'";
+    /// <summary>Até onde, no fim de um pedaço, o servidor procura um espaço em branco para não cortar uma palavra.</summary>
+    private const int BreakBytes = 128;
+
+    /// <summary>
+    /// Os tipos dos parâmetros, sem o tamanho e com a direção da saída (`inout decimal`), como o servidor os guarda para separar as sobrecargas. O tamanho vai escrito:
+    /// sem ele a coluna chega com os 2.048 bytes do `LVARCHAR`, e a assinatura de mais de 200 parâmetros vinha cortada, sem aviso.
+    /// </summary>
+    public const string Signature = "('(' || REPLACE(NVL(sysprocedures.paramtypes::LVARCHAR, ''), ',', ', ') || ')')::LVARCHAR(8000)";
 
     public override RoutineQuery? Heads(RoutineTarget target)
         => target.Kind == RoutineKind.Package ? null : new($@"SELECT sysprocedures.procid::VARCHAR(20) AS key,
@@ -59,25 +65,57 @@ internal sealed partial class InformixRoutines : RoutineCatalog
         var returns = returned.Count == 0 ? null : string.Join(", ", returned.Select(parameter => parameter.Type));
         IReadOnlyList<RoutineParameterInfo> declared = returned is [{ Name: null }] ? [.. parameters.Except(returned)] : parameters;
 
-        return Info(target, head with { Returns = returns, Comment = Documentation(sources[1].Select(row => row[0])) }, declared, InformixConnection.Joined(sources[0].Select(row => row[0]).OfType<string>()));
+        return Info(target, head with { Returns = returns, Comment = Documentation(sources[1].Select(row => row[0])) }, declared, Joined([.. sources[0].Select(row => row[0]).OfType<string>()]));
     }
 
     private static RoutineQuery Body(string key, RoutineHead head)
         => new($"SELECT data FROM sysprocbody WHERE procid = ?::INTEGER AND datakey = '{key}' ORDER BY seqno", head.Key);
 
-    private static string? Documentation(IEnumerable<string?> chunks)
+    /// <summary>
+    /// O código de uma rotina num banco em UTF-8. Quando um caractere não cabe no fim de um pedaço, o servidor corta antes: no último espaço em branco, que passa para o
+    /// pedaço seguinte com a palavra, ou no próprio caractere, se não houver espaço por perto. O que sobra ele completa com espaços, e não com o nulo das visões
+    /// (<see cref="InformixConnection.Joined"/>), e eles entrariam no meio do código. Num banco de um byte por caractere nada é cortado: o pedaço com acento passa dos 256
+    /// bytes em UTF-8, e o texto se junta como está.
+    /// </summary>
+    private static string Joined(IReadOnlyList<string> chunks)
     {
-        var text = new StringBuilder();
-        foreach (var chunk in chunks.OfType<string>())
+        var bytes = chunks.Select(Encoding.UTF8.GetBytes).ToList();
+        if (bytes.SkipLast(1).Any(chunk => chunk.Length != ChunkBytes) || bytes.Count > 0 && bytes[^1].Length > ChunkBytes)
+            return InformixConnection.Joined(chunks);
+
+        return InformixConnection.Joined(bytes.Select((chunk, index) => Encoding.UTF8.GetString(chunk, 0, chunk.Length - (index + 1 < bytes.Count ? Padding(chunk, bytes[index + 1]) : 0))));
+    }
+
+    /// <summary>
+    /// Quantos dos espaços do fim de um pedaço são do servidor, e não do código. O corte só acontece no meio de um caractere: é o do pedaço seguinte que estaria sobre a
+    /// borda deste. O que sobra é do código, que tem espaços antes da palavra (a margem de uma linha). Com vários espaços seguidos pode haver mais de uma conta possível, e
+    /// o catálogo não diz qual: vale a que deixa menos espaços.
+    /// </summary>
+    private static int Padding(ReadOnlySpan<byte> chunk, ReadOnlySpan<byte> next)
+    {
+        var blanks = chunk.Length - chunk.TrimEnd((byte)' ').Length;
+        if (blanks == 0 || next.IsEmpty)
+            return 0;
+
+        if (!IsWhiteSpace(next[0]))
+            return blanks < next.Length && !next.Slice(1, blanks).ContainsAnyExceptInRange((byte)0x80, (byte)0xBF) && chunk[(ChunkBytes - BreakBytes)..^blanks].IndexOfAny(" \t\n\r"u8) < 0 ? blanks : 0;
+
+        var word = next[1..].IndexOfAny(" \t\n\r"u8) is var end and >= 0 ? next[..(end + 1)] : next;
+        for (var size = Math.Min(blanks, word.Length - 1); size > 0; size--)
         {
-            var phrase = chunk.TrimEnd('\0', ' ');
-            text.Append(phrase);
-            if (Encoding.UTF8.GetByteCount(phrase) < ChunkBytes - 3)
-                text.Append('\n');
+            if (word[size] is >= 0x80 and <= 0xBF)
+                return size;
         }
 
-        return Blank(text.ToString().TrimEnd('\n'));
+        return 0;
     }
+
+    private static bool IsWhiteSpace(byte value)
+        => value is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r';
+
+    /// <summary>O texto do `DOCUMENT`: uma linha por frase. Da frase maior que o pedaço o servidor não guarda o resto.</summary>
+    private static string? Documentation(IEnumerable<string?> phrases)
+        => Blank(string.Join('\n', phrases.OfType<string>().Select(phrase => phrase.TrimEnd('\0', ' '))).TrimEnd('\n'));
 
     [GeneratedRegex(@"\Aarg\[\d+\]\z", RegexOptions.CultureInvariant)]
     private static partial Regex InventedName();

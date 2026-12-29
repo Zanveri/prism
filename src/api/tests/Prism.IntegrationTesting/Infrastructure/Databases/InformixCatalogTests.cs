@@ -218,6 +218,56 @@ public sealed class InformixCatalogTests : CatalogContractTests
         Assert.That(tables.Concat(views).Select(item => (item.Signature, item.Identifier)), Is.All.EqualTo(((string?)null, (string?)null)));
     }
 
+    /// <summary>RN-ROTINA-001: a assinatura que passa dos 2.048 bytes, o tamanho do `LVARCHAR` sem tamanho, vem inteira na lista e na rotina.</summary>
+    [Test]
+    public async Task Routine_WithManyParameters_HasTheWholeSignature()
+    {
+        var name = $"{_owner}_muitos";
+        var signature = $"({string.Join(", ", Enumerable.Repeat("decimal", 300))})";
+        await using var connection = await OpenAsync();
+        await RunAsync(connection, $"CREATE PROCEDURE {_owner}.{name} ({string.Join(", ", Enumerable.Range(1, 300).Select(position => $"p{position} DECIMAL(10, 2)"))}) DEFINE x INTEGER; END PROCEDURE");
+
+        var listed = Value(await connection.GetObjectsAsync(_owner, "routines", CancellationToken.None)).Single(routine => routine.Name == name);
+        var opened = Value(await connection.GetRoutineAsync(_owner, name, "procedure", listed.Identifier, CancellationToken.None));
+        await RunAsync(connection, $"DROP PROCEDURE {_owner}.{name}");
+
+        Assert.That(listed.Signature, Is.EqualTo(signature));
+        Assert.That((opened.Signature, opened.Parameters.Count), Is.EqualTo((signature, 300)));
+    }
+
+    /// <summary>
+    /// RN-ROTINA-002, num banco em UTF-8: quando um caractere não cabe no fim de um pedaço de `sysprocbody`, o servidor corta no espaço em branco anterior e completa o
+    /// pedaço com espaços, que não são do código. As linhas crescem de uma em uma para as bordas caírem em todo lugar, e a palavra comprida não tem onde cortar.
+    /// </summary>
+    [Test]
+    public async Task Routine_InAUtf8Database_HasNoSpacesThatAreNotInTheCode()
+    {
+        var name = $"{_owner}_utf8";
+        var lines = Enumerable.Range(0, 400).Select(line => $"    -- {new string('x', line % 37)} ação, coração e pão — € fim").Append($"    -- {string.Concat(Enumerable.Repeat("çã€", 300))}");
+        var source = $"CREATE PROCEDURE {name} (a INTEGER)\n{string.Join("\n", lines)}\n    DEFINE x VARCHAR(40);\n    LET x = 'não há acentuação';\nEND PROCEDURE";
+        await using var connection = await OpenAsync(Settings with { Database = InformixSingleton.Utf8Database });
+        await RunAsync(connection, source);
+
+        var routine = Value(await connection.GetRoutineAsync("informix", name, "procedure", null, CancellationToken.None));
+        await RunAsync(connection, $"DROP PROCEDURE {name}");
+
+        Assert.That(routine.Definition, Is.EqualTo(source));
+    }
+
+    /// <summary>RN-ROTINA-002: cada frase do `DOCUMENT` é uma linha da descrição, também depois de uma que passa dos 256 bytes, de que o servidor não guarda o resto.</summary>
+    [Test]
+    public async Task Routine_WithALongDocumentPhrase_KeepsOneLinePerPhrase()
+    {
+        var name = $"{_owner}_documentada";
+        await using var connection = await OpenAsync();
+        await RunAsync(connection, $"CREATE PROCEDURE {_owner}.{name} () DEFINE x INTEGER; END PROCEDURE DOCUMENT '{new string('a', 300)}', 'segunda frase'");
+
+        var routine = Value(await connection.GetRoutineAsync(_owner, name, "procedure", null, CancellationToken.None));
+        await RunAsync(connection, $"DROP PROCEDURE {_owner}.{name}");
+
+        Assert.That(routine.Comment, Is.EqualTo($"{new string('a', 256)}\nsegunda frase"));
+    }
+
     /// <summary>RN-ROTINA-001 e 003: duas funções de mesmo nome só se distinguem pelo identificador da lista; sem ele, o banco não escolhe uma por conta própria.</summary>
     [Test]
     public async Task Routine_WithOverloads_IsTheOneOfTheIdentifier()
