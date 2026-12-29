@@ -85,7 +85,8 @@ pipeline.yml (push em develop ou main; uma execução por vez em cada ramo)
 │        (os três em paralelo)
 ├── empacotar ─ api (as quatro APIs) ─┬─ windows
 │   (espera verificar e seguranca)    ├─ linux (contêiner do electron-builder)
-│                                     └─ macos (arm64 e x64; SÓ NA MAIN)
+│                                     ├─ macos-arm64 (SÓ NA MAIN)
+│                                     └─ macos-x64 (SÓ NA MAIN)
 └── lancar ──── publicar (só quando o plano diz que lança; espera os três, mas roda
                           mesmo com um pacote em falha)
 ```
@@ -117,7 +118,8 @@ independente](#cada-plataforma-é-independente).
 | `empacotar.yml` | `api` | API das quatro plataformas | `ubuntu-24.04` | — | `contents: read` |
 | `empacotar.yml` | `windows` | Pacote de Windows | `windows-2025` | `api` | `contents: read` |
 | `empacotar.yml` | `linux` | Pacote de Linux | `ubuntu-24.04`, no contêiner `electronuserland/builder` | `api` | `contents: read` |
-| `empacotar.yml` | `macos` | Pacote de macOS (arm64 e x64) | `macos-15` | `api`; só na `main` | `contents: read` |
+| `empacotar.yml` | `macos-arm64` | Pacote de macOS (arm64) | `macos-15` | `api`; só na `main` | `contents: read` |
+| `empacotar.yml` | `macos-x64` | Pacote de macOS (x64) | `macos-15-intel` | `api`; só na `main` | `contents: read` |
 | `lancar.yml` | `publicar` | Publicar a release | `ubuntu-24.04` | — | `contents: write` |
 <!-- tabela-de-jobs:fim -->
 
@@ -212,12 +214,13 @@ livre no log. **A confirmar** na primeira execução: se o espaço dá.
   arquivo do driver da IBM** (RN-ABERTO-001; os mesmos nomes que o `PublishTests` da API procura) ou se o `deps.json` o citar. Cada
   API vai num `tar`, com os avisos de licença do .NET: o artefato do GitHub perde o bit de execução dos arquivos, e o `tar` o guarda
   ([upload-artifact, "Permission Loss"](https://github.com/actions/upload-artifact#permission-loss)).
-- **`windows`**, **`linux`** e **`macos`** (`package-desktop.sh`): **o `macos` só roda na `main`** (o `if: github.ref_name == 'main'` do
+- **`windows`**, **`linux`**, **`macos-arm64`** e **`macos-x64`** (`package-desktop.sh`): **os dois de macOS só rodam na `main`** (o `if: github.ref_name == 'main'` do
   job, e não um passo que pula por dentro: o runner de macOS é o mais caro e não pode ser pedido à toa; o contexto `github` de um
   workflow reutilizável é o do que o chamou, **a confirmar** na primeira execução), então um beta sai com Windows e Linux. Cada um busca a API da sua plataforma, grava a mesma versão do plano
   e roda `pnpm dist -- <plataforma>` de `src/client`. Windows no `windows-2025` (instalador `nsis` e zip); Linux no contêiner
-  `electronuserland/builder:24-05.26`, fixado por digest (AppImage, deb, rpm e tar.gz); macOS no `macos-15`, Apple Silicon, uma
-  arquitetura por job (dmg e zip de `arm64`, e de `x64` pelo `--x64` do electron-builder), porque o dmg só se gera no macOS. O script
+  `electronuserland/builder:24-05.26`, fixado por digest (AppImage, deb, rpm e tar.gz); macOS, um
+  job por arquitetura (dmg e zip de `arm64` no `macos-15`, Apple Silicon, e de `x64` no `macos-15-intel`), porque o dmg só se gera no
+  macOS. São dois jobs com os mesmos passos, e não uma matriz, para o rótulo de cada um ser fixo. O script
   confere no fim que todos os arquivos de `scripts/ci/packages.txt` saíram. **O pacote de macOS leva assinatura ad hoc** (`identity: "-"`
   no `electron-builder.yml`; issue #33): ela não usa certificado, keychain nem segredo, então o job não ganhou nada além do que já tinha.
   O Windows e o Linux saem sem assinatura.
@@ -429,6 +432,7 @@ runner próprio ligado ao repositório (RN-ABERTO-007). Os rótulos existem hoje
 | `ubuntu-24.04` | o Ubuntu LTS que é o `ubuntu-latest` de hoje; das imagens de Linux x64 em uso geral (22.04, 24.04 e 26.04), é a que tem a frente mais longa sem ser a mais nova. Tem Docker, `gh`, `jq`, Ruby e o Bash 5 |
 | `windows-2025` | o Windows Server mais novo (o `windows-latest` de hoje); o `windows-2022` é o próximo a sair |
 | `macos-15` | só no merge em `main`. O macOS Apple Silicon anterior ao `macos-26` (o `macos-latest` de hoje), também em uso geral. Trocado em 2026-10-13: por quatro execuções seguidas o GitHub não achou máquina `macos-26` ("The job was not acquired by Runner of type hosted"), e sem o pacote de macOS a release não sai. Volta para o `macos-26` quando o `macos-15` entrar em descontinuação |
+| `macos-15-intel` | só no merge em `main`, para o pacote de Intel. É o macOS 15 em x64, também em uso geral, com fila própria. Trocado em 2026-12-29: no lançamento da `0.10.0` nenhum dos dois jobs de macOS achou máquina `macos-15` em 15 minutos ("The job was not acquired by Runner of type hosted"), e a versão saiu sem macOS. O pacote de Apple Silicon continua no `macos-15` e pode faltar de novo |
 
 A política das imagens: no máximo duas em uso geral e uma em teste por sistema, e a mais velha entra em descontinuação quando a nova
 sai do teste, com um anúncio e uma data ([actions/runner-images](https://github.com/actions/runner-images), "Image Deprecation
@@ -667,9 +671,9 @@ passo novo na pipeline.** Com ela, o macOS deixaria de avisar na primeira abertu
   do `electron-builder.yml`): ou a chave de API do App Store Connect (`APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, a opção que
   o electron-builder recomenda), ou `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` e `APPLE_TEAM_ID`.
 - **Os segredos**, então, seriam o `.p12` em base64 (`CSC_LINK`) e a senha dele (`CSC_KEY_PASSWORD`), mais os da notarização acima. Entrariam
-  como segredos do repositório e seriam lidos **só pelo passo "Empacotar" do job `macos`** do `empacotar.yml`, nunca pelos outros jobs nem
+  como segredos do repositório e seriam lidos **só pelo passo "Empacotar" dos jobs `macos-arm64` e `macos-x64`** do `empacotar.yml`, nunca pelos outros jobs nem
   por um passo que rode código de terceiro; a tabela de "Variáveis e segredos" e o "Por onde o token passa" teriam de ser atualizados.
-  Como o `macos` só roda na `main`, os segredos só existiriam para o merge de lançamento.
+  Como os dois só rodam na `main`, os segredos só existiriam para o merge de lançamento.
 - **O que conferir**, no merge em `main`: `codesign --verify --deep --strict` e `spctl --assess --type execute` no `.app`, e o dmg aberto
   num Mac que nunca viu o Prism.
 
