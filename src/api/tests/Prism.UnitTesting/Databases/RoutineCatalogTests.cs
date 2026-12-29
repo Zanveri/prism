@@ -219,6 +219,19 @@ public sealed class RoutineCatalogTests
         Assert.Equal((null, RoutineDefinitionMissing.NoPermission), (hidden.Definition, hidden.DefinitionMissing));
     }
 
+    [Trait("MySqlRoutines", "Sources")]
+    [Theory(DisplayName = "OK a procedure e a função com o nome de um package do MariaDB mostram o código delas, e não o dele")]
+    [InlineData(RoutineKind.Procedure, "SHOW CREATE PROCEDURE `loja`.`igual`")]
+    [InlineData(RoutineKind.Function, "SHOW CREATE FUNCTION `loja`.`igual`")]
+    public void MySql_ShouldNotShowThePackageOfTheSameName(string kind, string expected)
+    {
+        //Act
+        var sources = new MySqlRoutines().Sources(new RoutineTarget("loja", "igual", kind), Head(details: "1") with { Key = "igual" });
+
+        //Assert
+        Assert.Equal([expected], sources.Select(source => source.Sql));
+    }
+
     [Trait("ClickHouseRoutines", "Build")]
     [Theory(DisplayName = "OK os nomes dos parâmetros do ClickHouse saem do código, antes da seta")]
     [InlineData("CREATE FUNCTION linha AS (x, k, b) -> ((k * x) + b)", "x|k|b")]

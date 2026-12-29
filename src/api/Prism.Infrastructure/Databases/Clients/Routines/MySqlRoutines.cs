@@ -39,8 +39,9 @@ internal sealed class MySqlRoutines : RoutineCatalog
                                                                  AND ORDINAL_POSITION > 0
                                                                ORDER BY ORDINAL_POSITION", target.Schema, head.Key);
 
+    /// <summary>O corpo é só do package: uma procedure ou uma função pode ter o nome de um que tem corpo, e o código dela é outro.</summary>
     public override IReadOnlyList<RoutineQuery> Sources(RoutineTarget target, RoutineHead head)
-        => head.Details[0] is null or "0"
+        => target.Kind != RoutineKind.Package || head.Details[0] is null or "0"
             ? [ShowCreate(target.Kind.ToUpperInvariant(), target, head)]
             : [ShowCreate("PACKAGE", target, head), ShowCreate("PACKAGE BODY", target, head)];
 
