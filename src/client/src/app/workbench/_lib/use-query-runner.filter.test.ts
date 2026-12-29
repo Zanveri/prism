@@ -53,6 +53,15 @@ const command = { sql: "select * from pedidos", offset: 12, engine: 1 as const }
 beforeEach(() => vi.stubGlobal("window", { prism: bridge }));
 afterEach(() => vi.unstubAllGlobals());
 
+describe("a página diz quantas vezes o esquema da sessão pode ter mudado (schemaChanges, RN-SQL-024)", () => {
+  const body = { columns: [{ name: "id", type: "int4", kind: "number" }], rows: [["1"]], elapsedMs: 1 };
+
+  it("a conta vem só quando houve troca; zero, ausente ou fora do formato é nenhuma", () => {
+    expect(queryResultSchema.parse({ ...body, schemaChanges: 2 })).toMatchObject({ kind: "rows", schemaChanges: 2 });
+    for (const schemaChanges of [0, null, undefined, "2"]) expect(queryResultSchema.parse({ ...body, schemaChanges })).not.toHaveProperty("schemaChanges");
+  });
+});
+
 describe("a página diz como o filtro entrou (filterApplied)", () => {
   it("merged e wrapped passam; ausente, nulo ou outro valor viram nulo (a página não é recusada)", () => {
     const body = { columns, rows: [["1", "a"]], hasMore: false, elapsedMs: 1 };

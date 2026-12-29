@@ -51,7 +51,9 @@ export function useResultLinks({ shown, connectionId, database, engine, connecte
   const columnCount = columns?.length ?? 0;
   const sql = shown?.target.sql;
   const filter = shown?.target.filter;
-  const key = useMemo(() => (columns === undefined || sql === undefined ? null : sqlTargetKey(connectionId, database, { sql, filter }, columns)), [connectionId, database, sql, filter, columns]);
+  const sessionId = shown?.sessionId;
+  const schemaChanges = shown?.schemaChanges;
+  const key = useMemo(() => (columns === undefined || sql === undefined ? null : sqlTargetKey(connectionId, database, { sql, filter }, columns, { sessionId, schemaChanges })), [connectionId, database, sql, filter, columns, sessionId, schemaChanges]);
   // A execução da pessoa (o F5, o filtro, outro comando) muda; a atualização automática, que traz as mesmas colunas, não (`RowsState.id`).
   const run = shown?.id;
   const ready = onView && connected && connectionId !== null && key !== null && (shown?.rows.length ?? 0) > 0;

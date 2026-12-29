@@ -145,6 +145,19 @@ describe("sqlTarget: um pedido à API por resultado, e por comando e colunas (RN
     expect(rt.service.sqlTargetOrRefuse).toHaveBeenCalledTimes(2);
   });
 
+  it("o mesmo comando depois de um USE ou de um SET SCHEMA pode ler outra tabela: outro pedido (RN-SQL-024)", async () => {
+    const runner = fakeRunner(rowsState({ sessionId: "s1" }));
+    const view = mount(runner);
+    await view.show().sqlTarget();
+    nextResult(runner, "r2", { sessionId: "s1", schemaChanges: 1 });
+    const edits = view.show();
+
+    expect(known(edits)).toBeNull();
+    await edits.sqlTarget();
+    expect(rt.service.sqlTargetOrRefuse).toHaveBeenCalledTimes(2);
+    expect(rt.service.sqlTargetOrRefuse).toHaveBeenLastCalledWith("s1", "r2", null);
+  });
+
   it("a conexão e o banco da aba fazem parte da identidade", async () => {
     const runner = fakeRunner(rowsState());
     const view = mount(runner);
