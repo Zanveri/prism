@@ -1,4 +1,5 @@
 using Prism.Infrastructure.Databases.Models;
+using Prism.Infrastructure.Transfers.Imports;
 using Prism.IntegrationTesting.Configurations;
 
 namespace Prism.IntegrationTesting.Infrastructure.Databases;
@@ -59,6 +60,43 @@ public sealed class Db2SelectOriginTests : SelectOriginTests
         Assert.That((star.Tables[0].Editable, star.RowOperations), Is.EqualTo((true, true)), star.Tables[0].Reason);
         Assert.That(BaseColumns(written), Is.EqualTo(new[] { "SEGREDO", "ID", "STATUS", "MUDADA" }));
         Assert.That(written.Columns.Select(column => (column.Editable, column.Generated)), Is.EqualTo(new[] { (true, null), (true, null), (true, (string?)null), (false, ColumnGeneration.Always) }));
+    }
+
+    /// <summary>
+    /// RN-EDIT-003: depois de um `SET SCHEMA`, a tabela sem esquema é a do esquema da sessão, que a conexão à parte não tem: o alvo do resultado diz a que a
+    /// consulta leu, e o "Salvar" grava nela. Com linhas por ler, o alvo espera, e o "Carregar mais" continua.
+    /// </summary>
+    [Test]
+    public async Task EditTarget_AfterASetSchema_IsTheTableTheSessionRead()
+    {
+        await RunAsync($"DELETE FROM {Schema}.PEDIDO", $"INSERT INTO {Schema}.PEDIDO (ID, STATUS) VALUES (1, 'aberta')");
+        var session = await OpenSessionAsync();
+        await ReadAsync(session, $"SET SCHEMA {Schema}");
+        var page = await ReadAsync(session, "SELECT * FROM PEDIDO");
+
+        var target = Value(await Service.GetEditTargetAsync(session, page.ResultID!.Value, null, CancellationToken.None));
+        var saved = await Service.ApplyEditsAsync(session, page.ResultID.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "paga")])], CancellationToken.None);
+        var many = await ReadAsync(session, $"SELECT P.ID FROM PEDIDO P, SYSCAT.COLUMNS C");
+        var waiting = await Service.GetEditTargetAsync(session, many.ResultID!.Value, null, CancellationToken.None);
+        var more = await Service.FetchNextAsync(session, CancellationToken.None);
+
+        Assert.That((target.Tables[0].Schema, target.Tables[0].Editable, string.Join(',', BaseColumns(target))), Is.EqualTo((Schema, true, "ID,STATUS")));
+        Assert.That(Value(saved), Is.EqualTo(1));
+        Assert.That((many.HasMore, waiting.IsFailure && waiting.Error.Kind == EDatabaseFailure.SessionBusy), Is.EqualTo((true, true)), waiting.IsFailure ? waiting.Error.Message : null);
+        Assert.That(more.IsSuccess, Is.True, more.IsFailure ? more.Error.Message : null);
+    }
+
+    /// <summary>RN-IMPORT-009: a prévia da importação sabe que a coluna é oculta, e o mapeamento pela posição a pula.</summary>
+    [Test]
+    public async Task ImportMapping_ByPosition_SkipsTheHiddenColumns()
+    {
+        await using var connection = Value(await Client.OpenAsync(Settings, CancellationToken.None));
+
+        var catalog = Value(await connection.DescribeImportTargetAsync(Schema, "PEDIDO", CancellationToken.None))!;
+        var columns = ImportTargets.TableOf(EDatabaseEngine.Db2, catalog).Columns;
+
+        Assert.That(ImportMapping.Suggest(["1", "2", "3"], byName: false, columns), Is.EqualTo(new[] { new ImportMappingEntry(0, "ID"), new ImportMappingEntry(1, "STATUS") }));
+        Assert.That(ImportMapping.Suggest(["segredo"], byName: true, columns), Is.EqualTo(new[] { new ImportMappingEntry(0, "SEGREDO") }));
     }
 
     /// <summary>RN-EDIT-025: a tabela com coluna oculta se edita, também na coluna oculta que o comando pediu.</summary>
