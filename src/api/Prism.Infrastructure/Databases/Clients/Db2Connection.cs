@@ -230,17 +230,19 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
         {
             "tables" => TablesSql(TableTypes, "table", "CASE WHEN CARD >= 0 THEN CARD END"),
             "views" => TablesSql(ViewTypes, "view", "CAST(NULL AS BIGINT)"),
-            "routines" => $@"SELECT ROUTINENAME AS object_name,
-                                    CASE ROUTINETYPE WHEN 'P' THEN 'procedure' ELSE 'function' END AS object_kind,
+            "routines" => $@"SELECT SYSCAT.ROUTINES.ROUTINENAME AS object_name,
+                                    CASE SYSCAT.ROUTINES.ROUTINETYPE WHEN 'P' THEN 'procedure' ELSE 'function' END AS object_kind,
                                     CAST(NULL AS BIGINT) AS estimated_rows,
                                     CAST(NULL AS VARCHAR(254)) AS object_comment,
                                     {Db2Routines.Signature} AS signature,
-                                    SPECIFICNAME AS identifier
+                                    SYSCAT.ROUTINES.SPECIFICNAME AS identifier
                                FROM SYSCAT.ROUTINES
-                              WHERE ROUTINESCHEMA = ?
-                                AND ROUTINETYPE IN ({RoutineTypes})
-                                AND ROUTINEMODULENAME IS NULL
-                              ORDER BY ROUTINENAME, SPECIFICNAME",
+                               {Db2Routines.ParametersJoin}
+                              WHERE SYSCAT.ROUTINES.ROUTINESCHEMA = ?
+                                AND SYSCAT.ROUTINES.ROUTINETYPE IN ({RoutineTypes})
+                                AND SYSCAT.ROUTINES.ROUTINEMODULENAME IS NULL
+                              GROUP BY SYSCAT.ROUTINES.ROUTINENAME, SYSCAT.ROUTINES.ROUTINETYPE, SYSCAT.ROUTINES.SPECIFICNAME, SYSCAT.ROUTINES.PARM_COUNT
+                              ORDER BY SYSCAT.ROUTINES.ROUTINENAME, SYSCAT.ROUTINES.SPECIFICNAME",
             "sequences" => $@"SELECT SEQNAME AS object_name,
                                      'sequence' AS object_kind,
                                      CAST(NULL AS BIGINT) AS estimated_rows,
