@@ -2732,7 +2732,8 @@ até lá, o que depende delas está a provar.
     diz "Um comando anterior pode ter trocado o esquema ou o banco atual da sessão, e só ela sabe qual é a tabela <tabela>. O
     resultado ainda tem linhas por ler: leia-o até o fim, ou escreva o nome completo da tabela no comando, e tente de novo.";
   - num banco `MODE ANSI` do Informix, o dono escrito sem aspas no `FROM` é o nome em maiúsculas (`vendas.pedido` é a de
-    `VENDAS`), e o entre aspas, duplas ou simples, vale com as letras como foram escritas. O alvo é a tabela que o banco leu.
+    `VENDAS`), menos o `informix`, o único que o banco não troca, e o entre aspas, duplas ou simples, vale com as letras como
+    foram escritas. O alvo é a tabela que o banco leu.
     *Corrigida em 2026-12-29, na revisão da seção 47: o alvo perguntado na própria sessão depois de uma troca de esquema ou de
     banco, e o dono sem aspas no banco `MODE ANSI`.*
 

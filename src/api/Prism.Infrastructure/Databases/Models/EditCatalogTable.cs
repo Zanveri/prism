@@ -8,7 +8,7 @@ namespace Prism.Infrastructure.Databases.Models;
 /// <param name="Database">RN-EDIT-024: o banco que o comando escreveu na frente dela (Informix); nulo quando não escreveu nenhum, que é o banco da sessão.</param>
 /// <param name="OwnerInCapitalsInAnsi">
 /// RN-EDIT-003: no Informix, o dono foi escrito sem aspas, e `Schema` o traz em minúsculas. Num banco criado com `MODE ANSI` ele vale em maiúsculas, e só o
-/// catálogo diz de que modo é o banco. O dono entre aspas, duplas ou simples, vale como está em qualquer um.
+/// catálogo diz de que modo é o banco. O dono entre aspas, duplas ou simples, e o `informix`, com aspas ou sem elas, valem como estão em qualquer um.
 /// </param>
 public sealed record EditTableName(string? Schema, string Name, string Written, EditDatabaseName? Database = null, bool OwnerInCapitalsInAnsi = false);
 

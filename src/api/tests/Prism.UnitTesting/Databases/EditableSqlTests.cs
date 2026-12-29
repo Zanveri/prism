@@ -275,8 +275,8 @@ public sealed class EditableSqlTests
     }
 
     /// <summary>
-    /// RN-EDIT-003: num banco `MODE ANSI` do Informix o dono sem aspas vale em maiúsculas, e entre aspas, duplas ou simples, como está. O texto do comando só
-    /// diz qual dos dois ele é; o modo do banco é o catálogo quem diz.
+    /// RN-EDIT-003: num banco `MODE ANSI` do Informix o dono sem aspas vale em maiúsculas, menos o `informix`, e entre aspas, duplas ou simples, como está. O texto
+    /// do comando só diz qual dos dois ele é; o modo do banco é o catálogo quem diz.
     /// </summary>
     [Trait("EditableSql", "Read")]
     [Theory(DisplayName = "OK no Informix o dono sem aspas é marcado, e o entre aspas, não")]
@@ -285,6 +285,8 @@ public sealed class EditableSqlTests
     [InlineData("SELECT * FROM \"loja\".pedido", "Informix", "loja", false)]
     [InlineData("SELECT * FROM 'loja'.pedido", "Informix", "loja", false)]
     [InlineData("SELECT * FROM banco:\"loja\".pedido", "Informix", "loja", false)]
+    [InlineData("SELECT * FROM informix.pedido", "Informix", "informix", false)]
+    [InlineData("SELECT * FROM banco:INFORMIX.pedido", "Informix", "informix", false)]
     [InlineData("SELECT * FROM pedido", "Informix", null, false)]
     [InlineData("SELECT * FROM loja.pedido", "PostgreSql", "loja", false)]
     public void Read_ShouldMarkTheUnquotedOwnerOfInformix(string sql, string dialect, string? owner, bool unquoted)

@@ -48,6 +48,8 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
             CREATE TABLE {_owner}.{Table("so_maiusculo")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20));
             INSERT INTO {_owner}.{Table("pedido")} VALUES (1, 'MAIUSCULO');
             INSERT INTO "{_owner}".{Table("pedido")} VALUES (1, 'minusculo');
+            CREATE TABLE {Table("do_servidor")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20));
+            INSERT INTO {Table("do_servidor")} VALUES (1, 'aberta');
             COMMIT WORK;
             CREATE DATABASE {Keyword} WITH LOG;
             CREATE TABLE {_owner}.{Table("pedido")} (id INTEGER NOT NULL PRIMARY KEY, situacao VARCHAR(20));
@@ -299,6 +301,23 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
         Assert.That(Value(saved), Is.EqualTo(1));
         var (upper, lower) = ((await ReadAsync(session, $"SELECT status FROM \"{_owner.ToUpperInvariant()}\".{table}")).Rows[0][0], (await ReadAsync(session, $"SELECT status FROM \"{_owner}\".{table}")).Rows[0][0]);
         Assert.That((upper == value, lower == value), Is.EqualTo((capitals, !capitals)));
+    }
+
+    /// <summary>RN-EDIT-003: o `informix` é o único dono que, sem aspas, o banco `MODE ANSI` não passa às maiúsculas, escrito de que jeito for.</summary>
+    [Test]
+    [TestCase("informix.{0}")]
+    [TestCase("INFORMIX.{0}")]
+    [TestCase("{1}:informix.{0}")]
+    public async Task EditTarget_InAnAnsiDatabase_FindsTheTableOfTheInformixOwner(string from)
+    {
+        var session = await OpenSessionAsync(Ansi);
+        var page = await ReadAsync(session, $"SELECT * FROM {string.Format(from, Table("do_servidor"), Ansi)}");
+
+        var target = Value(await Service.GetEditTargetAsync(session, page.ResultID!.Value, null, CancellationToken.None));
+
+        Assert.That((target.Tables[0].Schema, target.Tables[0].Kind, target.Tables[0].KeyColumns.SingleOrDefault()), Is.EqualTo(("informix", EditTableKind.Table, "id")));
+        if (target.Tables[0].Database is null)
+            Assert.That(Value(await Service.ApplyEditsAsync(session, page.ResultID.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "gravada")])], CancellationToken.None)), Is.EqualTo(1));
     }
 
     /// <summary>RN-EDIT-003: a tabela que só o dono em maiúsculas tem também diz a chave dela, com o dono escrito sem aspas, e o próprio banco ANSI na frente.</summary>

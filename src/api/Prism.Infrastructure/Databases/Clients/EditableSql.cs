@@ -412,7 +412,8 @@ internal static class EditableSql
         var schema = parts.Count == 2 ? parts[0] : null;
         var written = string.Join('.', parts.Select(part => Quote(part, dialect)));
 
-        return new FromTable(new EditTableName(schema, parts[^1], written, database, unquoted && schema is not null), null);
+        // O `informix` é o único dono sem aspas que o banco `MODE ANSI` não passa às maiúsculas.
+        return new FromTable(new EditTableName(schema, parts[^1], written, database, unquoted && schema is not (null or "informix")), null);
     }
 
     /// <summary>
