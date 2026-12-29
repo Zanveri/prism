@@ -62,10 +62,10 @@ export function useGridGenerateSql({ connectionId, database, userName, records, 
       if (context.moved()) return { kind: "changed" };
       return { kind: "values", valueOf: (row, column) => full.valueOf(row.number - 1, column) };
     },
-    // RN-TABELA-003: as três listas da Estrutura, pela sessão da árvore e do mesmo cache, no banco da aba.
-    catalog: (table, signal): ReturnType<SqlFlowDeps["catalog"]> => {
+    // RN-TABELA-003: as três listas da Estrutura, pela sessão da árvore e do mesmo cache, no banco em que o comando leu ou, sem ele, no da aba.
+    catalog: (table, signal, readIn): ReturnType<SqlFlowDeps["catalog"]> => {
       const { connectionId: id, database: db } = latest.current;
-      return id === null ? Promise.resolve({ kind: "failed", message: null }) : catalogReader(queryClient, id, db)(table, signal);
+      return id === null ? Promise.resolve({ kind: "failed", message: null }) : catalogReader(queryClient, id, readIn ?? db)(table, signal);
     },
     stillCurrent: () => chosen.current === null || !chosen.current.moved(),
     // RN-GRADE-023: com colunas inteiras, todas as linhas do resultado: as que faltam vêm antes, pelo carregar da grade, e param quando o texto passaria de
@@ -98,9 +98,9 @@ export function useGridGenerateSql({ connectionId, database, userName, records, 
     },
     // RN-GRADE-014: a atualização automática fica em pausa enquanto o diálogo está aberto.
     hold: () => chosen.current?.hold() ?? (() => {}),
-    openQueryTab: (sql) => {
+    openQueryTab: (sql, readIn) => {
       const { connectionId: id, database: db, openQueryTab: open } = latest.current;
-      if (id !== null) open(id, sql, db);
+      if (id !== null) open(id, sql, readIn ?? db);
     },
   };
   const generate = useGenerateSql({ userName, deps });

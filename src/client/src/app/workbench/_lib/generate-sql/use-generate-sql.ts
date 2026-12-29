@@ -5,6 +5,7 @@ import { useToast } from "@/components/ui/toast";
 import { ApiRequestError } from "@/lib/api/prism-api";
 import { hostClipboard } from "@/lib/host/host";
 
+import { inDatabase } from "../navigator-model";
 import { columnsQuery, foreignKeysQuery, indexesQuery } from "../table-structure.service";
 import type { SqlOptions, SqlPlan, SqlTable } from "./generate-sql";
 import { readSqlOptions, writeSqlOptions, type RememberedSqlOptions } from "./generate-sql-choices";
@@ -24,7 +25,7 @@ export type GenerateSqlRequest = SqlDialogRequest & { resultId: string };
 
 export type GenerateSqlDeps = SqlFlowDeps & {
   /** Abre a aba de consulta nova, da mesma conexão e do mesmo banco do resultado, com o texto no editor; nada é executado (RN-GRADE-018). */
-  openQueryTab: (sql: string) => void;
+  openQueryTab: (sql: string, database?: string) => void;
   /** Escreve na área de transferência; rejeita quando não dá. Por padrão, a da janela onde a pessoa está (`hostClipboard`, RN-ABAS-017). */
   copyText?: (text: string) => Promise<void>;
   /** RN-GRADE-014: segura a atualização automática enquanto o diálogo está aberto; o que devolve a solta. */
@@ -142,10 +143,14 @@ export function useGenerateSql({ userName, deps }: { userName: string | null; de
   const phase: SqlDialogPhase | null = open === null ? null : open.phase.kind === "changed" || deps.stillCurrent() ? open.phase : changedPhase;
   const view = useMemo(() => (open === null || phase === null ? null : sqlDialogView(open.request, phase, options)), [open, phase, options]);
 
-  let dialog: GenerateSqlDialogProps | null = null;
+  // RN-GRADE-020: o banco em que o comando leu, quando não é o da aba: o cabeçalho o diz, e a aba nova abre nele.
+  const readIn = phase !== null && "plan" in phase ? phase.plan?.database : undefined;
+
+  let dialog: (GenerateSqlDialogProps & { database?: string }) | null = null;
   if (open !== null && view !== null) {
     const text = view.body.kind === "text" ? view.body.text : null;
     dialog = {
+      ...inDatabase(readIn),
       view,
       options,
       onOption: (patch) => {
@@ -170,7 +175,7 @@ export function useGenerateSql({ userName, deps }: { userName: string | null; de
       },
       onOpenInTab: () => {
         if (text === null) return;
-        deps.openQueryTab(text);
+        deps.openQueryTab(text, readIn);
         close();
       },
       onClose: close,

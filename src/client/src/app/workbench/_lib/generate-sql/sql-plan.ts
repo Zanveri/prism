@@ -1,5 +1,6 @@
 import type { QueryColumn } from "../query.schema";
 import type { SqlTarget } from "../record-edits.schema";
+import { inDatabase } from "../navigator-model";
 import type { ObjectKind } from "../object-kind";
 import { generateSqlCopy } from "./generate-sql.copy";
 import { conditionColumns, insertColumns, setColumns, sqlTableOf, type RowSqlItem, type SqlColumn, type SqlItem, type SqlKey, type SqlOptions, type SqlPlan, type SqlRow, type SqlTable } from "./generate-sql";
@@ -33,6 +34,10 @@ function unknownTable(engine: SqlPlan["engine"], columns: readonly QueryColumn[]
  *   A `key` do alvo (as posições da chave que a edição usa) não decide: ela vem vazia também quando a chave tem coluna que a edição não converte.
  */
 export function sqlPlanOf(engine: SqlPlan["engine"], columns: readonly QueryColumn[], source: PlanSource): SqlPlan {
+  return { ...planOf(engine, columns, source), ...inDatabase(source.kind === "target" ? source.target.database : undefined) };
+}
+
+function planOf(engine: SqlPlan["engine"], columns: readonly QueryColumn[], source: PlanSource): SqlPlan {
   if (source.kind === "notEditable") return unknownTable(engine, columns, source.reason);
 
   const { target } = source;

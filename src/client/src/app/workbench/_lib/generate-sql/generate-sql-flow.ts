@@ -62,7 +62,7 @@ export type SqlFlowDeps = {
   /** O alvo do resultado: o que a edição já pediu, quando ele serve (`sqlTargetOf`), ou o `edit-target` com `purpose: "sql"`. */
   target: (signal: AbortSignal) => Promise<TargetAnswer>;
   fullValues: (cells: readonly { row: SqlRow; column: number }[], signal: AbortSignal) => Promise<FullValuesAnswer>;
-  catalog: (table: SqlTable, signal: AbortSignal) => Promise<CatalogAnswer>;
+  catalog: (table: SqlTable, signal: AbortSignal, database?: string) => Promise<CatalogAnswer>;
   /** O resultado da grade ainda é o de quando o diálogo abriu (a execução que já rodava não trocou as linhas). */
   stillCurrent: () => boolean;
   /**
@@ -120,7 +120,7 @@ export async function runSqlFlow(request: SqlDialogRequest, deps: SqlFlowDeps, s
   if (item === "create") {
     show({ kind: "catalog" });
     const table = plan.table as SqlTable;
-    const catalog = await deps.catalog(table, signal);
+    const catalog = await deps.catalog(table, signal, plan.database);
     if (signal.aborted) return;
     if (catalog.kind === "failed") return show({ kind: "failed", title: dialogCopy.catalogFailed, message: catalog.message });
     const text = approximateDdl({ engine, schema: table.schema, name: table.name, kind: plan.kind === "table" ? "table" : "unknown", columns: catalog.columns, foreignKeys: catalog.foreignKeys, indexes: catalog.indexes });

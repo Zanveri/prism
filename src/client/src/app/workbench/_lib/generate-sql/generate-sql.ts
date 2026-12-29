@@ -54,6 +54,8 @@ export type SqlPlan = {
   unknownReason: string | null;
   columns: readonly SqlColumn[];
   key: SqlKey;
+  /** RN-GRADE-020: o banco em que o comando leu, quando não é o da aba: o SQL abre numa aba dele, e o CREATE lê a Estrutura de lá. */
+  database?: string;
 };
 
 /**

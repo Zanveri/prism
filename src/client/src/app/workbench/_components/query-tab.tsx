@@ -751,9 +751,9 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   // script, em qualquer lugar em que a área esteja. Abre a aba da tabela na janela da aba da consulta (é ela que guarda as abas) e, com o resultado numa janela
   // própria (seção 39), traz essa janela à frente: o `link` do F6 e do "Instalar driver".
   const followTable = useCallback(
-    (table: { schema: string; name: string }) => {
+    (table: { schema: string; name: string; database?: string }) => {
       if (tab.connectionId === null) return;
-      onOpenTable(tab.connectionId, { ...table, view: "data", ...inDatabase(tab.database) });
+      onOpenTable(tab.connectionId, { ...inDatabase(tab.database), ...table, view: "data" });
       if (place === "window") onFocusWindow?.(tab.id, "link");
     },
     [tab.id, tab.connectionId, tab.database, place, onOpenTable, onFocusWindow],

@@ -134,7 +134,7 @@ describe("o caminho do diálogo Gerar SQL (RN-GRADE-018)", () => {
 
     expect(shown.map((phase) => phase.kind)).toEqual(["catalog", "ddl"]);
     expect(flowTarget).not.toHaveBeenCalled();
-    expect(catalog).toHaveBeenCalledWith({ schema: "estoque", name: "pedido" }, expect.anything());
+    expect(catalog).toHaveBeenCalledWith({ schema: "estoque", name: "pedido" }, expect.anything(), undefined);
     const view = sqlDialogView(dialog, shown[1], defaultSqlOptions);
     expect(view.subtitle).toBe("CREATE · estoque.pedido");
     expect(view.shown).toEqual({ qualified: false, compact: false, excludeGenerated: false });

@@ -75,7 +75,7 @@ export function resultEditDialogs(edits: Pick<RecordEdits, "menu" | "closeMenu" 
         <GenerateSqlDialog
           dialog={actions.generateSql.dialog}
           engine={actions.engine}
-          connection={actions.connectionId === null ? undefined : <SqlDialogConnection connectionId={actions.connectionId} database={actions.database} />}
+          connection={actions.connectionId === null ? undefined : <SqlDialogConnection connectionId={actions.connectionId} database={actions.generateSql.dialog.database ?? actions.database} />}
         />
       )}
     </>

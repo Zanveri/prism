@@ -117,7 +117,7 @@ describe("o diálogo Gerar SQL ligado (RN-GRADE-018)", () => {
     const h = harness();
     (await opened(h)).onOpenInTab();
 
-    expect(h.deps.openQueryTab).toHaveBeenCalledWith('DELETE FROM "estoque"."pedido"\nWHERE "id" = 1;');
+    expect(h.deps.openQueryTab).toHaveBeenCalledWith('DELETE FROM "estoque"."pedido"\nWHERE "id" = 1;', undefined);
     expect(h.render().dialog).toBeNull();
   });
 
