@@ -374,10 +374,11 @@ public sealed class EditableSqlTests
     /// <summary>
     /// RN-SQL-024: o comando que pode trocar o esquema atual da sessão no Db2 e no Informix começa, depois dos comentários, dos `;` soltos e dos
     /// parênteses de abertura, por `SET`, `CALL` ou `EXECUTE` e, só no Informix, por `DATABASE`. A palavra dentro de texto, de comentário ou mais
-    /// adiante no comando não conta.
+    /// adiante no comando não conta. No SQLite e no DuckDB, também os que trocam o que um nome diz só nesta sessão: o arquivo anexado, o banco usado e a tabela
+    /// temporária.
     /// </summary>
     [Trait("EditableSql", "MayChangeTheCurrentSchema")]
-    [Theory(DisplayName = "OK SET, CALL, EXECUTE e o DATABASE do Informix podem trocar o esquema atual, e o resto não")]
+    [Theory(DisplayName = "OK SET, CALL, EXECUTE, o DATABASE do Informix e o que troca os nomes da sessão no SQLite e no DuckDB contam, e o resto não")]
     [InlineData("SET SCHEMA LOJA", "Db2", true)]
     [InlineData("set current schema = 'LOJA'", "Db2", true)]
     [InlineData("SET CURRENT SQLID = 'LOJA'", "Db2", true)]
@@ -395,6 +396,24 @@ public sealed class EditableSqlTests
     [InlineData("'SET SCHEMA x'", "Db2", false)]
     [InlineData("-- SET SCHEMA x\nSELECT 1 FROM SYSIBM.SYSDUMMY1", "Db2", false)]
     [InlineData("", "Informix", false)]
+    [InlineData("ATTACH DATABASE 'x.db' AS outro", "Sqlite", true)]
+    [InlineData("detach outro", "Sqlite", true)]
+    [InlineData("CREATE TEMP TABLE pedido (id INT)", "Sqlite", true)]
+    [InlineData("CREATE TEMPORARY VIEW pedido AS SELECT 1", "Sqlite", true)]
+    [InlineData("CREATE TABLE \"temp\".pedido (id INT)", "Sqlite", true)]
+    [InlineData("DROP TABLE temp.pedido", "Sqlite", true)]
+    [InlineData("CREATE TABLE pedido (id INT)", "Sqlite", false)]
+    [InlineData("PRAGMA foreign_keys = ON", "Sqlite", false)]
+    [InlineData("SELECT * FROM temp.pedido", "Sqlite", false)]
+    [InlineData("ATTACH 'x.duckdb'", "DuckDb", true)]
+    [InlineData("USE outro", "DuckDb", true)]
+    [InlineData("SET search_path = 'abc'", "DuckDb", true)]
+    [InlineData("RESET search_path", "DuckDb", true)]
+    [InlineData("PRAGMA search_path = 'abc'", "DuckDb", true)]
+    [InlineData("CREATE OR REPLACE TEMP TABLE pedido (id INT)", "DuckDb", true)]
+    [InlineData("INSERT INTO pedido VALUES (1)", "DuckDb", false)]
+    [InlineData("ATTACH DATABASE x", "MySql", false)]
+    [InlineData("CREATE TEMPORARY TABLE pedido (id INT)", "MySql", false)]
     public void MayChangeTheCurrentSchema_ShouldReadTheFirstWord(string sql, string dialect, bool changes)
         => Assert.Equal(changes, EditableSql.MayChangeTheCurrentSchema(sql, Enum.Parse<ESqlDialect>(dialect)));
 

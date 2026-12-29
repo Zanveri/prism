@@ -627,6 +627,118 @@ public sealed class EditTargetResolverTests
         Assert.True(target.RowOperations);
     }
 
+    private static readonly ColumnInfo[] MixedColumns = [new("Id", "int", false, true, 1, null, null), new("Nome", "nvarchar(20)", true, false, 2, null, null)];
+
+    private static EditCatalogTable Mixed(string schema, string name, params ColumnInfo[] columns)
+        => new(schema, name, "table", null, false, columns.Length == 0 ? MixedColumns : columns, [new EditKey("pk", true, ["Id"])]);
+
+    private static ResultSource From(string? alias, string schema, string name, params SelectItem[] items)
+        => new(null, [new FromTable(new EditTableName(schema, name, name), alias)], items);
+
+    /// <summary>
+    /// RN-EDIT-003: no SQLite, no DuckDB e no SQL Server a caixa do comando não é a do catálogo, e a do resultado é a do comando (o SQL Server devolve o nome como foi
+    /// escrito). O alvo leva a do catálogo. Nos outros bancos o nome vem na caixa em que o banco o guarda, e o que não bate continua sem origem.
+    /// </summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Theory(DisplayName = "OK a tabela, o apelido e a coluna em outra caixa são achados no SQLite, no DuckDB e no SQL Server, e só neles")]
+    [InlineData("SqlServer", true)]
+    [InlineData("Sqlite", true)]
+    [InlineData("DuckDb", true)]
+    [InlineData("MySql", false)]
+    [InlineData("Db2", false)]
+    [InlineData("Informix", false)]
+    public void Resolve_ShouldFindTheNamesInAnyCase(string engine, bool found)
+    {
+        //Arrange
+        var dialect = Enum.Parse<ESqlDialect>(engine);
+        QueryColumn[] result = [Ibm("ID"), Ibm("nome")];
+        ResultSource[] sources =
+        [
+            From(null, "DBO", "PEDIDO", new SelectItem.Column([], "ID", "ID"), new SelectItem.Column([], "nome", "nome")),
+            From("P", "DBO", "PEDIDO", new SelectItem.Column(["p"], "ID", "ID"), new SelectItem.Column(["P"], "nome", "nome")),
+            From(null, "DBO", "PEDIDO", new SelectItem.Column(["dbo", "pedido"], "ID", "ID"), new SelectItem.Column(["PEDIDO"], "nome", "nome")),
+            From("P", "DBO", "PEDIDO", new SelectItem.AllOf(["p"]))
+        ];
+
+        foreach (var source in sources)
+        {
+            //Act
+            var target = EditTargetResolver.Resolve(dialect, source, result, [Mixed("dbo", "Pedido")]);
+
+            //Assert
+            Assert.Equal(found, target.IsSuccess && target.Value.Tables[0].Editable);
+            if (!found)
+                continue;
+
+            Assert.Equal(("dbo", "Pedido"), (target.Value.Tables[0].Schema, target.Value.Tables[0].Name));
+            Assert.Equal(["Id"], target.Value.Tables[0].KeyColumns);
+            Assert.Equal(["Id", "Nome"], target.Value.Columns.Select(column => column.BaseColumn));
+        }
+    }
+
+    /// <summary>
+    /// RN-EDIT-003: o SQL Server de collation que diferencia a caixa aceita dois nomes que só mudam nela. A grafia exata vale; sem ela, e com mais de um parecido, não
+    /// se escolhe.
+    /// </summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK no SQL Server que diferencia a caixa, a coluna de grafia exata vale, e entre duas parecidas não se escolhe")]
+    public void Resolve_InSqlServer_ShouldPreferTheExactName()
+    {
+        //Arrange
+        var twins = Mixed("dbo", "Pedido", new("Id", "int", false, true, 1, null, null), new("Nome", "nvarchar(20)", true, false, 2, null, null), new("NOME", "nvarchar(20)", true, false, 3, null, null));
+
+        //Act
+        var exact = Resolve(ESqlDialect.SqlServer, From(null, "dbo", "Pedido", new SelectItem.Column([], "Id", "Id"), new SelectItem.Column([], "NOME", "NOME")), [Ibm("Id"), Ibm("NOME")], twins);
+        var neither = Resolve(ESqlDialect.SqlServer, From(null, "dbo", "Pedido", new SelectItem.Column([], "Id", "Id"), new SelectItem.Column([], "nome", "nome")), [Ibm("Id"), Ibm("nome")], twins);
+
+        //Assert
+        Assert.Equal(["Id", "NOME"], exact.Columns.Select(column => column.BaseColumn));
+        Assert.Equal(["Id", null], neither.Columns.Select(column => column.BaseColumn));
+        Assert.False(neither.Columns[1].Editable);
+    }
+
+    /// <summary>
+    /// Duas tabelas que só mudam na caixa, no mesmo esquema, são duas (só a collation que a diferencia as aceita): a origem de cada uma sai certa. A coluna sem
+    /// qualificador de grafia exata em uma e parecida na outra é a da exata; nos bancos em que a caixa nunca conta, ela é ambígua.
+    /// </summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK duas tabelas que só mudam na caixa ficam cada uma com as colunas dela, e a parecida das duas fica sem origem")]
+    public void Resolve_InSqlServer_ShouldTellApartTheTablesThatDifferInCase()
+    {
+        //Arrange
+        FromTable[] tables = [new(new EditTableName("dbo", "Pedido", "Pedido"), null), new(new EditTableName("dbo", "PEDIDO", "PEDIDO"), null)];
+        var other = Mixed("dbo", "PEDIDO", new ColumnInfo("Id", "int", false, true, 1, null, null), new ColumnInfo("NOME", "nvarchar(20)", true, false, 2, null, null));
+        QueryColumn[] result = [Ibm("Id"), Ibm("Id"), Ibm("Nome")];
+        var source = new ResultSource(null, tables, [new SelectItem.Column(["Pedido"], "Id", "Id"), new SelectItem.Column(["PEDIDO"], "Id", "Id"), new SelectItem.Column([], "Nome", "Nome")]);
+        var alike = new ResultSource(null, tables, [new SelectItem.Column(["pedido"], "Id", "Id")]);
+
+        //Act
+        var target = Resolve(ESqlDialect.SqlServer, source, result, Mixed("dbo", "Pedido"), other);
+        var neither = Resolve(ESqlDialect.SqlServer, alike, [Ibm("Id")], Mixed("dbo", "Pedido"), other);
+        var ambiguous = Resolve(ESqlDialect.Sqlite, source with { Tables = [tables[0], new(new EditTableName("dbo", "Cliente", "Cliente"), null)], Items = [new SelectItem.Column([], "Nome", "Nome")] }, [Ibm("Nome")], Mixed("dbo", "Pedido"), other with { Name = "Cliente" });
+
+        //Assert
+        Assert.Equal([0, 1, 0], target.Columns.Select(column => column.Table));
+        Assert.All(target.Tables, table => Assert.True(table.Editable, table.Reason));
+        Assert.Null(Assert.Single(neither.Columns).BaseColumn);
+        Assert.Null(Assert.Single(ambiguous.Columns).BaseColumn);
+    }
+
+    /// <summary>A mesma tabela escrita duas vezes, em caixas diferentes, continua sendo a mesma: não se edita por nenhuma das duas.</summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK a tabela que aparece duas vezes em caixas diferentes fica só leitura")]
+    public void Resolve_ShouldSeeTheSameTableTwice_WhateverTheCase()
+    {
+        //Arrange
+        var source = new ResultSource(null, [new FromTable(new EditTableName("dbo", "Pedido", "Pedido"), "a"), new FromTable(new EditTableName("DBO", "PEDIDO", "PEDIDO"), "b")], [new SelectItem.AllOf(["A"])]);
+
+        //Act
+        var target = Resolve(ESqlDialect.SqlServer, source, [Ibm("Id"), Ibm("Nome")], Mixed("dbo", "Pedido"), Mixed("dbo", "Pedido"));
+
+        //Assert
+        Assert.All(target.Tables, table => Assert.Equal("Pedido aparece mais de uma vez no comando", table.Reason));
+    }
+
     private static readonly EditCatalogTable IbmPedido = new("LOJA", "PEDIDO", "table", null, false, [new("ID", "INTEGER", false, true, 1, null, null), new("STATUS", "VARCHAR(20)", true, false, 2, null, null)], [new EditKey("PK_PEDIDO", true, ["ID"])]);
 
     private static readonly EditCatalogTable IbmCliente = new("LOJA", "CLIENTE", "table", null, false, [new("ID", "INTEGER", false, true, 1, null, null), new("NOME", "VARCHAR(40)", true, false, 2, null, null)], [new EditKey("PK_CLIENTE", true, ["ID"])]);

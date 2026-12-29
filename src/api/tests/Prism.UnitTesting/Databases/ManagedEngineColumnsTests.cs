@@ -116,4 +116,24 @@ public sealed class ManagedEngineColumnsTests : IDisposable
             Assert.Contains(condition, sql, StringComparison.Ordinal);
         Assert.Contains("COLUMN_DEFAULT AS default_value", ColumnsSql(Connection(EDatabaseEngine.MariaDb)), StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// RN-EDIT-026: o Oracle escolhe o sinônimo do esquema antes do público, também quando ele passa por um link. Tirar da consulta o que tem link dava o lugar dele
+    /// ao público de mesmo nome, que é o de outra tabela: o link vem na linha, e quem a lê para nele.
+    /// </summary>
+    [Trait("ManagedEngineDatabaseConnection", "SynonymQuery")]
+    [Fact(DisplayName = "OK o sinônimo do Oracle que passa por um link vem na consulta, antes do público")]
+    public void SynonymQuery_ShouldBringTheLinkOfOracle()
+    {
+        //Act
+        var query = ((string Sql, IReadOnlyList<object> Parameters)?)typeof(ManagedEngineDatabaseConnection).GetMethod("SynonymQuery", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(Connection(EDatabaseEngine.Oracle), [new EditTableName(null, "PEDIDO", "\"PEDIDO\"")]);
+
+        //Assert
+        var sql = query!.Value.Sql;
+        Assert.Matches(@"CAST\(NULL AS VARCHAR2\(1\)\),\s+DB_LINK\s+FROM ALL_SYNONYMS", sql);
+        Assert.DoesNotContain("DB_LINK IS NULL", sql, StringComparison.Ordinal);
+        Assert.EndsWith("ORDER BY CASE OWNER WHEN 'PUBLIC' THEN 1 ELSE 0 END", sql, StringComparison.Ordinal);
+        Assert.Equal(["PEDIDO"], query.Value.Parameters);
+    }
 }
