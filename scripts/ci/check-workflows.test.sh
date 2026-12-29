@@ -119,7 +119,10 @@ sabotage "o job de macOS sem o if pelo ramo reprova (ele rodaria também nos bet
 sabotage "o job de macOS que roda também na develop reprova" "macOS" .github/workflows/empacotar.yml "s/^    if: github.ref_name == 'main'\$/    if: github.ref_name == 'develop'/"
 sabotage "o job de macOS com outra condição reprova" "macOS" .github/workflows/empacotar.yml "s/^    if: github.ref_name == 'main'\$/    if: github.ref_name != 'x'/"
 # O runner por expressão (matriz) não escapa da regra do macOS: o runs-on só pode ser um dos rótulos fixos, então um job de macOS sempre aparece como literal.
-sabotage "o job de macOS com o runner vindo da matriz e sem o if reprova (o runner tem de ser um rótulo fixo)" "runs-on" .github/workflows/empacotar.yml "/^    if: github.ref_name == 'main'\$/d;s/^    runs-on: macos-15\$/    runs-on: \${{ matrix.runner }}/;s/^        arquitetura: \[arm64, x64\]\$/        arquitetura: [arm64, x64]\n        runner: [macos-15]/"
+sabotage "o job de macOS com o runner vindo da matriz e sem o if reprova (o runner tem de ser um rótulo fixo)" "runs-on" .github/workflows/empacotar.yml "/^    if: github.ref_name == 'main'\$/d;s/^    runs-on: macos-15\$/    strategy:\n      matrix:\n        runner: [macos-15]\n    runs-on: \${{ matrix.runner }}/"
+# Cada macOS é um job, com o seu runner: a regra vale para cada um, e não só para o primeiro.
+sabotage "o job de macOS de Intel sem o if pelo ramo reprova, com o de Apple Silicon certo" "o job macos-x64" .github/workflows/empacotar.yml "/^  macos-x64:\$/,\$ {/^    if: github.ref_name == 'main'\$/d}"
+sabotage "um rótulo de macOS que não está na lista reprova" "runs-on" .github/workflows/empacotar.yml 's/^    runs-on: macos-15-intel$/    runs-on: macos-15-large/'
 fresh
 sed -i.bak "s/^    if: github.ref_name == 'main'\$/    if: \${{ github.ref_name == 'main' }}/" "$work/tree/.github/workflows/empacotar.yml" && rm -f "$work/tree/.github/workflows/empacotar.yml.bak"
 run
