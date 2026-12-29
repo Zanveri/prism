@@ -450,6 +450,36 @@ public sealed partial class DatabaseSessionServiceTests
         Assert.Equal((0, 1), (before, after));
     }
 
+    /// <summary>No PostgreSQL o Rollback desfaz o `SET search_path` da transação: a conta muda outra vez, e a tela pergunta o alvo de novo.</summary>
+    [Trait("DatabaseSessionService", "RollbackAsync")]
+    [Fact(DisplayName = "OK o Rollback do PostgreSQL, que desfaz o SET da transação, muda a conta da página")]
+    public async Task Rollback_InPostgreSql_CountsAsASchemaChange()
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(EDatabaseEngine.PostgreSql);
+        _connection.ManualCommit = true;
+        async Task<int> CountAsync()
+        {
+            _connection.Outcomes.Enqueue(new QueryOutcome(new QueryPage(PedidoColumns, [["1", "aberta"]], false, 1, []), null, 1));
+
+            return (await service.ExecuteAsync(session, "SELECT ID, STATUS FROM PEDIDO", null, QueryPaging.DefaultPageSize, false, [], CancellationToken.None)).Value.Page!.SchemaChanges;
+        }
+
+        await CountAsync();
+        await service.RollbackAsync(session, CancellationToken.None);
+        var withoutASet = await CountAsync();
+        await RunAsync(service, session, "SET search_path TO outro");
+        var inTheTransaction = await CountAsync();
+
+        //Act
+        var ended = await service.RollbackAsync(session, CancellationToken.None);
+        var afterTheRollback = await CountAsync();
+
+        //Assert
+        Assert.True(ended.IsSuccess);
+        Assert.Equal((0, 1, 2), (withoutASet, inTheTransaction, afterTheRollback));
+    }
+
     /// <summary>O client de mentira em que a primeira conexão é a da sessão, e as seguintes, as abertas à parte, estão em outro lugar.</summary>
     private sealed class TwoPlacesClient(EDatabaseEngine engine, FakeConnection session, FakeConnection elsewhere) : IDatabaseClient
     {

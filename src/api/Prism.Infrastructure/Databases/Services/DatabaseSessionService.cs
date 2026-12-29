@@ -897,6 +897,10 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         session.Commands = 0;
         session.OpenedAt = null;
 
+        // RN-SQL-024: no PostgreSQL o Rollback desfaz o `SET search_path` da transação, e o nome sem esquema volta a levar à tabela de antes.
+        if (!commit && session.SchemaChanges > 0 && DialectOf(session) == ESqlDialect.PostgreSql)
+            session.SchemaChanges++;
+
         // RN-TX-016 e RN-LOG-001: a sessão, os comandos e a duração, nunca o SQL.
         if (ended.IsFailure)
         {
