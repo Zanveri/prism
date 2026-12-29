@@ -7,7 +7,7 @@ import { dataExportCopy } from "./data-export/data-export.copy";
 import { dataImportCopy } from "./data-import/data-import.copy";
 import { databaseTargetOf, routineTargetOf, schemaTargetOf, tableTargetOf, type NavNode } from "./navigator-model";
 import { replicatesCopy } from "./replicates.copy";
-import { quoteIdentifier } from "./table-sql";
+import { qualifiedTable } from "./table-sql";
 import { navigatorCopy } from "./navigator.copy";
 import type { DatabaseView, SchemaView, TableView } from "./workbench-model";
 import { workbenchCopy } from "./workbench.copy";
@@ -222,7 +222,7 @@ export function menuFor(node: NavNode, state: MenuState): MenuItem[][] {
       // aplicam, e não somem; o nome cru continua habilitado.
       const target = tableTargetOf(node);
       const disabled = target === null;
-      const qualified = target === null ? "" : `${quoteIdentifier(target.schema, state.engine)}.${quoteIdentifier(target.name, state.engine)}`;
+      const qualified = target === null ? "" : qualifiedTable(target.schema, target.name, state.engine);
 
       return [
         [

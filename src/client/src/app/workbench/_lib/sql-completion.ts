@@ -17,7 +17,7 @@ import { completionCopy as copy } from "./sql-completion.copy";
 import { uppercaseWords } from "./sql-keyword-case";
 import { analyzeAt, statementUsesSchema } from "./sql-references";
 import { nameClosings } from "./sql-statements";
-import { quoteIdentifier, quoteOpened } from "./table-sql";
+import { hasSchemas, quoteIdentifier, quoteOpened } from "./table-sql";
 
 const postgres: Engine = 1;
 const db2: Engine = 2;
@@ -154,7 +154,7 @@ export function completionNamespace(levels: readonly CachedLevel[], engine: Engi
   const table = (schema: string, item: Item, completion: Completion): SQLNamespace => ({ self: completion, children: columns.get(tableKey(schema, item.name)) ?? [] });
   const nested = (schema: string, item: Item) => table(schema, item, named({ label: item.name, type: item.view ? "interface" : "class", detail: kind(item) }, written(item.name)));
   const topLevel = (schema: string, item: Item) => {
-    const prefix = qualifyTopLevel ? `${written(schema)}.` : "";
+    const prefix = qualifyTopLevel && hasSchemas(engine) ? `${written(schema)}.` : "";
     return table(schema, item, named({ label: item.name, type: item.view ? "interface" : "class", detail: copy.inSchema(schema, kind(item)) }, prefix + written(item.name), prefix));
   };
 

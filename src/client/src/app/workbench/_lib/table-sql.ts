@@ -20,6 +20,17 @@ export function quoteIdentifier(name: string, engine: Engine | undefined): strin
 }
 
 /**
+ * O banco tem esquemas. O Firebird (9) não tem: o `PUBLIC` é só o lugar das tabelas dele na árvore, e um comando com ele na frente é recusado pelo banco
+ * (RN-TABELA-002).
+ */
+export const hasSchemas = (engine: Engine | undefined) => engine !== 9;
+
+/** A tabela ou a visão no texto de um comando (RN-TABELA-002): o esquema na frente, quando o banco tem esquemas, e o nome, os dois por `quoteIdentifier`. */
+export function qualifiedTable(schema: string, name: string, engine: Engine | undefined): string {
+  return hasSchemas(engine) ? `${quoteIdentifier(schema, engine)}.${quoteIdentifier(name, engine)}` : quoteIdentifier(name, engine);
+}
+
+/**
  * O nome com o delimitador que a pessoa já abriu no editor (RN-SQL-025), `opening`: a crase e o colchete, onde o banco também os tem. No resto, e no nome que não
  * cabe nele (o `]` entre colchetes no SQLite), é o de `quoteIdentifier`.
  */
@@ -147,7 +158,7 @@ export function sortOf(text: string, columns: readonly { name: string }[], engin
  * texto do filtro (as aspas e os comentários de cada banco), para saber se ele começa pela ordem.
  */
 export function recordsSql(engine: Engine, schema: string, name: string, filter: string): string {
-  const table = `SELECT * FROM ${quoteIdentifier(schema, engine)}.${quoteIdentifier(name, engine)}`;
+  const table = `SELECT * FROM ${qualifiedTable(schema, name, engine)}`;
   const text = conditionOf(filter);
   if (text === "") return table;
 
@@ -162,6 +173,12 @@ export function recordsSql(engine: Engine, schema: string, name: string, filter:
  */
 export function selectAllSql(engine: Engine, schema: string, name: string): string {
   return recordsSql(engine, schema, name, "");
+}
+
+/** O "Gerar SELECT" do diagrama: as colunas da caixa (ou todas) e as 100 primeiras linhas. */
+export function diagramSelectSql(engine: Engine | undefined, table: { schema: string; name: string }, columns: readonly string[] = []): string {
+  if (hasSchemas(engine)) return `SELECT ${columns.join(", ") || "*"}\nFROM ${table.schema}.${table.name}\nLIMIT 100;`;
+  return `SELECT ${columns.map((column) => quoteIdentifier(column, engine)).join(", ") || "*"}\nFROM ${quoteIdentifier(table.name, engine)}\nROWS 100;`;
 }
 
 /**

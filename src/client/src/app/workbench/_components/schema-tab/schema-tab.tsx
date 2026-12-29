@@ -7,7 +7,7 @@ import type { Connection } from "@/app/connections/_lib/connections.schema";
 import type { ShownEnvironment } from "@/app/connections/_lib/environment";
 import { type Preferences } from "@/app/settings/_lib/preferences";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
-import { Button, EngineTag, RefreshIcon, useToast } from "@/components/ui";
+import { Button, EngineTag, RefreshIcon, useToast, type Engine } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
 import { routineKindSchema, type DatabaseObject, type RoutineKind, type SchemaDiagram } from "../../_lib/database-sessions.schema";
@@ -201,6 +201,7 @@ export function SchemaDiagramBody({
   initial,
   onViewChange,
   preferences,
+  engine,
 }: {
   schema: string;
   database?: string;
@@ -213,6 +214,7 @@ export function SchemaDiagramBody({
   initial?: DiagramMemory;
   onViewChange?: (view: DiagramMemory) => void;
   preferences?: Preferences;
+  engine?: Engine;
 }) {
   const layout = useMemo(() => layoutSchemaDiagram(schema, diagram, { columnsMode }), [schema, diagram, columnsMode]);
 
@@ -243,6 +245,7 @@ export function SchemaDiagramBody({
       initial={initial}
       onViewChange={onViewChange}
       preferences={preferences}
+      engine={engine}
       columnsMode={columnsMode}
       onColumnsModeChange={onColumnsModeChange}
       showIncomingNotice={false}
@@ -330,6 +333,7 @@ function SchemaDiagramView({
   visible,
   onOpenTable,
   refreshSlot,
+  engine,
 }: {
   tabId: string;
   connectionId: string;
@@ -338,6 +342,7 @@ function SchemaDiagramView({
   visible: boolean;
   onOpenTable: (ref: TableRef) => void;
   refreshSlot?: RefreshSlot;
+  engine?: Engine;
 }) {
   const queryClient = useQueryClient();
   const { preferences } = usePreferences();
@@ -382,6 +387,7 @@ function SchemaDiagramView({
       initial={recall(tabId, "diagram")}
       onViewChange={rememberView}
       preferences={preferences}
+      engine={engine}
     />
   );
 }
@@ -467,6 +473,7 @@ export const SchemaTabPanel = memo(function SchemaTabPanel({
             visible={visible}
             onOpenTable={(ref) => onOpenTable(tab.connectionId, { ...ref, ...inDatabase(tab.database) })}
             refreshSlot={refreshSlot}
+            engine={connection?.engine}
           />
         ) : null}
       </div>

@@ -60,14 +60,15 @@ public static class ExportSql
     }
 
     /// <summary>
-    /// A tabela ou a visão pelo navegador: todas as linhas, só das colunas marcadas, na ordem dada, com os nomes entre aspas duplas e a aspa de dentro
-    /// dobrada, como nos Registros (RN-TABELA-002): `SELECT "id", "cliente" FROM "estoque"."pedido"`, sem filtro nem ordem.
+    /// A tabela ou a visão pelo navegador: todas as linhas, só das colunas marcadas, na ordem dada, com os nomes escritos como cada banco os lê, os mesmos dos
+    /// Registros (RN-TABELA-002): `SELECT "id", "cliente" FROM "estoque"."pedido"`, sem filtro nem ordem.
     /// </summary>
-    public static string Table(string schema, string table, IEnumerable<string> columns)
-        => $"SELECT {string.Join(", ", columns.Select(Quote))} FROM {Quote(schema)}.{Quote(table)}";
+    public static string Table(string schema, string table, IEnumerable<string> columns, EDatabaseEngine engine)
+    {
+        var dialect = ReadOnlySql.DialectOf(engine);
 
-    private static string Quote(string name)
-        => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+        return $"SELECT {string.Join(", ", columns.Select(column => EditPlanner.Quote(column, dialect)))} FROM {EditPlanner.TableName(schema, table, dialect)}";
+    }
 }
 
 /// <summary>A recusa do comando da exportação: o tipo e o motivo, que vai para o detalhe (no `NotRead`, o motivo da RN-PROT-005, "um DELETE não é leitura").</summary>

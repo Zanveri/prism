@@ -1478,6 +1478,10 @@ depende de uma parte da API que ainda não existe, a tela não desenha um contro
   ClickHouse a barra invertida de dentro do nome vai dobrada, e no BigQuery a crase vai com uma barra na frente. Nos valores do
   filtro, no ClickHouse, no BigQuery e no Databricks, a aspa e a barra invertida também vão com uma barra na frente. *Alterada a
   pedido do dono em 2026-12-24.*
+  O Firebird não tem esquemas: o `PUBLIC` é só o lugar das tabelas dele na árvore, e o banco recusa um comando com ele na
+  frente. Nada do que o Prism escreve o leva: os Registros, o "Salvar" e o "Ver SQL", o "Gerar SQL" (também com "Nomes
+  completos"), a exportação, a cópia e a importação, o DDL da tabela, o "Copiar nome", o diagrama e as sugestões do editor.
+  *Corrigida em 2026-12-29, na revisão da seção 47: o nome da tabela no Firebird.*
 - **RN-TABELA-003.** Estrutura: colunas (nome, tipo, nulo, padrão e chave; RN-CAT-012), chaves estrangeiras
   (nome, colunas, tabela e colunas referenciadas) e índices (nome, colunas, único), pelas três
   consultas de catálogo que a API já tem. O DDL da tabela fica para depois. No Informix, também os

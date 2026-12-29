@@ -36,12 +36,12 @@ internal static partial class ExportText
             ? $"`{name.Replace("`", "``", StringComparison.Ordinal)}`"
             : QuoteIdentifier(name);
 
-    /// <summary>A tabela de destino: o esquema e a tabela entre aspas; sem esquema (vazio, ou "Omitir o esquema"), só a tabela (`qualifiedTable` da tela).</summary>
+    /// <summary>A tabela de destino: o esquema e a tabela entre aspas; sem esquema (vazio, "Omitir o esquema", ou o Firebird, que não tem esquemas), só a tabela (`qualifiedTable` da tela).</summary>
     public static string QualifiedTable(string? schema, string table)
         => string.IsNullOrEmpty(schema) ? QuoteIdentifier(table) : $"{QuoteIdentifier(schema)}.{QuoteIdentifier(table)}";
 
     public static string QualifiedTable(EDatabaseEngine engine, string? schema, string table)
-        => string.IsNullOrEmpty(schema) ? QuoteIdentifier(engine, table) : $"{QuoteIdentifier(engine, schema)}.{QuoteIdentifier(engine, table)}";
+        => string.IsNullOrEmpty(schema) || engine == EDatabaseEngine.Firebird ? QuoteIdentifier(engine, table) : $"{QuoteIdentifier(engine, schema)}.{QuoteIdentifier(engine, table)}";
 
     /// <summary>
     /// O literal de uma linha só, o do campo de filtro (`sqlLiteral` da tela), ou nulo. Nulo com qualquer caractere de controle (abaixo de U+0020, e o DEL).

@@ -45,6 +45,13 @@ internal static class SqlDialectExtensions
         => dialect is ESqlDialect.MySql or ESqlDialect.BigQuery or ESqlDialect.Databricks;
 
     /// <summary>
+    /// RN-TABELA-002: o banco tem esquemas, e o nome de uma tabela leva o dela. O Firebird não tem: o `PUBLIC` que o navegador mostra é só o lugar das tabelas na
+    /// árvore, e um comando com ele na frente é recusado pelo banco.
+    /// </summary>
+    public static bool HasSchemas(this ESqlDialect dialect)
+        => dialect != ESqlDialect.Firebird;
+
+    /// <summary>
     /// RN-EDIT-003: os dois nomes são o mesmo. No SQLite, no DuckDB e no SQL Server a caixa não conta, nem entre aspas, e o nome fica guardado como foi escrito:
     /// quem compara o comando com o catálogo tem de ignorá-la. Os dois primeiros só igualam as letras do ASCII. No SQL Server quem diz é a collation do banco, e a que
     /// diferencia a caixa aceita dois nomes que só mudam nela: a grafia exata vale antes, e entre duas parecidas não se escolhe.

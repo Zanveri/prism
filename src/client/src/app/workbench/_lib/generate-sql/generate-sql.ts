@@ -2,7 +2,7 @@ import type { Engine } from "@/components/ui/engine-tag";
 
 import { binaryDigitsOf, binaryLiteral, scriptLiteral } from "../grid-export/script-literal";
 import type { QueryColumn } from "../query.schema";
-import { quoteIdentifier } from "../table-sql";
+import { qualifiedTable, quoteIdentifier } from "../table-sql";
 import { generateSqlCopy } from "./generate-sql.copy";
 
 /**
@@ -102,7 +102,7 @@ const comment = (text: string) => `-- ${text}`;
  * tabela de outro (RN-EDIT-024) vai na frente nos dois casos: sem ele, o comando iria para a tabela de mesmo nome do banco da sessão.
  */
 export function tableName(table: SqlTable, qualified: boolean, engine?: Engine): string {
-  const name = qualified && table.schema !== "" ? `${quoteIdentifier(table.schema, engine)}.${quoteIdentifier(table.name, engine)}` : quoteIdentifier(table.name, engine);
+  const name = qualified && table.schema !== "" ? qualifiedTable(table.schema, table.name, engine) : quoteIdentifier(table.name, engine);
   return table.database === undefined ? name : `${table.database}:${name}`;
 }
 
