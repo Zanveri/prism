@@ -18,7 +18,7 @@ namespace Prism.IntegrationTesting.Infrastructure.Drivers;
 /// a tentativa chegar à rede: a recusa é a da porta fechada, e não a de um assembly que falta.
 /// </summary>
 [TestFixture]
-public sealed class RealDriversTests
+public sealed partial class RealDriversTests
 {
     private const string ServerPassword = "senha-que-nao-chega-a-lugar-nenhum";
 

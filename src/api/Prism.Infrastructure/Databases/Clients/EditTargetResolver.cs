@@ -64,6 +64,8 @@ internal static class EditTargetResolver
                 EditTableKind.MaterializedView => Texts.Get("MaterializedViewReason", name),
                 EditTableKind.Foreign => Texts.Get("ForeignTableReason", name),
                 EditTableKind.Elsewhere => Texts.Get("ElsewhereReason", name),
+                // A do banco anexado, que se lê com o nome dele na frente: é uma tabela, mas o nome de duas partes que o Prism escreve é o do banco atual.
+                _ when catalog is null && dialect == ESqlDialect.DuckDb => Texts.Get("NotInTheDatabaseReason", name),
                 _ => Texts.Get("NotATableReason", name)
             };
 
