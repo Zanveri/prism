@@ -37,6 +37,8 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
             CREATE TABLE {_owner}.{Table("pedido")} (id INTEGER NOT NULL PRIMARY KEY, situacao VARCHAR(20), numero SERIAL) WITH REPLCHECK;
             INSERT INTO {_owner}.{Table("pedido")} VALUES (7, 'do outro', 0);
             CREATE TABLE {_owner}.{Table("la")} (id INTEGER NOT NULL PRIMARY KEY);
+            CREATE TABLE {_owner}.{Table("gemea")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20));
+            INSERT INTO {_owner}.{Table("gemea")} VALUES (1, 'do outro');
             CREATE TABLE {_owner}.{Table("alheia")} (codigo INTEGER NOT NULL PRIMARY KEY);
             CREATE PRIVATE SYNONYM a_{_owner}.{Table("beta")} FOR {_owner}.{Table("alheia")};
             CREATE SYNONYM {_owner}.{Table("beta")} FOR {_owner}.{Table("pedido")};
@@ -54,6 +56,8 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
         await RunAsync([
             $"CREATE TABLE {_owner}.{Table("pedido")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20))",
             $"INSERT INTO {_owner}.{Table("pedido")} VALUES (1, 'aberta')",
+            $"CREATE TABLE {_owner}.{Table("gemea")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20))",
+            $"INSERT INTO {_owner}.{Table("gemea")} VALUES (1, 'daqui')",
             $"CREATE TABLE {_owner}.{Table("replcheck")} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20)) WITH REPLCHECK",
             $"CREATE UNIQUE INDEX {_owner}.ix_{Table("replcheck")} ON {_owner}.{Table("replcheck")} (id, ifx_replcheck)",
             $"CREATE TABLE {_owner}.{Table("erkey")} (id INTEGER, status VARCHAR(20)) WITH ERKEY",
@@ -77,7 +81,7 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
 
     protected override async Task DropAsync()
     {
-        await RunAsync([.. new[] { "sins", "sinf", "sinv", "sinp", "sin", $"a_{_owner}.beta", $"z_{_owner}.beta", "beta", $"a_{_owner}.gama", "gama" }.Select(name => $"DROP SYNONYM {Table(name)}"), $"DROP VIEW {_owner}.{Table("resumo")}", .. HiddenTables.Concat(["pedido", "alheia"]).Select(table => $"DROP TABLE {_owner}.{Table(table)}")]);
+        await RunAsync([.. new[] { "sins", "sinf", "sinv", "sinp", "sin", $"a_{_owner}.beta", $"z_{_owner}.beta", "beta", $"a_{_owner}.gama", "gama" }.Select(name => $"DROP SYNONYM {Table(name)}"), $"DROP VIEW {_owner}.{Table("resumo")}", .. HiddenTables.Concat(["pedido", "alheia", "gemea"]).Select(table => $"DROP TABLE {_owner}.{Table(table)}")]);
         await InformixSingleton.RunScriptAsync($"DATABASE sysmaster;\nDROP DATABASE {Other};\nDROP DATABASE {Ansi};\nDROP DATABASE {Keyword};", new Dictionary<string, byte[]>());
     }
 
@@ -198,6 +202,80 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
         Assert.That((mine.Tables[0].Schema, string.Join(',', BaseColumns(mine))), Is.EqualTo((Settings.UserName, "id,status")));
         Assert.That((elsewhere.Tables[0].Database, elsewhere.Tables[0].Schema, string.Join(',', BaseColumns(elsewhere))), Is.EqualTo((Other, _owner, "id,situacao,numero")));
         Assert.That((ofSomeoneElse.Tables[0].Schema, string.Join(',', BaseColumns(ofSomeoneElse))), Is.EqualTo(($"a_{_owner}", "codigo")));
+    }
+
+    /// <summary>
+    /// RN-SQL-024: o `DATABASE` e o `CREATE DATABASE`, que entra no banco que cria, trocam o banco da sessão, e o outro tem uma tabela de mesmo dono, mesmo
+    /// nome, mesmas colunas e mesma chave: o "Salvar" do resultado guardado gravaria nela. Recusa, também com o dono escrito, e nenhuma das duas muda; o
+    /// resultado lido depois da troca edita a do banco novo.
+    /// </summary>
+    [Test]
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Edits_OfAKeptResult_AreRefusedAfterTheDatabaseChanges(bool creates)
+    {
+        var session = await OpenSessionAsync();
+        var (twin, created) = ($"{_owner}.{Table("gemea")}", $"nova_{_suffix}");
+        EditChange[] change = [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "gravada")])];
+        Assert.That((await KnownTargetAsync(session, $"SELECT * FROM {twin}")).Tables[0].Editable, Is.True);
+        var kept = (await ReadAsync(session, $"SELECT * FROM {twin}")).ResultID!.Value;
+
+        if (creates)
+        {
+            await ReadAsync(session, $"CREATE DATABASE {created} WITH LOG", kept);
+            await ReadAsync(session, $"CREATE TABLE {twin} (id INTEGER NOT NULL PRIMARY KEY, status VARCHAR(20))", kept);
+            await ReadAsync(session, $"INSERT INTO {twin} VALUES (1, 'da nova')", kept);
+        }
+        else
+        {
+            await ReadAsync(session, $"DATABASE {Other}", kept);
+        }
+
+        var target = await Service.GetEditTargetAsync(session, kept, null, CancellationToken.None);
+        var saved = await Service.ApplyEditsAsync(session, kept, change, CancellationToken.None);
+        var current = await ReadAsync(session, $"SELECT * FROM {twin}");
+        var there = Value(await Service.ApplyEditsAsync(session, current.ResultID!.Value, change, CancellationToken.None));
+        var written = (await ReadAsync(session, $"SELECT status FROM {twin}")).Rows[0][0];
+        await ReadAsync(session, $"UPDATE {twin} SET status = 'do outro'");
+        await Service.CloseAsync(session);
+        if (creates)
+            await InformixSingleton.RunScriptAsync($"DATABASE sysmaster;\nDROP DATABASE {created};", new Dictionary<string, byte[]>());
+
+        var here = (await ReadAsync(await OpenSessionAsync(), $"SELECT status FROM {twin}")).Rows[0][0];
+        Assert.That((target.IsFailure, saved.IsFailure), Is.EqualTo((true, true)));
+        Assert.That((target.Error.Kind, saved.Error.Kind), Is.EqualTo((EDatabaseFailure.ResultChanged, EDatabaseFailure.ResultChanged)));
+        Assert.That(saved.Error.Message, Does.Contain("pode ter trocado o banco atual da sessão"));
+        Assert.That(current.Rows[0][1], Is.EqualTo(creates ? "da nova" : "do outro"));
+        Assert.That((there, written, here), Is.EqualTo((1, "gravada", "daqui")));
+    }
+
+    /// <summary>
+    /// RN-SQL-024: o resultado atual também muda de banco sem outro comando: o nível de isolamento novo abre outra ligação, que volta ao banco da conexão, e o
+    /// plano de um `DATABASE` o executa. O "Salvar" dele recusa, e nenhuma das duas tabelas muda.
+    /// </summary>
+    [Test]
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Edits_OfTheCurrentResult_AreRefusedAfterPrismItselfChangesTheDatabase(bool isolation)
+    {
+        var session = await OpenSessionAsync();
+        var twin = $"{_owner}.{Table("gemea")}";
+        if (isolation)
+            await ReadAsync(session, $"DATABASE {Other}");
+
+        var current = await ReadAsync(session, $"SELECT * FROM {twin}");
+        if (isolation)
+            Assert.That((await Service.SetIsolationLevelAsync(session, IsolationLevels.RepeatableRead, CancellationToken.None)).IsSuccess, Is.True);
+        else
+            await Service.ExplainAsync(session, $"DATABASE {Other}", new ExplainOptions(), readOnly: false, [], CancellationToken.None);
+
+        var saved = await Service.ApplyEditsAsync(session, current.ResultID!.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "gravada")])], CancellationToken.None);
+
+        var fresh = await OpenSessionAsync();
+        var (here, there) = ((await ReadAsync(fresh, $"SELECT status FROM {twin}")).Rows[0][0], (await ReadAsync(fresh, $"SELECT status FROM {Other}:{twin}")).Rows[0][0]);
+        Assert.That(current.Rows[0][1], Is.EqualTo(isolation ? "do outro" : "daqui"));
+        Assert.That((here, there), Is.EqualTo(("daqui", "do outro")));
+        Assert.That(saved.IsFailure && saved.Error.Kind == EDatabaseFailure.ResultChanged, Is.True, saved.IsFailure ? saved.Error.Message : null);
     }
 
     /// <summary>
