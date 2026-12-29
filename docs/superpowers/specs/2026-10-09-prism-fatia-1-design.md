@@ -13865,8 +13865,9 @@ retorno, os parâmetros e o código. Fica de fora: executar a rotina, gerar a ch
     reconecta.
 - **RN-ROTINA-007.** O que a aba faz.
   - "Copiar código" leva o código inteiro, e avisa.
-  - "Abrir numa aba de consulta" abre uma consulta nova na mesma conexão e no mesmo banco, com o código. Nada é executado. O
-    código inteiro selecionado é um comando só (RN-SQL-001), e volta ao banco como saiu; no Oracle, o package são dois
+  - "Abrir numa aba de consulta" abre uma consulta nova na mesma conexão e no mesmo banco, com o código já
+    selecionado. Nada é executado. O corpo tem `;`, e sem a seleção o Ctrl+Enter mandaria só o começo dele (RN-SQL-002), que
+    alguns bancos gravam por cima da rotina boa. O código inteiro selecionado é um comando só (RN-SQL-001), e volta ao banco como saiu; no Oracle, o package são dois
     comandos, separados pela linha com `/`, e vão pelo "Executar script". *Corrigida em 2026-12-29, na revisão da seção 47:
     no SQL Server, no Oracle, no Firebird e no MariaDB o código era recusado como mais de um comando, ou chegava ao Oracle
     sem o `;` do fim, que deixava a rotina inválida.*

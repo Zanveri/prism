@@ -27,7 +27,7 @@ import { executionTitle, reusableExecution } from "./execution-tab";
 import { getScript, scriptsQuery } from "./scripts.service";
 import { cancelQuery } from "./query.service";
 import { focusedElement, tabFocus } from "./tab-focus";
-import { forgetExcept, rememberTransferred } from "./tab-memory";
+import { forgetExcept, remember, rememberTransferred } from "./tab-memory";
 import { moveTab, shiftTab } from "./tab-order";
 import { withConnection } from "./tab-connection";
 import { withDatabase } from "./tab-database";
@@ -52,9 +52,9 @@ type WorkbenchState = {
   activeTabId: string | null;
   /**
    * Abre uma aba de consulta; com `sql`, o editor já nasce com esse texto (nada é executado); com `database`, na sessão desse outro banco do servidor
-   * (RN-ARVORE-006); com `title`, com esse nome no lugar do "consulta-N.sql" (RN-ARQUIVO-002).
+   * (RN-ARVORE-006); com `title`, com esse nome no lugar do "consulta-N.sql" (RN-ARQUIVO-002); com `selected`, com o texto todo selecionado (RN-ROTINA-007).
    */
-  openQueryTab: (connectionId: string | null, sql?: string, database?: string, title?: string) => void;
+  openQueryTab: (connectionId: string | null, sql?: string, database?: string, title?: string, selected?: boolean) => void;
   /** Abre a aba de uma tabela, ou volta para a que já está aberta; com `view`, já na vista pedida (RN-TABELA-001); com `database`, a tabela é desse outro banco do servidor. */
   openTableTab: (connectionId: string, table: { schema: string; name: string; view?: TableView; database?: string }) => void;
   setTableView: (tabId: string, view: TableView) => void;
@@ -452,8 +452,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   // RN-ABAS-016 e RN-CONFIG-010: a aba de consulta nova nasce no lugar da preferência, lida na hora (mudar a preferência não muda as abas abertas).
   const openQueryTab = useCallback(
-    (connectionId: string | null, sql = "", database?: string, title?: string) =>
-      addTab({ id: crypto.randomUUID(), title: title ?? `consulta-${nextNumber.current++}.sql`, connectionId, ...inDatabase(database), sessionId: null, sql, resultPlace: newTabPlace(resultPlacePreference(queryClient)) }),
+    (connectionId: string | null, sql = "", database?: string, title?: string, selected = false) => {
+      const id = crypto.randomUUID();
+      // O editor lê a seleção ao nascer. O fim dela é o começo do texto, que é o que fica à vista.
+      if (selected) remember(id, "selection", { anchor: sql.length, head: 0 });
+      addTab({ id, title: title ?? `consulta-${nextNumber.current++}.sql`, connectionId, ...inDatabase(database), sessionId: null, sql, resultPlace: newTabPlace(resultPlacePreference(queryClient)) });
+    },
     [addTab, queryClient],
   );
 

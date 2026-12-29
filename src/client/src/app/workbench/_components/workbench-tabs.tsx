@@ -146,8 +146,10 @@ export function WorkbenchTabs({ empty }: { empty?: ReactNode } = {}) {
   const handleOpenRoutine = useCallback((connectionId: string, routine: RoutineTarget & { database?: string }) => latestOpenRoutine.current(connectionId, routine), []);
   // RN-REPL-008: o replicate clicado na Estrutura de uma tabela, na aba do banco dela.
   const handleOpenReplicate = useCallback((connectionId: string, target: { name: string; database?: string; replicate: string }) => latestOpenDatabase.current(connectionId, { ...target, view: "replicates" }), []);
-  // RN-GRADE-018 e RN-ROTINA-007: o "Abrir numa aba de consulta" do "Gerar SQL", nos Registros e no resultado, e o da aba de uma rotina.
+  // RN-GRADE-018: o "Abrir numa aba de consulta" do "Gerar SQL", nos Registros e no resultado.
   const handleOpenQuery = useCallback((connectionId: string | null, sql: string, database?: string) => latestOpenQuery.current(connectionId, sql, database), []);
+  // RN-ROTINA-007: o corpo tem `;`, e sem seleção o Ctrl+Enter mandaria só até o primeiro (RN-SQL-002), gravando a rotina cortada por cima da boa.
+  const handleOpenRoutineCode = useCallback((connectionId: string, code: string, database?: string) => latestOpenQuery.current(connectionId, code, database, undefined, true), []);
   const handleSwitchDatabase = useCallback((tabId: string, database: string | undefined) => latestSwitchDatabase.current(tabId, database), []);
   const handleSwitchConnection = useCallback((tabId: string, connectionId: string) => latestSwitchConnection.current(tabId, connectionId), []);
 
@@ -727,7 +729,7 @@ export function WorkbenchTabs({ empty }: { empty?: ReactNode } = {}) {
                   ) : isDatabaseTab(tab) ? (
                     <DatabaseTabPanel tab={tab} databaseTarget={tab.databaseTarget} connection={connectionOf(tab.connectionId)} environment={environmentOf(tab.connectionId)} visible={selected && onScreen} disconnected={disconnected.has(tab.connectionId)} onView={setDatabaseView} onOpenSchema={handleOpenSchema} onOpenTable={handleOpenTable} />
                   ) : isRoutineTab(tab) ? (
-                    <RoutineTabPanel tab={tab} routineTarget={tab.routineTarget} connection={connectionOf(tab.connectionId)} environment={environmentOf(tab.connectionId)} visible={selected && onScreen} disconnected={disconnected.has(tab.connectionId)} onOpenQuery={handleOpenQuery} />
+                    <RoutineTabPanel tab={tab} routineTarget={tab.routineTarget} connection={connectionOf(tab.connectionId)} environment={environmentOf(tab.connectionId)} visible={selected && onScreen} disconnected={disconnected.has(tab.connectionId)} onOpenQuery={handleOpenRoutineCode} />
                   ) : (
                     <QueryTabPanel
                       tab={tab}

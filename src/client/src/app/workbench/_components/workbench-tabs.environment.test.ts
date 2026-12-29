@@ -221,7 +221,7 @@ describe("a aba de tabela recebe o ambiente, com a cor, que desce até os Regist
 });
 
 describe("a aba de uma rotina (RN-ROTINA-005 e 007)", () => {
-  it("tem o painel dela, com o ambiente da conexão, e o Abrir numa aba de consulta abre uma consulta nova, sem executar", () => {
+  it("tem o painel dela, com o ambiente da conexão, e o Abrir numa aba de consulta abre uma consulta nova, com o código selecionado e sem executar", () => {
     const openQueryTab = vi.fn();
     Object.assign(rt.workbench, { openQueryTab });
     const routine: QueryTab = { ...queryTab("r", "c1"), database: "vendas", routineTarget: { schema: "loja", name: "calcula", kind: "function", identifier: "16402", signature: "(integer)" } };
@@ -231,6 +231,6 @@ describe("a aba de uma rotina (RN-ROTINA-005 e 007)", () => {
     expect(panel[0].props).toMatchObject({ tab: routine, routineTarget: routine.routineTarget, environment: { name: "Produção", color: "#FF8A7A" }, visible: true, disconnected: false });
 
     (panel[0].props.onOpenQuery as (...args: unknown[]) => void)("c1", "CREATE …", "vendas");
-    expect(openQueryTab).toHaveBeenCalledExactlyOnceWith("c1", "CREATE …", "vendas");
+    expect(openQueryTab).toHaveBeenCalledExactlyOnceWith("c1", "CREATE …", "vendas", undefined, true);
   });
 });
