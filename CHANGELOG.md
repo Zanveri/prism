@@ -6,6 +6,14 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 
 ## Não lançado
 
+## [0.10.1] - 2026-12-29
+
+A 0.10.1 tem as mesmas funcionalidades da 0.10.0, que saiu só para Windows e Linux. Nesses dois sistemas, nada muda no uso.
+
+### Corrigido
+
+- **Pacotes de macOS:** a 0.10.0 saiu sem eles porque o GitHub não tinha máquina de macOS livre. O pacote de Intel passou a ser gerado em outra máquina, com fila própria.
+
 ## [0.10.0] - 2026-12-29
 
 A 0.10.0 mostra o código e os parâmetros das procedures e das funções, os replicates do Informix, e conserta o "Gerar SQL", que não funcionava em várias tabelas do Informix.
