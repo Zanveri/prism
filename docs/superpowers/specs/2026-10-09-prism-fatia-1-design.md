@@ -2677,7 +2677,8 @@ até lá, o que depende delas está a provar.
   Cada **tabela do `FROM`** é uma tabela que se edita quando: é uma tabela, e não uma visão, visão materializada ou tabela
   estrangeira; é do banco da sessão, e não escrita com outro na frente (RN-EDIT-024) nem com `ONLY`; aparece uma vez só no
   `FROM` (a mesma tabela duas vezes, ou duas tabelas de mesmo nome em esquemas diferentes, ficam só leitura); tem uma chave — chave primária, ou restrição única, ou índice único sem condição e só de colunas, com todas
-  as colunas não nulas; e **essa chave está inteira no resultado**, como colunas daquela tabela (com qualquer apelido).
+  as colunas não nulas; e **essa chave está inteira no resultado**, como colunas daquela tabela (com qualquer apelido). A `INTEGER PRIMARY KEY`
+  sozinha do SQLite é o próprio número da linha e nunca é nula, embora o catálogo não o diga: serve de chave.
 
   Uma **coluna** do resultado é editável quando vem de uma tabela que se edita, e não é: calculada no comando (expressão,
   função, constante); gerada sempre pelo banco (identidade "sempre", coluna calculada da tabela; RN-CAT-001); binária; de um
@@ -2693,12 +2694,14 @@ até lá, o que depende delas está a provar.
   "agrupamento", "SELECT ... FOR UPDATE", "subconsulta ou WITH no FROM", "o comando gravou e devolveu linhas", "o Prism não
   conseguiu saber de onde vêm as colunas", "a conexão é somente leitura"), sabidos sem consultar o banco; os de tabela e de coluna na faixa da grade quando a
   pessoa tenta editar e na dica do cabeçalho da coluna ("<tabela> é uma visão", "<tabela> aparece mais de uma vez no
-  comando", "<tabela> não é uma tabela", "<tabela> foi escrita com o banco na frente: para editar, abra-a na conexão desse
+  comando", "<tabela> não é uma tabela", "<tabela> é uma tabela temporária da sessão" e "<tabela> não foi achada no banco atual da sessão" (DuckDB),
+  "<tabela> foi escrita com o banco na frente: para editar, abra-a na conexão desse
   banco", "<tabela> foi lida com ONLY, sem as linhas das subtabelas: para editar, tire o ONLY", "a chave de <tabela> não está inteira no resultado: faltam <colunas>", "<tabela> não tem chave primária nem chave
   única de colunas não nulas", "coluna calculada", "gerada pelo banco", "coluna da chave numa junção", "o Prism ainda não
   edita este tipo neste banco"). *Alterada a pedido do dono em 2026-10-16 (seção 33): entrou "Duplicar linha", e "Linha nova"
   passou a se chamar "Adicionar linha".* *Alterada a pedido do dono em 2026-12-28 (seção 47): entraram a tabela de outro banco do Informix e o `ONLY`,
-  e a chave única com uma coluna oculta do Informix não conta como chave (RN-EDIT-025).*
+  e a chave única com uma coluna oculta do Informix não conta como chave (RN-EDIT-025).* *Corrigida em 2026-12-29, na revisão da seção 47: a
+  `INTEGER PRIMARY KEY` do SQLite serve de chave, e o DuckDB diz por que a tabela temporária e a de outro banco não se editam.*
 - **RN-EDIT-003.** **De onde vem cada coluna.** No **PostgreSQL**, o próprio banco diz, na resposta do comando, de que tabela e
   de que coluna vem cada coluna do resultado (e que ela é calculada, quando não vem de nenhuma); o Prism só guarda isso, e
   descobre os nomes, a chave e o tipo de cada tabela no catálogo (RN-EDIT-010). A leitura do texto do comando entra só para as
@@ -2720,10 +2723,23 @@ até lá, o que depende delas está a provar.
     depois da leitura: o que pode trocar o esquema atual (`SET`, `CALL`, `EXECUTE` e, no Informix, `DATABASE`), executado
     depois dela, tranca a edição da tabela sem esquema (RN-SQL-024).
 
+  Nos **outros bancos** vale a mesma leitura do texto, com o que cada um tem de seu:
+  - no SQLite, no DuckDB e no SQL Server a tabela, o esquema, o apelido e a coluna se comparam com o catálogo sem diferenciar maiúsculas de
+    minúsculas (nos dois primeiros, só as letras sem acento), também entre aspas, e o alvo leva a grafia do catálogo. A grafia exata vale antes; no SQL
+    Server de collation que diferencia a caixa, com mais de um nome parecido e nenhum exato, não se escolhe, e fica só leitura;
+  - no SQLite, a tabela sem esquema é a temporária, a da `main` ou a do primeiro arquivo anexado (`ATTACH`) que a tem, nessa ordem, como o banco a
+    procura; a escrita com o nome do arquivo é a dele. As três se editam, no arquivo em que estão;
+  - no DuckDB, a tabela sem esquema é a do primeiro esquema do caminho de busca que a tem, no banco atual, e a escrita com o esquema é a dele, no banco
+    atual. A temporária cobre a de mesmo nome, também a escrita com `main`, e não se edita; a de outro banco anexado e a do caminho de busca que passa por
+    mais de um banco também não;
+  - no SQLite e no DuckDB, depois de um comando que muda o que os nomes dizem nesta sessão (RN-SQL-024), quem procura a tabela é a própria sessão
+    (RN-EDIT-010), porque nenhuma outra conexão vê a tabela temporária, o arquivo anexado nem o banco usado.
+
   Um sinônimo ou apelido de tabela no `FROM` tem as colunas e a chave da tabela por trás dele (RN-EDIT-026), que o "Gerar SQL"
   usa, e continua só leitura ("não é uma tabela"). *Alterada a pedido do dono em 2026-10-16 (seção 33): entrou a tabela sem esquema nas abas do
   script que se editam.* *Alterada a pedido do dono em 2026-12-28 (seção 47): entraram o banco na frente, o dono entre aspas simples, os parênteses, o `ONLY`, as
-  colunas ocultas e o sinônimo.*
+  colunas ocultas e o sinônimo.* *Corrigida em 2026-12-29, na revisão da seção 47: os nomes no SQLite, no DuckDB e no SQL Server se comparam sem a caixa, e a
+  tabela temporária, a de um arquivo anexado e a do esquema e do banco atuais deixam de ser confundidas com a de mesmo nome da `main`.*
 - **RN-EDIT-004.** **Pendências** (dois passos: "Salvar" e, no Commit manual, Commit). Editar, definir nulo, criar
   linha, duplicar linha e excluir linha não vão ao banco: ficam pendentes na tela e destacados — a célula alterada
   mostra o valor lido riscado ao lado do novo (como no canvas), a linha nova (também a duplicada, RN-EDIT-016) é marcada
@@ -2816,7 +2832,10 @@ até lá, o que depende delas está a provar.
   sql` numa conexão somente leitura, que não serve à edição (RN-GRADE-006). *Alterada a pedido do dono em
   2026-10-17 (seção 37): entraram o "Gerar SQL" e o "Copiar como".* O sinônimo pede mais uma leitura do catálogo por
   passo da cadeia (RN-EDIT-026), e a tabela de outro banco do Informix é lida no catálogo dele, na mesma consulta
-  (RN-EDIT-024). *Alterada a pedido do dono em 2026-12-28 (seção 47): o sinônimo e a tabela de outro banco.*
+  (RN-EDIT-024). *Alterada a pedido do dono em 2026-12-28 (seção 47): o sinônimo e a tabela de outro banco.* No SQLite e no DuckDB, que rodam no próprio
+  processo, a sessão que já executou um comando que muda o que os nomes dizem nela (RN-SQL-024) procura as tabelas do `FROM` no catálogo dela mesma, logo
+  antes de executar cada consulta, e o alvo sai daí. *Corrigida em 2026-12-29, na revisão da seção 47: a consulta do catálogo na própria sessão do SQLite e do
+  DuckDB.*
 - **RN-EDIT-011.** **Concorrência:** o "Salvar" altera pela chave, sem conferir se outra pessoa mudou a linha depois da leitura,
   como o DBeaver. No Commit manual a linha alterada fica travada pelo banco até o Commit ou o Rollback. A alteração da
   coluna inteira confere só quantas linhas o comando devolve (RN-EDIT-021), e não os valores. *Alterada a pedido do
@@ -4751,6 +4770,13 @@ de scripts (seção 9). O cofre passa ao formato 4 (RN-SCRIPT-011).
   - *Alterada a pedido do dono em 2026-10-19 (seção 38): a sessão guarda também o texto do comando de cada resultado,
     e a rota da contagem da coluna inteira (`edits/count`) segue as mesmas recusas.*
   - *Alterada a pedido do dono em 2026-10-20 (seção 41): o texto guardado leva os parâmetros das variáveis.*
+  - No SQLite, no DuckDB e no SQL Server também a tabela escrita com o esquema pode passar a ser outra. No SQLite e no DuckDB contam, além dos comandos de
+    cima, os que começam por `ATTACH`, `DETACH`, `USE` ou `RESET`, o `PRAGMA` do esquema ou do caminho de busca, e o `CREATE`, o `ALTER` e o `DROP` de algo
+    temporário; no SQL Server, o `USE` em qualquer ponto do comando. Depois de um deles, o guardado deixa de se editar com o esquema escrito ou não, com o
+    detalhe "Um comando executado depois deste resultado (como um ATTACH ou um USE) pode ter trocado o que <tabela> quer dizer nesta sessão, e ela pode ser
+    outra tabela agora. Nada foi gravado; execute o comando de novo." Ficam de fora, no SQLite, a escrita com `main` ou com `temp`, que são sempre os da
+    sessão, e, no SQL Server, um `SET`, um `CALL` ou um `EXECUTE`, que só trancam a sem esquema. *Corrigida em 2026-12-29, na revisão da seção 47: a tabela com
+    o esquema escrito no SQLite, no DuckDB e no SQL Server.*
 
 ### Pastas de scripts
 
@@ -13710,7 +13736,9 @@ só o Informix tem, e o sinônimo. As três primeiras deixavam o resultado intei
 - **RN-EDIT-026.** O sinônimo e o apelido de tabela.
   - O sinônimo do Informix, do Oracle e do SQL Server e o apelido (`ALIAS`) do Db2 trazem, no alvo, as colunas e a chave da
     tabela por trás deles. O sinônimo de um sinônimo é seguido até oito passos; o que volta a um nome já visto para ali. No
-    Informix e no SQL Server ele pode levar a uma tabela de outro banco, e as colunas vêm do catálogo de lá.
+    Informix e no SQL Server ele pode levar a uma tabela de outro banco, e as colunas vêm do catálogo de lá. No Oracle, vale o do esquema atual e, sem
+    ele, o público; o que passa por um link (`DB_LINK`) não é seguido, e o público de mesmo nome não toma o lugar dele. *Corrigida em 2026-12-29, na revisão
+    da seção 47: o sinônimo do Oracle que passa por um link.*
   - O "Gerar SQL" escreve o `SELECT`, o `INSERT`, o `UPDATE` e o `DELETE` com o nome do SINÔNIMO, como a pessoa consultou, e a
     condição pela chave da tabela por trás dele. O "CREATE" continua desabilitado ("<nome> não é uma tabela: o Prism só monta o
     DDL de tabelas").
