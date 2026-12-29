@@ -440,7 +440,9 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
   022), que entrou pela seção 31 (pedido do dono em 2026-10-15; antes ficava para a entrega 2), e o aviso da seleção com
   mais de um comando o aponta, com o atalho.
   Um bloco com `;` no corpo (procedimento, função, gatilho, bloco composto) conta como um
-  comando só. No Db2 e no Informix a API repete a conferência e responde 422
+  comando só, em qualquer das formas em que o banco o escreve: `CREATE PROC`, `CREATE OR ALTER` e `ALTER` no SQL Server,
+  `CREATE [OR REPLACE] PACKAGE` no Oracle e no MariaDB, `CREATE OR ALTER`, `RECREATE` e `ALTER` no Firebird. *Corrigida em
+  2026-12-29, na revisão da seção 47: essas formas contavam como vários comandos.* No Db2 e no Informix a API repete a conferência e responde 422
   `MULTIPLE_STATEMENTS_NOT_SUPPORTED`, porque o driver da IBM executaria os comandos um a um
   sem parar no erro.
   Uma declaração de variável (`let`, `const` e a reatribuição, seção 41) é um item como um comando: com o cursor
@@ -457,6 +459,8 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
   declaração termina o comando, e o leitor da tela passou a conhecer o `E'…'`.*
   Cada banco é lido com as regras de texto, nome e comentário dele, as da tabela da RN-PROT-005, na tela e na API; o destaque, o
   autocompletar e o "Formatar SQL" seguem as mesmas. *Alterada a pedido do dono em 2026-12-24.*
+  No Oracle, a linha só com `/` termina o bloco PL/SQL e não vai ao banco, e o `;` do fim do bloco vai, porque faz parte dele.
+  *Corrigida em 2026-12-29, na revisão da seção 47: o `;` do fim era tirado, e o banco guardava a rotina com erro.*
 - **RN-SQL-003.** Qualquer comando SQL é aceito e enviado como está ao banco, sem ser dividido
   nem reescrito. Se o banco não aceita mais de um comando por envio, a recusa é a dele. A
   exceção são os comandos de controle de transação (`BEGIN`, `START TRANSACTION`, `COMMIT`,
@@ -13730,9 +13734,13 @@ retorno, os parâmetros e o código. Fica de fora: executar a rotina, gerar a ch
     assinatura são os tipos dos parâmetros entre parênteses, como o banco os usa para separar duas rotinas de mesmo nome. O
     identificador é o do banco: o `oid` no PostgreSQL, o nome específico no Db2, o `procid` no Informix. No DuckDB só há o
     identificador, porque uma macro de valor e uma de tabela podem ter o mesmo nome. Nos outros bancos o nome e o tipo bastam,
-    e os dois são nulos.
+    e os dois são nulos. No Db2 a assinatura muito comprida sai encurtada: o nome de tipo que passa de 62 bytes acaba em `...`,
+    e depois de 60 parâmetros vem quantos faltam (`, ... +5`). Os parâmetros da aba continuam inteiros. *Corrigida em
+    2026-12-29, na revisão da seção 47: a assinatura comprida demais derrubava a lista inteira do Db2.*
   - O que entra na lista: as rotinas do usuário. A de dentro de um package é dele, e não aparece sozinha. No Db2 ficam de fora
-    as de um módulo. No ClickHouse as funções valem no servidor inteiro e não têm banco: aparecem no banco da conexão.
+    as de um módulo. No ClickHouse as funções valem no servidor inteiro e não têm banco: aparecem no banco da conexão. Antes
+    da versão 21.11 ele não conta quais funções são do usuário, e a lista vem vazia. *Corrigida em 2026-12-29, na revisão da
+    seção 47: a árvore inteira falhava no ClickHouse de antes da 22.9.*
   - `GET api/user/database-sessions/{id}/schemas/{schema}/routines/{routine}?kind=&identifier=` devolve uma rotina, pela
     sessão, esperando a vez como o resto do catálogo. Só lê, e vale também na conexão somente leitura.
   - O tipo que não é um dos três dá 422 `ROUTINE_KIND_INVALID`. A que não existe dá 404 `ROUTINE_NOT_FOUND`. Entre várias de
@@ -13741,9 +13749,13 @@ retorno, os parâmetros e o código. Fica de fora: executar a rotina, gerar a ch
 - **RN-ROTINA-002.** O código (`definition`) é o comando de criação inteiro, sem corte.
   - PostgreSQL: o do `pg_get_functiondef`. A função de agregação, que ele recusa, sai num `CREATE AGGREGATE` montado do
     catálogo, e `definitionNote` é `assembled`.
-  - Db2, Informix, MySQL, MariaDB e SQL Server: o texto que o banco guarda, com as linhas e os espaços dele.
+  - Db2, Informix, MySQL, MariaDB e SQL Server: o texto que o banco guarda, com as linhas e os espaços dele. No Informix em
+    UTF-8, o banco completa com espaços o pedaço em que uma palavra com acento não coube, e o Prism os tira; as frases do
+    `DOCUMENT` vêm uma por linha. *Corrigida em 2026-12-29, na revisão da seção 47: o código do Informix em UTF-8 vinha com
+    espaços a mais, até no meio de um texto.*
   - Oracle: o `ALL_SOURCE`, com `CREATE OR REPLACE` na frente. O package é a especificação e o corpo, separados por `/`.
-  - MariaDB, no package: a especificação e o corpo, um depois do outro.
+  - MariaDB, no package: a especificação e o corpo, um depois do outro. A procedure ou a função com o mesmo nome de um package
+    mostra o código dela. *Corrigida em 2026-12-29, na revisão da seção 47: ela mostrava o do package.*
   - ClickHouse: o `CREATE FUNCTION` que o servidor guarda.
   - Firebird: o banco guarda só o corpo. O Prism monta o `CREATE OR ALTER` com os parâmetros, os tipos e os padrões do
     catálogo, e `definitionNote` é `assembled`.
@@ -13788,7 +13800,11 @@ retorno, os parâmetros e o código. Fica de fora: executar a rotina, gerar a ch
     reconecta.
 - **RN-ROTINA-007.** O que a aba faz.
   - "Copiar código" leva o código inteiro, e avisa.
-  - "Abrir numa aba de consulta" abre uma consulta nova na mesma conexão e no mesmo banco, com o código. Nada é executado.
+  - "Abrir numa aba de consulta" abre uma consulta nova na mesma conexão e no mesmo banco, com o código. Nada é executado. O
+    código inteiro selecionado é um comando só (RN-SQL-001), e volta ao banco como saiu; no Oracle, o package são dois
+    comandos, separados pela linha com `/`, e vão pelo "Executar script". *Corrigida em 2026-12-29, na revisão da seção 47:
+    no SQL Server, no Oracle, no Firebird e no MariaDB o código era recusado como mais de um comando, ou chegava ao Oracle
+    sem o `;` do fim, que deixava a rotina inválida.*
   - "Atualizar" (F5) busca de novo a rotina, e só ela. O "Atualizar" da aba do esquema a busca também.
   - Se a rotina de agora tem outra assinatura, a aba avisa: "A rotina mudou no banco depois que esta aba abriu. Agora ela é
     (...)."

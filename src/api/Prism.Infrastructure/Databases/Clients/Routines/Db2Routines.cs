@@ -11,46 +11,54 @@ namespace Prism.Infrastructure.Databases.Clients.Routines;
 /// </summary>
 internal sealed partial class Db2Routines : RoutineCatalog
 {
-    /// <summary>Mais parâmetros do que isso, e a assinatura da lista termina em reticências: o `LISTAGG` recusa um texto com mais de 4.000 bytes, e a lista inteira com ele.</summary>
+    /// <summary>
+    /// Mais parâmetros do que isso, e a assinatura termina em reticências e em quantos faltam (`+10`), que ainda separam duas sobrecargas: a do Db2 em procedures é pelo
+    /// número deles. O tipo com o nome maior que isso (o do usuário, com o esquema) também é cortado. O `LISTAGG` recusa um texto com mais de 4.000 bytes, e a lista
+    /// inteira com ele.
+    /// </summary>
     private const int SignatureParameters = 60;
+    private const int SignatureTypeBytes = 62;
 
     /// <summary>O tipo sem o tamanho: é assim que o Db2 separa as sobrecargas. O tipo que não é do banco sai com o esquema.</summary>
     private const string TypeName = "CASE WHEN SYSCAT.ROUTINEPARMS.TYPESCHEMA = 'SYSIBM' THEN SYSCAT.ROUTINEPARMS.TYPENAME ELSE RTRIM(SYSCAT.ROUTINEPARMS.TYPESCHEMA) || '.' || SYSCAT.ROUTINEPARMS.TYPENAME END";
 
-    public static string Signature => $@"'(' || COALESCE((SELECT LISTAGG({TypeName}, ', ') WITHIN GROUP (ORDER BY SYSCAT.ROUTINEPARMS.ORDINAL)
-                                                            FROM SYSCAT.ROUTINEPARMS
-                                                           WHERE SYSCAT.ROUTINEPARMS.ROUTINESCHEMA = SYSCAT.ROUTINES.ROUTINESCHEMA
-                                                             AND SYSCAT.ROUTINEPARMS.SPECIFICNAME = SYSCAT.ROUTINES.SPECIFICNAME
-                                                             AND SYSCAT.ROUTINEPARMS.ROUTINEMODULENAME IS NULL
-                                                             AND SYSCAT.ROUTINEPARMS.ROWTYPE IN ('P', 'O', 'B')
-                                                             AND SYSCAT.ROUTINEPARMS.ORDINAL <= {SignatureParameters}), '')
-                                                || CASE WHEN SYSCAT.ROUTINES.PARM_COUNT > {SignatureParameters} THEN ', ...' ELSE '' END || ')'";
+    private static string ShortTypeName => $"CASE WHEN LENGTH({TypeName}) > {SignatureTypeBytes} THEN LEFT({TypeName}, {SignatureTypeBytes - 3}) || '...' ELSE {TypeName} END";
+
+    /// <summary>Os tipos dos parâmetros da rotina, do que o <see cref="ParametersJoin"/> trouxe: a consulta agrupa pelas colunas da rotina.</summary>
+    public static string Signature => $@"'(' || COALESCE(LISTAGG(CASE WHEN SYSCAT.ROUTINEPARMS.ROWTYPE <> 'C' THEN {ShortTypeName} END, ', ') WITHIN GROUP (ORDER BY SYSCAT.ROUTINEPARMS.ORDINAL), '')
+                                                || CASE WHEN SYSCAT.ROUTINES.PARM_COUNT > {SignatureParameters} THEN ', ... +' || (SYSCAT.ROUTINES.PARM_COUNT - {SignatureParameters}) ELSE '' END || ')'";
+
+    /// <summary>
+    /// Os parâmetros e o retorno (`C`, na posição zero) numa junção só, e não numa subconsulta por rotina: a visão `SYSCAT.ROUTINEPARMS` chama, a cada leitura, uma
+    /// função que monta os parâmetros das rotinas internas do Db2, uns 8 ms por rotina da lista.
+    /// </summary>
+    public static string ParametersJoin => $@"LEFT JOIN SYSCAT.ROUTINEPARMS ON SYSCAT.ROUTINEPARMS.ROUTINESCHEMA = SYSCAT.ROUTINES.ROUTINESCHEMA
+                                                                           AND SYSCAT.ROUTINEPARMS.SPECIFICNAME = SYSCAT.ROUTINES.SPECIFICNAME
+                                                                           AND SYSCAT.ROUTINEPARMS.ROUTINEMODULENAME IS NULL
+                                                                           AND (SYSCAT.ROUTINEPARMS.ROWTYPE IN ('P', 'O', 'B') AND SYSCAT.ROUTINEPARMS.ORDINAL <= {SignatureParameters}
+                                                                                OR SYSCAT.ROUTINEPARMS.ROWTYPE = 'C' AND SYSCAT.ROUTINEPARMS.ORDINAL = 0)";
 
     private static string ParameterType => $@"CASE WHEN SYSCAT.ROUTINEPARMS.TYPESCHEMA = 'SYSIBM' THEN {Db2Connection.TypeSql("SYSCAT.ROUTINEPARMS")} || CASE WHEN SYSCAT.ROUTINEPARMS.CODEPAGE = 0 AND SYSCAT.ROUTINEPARMS.TYPENAME IN ('CHARACTER', 'VARCHAR') THEN ' FOR BIT DATA' ELSE '' END
                                                   ELSE {TypeName}
                                               END";
 
     public override RoutineQuery? Heads(RoutineTarget target)
-        => target.Kind == RoutineKind.Package ? null : new($@"SELECT SPECIFICNAME AS key,
-                                                                     SPECIFICNAME AS identifier,
+        => target.Kind == RoutineKind.Package ? null : new($@"SELECT SYSCAT.ROUTINES.SPECIFICNAME AS key,
+                                                                     SYSCAT.ROUTINES.SPECIFICNAME AS identifier,
                                                                      {Signature} AS signature,
-                                                                     NULLIF(RTRIM(LANGUAGE), '') AS language,
-                                                                     CASE FUNCTIONTYPE WHEN 'T' THEN 'TABLE' WHEN 'R' THEN 'ROW'
-                                                                                       ELSE (SELECT {ParameterType}
-                                                                                               FROM SYSCAT.ROUTINEPARMS
-                                                                                              WHERE SYSCAT.ROUTINEPARMS.ROUTINESCHEMA = SYSCAT.ROUTINES.ROUTINESCHEMA
-                                                                                                AND SYSCAT.ROUTINEPARMS.SPECIFICNAME = SYSCAT.ROUTINES.SPECIFICNAME
-                                                                                                AND SYSCAT.ROUTINEPARMS.ROUTINEMODULENAME IS NULL
-                                                                                                AND SYSCAT.ROUTINEPARMS.ORDINAL = 0
-                                                                                                AND SYSCAT.ROUTINEPARMS.ROWTYPE = 'C') END AS returns,
-                                                                     REMARKS AS comment,
-                                                                     RTRIM(CASE WHEN ORIGIN = 'E' THEN '{RoutineDefinitionMissing.External}' ELSE '{RoutineDefinitionMissing.NotStored}' END) AS missing
+                                                                     NULLIF(RTRIM(SYSCAT.ROUTINES.LANGUAGE), '') AS language,
+                                                                     CASE SYSCAT.ROUTINES.FUNCTIONTYPE WHEN 'T' THEN 'TABLE' WHEN 'R' THEN 'ROW'
+                                                                                                       ELSE MAX(CASE WHEN SYSCAT.ROUTINEPARMS.ROWTYPE = 'C' THEN {ParameterType} END) END AS returns,
+                                                                     SYSCAT.ROUTINES.REMARKS AS comment,
+                                                                     RTRIM(CASE WHEN SYSCAT.ROUTINES.ORIGIN = 'E' THEN '{RoutineDefinitionMissing.External}' ELSE '{RoutineDefinitionMissing.NotStored}' END) AS missing
                                                                 FROM SYSCAT.ROUTINES
-                                                               WHERE ROUTINESCHEMA = ?
-                                                                 AND ROUTINENAME = ?
-                                                                 AND ROUTINETYPE = '{(target.Kind == RoutineKind.Procedure ? 'P' : 'F')}'
-                                                                 AND ROUTINEMODULENAME IS NULL
-                                                               ORDER BY SPECIFICNAME", target.Schema, target.Name);
+                                                                {ParametersJoin}
+                                                               WHERE SYSCAT.ROUTINES.ROUTINESCHEMA = ?
+                                                                 AND SYSCAT.ROUTINES.ROUTINENAME = ?
+                                                                 AND SYSCAT.ROUTINES.ROUTINETYPE = '{(target.Kind == RoutineKind.Procedure ? 'P' : 'F')}'
+                                                                 AND SYSCAT.ROUTINES.ROUTINEMODULENAME IS NULL
+                                                               GROUP BY SYSCAT.ROUTINES.SPECIFICNAME, SYSCAT.ROUTINES.PARM_COUNT, SYSCAT.ROUTINES.LANGUAGE, SYSCAT.ROUTINES.FUNCTIONTYPE, SYSCAT.ROUTINES.REMARKS, SYSCAT.ROUTINES.ORIGIN
+                                                               ORDER BY SYSCAT.ROUTINES.SPECIFICNAME", target.Schema, target.Name);
 
     /// <summary>`R` é a coluna de uma função de tabela; o `C` da posição zero é o retorno, que a resposta já diz.</summary>
     public override RoutineQuery Parameters(RoutineTarget target, RoutineHead head)

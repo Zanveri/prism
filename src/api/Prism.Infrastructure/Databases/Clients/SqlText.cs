@@ -428,7 +428,7 @@ internal static class SqlText
             // A segunda leitura só difere no Db2, o único em que o driver divide o envio.
             var sent = Statement(sql, dialect);
 
-            return !(StartsABlock(sent, dialect, asTheDriver: false) && StartsABlock(sent, dialect, asTheDriver: true))
+            return HasMoreAfterTheOracleBlock(sql, dialect) || !(StartsABlock(sent, dialect, asTheDriver: false) && StartsABlock(sent, dialect, asTheDriver: true))
                 && (HasSemicolonBesideAStatement(sent, dialect, asTheDriver: false) || HasSemicolonBesideAStatement(sent, dialect, asTheDriver: true));
         }
 
@@ -492,7 +492,50 @@ internal static class SqlText
         // achar o fim do bloco.
         return words is ["CREATE", "PROCEDURE" or "FUNCTION" or "TRIGGER"]
             || (dialect.HasBlocks() && words is ["BEGIN", ..])
-            || (header is ["ALTER", "MODULE", ..] && header.Zip(header.Skip(1)).Any(pair => pair is ("ADD" or "PUBLISH", "PROCEDURE" or "FUNCTION")));
+            || (header is ["ALTER", "MODULE", ..] && header.Zip(header.Skip(1)).Any(pair => pair is ("ADD" or "PUBLISH", "PROCEDURE" or "FUNCTION")))
+            || StartsARoutineOf(header, dialect);
+    }
+
+    /// <summary>
+    /// As outras formas de cada banco para começar uma rotina, que são as do código que a aba dela mostra (RN-ROTINA-007) e as de quem o altera. O `ALTER TRIGGER` do
+    /// Firebird costuma só ligar e desligar o gatilho num script, e nele o `;` separa.
+    /// </summary>
+    private static bool StartsARoutineOf(string[] header, ESqlDialect dialect)
+        => dialect switch
+        {
+            ESqlDialect.SqlServer => header is ["CREATE", "PROC", ..]
+                or ["CREATE", "OR", "ALTER", "PROC" or "PROCEDURE" or "FUNCTION" or "TRIGGER", ..]
+                or ["ALTER", "PROC" or "PROCEDURE" or "FUNCTION" or "TRIGGER", ..],
+            ESqlDialect.Oracle => header is ["CREATE", "PACKAGE", ..] or ["CREATE", "OR", "REPLACE", "PACKAGE", ..],
+            ESqlDialect.Firebird => header is ["CREATE", "PACKAGE", ..]
+                or ["CREATE", "OR", "ALTER", "PROCEDURE" or "FUNCTION" or "TRIGGER" or "PACKAGE", ..]
+                or ["RECREATE", "PROCEDURE" or "FUNCTION" or "TRIGGER" or "PACKAGE", ..]
+                or ["ALTER", "PROCEDURE" or "FUNCTION" or "PACKAGE", ..],
+            _ => false
+        };
+
+    /// <summary>
+    /// O texto é um bloco do Oracle que acaba numa linha só com uma barra, e depois dela vem outro comando? O banco tomaria a barra e o resto por parte do bloco: a rotina
+    /// ficaria gravada, inválida, no lugar da que funcionava.
+    /// </summary>
+    private static bool HasMoreAfterTheOracleBlock(string sql, ESqlDialect dialect)
+        => IsOracleBlock(sql, dialect)
+            && Tokens(sql, dialect).SkipWhile(token => !EndsTheOracleBlock(sql, token.Token, token.Start)).Any(token => token.Token is not ("/" or ";"));
+
+    /// <summary>O texto, sem os `;` soltos da frente, começa por um bloco do Oracle?</summary>
+    private static bool IsOracleBlock(string sql, ESqlDialect dialect)
+        => dialect == ESqlDialect.Oracle && StartsABlock(sql[Tokens(sql, dialect).SkipWhile(token => token.Token == ";").FirstOrDefault().Start..], dialect, asTheDriver: false);
+
+    /// <summary>A barra que é o único caractere da linha dela. Num bloco do Oracle ela o acaba, como num script, e não vai ao banco.</summary>
+    private static bool EndsTheOracleBlock(string sql, string token, int start)
+    {
+        if (token != "/")
+            return false;
+
+        var line = sql.LastIndexOf('\n', start) + 1;
+        var end = sql.IndexOf('\n', start);
+
+        return sql.AsSpan(line, (end < 0 ? sql.Length : end) - line).Trim().Length == 1;
     }
 
     /// <summary>
@@ -506,48 +549,149 @@ internal static class SqlText
         return tokens.Contains(";") && tokens.Any(token => token != ";");
     }
 
+    /// <summary>
+    /// No MySQL e no MariaDB a rotina, o gatilho, o evento e o package são um comando só até o fim do corpo (<see cref="MySqlBody"/>), e depois dele o `;` volta a separar.
+    /// </summary>
     private static bool HasSeveralMySqlStatements(string sql)
     {
-        var list = Tokens(sql, ESqlDialect.MySql).Select(token => token.Token).SkipWhile(token => token == ";").ToArray();
-        if (list.Length == 0)
-            return false;
-
-        var header = list.TakeWhile(token => token != ";").ToArray();
-        var isRoutine = header.Length >= 2 && header[0] == "CREATE" && header.Skip(1).Any(token => token is "PROCEDURE" or "FUNCTION" or "TRIGGER" or "EVENT");
-        var depth = 0;
-        var afterSemicolon = false;
+        var body = new MySqlBody();
         var started = false;
-        var previous = string.Empty;
+        var afterSemicolon = false;
 
-        foreach (var token in list)
+        foreach (var (token, _, _) in Tokens(sql, ESqlDialect.MySql).SkipWhile(token => token.Token == ";"))
         {
             if (token == ";")
-            {
-                if (depth == 0)
-                    afterSemicolon = started;
-
-                previous = token;
-                continue;
-            }
-
-            if (afterSemicolon)
+                afterSemicolon |= started && !body.IsOpen;
+            else if (afterSemicolon)
                 return true;
 
             started = true;
-            if (isRoutine)
-            {
-                if (token == "BEGIN" && previous != "END")
-                    depth++;
-                else if (token is "CASE" or "IF" or "LOOP" or "REPEAT" or "WHILE" && depth > 0 && previous != "END")
-                    depth++;
-                else if (token == "END" && depth > 0)
-                    depth--;
-            }
-
-            previous = token;
+            body.Next(token);
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// O corpo de um `CREATE [DEFINER=...] PROCEDURE|FUNCTION|TRIGGER|EVENT`, com a profundidade do `BEGIN` e dos comandos que têm `END` (`CASE`, `IF`, `LOOP`,
+    /// `REPEAT`, `WHILE` e `FOR`) até o `END` correspondente (igual ao `mysqlBody` da tela). No `sql_mode=ORACLE` do MariaDB há declarações com `;` entre o `AS` (ou o
+    /// `IS`) e o `BEGIN`, o `WHILE` e o `FOR` acabam no `END LOOP`, e o package vai do `AS` dele até o `END`: o `BEGIN` que não é de uma rotina dele é o do bloco que o
+    /// inicia, sem `END` próprio.
+    /// </summary>
+    private sealed class MySqlBody
+    {
+        private string _first = string.Empty;
+        private string _kind = string.Empty;
+        private string _previous = string.Empty;
+        private bool _mayBePackage = true;
+
+        /// <summary>Entre o nome da rotina e o corpo dela.</summary>
+        private bool _header;
+
+        /// <summary>A função com o `RETURNS`, que a do `sql_mode=ORACLE` escreve `RETURN`.</summary>
+        private bool _standard;
+
+        private bool _oracleMode;
+
+        /// <summary>Nas declarações da rotina do `sql_mode=ORACLE`, entre o `AS` e o `BEGIN`.</summary>
+        private bool _declaring;
+
+        /// <summary>No começo de uma rotina de dentro do package.</summary>
+        private bool _unit;
+
+        private int _depth;
+        private int _parentheses;
+
+        /// <summary>Um `;` agora é do corpo, e não separa?</summary>
+        public bool IsOpen => _depth > 0 || _declaring;
+
+        /// <summary>Lê o próximo pedaço do texto, em maiúsculas.</summary>
+        public void Next(string token)
+        {
+            if (token == "(")
+                _parentheses++;
+            else if (token == ")")
+                _parentheses--;
+            else if (token == ";")
+                _unit = false;
+            else
+                Read(token);
+
+            _previous = token;
+        }
+
+        private void Read(string token)
+        {
+            if (_first.Length == 0)
+                _first = token;
+
+            if (_first != "CREATE")
+                return;
+
+            if (_kind.Length == 0)
+            {
+                if (token is "PROCEDURE" or "FUNCTION" or "TRIGGER" or "EVENT" || (token == "PACKAGE" && _mayBePackage))
+                {
+                    _kind = token;
+                    _header = token is "PROCEDURE" or "FUNCTION";
+                    _oracleMode = token == "PACKAGE";
+                }
+
+                _mayBePackage = _mayBePackage && (token is "CREATE" or "OR" or "REPLACE" or "DEFINER" or "CURRENT_USER" or "CURRENT_ROLE" or "=" or "@" || _previous is "=" or "@");
+                return;
+            }
+
+            var declares = token is "AS" or "IS";
+            var starts = StartsACommand(_previous);
+            if (_kind == "PACKAGE")
+            {
+                if (_depth == 0 && declares)
+                    _depth = 1;
+                else if (_depth == 1 && !_declaring)
+                {
+                    _declaring = _unit && declares;
+                    _unit = (_unit && !declares) || token is "PROCEDURE" or "FUNCTION";
+                }
+            }
+            else if (_header && _parentheses == 0)
+            {
+                if (token == "RETURNS")
+                    _standard = true;
+                else if (declares && !_standard)
+                    _oracleMode = _declaring = true;
+
+                starts |= StartsABody(token) && (token != "RETURN" || _standard) && (token != "SET" || _previous != "CHARACTER");
+                _header = !_declaring && !starts;
+            }
+
+            Count(token, starts);
+        }
+
+        private void Count(string token, bool starts)
+        {
+            if (token == "END")
+                _depth = Math.Max(_depth - 1, 0);
+            else if (_previous == "END")
+                return;
+            else if (token == "BEGIN")
+            {
+                if (_kind != "PACKAGE" || _declaring || _depth != 1)
+                    _depth++;
+
+                _declaring = false;
+            }
+            else if (token is "CASE" or "LOOP" || (starts && (token is "IF" or "REPEAT" || (!_oracleMode && token is "WHILE" or "FOR"))))
+                _depth++;
+        }
+
+        /// <summary>As palavras que começam o corpo de uma rotina sem `BEGIN`: depois delas o `AS` e o `IS` são outra coisa (`SELECT 1 AS x`, `RETURN a IS NULL`).</summary>
+        private static bool StartsABody(string token)
+            => token is "BEGIN" or "SELECT" or "INSERT" or "REPLACE" or "UPDATE" or "DELETE" or "WITH" or "VALUES" or "CREATE" or "ALTER" or "SET" or "DO" or "CALL" or "EXPLAIN" or "RETURN"
+                or "IF" or "CASE" or "WHILE" or "REPEAT" or "LOOP" or "FOR";
+
+        /// <summary>Depois do que um comando do corpo começa: ali o `IF` é o que tem `END IF`, e não a função `IF(…)` nem o `DROP TABLE IF EXISTS`.</summary>
+        private static bool StartsACommand(string previous)
+            => previous is ";" or ":" or "BEGIN" or "THEN" or "ELSE" or "DO" or "LOOP" or "REPEAT" or "ROW" or "FOUND" or "SQLEXCEPTION" or "SQLWARNING";
     }
 
     /// <summary>
@@ -557,15 +701,24 @@ internal static class SqlText
     /// fica: no Db2 o do fim pode ser uma orientação ao otimizador. Sem comando nenhum, o texto volta como veio, e quem responde é o
     /// banco. Os `;` são os que o banco vê fora de comentário; o que o driver do Db2 vê a mais, dentro de um comentário aninhado,
     /// fica no texto, e é a <see cref="HasSeveralStatements"/> que recusa o envio.
+    ///
+    /// No bloco do Oracle o `;` do fim é dele, e vai: sem ele o banco recusa o bloco solto e grava a rotina inválida. O que vem da linha só com uma barra em diante, não.
     /// </summary>
     public static string Statement(string sql, ESqlDialect dialect)
     {
         var start = 0;
         var end = sql.Length;
         var started = false;
+        var oracleBlock = IsOracleBlock(sql, dialect);
 
         foreach (var (token, tokenStart, tokenEnd) in Tokens(sql, dialect))
         {
+            if (oracleBlock && EndsTheOracleBlock(sql, token, tokenStart))
+            {
+                end = Math.Min(end, tokenStart);
+                break;
+            }
+
             if (token != ";")
             {
                 started = true;
@@ -574,7 +727,7 @@ internal static class SqlText
             else if (!started)
                 start = tokenEnd;
             else if (end == sql.Length)
-                end = tokenStart;
+                end = oracleBlock ? tokenEnd : tokenStart;
         }
 
         return started ? sql[start..end] : sql;

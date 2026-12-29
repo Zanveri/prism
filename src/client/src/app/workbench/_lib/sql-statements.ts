@@ -76,8 +76,10 @@ type Dialect = {
   wideSpaces: boolean;
   /** O que cada banco entende por bloco com `;` no corpo (RN-SQL-001). */
   body: () => Body;
-  /** O `BEGIN` abre um bloco que vai até o fim do texto (`db2Body`): para a linha em branco (RN-SQL-018), também quando ele não é a primeira palavra do comando. */
+  /** O `BEGIN` abre um bloco que vai até o fim do texto (`routineBody`): para a linha em branco (RN-SQL-018), também quando ele não é a primeira palavra do comando. */
   beginBlock: boolean;
+  /** Dentro de um bloco, a linha só com uma barra o acaba, e não faz parte dele nem do comando seguinte (Oracle). Fora de um bloco ela é uma divisão. */
+  slashEndsBlock: boolean;
 };
 
 /** O Db2, que é também o que os outros têm em comum: `'...'` e `"..."` com a aspa dobrada, e o `--` até a quebra de linha. */
@@ -107,9 +109,13 @@ const db2Dialect: Dialect = {
   quotePrefixes: [],
   parameterArguments: false,
   wideSpaces: false,
-  body: db2Body,
+  body: routineBody(/^(?:begin|create (?:or replace )?(?:procedure|function|trigger))$/),
   beginBlock: true,
+  slashEndsBlock: false,
 };
+
+/** Os bancos em que o `BEGIN` só abre a transação, e o `;` depois dele separa (DuckDB e ClickHouse). */
+const createRoutine = /^create (?:or replace )?(?:procedure|function|trigger)$/;
 
 const postgres: Dialect = { ...db2Dialect, carriageReturnEndsComment: true, dollarQuotes: "tag", escapePrefixes: ["e"], body: standardBody, beginBlock: false };
 
@@ -134,13 +140,26 @@ const dialects: Record<Engine, Dialect> = {
   5: mysqlDialect,
   6: mysqlDialect,
   // SQL Server.
-  7: { ...db2Dialect, carriageReturnEndsComment: true, exponentTakesDash: true, currencySigns: true, bracketIdentifiers: "doubled" },
+  7: {
+    ...db2Dialect,
+    carriageReturnEndsComment: true,
+    exponentTakesDash: true,
+    currencySigns: true,
+    bracketIdentifiers: "doubled",
+    body: routineBody(/^(?:begin|(?:create (?:or alter )?|alter )(?:proc|procedure|function|trigger))$/),
+  },
   // Oracle.
-  8: { ...db2Dialect, nestedComments: false, quotePrefixes: ["q", "nq"] },
-  // Firebird.
-  9: { ...db2Dialect, nestedComments: false, carriageReturnEndsComment: true, quotePrefixes: ["q"] },
+  8: { ...db2Dialect, nestedComments: false, quotePrefixes: ["q", "nq"], body: routineBody(/^(?:begin|create (?:or replace )?(?:procedure|function|trigger|package))$/), slashEndsBlock: true },
+  // Firebird: o `ALTER TRIGGER` de um script costuma só ligar e desligar o gatilho, e nele o `;` separa.
+  9: {
+    ...db2Dialect,
+    nestedComments: false,
+    carriageReturnEndsComment: true,
+    quotePrefixes: ["q"],
+    body: routineBody(/^(?:begin|(?:create (?:or alter )?|recreate )(?:procedure|function|trigger|package)|alter (?:procedure|function|package))$/),
+  },
   // DuckDB: o leitor dele nasceu do leitor do PostgreSQL.
-  10: { ...postgres, body: routineBody },
+  10: { ...postgres, body: routineBody(createRoutine) },
   // ClickHouse.
   11: {
     ...db2Dialect,
@@ -150,7 +169,7 @@ const dialects: Record<Engine, Dialect> = {
     backtickIdentifiers: true,
     curlyQuotes: true,
     backslashQuotes: "'\"`",
-    body: routineBody,
+    body: routineBody(createRoutine),
     beginBlock: false,
   },
   // BigQuery.
@@ -613,22 +632,26 @@ type Region = { start: number; end: number; kind: "declaration" | "reassignment"
 /**
  * O texto como o leitor o vê, nas opções dadas: sem declarações, o próprio texto e as linhas em branco de `blankLineCuts`, como sempre. Com elas, o texto com cada
  * declaração trocada por um `;` seguido de espaços (do mesmo tamanho: as posições não mudam), que termina o comando de cima como a pessoa terminaria, e o `//` do
- * começo da linha como comentário.
+ * começo da linha como comentário. No Oracle a linha só com uma barra acaba o bloco (`slashEndsBlock`), com linha em branco ligada ou não.
  */
 function viewOf(sql: string, dialect: Dialect, { blankLines = false, declarations }: StatementOptions): { text: string; dialect: Dialect; cuts: number[]; regions: Region[] } {
-  if (declarations === undefined) return { text: sql, dialect, cuts: blankLines ? blankLineCuts(sql, dialect) : [], regions: [] };
+  if (declarations === undefined && !dialect.slashEndsBlock) return { text: sql, dialect, cuts: blankLines ? blankLineCuts(sql, dialect) : [], regions: [] };
 
-  const slashed: Dialect = { ...dialect, slashComments: true };
-  const { cuts, regions } = itemCuts(sql, slashed, declarations, blankLines);
-  if (regions.length === 0) return { text: sql, dialect: slashed, cuts, regions };
+  const slashed: Dialect = declarations === undefined ? dialect : { ...dialect, slashComments: true };
+  const { cuts, slashes, regions } = itemCuts(sql, slashed, declarations, blankLines);
+
+  // A barra que acaba um bloco do Oracle sai do texto, e o corte dela já está em `cuts`.
+  let read = sql;
+  for (const slash of slashes) read = `${read.slice(0, slash)} ${read.slice(slash + 1)}`;
+  if (regions.length === 0) return { text: read, dialect: slashed, cuts, regions };
 
   const pieces: string[] = [];
   let from = 0;
   for (const region of regions) {
-    pieces.push(sql.slice(from, region.start), ";", " ".repeat(region.end - region.start - 1));
+    pieces.push(read.slice(from, region.start), ";", " ".repeat(region.end - region.start - 1));
     from = region.end;
   }
-  pieces.push(sql.slice(from));
+  pieces.push(read.slice(from));
   return { text: pieces.join(""), dialect: slashed, cuts, regions };
 }
 
@@ -732,26 +755,24 @@ const beforeKind = new Set([";", "or", "replace", "dba"]);
 const isRoutine = (kind: string | undefined) => kind === "procedure" || kind === "function";
 
 /**
- * Db2: o texto que começa por `CREATE [OR REPLACE] PROCEDURE|FUNCTION|TRIGGER`, ou por `BEGIN`, é um comando só até o fim do
- * texto. O driver da IBM manda inteiro o que começa assim, e o banco recusa, sem executar nada, o que vier depois do fim do bloco.
+ * O texto cujas primeiras palavras são as de `opening` é um comando só até o fim. No Db2 o driver da IBM manda inteiro o que começa assim, e o banco recusa, sem
+ * executar nada, o que vier depois do fim do bloco; os do driver gerenciado seguem a mesma conta, cada um com as palavras dele. No SQL Server o que vem depois já é do
+ * corpo.
  */
-function db2Body(): Body {
-  return routineBody(true);
-}
+function routineBody(opening: RegExp): () => Body {
+  return () => {
+    const words: string[] = [];
+    let block = false;
 
-/** O corpo do `CREATE [OR REPLACE] PROCEDURE|FUNCTION|TRIGGER`, do Db2 e dos bancos em que o `BEGIN` só abre a transação, e o `;` depois dele separa (DuckDB e ClickHouse). */
-function routineBody(begin = false): Body {
-  const words: string[] = [];
-  let block = false;
-
-  return {
-    next({ text }) {
-      if (block || words.length === 2 || beforeKind.has(text)) return;
-      words.push(text);
-      block = (begin && words[0] === "begin") || (words[0] === "create" && (isRoutine(words[1]) || words[1] === "trigger"));
-    },
-    open: () => block,
-    extra: () => 0,
+    return {
+      next({ text }) {
+        if (block || words.length === 4 || text === ";") return;
+        words.push(text);
+        block = opening.test(words.join(" "));
+      },
+      open: () => block,
+      extra: () => 0,
+    };
   };
 }
 
@@ -825,38 +846,86 @@ function standardBody(): Body {
   };
 }
 
+/** O que pode vir entre o `CREATE` e o `PACKAGE` do MariaDB, além da conta do `DEFINER`. */
+const beforePackage = new Set(["create", "or", "replace", "definer", "current_user", "current_role"]);
+
+/** As palavras que começam o corpo de uma rotina do MySQL sem `BEGIN`: depois delas o `AS` e o `IS` são outra coisa (`SELECT 1 AS x`, `RETURN a IS NULL`). */
+const mysqlBodyStart = new Set([
+  ...["begin", "select", "insert", "replace", "update", "delete", "with", "values", "create", "alter", "set", "do", "call", "explain", "return"],
+  ...["if", "case", "while", "repeat", "loop", "for"],
+]);
+
+/** Depois do que um comando do corpo começa: ali o `IF` é o que tem `END IF`, e não a função `IF(…)` nem o `DROP TABLE IF EXISTS`. */
+const mysqlCommandStart = new Set([";", ":", "begin", "then", "else", "do", "loop", "repeat", "row", "found", "sqlexception", "sqlwarning"]);
+
 /**
- * MySQL e MariaDB: `CREATE [DEFINER=...] PROCEDURE|FUNCTION|TRIGGER|EVENT ... BEGIN ... END`, com profundidade de
- * `BEGIN`/`CASE`/`IF`/`LOOP`/`REPEAT`/`WHILE` até o `END` correspondente (igual a `SqlText.HasSeveralMySqlStatements`).
+ * MySQL e MariaDB: `CREATE [DEFINER=...] PROCEDURE|FUNCTION|TRIGGER|EVENT ...`, com a profundidade do `BEGIN` e dos comandos que têm `END`
+ * (`CASE`, `IF`, `LOOP`, `REPEAT`, `WHILE` e `FOR`) até o `END` correspondente (igual a `SqlText.HasSeveralMySqlStatements`). No `sql_mode=ORACLE` do MariaDB há
+ * declarações com `;` entre o `AS` (ou o `IS`) e o `BEGIN`, o `WHILE` e o `FOR` acabam no `END LOOP`, e o package vai do `AS` dele até o `END`: o `BEGIN` que não é de
+ * uma rotina dele é o do bloco que o inicia, sem `END` próprio.
  */
 function mysqlBody(): Body {
   let first = "";
-  let routine = false;
-  let seenSemicolon = false;
+  let kind = "";
+  let mayBePackage = true;
+  // Entre o nome da rotina e o corpo dela; `standard`, com o `RETURNS`, que a do `sql_mode=ORACLE` escreve `RETURN`.
+  let header = false;
+  let standard = false;
+  // Nas declarações da rotina do `sql_mode=ORACLE`, entre o `AS` e o `BEGIN`; `unit`, no começo de uma rotina de dentro do package.
+  let oracleMode = false;
+  let declaring = false;
+  let unit = false;
   let depth = 0;
+  let parentheses = 0;
   let previous = "";
+
+  function read(text: string) {
+    if (first === "") first = text;
+    if (first !== "create") return;
+
+    if (kind === "") {
+      if (isRoutine(text) || text === "trigger" || text === "event" || (text === "package" && mayBePackage)) {
+        kind = text;
+        header = isRoutine(text);
+        oracleMode = text === "package";
+      }
+      mayBePackage &&= beforePackage.has(text) || previous === "=" || previous === "@";
+      return;
+    }
+
+    const declares = text === "as" || text === "is";
+    let starts = mysqlCommandStart.has(previous);
+    if (kind === "package") {
+      if (depth === 0 && declares) depth = 1;
+      else if (depth === 1 && !declaring) {
+        declaring = unit && declares;
+        unit = (unit && !declares) || isRoutine(text);
+      }
+    } else if (header && parentheses === 0) {
+      if (text === "returns") standard = true;
+      else if (declares && !standard) oracleMode = declaring = true;
+      starts ||= mysqlBodyStart.has(text) && (text !== "return" || standard) && (text !== "set" || previous !== "character");
+      header = !declaring && !starts;
+    }
+
+    if (text === "end") depth = Math.max(depth - 1, 0);
+    else if (previous === "end") return;
+    else if (text === "begin") {
+      if (kind !== "package" || declaring || depth !== 1) depth++;
+      declaring = false;
+    } else if (text === "case" || text === "loop") depth++;
+    else if (starts && (text === "if" || text === "repeat" || (!oracleMode && (text === "while" || text === "for")))) depth++;
+  }
 
   return {
     next({ text, word }) {
-      if (text === ";") {
-        if (depth === 0) seenSemicolon = true;
-        previous = text;
-        return;
-      }
-      if (word) {
-        if (first === "") first = text;
-        if (!seenSemicolon && first === "create" && (text === "procedure" || text === "function" || text === "trigger" || text === "event")) {
-          routine = true;
-        }
-        if (routine) {
-          if (text === "begin" && previous !== "end") depth++;
-          else if ((text === "case" || text === "if" || text === "loop" || text === "repeat" || text === "while") && depth > 0 && previous !== "end") depth++;
-          else if (text === "end" && depth > 0) depth--;
-        }
-      }
+      if (word) read(text);
+      else if (text === "(") parentheses++;
+      else if (text === ")") parentheses--;
+      else if (text === ";") unit = false;
       previous = text;
     },
-    open: () => depth > 0,
+    open: () => depth > 0 || declaring,
     extra: () => 0,
   };
 }
@@ -877,8 +946,17 @@ export function statementCount(sql: string, engine?: Engine, { declarations }: P
   let count = view.regions.length;
   let started = false;
   let body = dialect.body();
+  let cut = 0;
 
   for (const token of tokens(view.text, dialect)) {
+    // Sem a linha em branco, o único corte é o da barra que acaba um bloco do Oracle.
+    if (cut < view.cuts.length && token.start >= view.cuts[cut]) {
+      cut++;
+      if (started) count++;
+      started = false;
+      body = dialect.body();
+    }
+
     body.next(token);
 
     if (token.text !== ";") started = true;
@@ -976,12 +1054,15 @@ function regionStart(sql: string, at: number, floor: number): number {
  * `;` e recomeça a leitura do zero depois dela: o comando e o corpo de antes não passam por ela. O texto dela foi lido pelo SQL e pode ter pedaços que ele lê de outro
  * jeito (um `\'` de JavaScript), por isso, se um pedaço atravessa o fim dela, o resto do texto se lê de novo dali.
  */
-function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | undefined, blankLines: boolean): { cuts: number[]; regions: Region[] } {
+function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | undefined, blankLines: boolean): { cuts: number[]; slashes: number[]; regions: Region[] } {
   const list: SqlToken[] = [];
   for (const token of tokens(sql, dialect)) list.push(token);
   const cuts: number[] = [];
+  const slashes: number[] = [];
   const regions: Region[] = [];
   let body = dialect.body();
+  // Depois de um `BEGIN` que não começou o comando (abaixo).
+  let begun = false;
   let started = false;
   // Onde o espaço entre dois pedaços começa: o fim do pedaço de cima, ou o fim da última declaração.
   let floor = 0;
@@ -992,6 +1073,17 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
     const token = list[index];
     const from = floor;
     const gap = token.start - from > 1;
+
+    if (dialect.slashEndsBlock && token.text === "/" && (begun || body.open()) && isAloneInLine(sql, token.start)) {
+      cuts.push(token.start);
+      slashes.push(token.start);
+      floor = token.end;
+      boundary = true;
+      body = dialect.body();
+      begun = started = false;
+      continue;
+    }
+    if (begun) continue;
 
     if (reader !== undefined && token.word && !body.open()) {
       const lexeme = sql.slice(token.start, token.end);
@@ -1038,10 +1130,14 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
       if (loose !== null && loose > (cuts.at(-1) ?? 0)) cuts.push(loose);
     }
 
-    // O `db2Body` só vê o bloco nas primeiras palavras do comando, e o `BEGIN` não começa comando: depois de uma linha em branco (`SELECT …`, a
+    // O `routineBody` só vê o bloco nas primeiras palavras do comando, e o `BEGIN` não começa comando: depois de uma linha em branco (`SELECT …`, a
     // linha em branco e `BEGIN … END`), de um rótulo (`nome: BEGIN`) ou do `ALTER MODULE … ADD PROCEDURE`, o primeiro `;` do bloco recomeçaria a
-    // conta, e a linha em branco seguinte separaria o `DELETE` de dentro dele. O bloco vai até o fim do texto: dali em diante, nada separa.
-    if (dialect.beginBlock && token.text === "begin") return { cuts, regions };
+    // conta, e a linha em branco seguinte separaria o `DELETE` de dentro dele. O bloco vai até o fim do texto: dali em diante, nada separa (no Oracle, até a linha da barra).
+    if (dialect.beginBlock && token.text === "begin") {
+      if (!dialect.slashEndsBlock) return { cuts, slashes, regions };
+      begun = true;
+      continue;
+    }
 
     body.next(token);
     if (token.text === ";") {
@@ -1054,7 +1150,16 @@ function itemCuts(sql: string, dialect: Dialect, reader: DeclarationReader | und
     }
     floor = token.end;
   }
-  return { cuts, regions };
+  return { cuts, slashes, regions };
+}
+
+/** Se o caractere em `at` é o único da linha dele, além de espaços. */
+function isAloneInLine(sql: string, at: number): boolean {
+  let before = at - 1;
+  while (before >= 0 && sql[before] !== "\n" && isWhitespace(sql.charCodeAt(before))) before--;
+  let after = at + 1;
+  while (after < sql.length && sql[after] !== "\n" && isWhitespace(sql.charCodeAt(after))) after++;
+  return (before < 0 || sql[before] === "\n") && (after === sql.length || sql[after] === "\n");
 }
 
 /** Se de `from` até `to` só há espaços e quebras de linha. */

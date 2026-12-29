@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Prism.Infrastructure.Databases.Models;
 using Prism.IntegrationTesting.Configurations;
 using Prism.TestingCore.Extensions;
+using System.Diagnostics;
 
 namespace Prism.IntegrationTesting.Infrastructure.Databases;
 
@@ -21,6 +22,9 @@ public sealed class Db2CatalogTests : CatalogContractTests
 
     /// <summary>RN-ROTINA-002: uma procedure com mais de 32 KB, com acento, espaço no fim da linha e uma linha em branco: o texto está num `CLOB`.</summary>
     private string LongProcedure => $"CREATE PROCEDURE {_schema}.GRAVA (IN A INTEGER DEFAULT 5, INOUT B DECIMAL(10, 2), OUT C VARCHAR(30), IN QUANDO TIMESTAMP(3), IN BRUTO CHAR(4) FOR BIT DATA)\nLANGUAGE SQL\nBEGIN\n{string.Join("\n", Enumerable.Range(0, 700).Select(line => $"  -- linha {line:000}: ação, coração e pão — fim   "))}\n\n  SET C = 'ção';\nEND";
+
+    /// <summary>RN-ROTINA-001: um tipo do usuário de nome comprido, que passa dos 4.000 bytes do `LISTAGG` quando uma procedure o repete.</summary>
+    private const string LongType = "TIPO_DO_USUARIO_COM_UM_NOME_BEM_COMPRIDO_PARA_A_ASSINATURA_DA_LISTA";
 
     /// <summary>O segundo esquema, de onde uma tabela aponta para a deste e para onde uma deste aponta.</summary>
     private string Other => $"{_schema}_OUTRO";
@@ -71,6 +75,9 @@ public sealed class Db2CatalogTests : CatalogContractTests
         $"CREATE MODULE {_schema}.MODULO",
         $"ALTER MODULE {_schema}.MODULO PUBLISH PROCEDURE DE_DENTRO () BEGIN DECLARE X INTEGER; SET X = 1; END",
         $"CREATE SCHEMA {Other}",
+        // O banco cria os operadores de comparação do tipo no esquema dele: ele fica no outro, para a lista deste não ter rotinas que o teste não criou.
+        $"CREATE DISTINCT TYPE {Other}.{LongType} AS INTEGER WITH COMPARISONS",
+        $"CREATE PROCEDURE {_schema}.TIPOS_COMPRIDOS ({string.Join(", ", Enumerable.Range(1, 61).Select(position => $"P{position} {Other}.{LongType}"))}) LANGUAGE SQL BEGIN END",
         $"CREATE TABLE {Other}.DE_FORA (ID INTEGER NOT NULL PRIMARY KEY, PAI_ID INTEGER, CONSTRAINT FK_DE_FORA FOREIGN KEY (PAI_ID) REFERENCES {_schema}.PAI (ID) ON DELETE CASCADE)",
         $"CREATE TABLE {Other}.ALVO (ID INTEGER NOT NULL PRIMARY KEY)",
         $"CREATE TABLE {_schema}.APONTA_FORA (ALVO_ID INTEGER, CONSTRAINT FK_APONTA_FORA FOREIGN KEY (ALVO_ID) REFERENCES {Other}.ALVO (ID))",
@@ -86,6 +93,8 @@ public sealed class Db2CatalogTests : CatalogContractTests
         $"DROP FUNCTION {_schema}.LINHAS",
         $"DROP PROCEDURE {_schema}.\"Externa 'c\"",
         $"DROP PROCEDURE {_schema}.CIFRADA",
+        $"DROP PROCEDURE {_schema}.TIPOS_COMPRIDOS",
+        $"DROP DISTINCT TYPE {Other}.{LongType}",
         $"DROP MODULE {_schema}.MODULO",
         $"DROP VIEW {_schema}.RESUMO",
         $"DROP VIEW {_schema}.LONGA",
@@ -208,11 +217,31 @@ public sealed class Db2CatalogTests : CatalogContractTests
             new DatabaseObjectInfo("DOBRO", "function", null, null) { Signature = "(VARCHAR)" },
             new DatabaseObjectInfo("Externa 'c", "procedure", null, null) { Signature = "(INTEGER)" },
             new DatabaseObjectInfo("GRAVA", "procedure", null, null) { Signature = "(INTEGER, DECIMAL, VARCHAR, TIMESTAMP, CHARACTER)" },
-            new DatabaseObjectInfo("LINHAS", "function", null, null) { Signature = "(INTEGER)" }
+            new DatabaseObjectInfo("LINHAS", "function", null, null) { Signature = "(INTEGER)" },
+            new DatabaseObjectInfo("TIPOS_COMPRIDOS", "procedure", null, null) { Signature = $"({string.Concat(Enumerable.Repeat($"{$"{Other}.{LongType}"[..59]}..., ", 60))}... +1)" }
         }).AsCollection);
         Assert.That(routines.Select(routine => routine.Identifier), Is.All.Not.Null);
         Assert.That(routines.Select(routine => routine.Identifier), Is.Unique);
         Assert.That(tables.Concat(views).Select(item => (item.Signature, item.Identifier)), Is.All.EqualTo(((string?)null, (string?)null)));
+    }
+
+    /// <summary>
+    /// RN-ROTINA-001: o `SYSIBM` tem milhares de rotinas em qualquer Db2. Com os parâmetros numa subconsulta por rotina, a lista dele levava de 16 a 30 s; numa passada
+    /// só, menos de 0,1 s. O limite fica longe dos dois, para não depender da máquina.
+    /// </summary>
+    [Test]
+    public async Task Routines_OfALargeSchema_ComeInOnePass()
+    {
+        await using var connection = await OpenAsync();
+
+        var clock = Stopwatch.StartNew();
+        var routines = Value(await connection.GetObjectsAsync("SYSIBM", "routines", CancellationToken.None));
+        clock.Stop();
+
+        Assert.That(routines, Has.Count.GreaterThan(1000));
+        Assert.That(routines.Select(routine => routine.Identifier), Is.Unique);
+        Assert.That(routines.Where(routine => routine.Name == "+").Select(routine => routine.Signature), Does.Contain("(DOUBLE, INTEGER)"));
+        Assert.That(clock.Elapsed, Is.LessThan(TimeSpan.FromSeconds(5)));
     }
 
     /// <summary>RN-ROTINA-001 e 003: duas funções de mesmo nome só se distinguem pelo identificador da lista; sem ele, o banco não escolhe uma por conta própria.</summary>

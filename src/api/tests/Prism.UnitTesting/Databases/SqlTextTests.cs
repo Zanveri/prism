@@ -714,6 +714,83 @@ public sealed class SqlTextTests
     }
 
     /// <summary>
+    /// RN-SQL-001 e RN-ROTINA-007: o código de uma rotina, como cada banco o guarda ou o Prism o monta, é um comando só. São os mesmos textos do teste da tela
+    /// (`sql-statements.script.test.ts`), que divide o script pela mesma conta.
+    /// </summary>
+    [Trait("SqlText", "HasSeveralStatements")]
+    [Theory(DisplayName = "OK o código de uma rotina do SQL Server, do Firebird, do Oracle e do MariaDB é um comando só")]
+    [InlineData(ESqlDialect.SqlServer, "CREATE PROC dbo.limpa AS BEGIN DELETE FROM a; DELETE FROM b; END")]
+    [InlineData(ESqlDialect.SqlServer, "CREATE OR ALTER PROCEDURE dbo.limpa @a int AS BEGIN DELETE FROM a; DELETE FROM b; END")]
+    [InlineData(ESqlDialect.SqlServer, "ALTER PROCEDURE dbo.limpa AS BEGIN DELETE FROM a; DELETE FROM b; END")]
+    [InlineData(ESqlDialect.SqlServer, "alter proc dbo.limpa AS BEGIN DELETE FROM a; DELETE FROM b; END")]
+    [InlineData(ESqlDialect.Firebird, "CREATE OR ALTER PROCEDURE LIMPA (\n    DIAS INTEGER = 3)\nAS\nBEGIN DELETE FROM a; DELETE FROM b; END")]
+    [InlineData(ESqlDialect.Firebird, "CREATE OR ALTER FUNCTION F (\n    A INTEGER)\nRETURNS INTEGER\nAS\nBEGIN DELETE FROM a; RETURN 1; END")]
+    [InlineData(ESqlDialect.Firebird, "ALTER PROCEDURE LIMPA AS BEGIN DELETE FROM a; DELETE FROM b; END")]
+    [InlineData(ESqlDialect.Firebird, "RECREATE PROCEDURE LIMPA AS BEGIN DELETE FROM a; DELETE FROM b; END")]
+    [InlineData(ESqlDialect.Firebird, "CREATE OR ALTER PACKAGE PK\nAS\nBEGIN PROCEDURE P1; END\n\nRECREATE PACKAGE BODY PK\nAS\nBEGIN PROCEDURE P1 AS BEGIN DELETE FROM a; DELETE FROM b; END END")]
+    [InlineData(ESqlDialect.Oracle, "CREATE OR REPLACE PROCEDURE limpa AS\nBEGIN DELETE FROM a; DELETE FROM b; END;")]
+    [InlineData(ESqlDialect.Oracle, "CREATE OR REPLACE PACKAGE pk AS\n  PROCEDURE a;\n  PROCEDURE b;\nEND;")]
+    [InlineData(ESqlDialect.Oracle, "CREATE OR REPLACE PACKAGE BODY pk AS\n  n NUMBER := 6\n    / 2;\n  PROCEDURE a AS BEGIN DELETE FROM a; DELETE FROM b; END;\nEND;\n/\n")]
+    [InlineData(ESqlDialect.MySql, "CREATE DEFINER=\"root\"@\"localhost\" PROCEDURE \"ora\"(a INT)\nAS x INT; BEGIN DELETE FROM a; DELETE FROM b; END")]
+    [InlineData(ESqlDialect.MySql, "CREATE DEFINER=\"root\"@\"localhost\" FUNCTION \"ora\"(a VARCHAR(10)) RETURN varchar(10) CHARSET latin1\n    DETERMINISTIC\nIS\n  x INT;\nBEGIN DELETE FROM a; RETURN 1; END")]
+    [InlineData(ESqlDialect.MySql, "CREATE DEFINER=\"root\"@\"localhost\" PACKAGE \"pk\" AS PROCEDURE p1(x INT); FUNCTION f1 RETURN INT; END")]
+    [InlineData(ESqlDialect.MySql, "CREATE DEFINER=root@localhost PACKAGE BODY pk AS PROCEDURE p1 AS BEGIN DELETE FROM a; DELETE FROM b; END; END")]
+    [InlineData(ESqlDialect.MySql, "CREATE PACKAGE BODY pk AS n INT; CURSOR c IS SELECT 1; PROCEDURE p1 AS x INT; BEGIN DELETE FROM a; END; FUNCTION f1 RETURN INT IS BEGIN RETURN 1; END; BEGIN n := 1; m := 2; END")]
+    [InlineData(ESqlDialect.MySql, "CREATE PROCEDURE p AS x INT; BEGIN WHILE x IS NULL LOOP DELETE FROM a; END LOOP; FOR i IN 1..3 LOOP DELETE FROM b; END LOOP; END")]
+    [InlineData(ESqlDialect.MySql, "CREATE PROCEDURE p() BEGIN FOR i IN 1..3 DO DELETE FROM a; END FOR; DELETE FROM b; END")]
+    [InlineData(ESqlDialect.MySql, "CREATE DEFINER=`root`@`%` PROCEDURE `p`(IN x INT)\nIF x = 1 THEN DELETE FROM a; DELETE FROM b; END IF")]
+    [InlineData(ESqlDialect.MySql, "CREATE FUNCTION `f`(x INT) RETURNS varchar(10) CHARACTER SET utf8mb4\n    DETERMINISTIC\nCASE x WHEN 1 THEN RETURN 'a'; ELSE RETURN 'b'; END CASE")]
+    [InlineData(ESqlDialect.MySql, "CREATE PROCEDURE p() BEGIN DROP TABLE IF EXISTS t; SELECT IF(1, 2, 3), REPEAT('a', 3); l: WHILE TRUE DO LEAVE l; END WHILE; END")]
+    public void HasSeveralStatements_ShouldTakeTheCodeOfARoutineAsOneStatement(object dialect, string sql)
+    {
+        //Act
+        var several = SqlText.HasSeveralStatements(sql, (ESqlDialect)dialect);
+
+        //Assert
+        Assert.False(several);
+    }
+
+    [Trait("SqlText", "HasSeveralStatements")]
+    [Theory(DisplayName = "OK o que só parece o começo de uma rotina continua sendo mais de um comando")]
+    [InlineData(ESqlDialect.Firebird, "ALTER TRIGGER t INACTIVE; ALTER TRIGGER u INACTIVE")]
+    [InlineData(ESqlDialect.Oracle, "ALTER PROCEDURE p COMPILE; DELETE FROM a")]
+    [InlineData(ESqlDialect.Oracle, "CREATE OR REPLACE PACKAGE pk AS\n  PROCEDURE a;\nEND;\n/\n\nCREATE OR REPLACE PACKAGE BODY pk AS\n  PROCEDURE a AS BEGIN NULL; END;\nEND;")]
+    [InlineData(ESqlDialect.Oracle, "BEGIN\n  NULL;\nEND;\r\n  /  \r\nDELETE FROM a")]
+    [InlineData(ESqlDialect.SqlServer, "ALTER TABLE t ADD a INT; DELETE FROM a")]
+    [InlineData(ESqlDialect.MySql, "CREATE TABLE t (package INT); DELETE FROM a")]
+    [InlineData(ESqlDialect.MySql, "CREATE PROCEDURE p() SELECT 1 AS x; DELETE FROM a")]
+    [InlineData(ESqlDialect.MySql, "CREATE FUNCTION f(a INT) RETURNS INT RETURN a IS NULL; DELETE FROM a")]
+    [InlineData(ESqlDialect.MySql, "CREATE PROCEDURE p AS x INT; BEGIN IF x = 1 THEN DELETE FROM a; END IF; END; DELETE FROM b")]
+    [InlineData(ESqlDialect.MySql, "CREATE PROCEDURE p() BEGIN SELECT IF(1, 2, 3); END; DELETE FROM b")]
+    [InlineData(ESqlDialect.MySql, "CREATE PACKAGE BODY pk AS PROCEDURE a AS BEGIN b; END; BEGIN c; END; DELETE FROM b")]
+    public void HasSeveralStatements_ShouldStillSeeWhatIsNotARoutine(object dialect, string sql)
+    {
+        //Act
+        var several = SqlText.HasSeveralStatements(sql, (ESqlDialect)dialect);
+
+        //Assert
+        Assert.True(several);
+    }
+
+    /// <summary>RN-ROTINA-007: sem o `;` do `END` o Oracle grava a rotina inválida no lugar da que funcionava, e com a barra do script também.</summary>
+    [Trait("SqlText", "Sent")]
+    [Theory(DisplayName = "OK o bloco do Oracle vai ao banco com o ponto e vírgula do fim, e sem a barra do script")]
+    [InlineData("CREATE OR REPLACE PROCEDURE p AS\nBEGIN\n  NULL;\nEND;", "CREATE OR REPLACE PROCEDURE p AS\nBEGIN\n  NULL;\nEND;")]
+    [InlineData(";CREATE OR REPLACE PROCEDURE p AS\nBEGIN\n  NULL;\nEND;;\n/\n", "CREATE OR REPLACE PROCEDURE p AS\nBEGIN\n  NULL;\nEND;")]
+    [InlineData("-- antes\nBEGIN NULL; END;\r\n/", "-- antes\nBEGIN NULL; END;")]
+    [InlineData("BEGIN x := '\n/\n'; y := 4\n  / 2; END;", "BEGIN x := '\n/\n'; y := 4\n  / 2; END;")]
+    [InlineData("SELECT 1 FROM dual;", "SELECT 1 FROM dual")]
+    [InlineData("SELECT 4\n/\n2 FROM dual;", "SELECT 4\n/\n2 FROM dual")]
+    public void Sent_ShouldKeepTheEndOfAnOracleBlock(string sql, string expected)
+    {
+        //Act
+        var sent = SqlText.Sent(sql, ESqlDialect.Oracle);
+
+        //Assert
+        Assert.Equal(expected, sent);
+    }
+
+    /// <summary>
     /// RN-SQL-001: no Informix o corpo da rotina vai até o `END PROCEDURE` ou o `END FUNCTION`, e ali o `;` não separa. Depois do
     /// fim ele volta a separar: o servidor executaria o que viesse depois, e um `BEGIN WORK` ali é o que a regra existe para barrar.
     /// A rotina externa não tem corpo nem fim, e o gatilho separa as ações com vírgula: neles todo `;` separa. O bloco composto não
