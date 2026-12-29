@@ -26,7 +26,7 @@ internal static class DatabaseSessionMappings
         };
 
     public static QueryResultDto ToDto(this QueryPage source)
-        => new() { Columns = [.. source.Columns.Select(column => new QueryColumnDto(column.Name, column.Type, column.Kind))], Rows = source.Rows, HasMore = source.HasMore, ElapsedMs = source.ElapsedMs, TruncatedCells = source.TruncatedCells, TotalRows = source.TotalRows, ResultID = source.ResultID, Editable = source.Editable, CellsWithoutFullValue = source.CellsWithoutFullValue ?? [], FilterApplied = FilterText(source.FilterApplied), Read = source.Read };
+        => new() { Columns = [.. source.Columns.Select(column => new QueryColumnDto(column.Name, column.Type, column.Kind))], Rows = source.Rows, HasMore = source.HasMore, ElapsedMs = source.ElapsedMs, TruncatedCells = source.TruncatedCells, TotalRows = source.TotalRows, ResultID = source.ResultID, Editable = source.Editable, CellsWithoutFullValue = source.CellsWithoutFullValue ?? [], FilterApplied = FilterText(source.FilterApplied), Read = source.Read, SchemaChanges = source.SchemaChanges };
 
     /// <summary>RN-VAR-034: as colunas como na página (sem a origem, que não vai para a tela) e as linhas inteiras.</summary>
     public static VariableQueryResultDto ToDto(this FullRows source)

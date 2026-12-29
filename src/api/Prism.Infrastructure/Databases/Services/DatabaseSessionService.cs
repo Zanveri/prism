@@ -382,7 +382,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             var withoutFullValue = result.Cells.Add(page);
             ReplaceResult(session, result);
 
-            return outcome.Value with { Page = page with { ResultID = result.ID, Editable = result.Editability, FullValues = null, CellsWithoutFullValue = withoutFullValue, FilterApplied = result.FilterApplied, Read = result.Read } };
+            return outcome.Value with { Page = page with { ResultID = result.ID, Editable = result.Editability, FullValues = null, CellsWithoutFullValue = withoutFullValue, FilterApplied = result.FilterApplied, Read = result.Read, SchemaChanges = result.SchemaChanges } };
         }
 
         // O comando que rodou deixa a sessão sem resultado (RN-SQL-017: e larga os valores completos dele); a recusa pelo texto, antes
@@ -394,13 +394,12 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     }
 
     /// <summary>
-    /// RN-SQL-024: conta, com a vez tomada, o comando que foi ao banco e pode ter trocado o esquema ou o banco atual da sessão. No PostgreSQL não: a sessão é de
-    /// um banco só, e a tabela de um resultado é a do identificador que a resposta trouxe.
+    /// RN-SQL-024: conta, com a vez tomada, o comando que foi ao banco e pode ter trocado o esquema ou o banco atual da sessão.
     /// </summary>
     private static void CountChanges(Session session, string sent)
     {
         var dialect = DialectOf(session);
-        if (dialect == ESqlDialect.PostgreSql || !EditableSql.MayChangeTheCurrentSchema(sent, dialect))
+        if (!EditableSql.MayChangeTheCurrentSchema(sent, dialect))
             return;
 
         session.SchemaChanges++;
@@ -1037,6 +1036,10 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (result is null)
             return ResultChanged();
 
+        // No PostgreSQL a sessão é de um banco só, e a tabela de um resultado é a do identificador que a resposta trouxe.
+        if (DialectOf(session) == ESqlDialect.PostgreSql)
+            return result;
+
         if (result.DatabaseChanges != session.DatabaseChanges && result.Source.Tables.FirstOrDefault(table => table.Name.Database is null) is { } ofTheSession)
             return new DatabaseFailure(EDatabaseFailure.ResultChanged, Texts.Get("DatabaseMayHaveChanged", ofTheSession.Name.Name));
 
@@ -1122,7 +1125,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         }
         else
         {
-            var described = await DescribeElsewhereAsync(session, TablesOf(result), catalogSessionID, cancellationToken);
+            var described = TableOnlyTheSessionKnows(session, result) is { } table
+                ? await DescribeInTheSessionAsync(session, result, table, cancellationToken)
+                : await DescribeElsewhereAsync(session, TablesOf(result), catalogSessionID, cancellationToken);
             if (described.IsFailure)
             {
                 Log(session, nameof(GetEditTargetAsync), started, described);
@@ -1155,7 +1160,43 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     }
 
     /// <summary>
-    /// RN-EDIT-010: o catálogo da edição nunca vai na sessão do resultado, que pode ter o cursor aberto. Vai na sessão da árvore (a da
+    /// RN-EDIT-003: a tabela do resultado cujo nome só a própria sessão sabe a que leva: sem o esquema, depois de um comando que pode ter trocado o esquema
+    /// atual, ou sem o banco, depois de um que pode ter trocado o banco. A sessão da árvore e a conexão à parte continuam nos da abertura, e diriam outra. Nulo
+    /// quando o nome leva à mesma nas três. No PostgreSQL a tabela é a do identificador que a resposta trouxe.
+    /// </summary>
+    private static EditTableName? TableOnlyTheSessionKnows(Session session, ResultState result)
+        => DialectOf(session) == ESqlDialect.PostgreSql
+            ? null
+            : result.Source.Tables.Select(table => table.Name).FirstOrDefault(name => name.Database is null && (result.DatabaseChanges > 0 || (result.SchemaChanges > 0 && name.Schema is null)));
+
+    /// <summary>
+    /// RN-EDIT-003 e 010: o catálogo da edição na sessão do resultado, para a tabela que só ela sabe qual é. Com o cursor aberto não: a consulta o fecharia, e o
+    /// "Carregar mais" com ele. O comando da pessoa que chega enquanto isso espera, como na verificação (RN-VERIF-002), em vez de achar a sessão ocupada.
+    /// </summary>
+    private Task<Result<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>> DescribeInTheSessionAsync(Session session, ResultState result, EditTableName table, CancellationToken cancellationToken)
+        => RunAsync(session.Info.ID, nameof(DescribeInTheSessionAsync), waitsForTurn: true, async own =>
+        {
+            // Outro comando pode ter rodado enquanto esta consulta esperava a vez.
+            var still = EditableResult(own, result.ID);
+            if (still.IsFailure)
+                return still.Error;
+
+            if (own.Connection.HasOpenCursor)
+                return new DatabaseFailure(EDatabaseFailure.SessionBusy, Texts.Get("OnlyTheSessionKnows", table.Name));
+
+            own.Verifying = true;
+            try
+            {
+                return await InTheTransactionAsync(own, _ => false, () => own.Connection.DescribeEditTablesAsync(TablesOf(result), cancellationToken));
+            }
+            finally
+            {
+                own.Verifying = false;
+            }
+        }, cancellationToken);
+
+    /// <summary>
+    /// RN-EDIT-010: fora do caso de <see cref="TableOnlyTheSessionKnows"/>, o catálogo da edição não vai na sessão do resultado, que pode ter o cursor aberto. Vai na sessão da árvore (a da
     /// mesma conexão, do mesmo banco e do mesmo cofre), esperando a vez como qualquer consulta de catálogo; sem ela, numa conexão à
     /// parte, com as credenciais da sessão e prazo de espera de trava, que o "cancelar" e o fechamento da sessão interrompem como a
     /// contagem.

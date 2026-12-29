@@ -161,9 +161,10 @@ internal static class EditableSql
     /// <summary>
     /// RN-SQL-024: o comando pode ter trocado a tabela que um nome escrito sem esquema leva: começa, depois dos comentários, dos `;` soltos e dos parênteses
     /// de abertura (o leitor da RN-PROT-005), por `USE`, `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`, `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`...),
-    /// `CALL` ou `EXECUTE` (a rotina pode trocá-lo por dentro), é o `ALTER SESSION` ou um bloco do Oracle, um bloco do Db2, ou troca o banco inteiro (<see
-    /// cref="MayChangeTheDatabase"/>). No SQL Server, que não pede `;` entre os comandos de um envio, o `EXEC` e o que troca o usuário contam em qualquer lugar
-    /// dele. Onde o texto tem mais de uma leitura (o comentário de bloco do Db2, do banco e do driver), basta uma delas. Na dúvida, sim: todo `SET` conta.
+    /// `CALL` ou `EXECUTE` (a rotina pode trocá-lo por dentro), é o `ALTER SESSION` ou um bloco do Oracle, um bloco do Db2, o `RESET`, o `DISCARD` ou o `DO`
+    /// do PostgreSQL, ou troca o banco inteiro (<see cref="MayChangeTheDatabase"/>). No SQL Server, que não pede `;` entre os comandos de um envio, o `EXEC` e o que troca o usuário contam em qualquer lugar
+    /// dele. Onde o texto tem mais de uma leitura (o comentário de bloco do Db2, do banco e do driver), basta uma delas. Na dúvida, sim: do `SET`, só não conta o que com certeza mexe em outra coisa
+    /// (<see cref="SetsSomethingElse"/>).
     /// </summary>
     internal static bool MayChangeTheCurrentSchema(string sql, ESqlDialect dialect)
         => AnyReading(sql, dialect, tokens => ChangesTheSchema(tokens, dialect) || ChangesTheDatabase(tokens, dialect));
@@ -181,23 +182,36 @@ internal static class EditableSql
     private static bool AnyReading(string sql, ESqlDialect dialect, Func<IEnumerable<Token>, bool> changes)
         => SqlLexis.ReadingsOf(sql, dialect).Any(reading => changes(dialect == ESqlDialect.SqlServer ? ReadOnlyRules.Unglue(Lex(sql, reading)) : Lex(sql, reading)));
 
-    /// <summary>As duas primeiras palavras do comando, vazias quando ele não começa por elas.</summary>
-    private static (string First, string Second) StartOf(IEnumerable<Token> tokens)
-        => tokens.SkipWhile(token => token.Is("(") || token.Is(";")).Take(2).ToArray() switch
+    /// <summary>As três primeiras palavras do comando, vazias quando ele não começa por elas.</summary>
+    private static (string First, string Second, string Third) StartOf(IEnumerable<Token> tokens)
+    {
+        string[] words = [.. tokens.SkipWhile(token => token.Is("(") || token.Is(";")).Take(3).Select(token => token.Upper), string.Empty, string.Empty, string.Empty];
+
+        return (words[0], words[1], words[2]);
+    }
+
+    /// <summary>
+    /// O `SET` que não troca o esquema nem o banco: no MySQL, no SQL Server e no ClickHouse ele só muda variáveis e opções; no Informix e no Db2, os da espera de
+    /// trava, do isolamento e do plano, comuns no começo de um script.
+    /// </summary>
+    private static bool SetsSomethingElse(string second, string third, ESqlDialect dialect)
+        => dialect switch
         {
-            [var first, var second] => (first.Upper, second.Upper),
-            [var only] => (only.Upper, string.Empty),
-            _ => (string.Empty, string.Empty)
+            ESqlDialect.MySql or ESqlDialect.SqlServer or ESqlDialect.ClickHouse => true,
+            ESqlDialect.Informix => second is "ISOLATION" or "LOCK" or "EXPLAIN" or "PDQPRIORITY" or "OPTIMIZATION" or "TRANSACTION",
+            ESqlDialect.Db2 => second == "ISOLATION" || (second == "CURRENT" && third is "ISOLATION" or "LOCK" or "DEGREE"),
+            _ => false
         };
 
     private static bool ChangesTheSchema(IEnumerable<Token> tokens, ESqlDialect dialect)
     {
-        var (first, second) = StartOf(tokens);
+        var (first, second, third) = StartOf(tokens);
 
-        return first is "USE" or "SET" or "CALL" or "EXECUTE" or "EXEC" || dialect switch
+        return first is "USE" or "CALL" or "EXECUTE" or "EXEC" || (first == "SET" && !SetsSomethingElse(second, third, dialect)) || dialect switch
         {
             ESqlDialect.Oracle => first is "BEGIN" or "DECLARE" || (first == "ALTER" && second == "SESSION"),
             ESqlDialect.Db2 => first == "BEGIN",
+            ESqlDialect.PostgreSql => first is "RESET" or "DISCARD" or "DO",
             ESqlDialect.SqlServer => tokens.Any(token => token.Kind == ETokenKind.Word && token.Upper is "EXEC" or "EXECUTE" or "SETUSER" or "REVERT" or "DEFAULT_SCHEMA"),
             _ => false
         };
@@ -205,7 +219,7 @@ internal static class EditableSql
 
     private static bool ChangesTheDatabase(IEnumerable<Token> tokens, ESqlDialect dialect)
     {
-        var (first, second) = StartOf(tokens);
+        var (first, second, _) = StartOf(tokens);
 
         return dialect switch
         {
