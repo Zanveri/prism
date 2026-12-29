@@ -756,7 +756,7 @@ português; espanhol com "tú"):
   PostgreSQL o comentário de bloco aceita outro dentro dele e existe o bloco `$tag$`; no Db2 e no Informix o primeiro `*/`
   fecha o comentário e `$` é um caractere qualquer; no Informix `{ ... }` também é comentário. Sem o banco, vale o
   PostgreSQL.
-- **A linha em branco separa o comando do cursor** (RN-SQL-018, issue #7; `blankLineCuts` em `sql-statements.ts`, testes em
+- **A linha em branco separa o comando do cursor** (RN-SQL-018, issue #7; `itemCuts` em `sql-statements.ts`, testes em
   `sql-statements.blank-line.test.ts`). Com a preferência ligada (o padrão), sem seleção, a linha em branco (só espaços) também termina o
   comando, como o "Smart" do DBeaver. A regra é **"na dúvida, não separa"**: só a conexão que pede confirma o comando irreversível (RN-PROT-001), e
   separar onde não devia executa a metade de um comando (`DELETE FROM t`, a linha em branco e `WHERE id = 1`), enquanto não separar só faz o banco
@@ -775,7 +775,7 @@ português; espanhol com "tú"):
   branco depois de `purge: LOOP` mandaria sozinho o `DELETE` de dentro do laço. A coluna chamada `BEGIN` também para os cortes (na dúvida,
   não separa). **Palavra nova que começa comando**: só se nenhuma cláusula de outro comando pode começar com ela depois de um texto que
   parece completo (o `LOCK MODE ROW` do `CREATE TABLE` do Informix e o `DROP STORAGE` do `TRUNCATE` são os exemplos); na dúvida, peça a
-  palavra seguinte, como o `LOCK` faz. O corte é posicional: `blankLineCuts` devolve
+  palavra seguinte, como o `LOCK` faz. O corte é posicional: `itemCuts` devolve
   o começo da primeira linha em branco entre os dois comandos (e o da última, quando há comentário entre elas: o comentário separado do
   comando de baixo por uma linha em branco não vai com ele), e o `scan` fecha o comando de cima no `\n` antes dela, que é também o
   `boundary` do cursor; o `scan` marca esse comando com `cut`. **O cursor numa linha em branco** fora de um comando (`statementAt`) dá
@@ -2831,9 +2831,10 @@ guardadas se editam").
   o menu de desenvolvimento não tem mnemônico X, e o app empacotado do Windows e do Linux não tem menu. O botão escreve o atalho da plataforma
   (`aria-keyshortcuts`). Segurar as teclas repete o evento (`event.repeat`): a repetição só é consumida, e o script começa uma vez, no primeiro (com a
   pergunta de erro à espera o executor não está ocupado, e a repetição a responderia e começaria outro).
-- **A divisão é o leitor do Ctrl+Enter** (`scan`), com uma peça a mais: os `;` que estão no corpo de um bloco não separam (`innerSemicolons`, com o
-  mesmo `dialect.body()` do `statementCount`, recomeçado no `;` que fecha e em cada corte da linha em branco; o corpo que chega aberto ao fim prende os
-  `;`, menos com o `extra` do Informix, a rotina sem `END PROCEDURE`, em que todo `;` separa). O `splitStatements` e o `statementAt` seguem separando
+- **A divisão é o leitor do Ctrl+Enter** (`scan`), com uma peça a mais: os `;` que estão no corpo de um bloco não separam (`blockSemicolons`, com o
+  mesmo `dialect.body()` do `statementCount`, recomeçado no `;` que fecha e em cada corte da linha em branco; o corpo que chega ao fim sem se fechar,
+  `unfinished`, devolve os `;` dele, e todos separam: nada do que vem depois passa por corpo). Os corpos de cada banco estão em `sql-routine-body.ts`, o par de
+  `SqlRoutineBody.cs` da API, e os dois leem `src/test-fixtures/statements/routines.json`. O `splitStatements` e o `statementAt` seguem separando
   em todo `;`, como antes. A garantia que o teste confere em textos dos três bancos: cada pedaço conta 1 no `statementCount` (a conta da API, que
   repete a conferência e recusaria o pedaço com `MULTIPLE_STATEMENTS_NOT_SUPPORTED`), e o número de pedaços é a conta do texto inteiro. No script a
   linha em branco divide também a seleção (no Ctrl+Enter a seleção vai inteira). No Db2 o bloco vai até o fim do texto, como na conta.
