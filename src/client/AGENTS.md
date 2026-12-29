@@ -2064,7 +2064,7 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   (`kept ?? último comando`). A origem de cada coluna é o alvo `purpose: "sql"` (`edits.sqlTarget()`, o `sqlTarget(undefined, true)` do gancho: **sem** `notice`, sem a faixa "Conferindo…" e **sem aviso** se
   falha ou é recusado, também o erro fora das recusas, como o cofre fechado ou a API sem resposta, pelo `silent` do `throughMutationCache`; os valores seguem como texto), perguntado quando o resultado chega com linhas, à vista (`resultShown`, a janela do resultado vale sem
   `onScreen`) e com a aba conectada (`tab.sessionId`; sem sessão, nenhum valor é link: `shownResultLinks`). **Um pedido por comando**: `sqlTargetKey`
-  (`_lib/sql-target-key.ts`: conexão, banco, texto do comando com o filtro do resultado e as colunas, nome e tipo, na ordem) é a segunda chave da resposta em
+  (`_lib/sql-target-key.ts`: conexão, banco, texto do comando com o filtro do resultado, as colunas, nome e tipo, na ordem, e o `tablesRead` da página) é a segunda chave da resposta em
   `useRecordEdits` (a primeira é o `resultId`), e `knownSqlTarget()` cai nela; assim a atualização automática (1 s), o F5 e o "Carregar mais" não acrescentam pedido
   nenhum, a pergunta em andamento vale para o resultado novo do mesmo comando, e o "Gerar SQL" e o "Copiar como" reaproveitam o mesmo alvo (e ele a eles). A
   resposta que falhou não fica guardada. O mapeamento é puro (`resultLinks`, `sourceTables`, em `foreign-key-links.ts`): cada coluna do alvo (`table`, índice
@@ -2466,7 +2466,7 @@ desenha e avisa.
     `moved()` (o resultado já não é o da seleção), `copying(controller)` (a faixa "Copiando…" passado meio segundo, com o "Cancelar" dela abortando a cópia;
     devolve quem a tira), `ensureTarget()` (o `edit-target` da edição) e o alvo do "Gerar SQL" e do "Copiar como" (abaixo).
   - **O alvo do "Gerar SQL" e do "Copiar como"** (RN-GRADE-020 e RN-EDIT-010): `sqlTarget(notice?)` é o `edit-target` com `purpose: "sql"`, o MESMO para os
-    dois, perguntado uma vez por resultado e uma vez por comando e colunas (`sqlTargetKey`, com o `schemaChanges` da página: depois de um `USE` ou de um `SET SCHEMA` o mesmo comando pergunta de novo; os 32 mais recentes de cada ficam, um por aba de resultado do script) e na sessão em que o resultado foi lido; `notice` vai à
+    dois, perguntado uma vez por resultado e uma vez por comando e colunas (`sqlTargetKey`, com o `tablesRead` da página: depois de um `USE` ou de um `SET SCHEMA` o mesmo comando, que lê outra tabela, pergunta de novo; os 32 mais recentes de cada ficam, um por aba de resultado do script) e na sessão em que o resultado foi lido; `notice` vai à
     faixa enquanto a API responde ("Conferindo a tabela deste resultado…", do "Copiar como"; o diálogo do "Gerar SQL" diz a dele). `knownSqlTarget()` é o que
     já se sabe sem perguntar (habilitar não custa consulta): o alvo da edição, quando ele traz o `kind` e o `keyColumns` (`sqlTargetOf`); o motivo da página,
     quando ela já disse que o resultado inteiro é só leitura (a união, o `DISTINCT`, o filtro embrulhado), como `notEditable`, menos na conexão somente leitura

@@ -669,14 +669,14 @@ Todas exigem o token de lançamento. Erros no formato `ApiErrorDto` (`applicatio
 | `POST .../schemas/{schema}/tables/{table}/values` `{ column, description?, search?, offset?, limit?, total? }` (os valores de uma coluna, RN-VAR-035, seção 41) | 200 `{ kind, values: [{ value, description, truncated }], hasMore, total }` | 404 `DATABASE_SESSION_NOT_FOUND`, `VALUES_TABLE_NOT_FOUND`; 409 `SESSION_BUSY`; 422 `VALUES_INVALID` (no campo), `SQL_EXECUTION_FAILED` |
 | `POST .../schemas/{schema}/tables/{table}/values/check` `{ column, values }` (RN-VAR-035) | 200 `{ missing }` | as mesmas, mais 422 `QUERY_INVALID` nos `values` |
 | `GET api/user/database-sessions/{id}/properties` | 200 lista de `{ name, value }` (RN-CAT-010) | as mesmas |
-| `POST api/user/database-sessions/{id}/queries` `{ sql, pageSize?, filter?, keep?, params? }` (`filter`: RN-GRADE-011; a página leva `filterApplied`; `keep`: os resultados que continuam guardados para a edição, e `schemaChanges` na página, RN-SQL-024; `params`: os valores dos marcadores, RN-VAR-032, seção 41) | 200 página ou linhas afetadas | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `TRANSACTION_FAILED`; 422 `QUERY_INVALID` (SQL vazio; `keep` com mais de 20 resultados ou com uma entrada que não é um identificador; `params` fora da forma, no campo), `QUERY_PARAMETERS_MISMATCH` (os marcadores do texto e os valores não batem), `SQL_EXECUTION_FAILED`, `TRANSACTION_CONTROL_NOT_SUPPORTED`, `COMMAND_NOT_ALLOWED_IN_TRANSACTION`, `MULTIPLE_STATEMENTS_NOT_SUPPORTED` (também com filtro e mais de um comando), `FILTER_INVALID` (RN-GRADE-011: `;`, aspas, comentário ou parênteses sem par, mais de uma ordem; com `params`, um marcador no filtro), `CONNECTION_READ_ONLY` (RN-PROT-002: o comando não é uma leitura) |
+| `POST api/user/database-sessions/{id}/queries` `{ sql, pageSize?, filter?, keep?, params? }` (`filter`: RN-GRADE-011; a página leva `filterApplied`; `keep`: os resultados que continuam guardados para a edição, RN-SQL-024; e `tablesRead` na página, RN-GRADE-020; `params`: os valores dos marcadores, RN-VAR-032, seção 41) | 200 página ou linhas afetadas | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `TRANSACTION_FAILED`; 422 `QUERY_INVALID` (SQL vazio; `keep` com mais de 20 resultados ou com uma entrada que não é um identificador; `params` fora da forma, no campo), `QUERY_PARAMETERS_MISMATCH` (os marcadores do texto e os valores não batem), `SQL_EXECUTION_FAILED`, `TRANSACTION_CONTROL_NOT_SUPPORTED`, `COMMAND_NOT_ALLOWED_IN_TRANSACTION`, `MULTIPLE_STATEMENTS_NOT_SUPPORTED` (também com filtro e mais de um comando), `FILTER_INVALID` (RN-GRADE-011: `;`, aspas, comentário ou parênteses sem par, mais de uma ordem; com `params`, um marcador no filtro), `CONNECTION_READ_ONLY` (RN-PROT-002: o comando não é uma leitura) |
 | `POST .../queries/next` | 200 página | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_OPEN_CURSOR`, `TRANSACTION_FAILED`; 422 `SQL_EXECUTION_FAILED` |
 | `POST .../queries/count` | 200 `{ total }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_QUERY_TO_COUNT`, `TRANSACTION_FAILED`; 422 `SQL_EXECUTION_FAILED` |
 | `POST .../queries/cancel` | 204 | 404 `DATABASE_SESSION_NOT_FOUND` |
 | `POST .../queries/variable` `{ sql, params?, maxRows? }` (a consulta de uma variável, RN-VAR-034, seção 41) | 200 `{ columns, rows, elapsedMs }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `TRANSACTION_FAILED`; 422 `QUERY_INVALID` (no campo), `QUERY_PARAMETERS_MISMATCH`, `MULTIPLE_STATEMENTS_NOT_SUPPORTED`, `VARIABLE_QUERY_NOT_READ`, `VARIABLE_QUERY_TOO_LARGE` (com `reason` e `limit`), `SQL_EXECUTION_FAILED` (com `outcome` quando cancelada) |
 | `POST api/user/database-sessions/{id}/transaction/commit` | 200 `{ transaction, commands }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_OPEN_TRANSACTION`, `TRANSACTION_FAILED`; 422 `SQL_EXECUTION_FAILED` (com `transactionUndone` quando o banco desfez) |
 | `POST api/user/database-sessions/{id}/transaction/rollback` | 200 `{ transaction, commands }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `NO_OPEN_TRANSACTION`; 422 `SQL_EXECUTION_FAILED` (com `transactionUndone`: a conexão caiu, e a transação já estava perdida) |
-| `POST .../queries/edit-target` `{ resultID, catalogSessionID?, purpose? }` (`resultID`: o do resultado atual ou o de um guardado, RN-SQL-024; `purpose`: `edit`, o padrão, ou `sql`, o pedido do "Gerar SQL", RN-GRADE-020, seção 37) | 200 `{ tables, columns, rowOperations, oneAtATime }`, cada tabela com `kind` e `keyColumns` (RN-GRADE-020) | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `RESULT_CHANGED`; 422 `RESULT_NOT_EDITABLE` (com `reason`), `SQL_EXECUTION_FAILED`, `EDIT_INVALID` (`purpose` fora da lista), `CONNECTION_READ_ONLY` (RN-PROT-002; não com `purpose: sql`) |
+| `POST .../queries/edit-target` `{ resultID, catalogSessionID?, purpose? }` (`resultID`: o do resultado atual ou o de um guardado, RN-SQL-024; `purpose`: `edit`, o padrão, ou `sql`, o pedido do "Gerar SQL", RN-GRADE-020, seção 37) | 200 `{ tables, columns, rowOperations, oneAtATime, database? }`, cada tabela com `kind` e `keyColumns`, e `database` quando o resultado foi lido em outro banco que não o da aba (RN-GRADE-020) | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `RESULT_CHANGED`; 422 `RESULT_NOT_EDITABLE` (com `reason`), `SQL_EXECUTION_FAILED`, `EDIT_INVALID` (`purpose` fora da lista), `CONNECTION_READ_ONLY` (RN-PROT-002; não com `purpose: sql`) |
 | `POST .../queries/edits` `{ resultID, changes }` (`resultID`: como no `edit-target`; `changes` pode ter uma `updateAll`, a coluna inteira, RN-EDIT-023, seção 38) | 200 `{ applied, transaction }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `RESULT_CHANGED` (também quando a contagem ou o `UPDATE` da coluna inteira não dá o `rows` confirmado, RN-EDIT-021), `TRANSACTION_FAILED`; 422 `RESULT_NOT_EDITABLE`, `EDIT_INVALID` (com `change` e `column`), `EDIT_ALL_ROWS_NOT_SUPPORTED` (com `change`, `column` e `reason`), `EDIT_ROW_MISMATCH` (com `change` e `rowsAffected`; no Informix sem log, também o da coluna inteira, com `applied`), `SQL_EXECUTION_FAILED` (com `change`, e `outcome` quando cancelado; no Informix sem log, `applied`, e `outcome: unknown` quando a coluna inteira falha no meio), `CONNECTION_READ_ONLY` (RN-PROT-002) |
 | `POST .../queries/edits/preview` `{ resultID, changes }` (`resultID`: como no `edit-target`) | 200 `{ statements: [{ sql, values, note? }], oneAtATime }` (com a coluna inteira, a contagem e o `UPDATE` dela primeiro, cada um com a `note` dele, RN-EDIT-023) | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `RESULT_CHANGED`; 422 `RESULT_NOT_EDITABLE`, `EDIT_INVALID` (com `change` e `column`), `EDIT_ALL_ROWS_NOT_SUPPORTED` (com `change`, `column` e `reason`), `CONNECTION_READ_ONLY` (RN-PROT-002) |
 | `POST .../queries/edits/count` `{ resultID, changes }` (`changes` com só a `updateAll`: a contagem da coluna inteira, antes da pergunta do "Salvar", RN-EDIT-019 e 023, seção 38) | 200 `{ rows, transaction }` | 404 `DATABASE_SESSION_NOT_FOUND`; 409 `SESSION_BUSY`, `RESULT_CHANGED`, `TRANSACTION_FAILED`; 422 `RESULT_NOT_EDITABLE`, `EDIT_INVALID` (com `change` e `column`), `EDIT_ALL_ROWS_NOT_SUPPORTED` (com `change`, `column` e `reason`), `SQL_EXECUTION_FAILED` (com `outcome` quando cancelada), `CONNECTION_READ_ONLY` (RN-PROT-002) |
@@ -2730,15 +2730,17 @@ até lá, o que depende delas está a provar.
     executado e a tela diz por quê. Numa aba do script que não é a do último comando, outros comandos já rodaram na sessão
     depois da leitura: o que pode trocar o esquema atual, executado depois dela, tranca a edição da tabela sem esquema, e o que
     pode trocar o banco atual tranca a de toda tabela sem o banco na frente (RN-SQL-024);
-  - quando a sessão já executou, ANTES da leitura, um comando desses, só ela sabe a que tabela o nome leva: o alvo da edição e
-    o do "Gerar SQL" são perguntados na própria sessão, e não na da árvore nem numa conexão à parte (RN-EDIT-010), que
-    continuam no esquema e no banco da abertura e diriam outra tabela. Com linhas por ler, a pergunta fecharia o cursor: a tela
-    diz "Um comando anterior pode ter trocado o esquema ou o banco atual da sessão, e só ela sabe qual é a tabela <tabela>. O
-    resultado ainda tem linhas por ler: leia-o até o fim, ou escreva o nome completo da tabela no comando, e tente de novo.";
+  - quando a sessão já executou, ANTES da leitura, um comando desses, só ela sabe onde está: logo antes do comando seguinte que
+    lê tabelas, a sessão responde, numa consulta de uma linha, o banco e o esquema atuais (no Informix, o usuário), e eles
+    ficam com o resultado. O catálogo do alvo continua fora dela (RN-EDIT-010), com esse esquema como valor e, se o banco é
+    outro, numa conexão aberta nele: o alvo vem com linhas por ler. "Cancelar" durante essa leitura cancela o comando. Se ela
+    falha, ou se a sessão do Informix está no banco de outro servidor, o comando roda, e o resultado fica só leitura, com "Um
+    comando anterior pode ter trocado o esquema ou o banco atual da sessão, e ela não disse em qual está: o Prism não sabe de
+    que tabela é este resultado. Execute o comando de novo.";
   - num banco `MODE ANSI` do Informix, o dono escrito sem aspas no `FROM` é o nome em maiúsculas (`vendas.pedido` é a de
     `VENDAS`), menos o `informix`, o único que o banco não troca, e o entre aspas, duplas ou simples, vale com as letras como
     foram escritas. O alvo é a tabela que o banco leu.
-    *Corrigida em 2026-12-29, na revisão da seção 47: o alvo perguntado na própria sessão depois de uma troca de esquema ou de
+    *Corrigida em 2026-12-29, na revisão da seção 47: o lugar da sessão, lido depois de uma troca de esquema ou de
     banco, e o dono sem aspas no banco `MODE ANSI`.*
 
   Nos **outros bancos** vale a mesma leitura do texto, com o que cada um tem de seu:
@@ -2845,9 +2847,9 @@ até lá, o que depende delas está a provar.
   primeira tentativa de editar um resultado consulta o catálogo uma vez, para todas as tabelas do `FROM` juntas — na
   sessão da árvore daquela conexão, quando ela está aberta, ou numa conexão à parte, com prazo de espera de trava —
   e a resposta vale para aquele resultado; cada "Salvar" consulta de novo, dentro da própria transação
-  (RN-EDIT-005). Depois de um comando que pode ter trocado o esquema ou o banco atual da sessão, a consulta da tabela que só ela
-  sabe qual é vai na própria sessão, sem cursor aberto (RN-EDIT-003). *Corrigida em 2026-12-29, na revisão da seção 47: a consulta na
-  própria sessão.* O "Gerar SQL" e o "Copiar como" do SQL e do DbUnit pedem o mesmo alvo, pela mesma consulta, na
+  (RN-EDIT-005). Só depois de um comando que pode ter trocado o esquema ou o banco atual da sessão há uma consulta a mais, de uma
+  linha e sem tocar em tabela de usuário: a do lugar em que ela está, uma vez, antes do próximo comando que lê tabelas (RN-EDIT-003).
+  *Corrigida em 2026-12-29, na revisão da seção 47: a consulta do lugar da sessão.* O "Gerar SQL" e o "Copiar como" do SQL e do DbUnit pedem o mesmo alvo, pela mesma consulta, na
   primeira vez que precisam dele (RN-GRADE-020), e a resposta serve à edição e a eles, menos a que veio com `purpose:
   sql` numa conexão somente leitura, que não serve à edição (RN-GRADE-006). *Alterada a pedido do dono em
   2026-10-17 (seção 37): entraram o "Gerar SQL" e o "Copiar como".* O sinônimo pede mais uma leitura do catálogo por
@@ -4764,9 +4766,11 @@ de scripts (seção 9). O cofre passa ao formato 4 (RN-SCRIPT-011).
     comandos executados que podem mudar essa resolução: os que começam, depois dos comentários e dos
     parênteses de abertura (o leitor da RN-PROT-005), por `USE`, `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`,
     `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`…), `CALL` ou `EXECUTE` (a rotina pode mudá-la por
-    dentro); o `ALTER SESSION` e o bloco do Oracle, o bloco do Db2 e, em qualquer lugar do envio do SQL
+    dentro); o `ALTER SESSION` do Oracle que diz `CURRENT_SCHEMA` ou `CONTAINER`, o bloco dele, o bloco do Db2 e, em qualquer lugar do envio do SQL
     Server, o `EXEC` e o que troca o usuário. Não conta o `SET` que mexe em outra coisa: todos no MySQL, no
-    SQL Server e no ClickHouse, e os da espera de trava e do isolamento no Db2 e no Informix. O guardado
+    SQL Server e no ClickHouse, e os da espera de trava e do isolamento no Db2 e no Informix. Também não contam o `CALL` do MySQL e do MariaDB, que volta ao
+    banco de quem chamou, nem comando nenhum do Firebird, que não tem esquemas. *Corrigida em 2026-12-29, na revisão da seção 47: o
+    `ALTER SESSION`, o `CALL` e o Firebird.* O guardado
     que tem uma tabela sem esquema no `FROM` deixa de se editar quando um deles foi executado depois
     dele: `edit-target`, `edits/preview`, `edits/count` e `edits` respondem 409 `RESULT_CHANGED`, sem executar nada, com o detalhe "Um comando executado depois deste resultado
     (como um SET ou um CALL) pode ter trocado o esquema atual da sessão, e <tabela>, escrita sem
@@ -4789,10 +4793,12 @@ de scripts (seção 9). O cofre passa ao formato 4 (RN-SCRIPT-011).
   - O resultado atual do Informix também é conferido, porque duas ações do Prism podem trocar o banco sem o
     substituir: o plano de execução de um `DATABASE`, que o executa, e a troca do nível de isolamento, que
     abre outra ligação, no banco da conexão, e desfaz o `DATABASE` de antes.
-  - A página traz `schemaChanges`, quantos comandos desses a sessão já tinha executado (zero sem nenhum),
-    também no PostgreSQL: a tela, que guarda o alvo do "Gerar SQL" por comando (RN-GRADE-020), pergunta de
-    novo quando a conta muda, porque o mesmo texto pode ler outra tabela. *Corrigida em 2026-12-29, na revisão
-    da seção 47: a troca de banco à parte, os comandos de cada banco, o resultado atual e o `schemaChanges`.*
+  - A página traz `tablesRead`, a identidade das tabelas que o comando leu: no PostgreSQL, os identificadores
+    que a resposta traz; nos outros, só depois de um comando desses, o banco e o esquema em que a sessão
+    estava (RN-EDIT-003) ou, no SQLite e no DuckDB, as tabelas achadas. A tela, que guarda o alvo do "Gerar
+    SQL" por comando (RN-GRADE-020), pergunta de novo quando ela muda, porque o mesmo texto pode ler outra
+    tabela. *Corrigida em 2026-12-29, na revisão da seção 47: a troca de banco à parte, os comandos de cada
+    banco, o resultado atual e o `tablesRead`.*
   - No PostgreSQL a origem de cada coluna é a tabela pelo identificador interno dela (o OID), que vem
     na resposta do comando, e não pelo nome: o que um guardado edita é sempre a tabela que ele leu. Se o
     nome escrito sem esquema leva agora a outra tabela (um `SET search_path` depois dele), ou se a
@@ -8718,6 +8724,10 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     ser somente leitura. Só o somente leitura da conexão deixa de recusar: o resultado inteiro só leitura por outro
     motivo (a união, o `DISTINCT`, o comando que gravou e devolveu linhas) continua 422 `RESULT_NOT_EDITABLE`, com o
     `reason`, que o "Gerar SQL" mostra, e o guardado que mudou continua 409 `RESULT_CHANGED` (RN-SQL-024).
+  - O alvo traz `database`, o banco em que o resultado foi lido, quando ele não é o da aba (um `USE` ou um `DATABASE`
+    antes do comando): o cabeçalho do "Gerar SQL" o diz, a aba nova abre nele, o CREATE lê a Estrutura dele, e os links
+    de chave estrangeira do resultado (RN-TABELA-007) levam às tabelas dele. *Corrigida em 2026-12-29, na revisão da
+    seção 47: o banco em que o resultado foi lido.*
   - Cada tabela de `tables` ganha:
     - `database`: só no Informix, o banco escrito na frente da tabela, já como se escreve num comando (`outro` ou
       `outro@servidor`, RN-EDIT-024); não vem na tabela do banco da sessão;
