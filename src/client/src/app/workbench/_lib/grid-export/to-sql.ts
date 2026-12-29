@@ -1,5 +1,5 @@
 import { integerIn } from "../data-export/export-options";
-import { quoteIdentifier } from "../table-sql";
+import { qualifiedTable, quoteIdentifier } from "../table-sql";
 import { emptyCounts, type DocumentContext, type DocumentWriter } from "./document";
 import { documentCopy } from "./document.copy";
 import { binaryDigitsOf, binaryLiteral, scriptLiteral } from "./script-literal";
@@ -25,7 +25,7 @@ export function sqlWriter({ engine, columns, options, database }: DocumentContex
   const o = options.sql;
   const counts = emptyCounts();
   const schema = o.omitSchema ? "" : o.schema;
-  const name = schema === "" ? quoteIdentifier(o.table, engine) : `${quoteIdentifier(schema, engine)}.${quoteIdentifier(o.table, engine)}`;
+  const name = schema === "" ? quoteIdentifier(o.table, engine) : qualifiedTable(schema, o.table, engine);
   const table = database === undefined ? name : `${database}:${name}`;
   const insert = `INSERT INTO ${table} (${columns.map((column) => quoteIdentifier(column.name, engine)).join(", ")}) VALUES`;
   // O Informix não aceita várias linhas num `INSERT … VALUES`: a tela já mostra 1 no campo, e o escritor não as junta.

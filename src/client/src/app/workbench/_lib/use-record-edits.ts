@@ -820,7 +820,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   // RN-TABELA-007: e também pela identidade do comando (`sqlTargetKey`): a atualização automática e o F5 trazem outro resultado da API com o mesmo comando e as
   // mesmas colunas, e o alvo que a tela já tem vale para ele (os links de chave estrangeira do resultado perguntam em silêncio, e ninguém pergunta de novo).
   const sqlAnswersByCommand = useRef(new Map<string, SqlTargetAnswer>());
-  const commandKeyOf = useCallback((rows: RowsState | null) => (rows === null ? null : sqlTargetKey(connectionId, database, rows.target, rows.columns, rows)), [connectionId, database]);
+  const commandKeyOf = useCallback((rows: RowsState | null) => (rows === null ? null : sqlTargetKey(connectionId, database, rows.target, rows.columns, rows.tablesRead)), [connectionId, database]);
 
   /** O alvo do "Gerar SQL" que já se sabe deste resultado, sem perguntar: o da edição, o motivo da página, ou a resposta de antes. */
   const knownSqlTarget = useCallback((): SqlTargetAnswer | null => {

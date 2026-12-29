@@ -901,12 +901,29 @@ public sealed partial class DatabaseSessionServiceTests
         /// <summary>Quantas vezes o catálogo da edição foi consultado nesta conexão.</summary>
         public int DescribeCalls { get; private set; }
 
+        /// <summary>RN-EDIT-003: as tabelas de cada pergunta ao catálogo da edição nesta conexão, na ordem.</summary>
+        public List<EditTables> Described { get; } = [];
+
+        /// <summary>RN-EDIT-003: o que a sessão responde de onde está; sem ele, o banco não tem o que perguntar.</summary>
+        public Func<Task<Result<SessionPlace?, DatabaseFailure>>> Place { get; set; } = () => Task.FromResult(Result.Success<SessionPlace?, DatabaseFailure>(null));
+
+        /// <summary>Quantas vezes o lugar da sessão foi perguntado nesta conexão.</summary>
+        public int PlaceReads { get; private set; }
+
+        public Task<Result<SessionPlace?, DatabaseFailure>> ReadPlaceAsync(CancellationToken cancellationToken)
+        {
+            PlaceReads++;
+
+            return Place();
+        }
+
         /// <summary>RN-EDIT-005: os comandos de cada "Salvar" que chegou à conexão, na ordem.</summary>
         public List<IReadOnlyList<EditCommand>> Saved { get; } = [];
 
         public Task<Result<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>> DescribeEditTablesAsync(EditTables tables, CancellationToken cancellationToken)
         {
             DescribeCalls++;
+            Described.Add(tables);
 
             return Task.FromResult(Catalog is { } catalog ? Result.Success<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>(catalog) : throw new NotSupportedException());
         }

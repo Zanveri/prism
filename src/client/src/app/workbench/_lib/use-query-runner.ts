@@ -166,8 +166,8 @@ export type RowsState = {
   filterApplied?: FilterApplied | null;
   /** RN-EXPORT-002: o comando deste resultado, com o filtro, é só leitura e não gravou: o "Exportar…" vale. Nulo quando a página não o disse. */
   read?: boolean | null;
-  /** RN-SQL-024: quantos comandos que podem trocar o esquema ou o banco a sessão já tinha executado; ausente sem nenhum. Entra na identidade do alvo do SQL. */
-  schemaChanges?: number;
+  /** RN-GRADE-020: a identidade das tabelas que o comando leu; ausente quando nada mudou desde a abertura da sessão. Entra na identidade do alvo do SQL. */
+  tablesRead?: string;
 };
 
 /**
@@ -1090,7 +1090,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
         readOnly: data.readOnly ?? (data.filterApplied === "wrapped" ? gridFilterCopy.result.wrapped : null),
         filterApplied: data.filterApplied ?? null,
         read: data.read ?? null,
-        ...(data.schemaChanges === undefined ? {} : { schemaChanges: data.schemaChanges }),
+        ...(data.tablesRead === undefined ? {} : { tablesRead: data.tablesRead }),
       });
       finished("done", { count: data.totalRows ?? data.rows.length, more: data.totalRows === null && data.hasMore });
       // RN-SQL-013 e RN-AVISO-002: o comando gravou e está confirmado; as linhas são o que ele devolveu.
@@ -1831,7 +1831,7 @@ export function createQueryRunner({ connectionId, database, queryClient, toast, 
                 readOnly: data.readOnly ?? null,
                 filterApplied: data.filterApplied ?? null,
                 read: data.read ?? null,
-                ...(data.schemaChanges === undefined ? {} : { schemaChanges: data.schemaChanges }),
+                ...(data.tablesRead === undefined ? {} : { tablesRead: data.tablesRead }),
               };
               shown = rows;
               live = index;

@@ -22,7 +22,7 @@ const rt = await vi.hoisted(async () => {
 
 vi.mock("react", async (importOriginal) => ({ ...(await importOriginal<typeof import("react")>()), ...rt.hooks }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({ ...(await importOriginal<typeof import("@tanstack/react-query")>()), useQueryClient: () => rt.client }));
-vi.mock("../table-structure.service", () => ({ columnsQuery: () => ({ list: "columns" }), foreignKeysQuery: () => ({ list: "foreignKeys" }), indexesQuery: () => ({ list: "indexes" }) }));
+vi.mock("../table-structure.service", () => ({ columnsQuery: (...asked: unknown[]) => ({ list: "columns", database: asked[5] }), foreignKeysQuery: () => ({ list: "foreignKeys" }), indexesQuery: () => ({ list: "indexes" }) }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/components/ui/toast")>()), useToast: () => rt.toast }));
 
 import { emptySelection, select, selectAll, selectColumn, selectedColumns, selectedRows, sliceOf, type GridLayout, type GridSelection } from "../grid-selection";
@@ -210,6 +210,20 @@ describe("o diálogo aberto pela grade (RN-GRADE-018)", () => {
     expect(compact).not.toBe(first.view);
     expect(compact.body).toEqual({ kind: "text", text: 'UPDATE "estoque"."pedido" SET "cliente" = \'Ana\' WHERE "id" = 1;' });
     expect(render().dialog!.view).toBe(compact);
+  });
+
+  it("o resultado lido em outro banco, depois de um USE ou de um DATABASE: o diálogo diz esse banco, a aba nova abre nele e o CREATE lê a Estrutura de lá (RN-GRADE-020)", async () => {
+    const moved = fakeContext({ sqlTarget: vi.fn(async (): Promise<TargetAnswer> => ({ kind: "target", target: { ...pedido(), database: "loja" } })) });
+    render().source.choose("sql:create", moved);
+    await settle();
+    expect(rt.client.fetchQuery).toHaveBeenCalledWith({ list: "columns", database: "loja" });
+
+    render().source.choose("sql:delete", moved);
+    await settle();
+    const dialog = render().dialog!;
+    expect(dialog.database).toBe("loja");
+    dialog.onOpenInTab();
+    expect(openQueryTab).toHaveBeenCalledWith("c1", 'DELETE FROM "estoque"."pedido"\nWHERE "id" = 1;', "loja");
   });
 
   it("a conexão somente leitura avisa que o SQL que grava será recusado; \"Abrir numa aba de consulta\" vai à conexão e ao banco da aba", async () => {

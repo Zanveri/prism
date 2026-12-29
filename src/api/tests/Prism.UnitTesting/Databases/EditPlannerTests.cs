@@ -67,6 +67,26 @@ public sealed class EditPlannerTests
         Assert.Equal([12.50m, 10], command.Parameters.Select(parameter => parameter.Value));
     }
 
+    /// <summary>RN-TABELA-002: o Firebird não tem esquemas, e recusa o `"PUBLIC"."PEDIDO"` (-104): o que o "Salvar" manda leva só o nome da tabela.</summary>
+    [Trait("EditPlanner", "Plan")]
+    [Fact(DisplayName = "OK no Firebird a tabela vai sem o esquema na alteração, na exclusão e na linha nova")]
+    public void Plan_ShouldNotWriteTheSchemaInFirebird()
+    {
+        //Arrange
+        var target = new EditTarget(
+            [new EditTable("PUBLIC", "PEDIDO", [0], true, null, EditTableKind.Table, ["ID"])],
+            [new EditColumn(0, "ID", true, null, false, null, "INTEGER"), new EditColumn(0, "STATUS", true, null, true, null, "VARCHAR(20)")],
+            true,
+            false);
+        EditChange[] changes = [new(EEditKind.Insert, 0, [], [new EditValue(0, "7")]), new(EEditKind.Update, 0, ["1"], [new EditValue(1, "fechada")]), new(EEditKind.Delete, 0, ["2"], [])];
+
+        //Act
+        var commands = Plan(ESqlDialect.Firebird, changes, target, [new("ID", "INTEGER", "number"), new("STATUS", "VARCHAR", "text")]);
+
+        //Assert
+        Assert.Equal(["DELETE FROM \"PEDIDO\" WHERE \"ID\" = ?", "UPDATE \"PEDIDO\" SET \"STATUS\" = ? WHERE \"ID\" = ?", "INSERT INTO \"PEDIDO\" (\"ID\") VALUES (?)"], commands.Select(command => command.Sql));
+    }
+
     [Trait("EditPlanner", "Plan")]
     [Theory(DisplayName = "OK a pendência que não se aplica ao resultado é recusada com a alteração e a coluna")]
     [InlineData("update-calculada", 3, "A coluna não se edita: coluna calculada.")]

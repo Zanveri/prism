@@ -162,7 +162,7 @@ public sealed partial class RealDriversTests
 
     /// <summary>
     /// RN-SQL-024: o `USE` e o `SET schema` do DuckDB trocam o banco da sessão, e com ele a tabela de um nome com o esquema escrito. O resultado guardado de antes
-    /// não se edita nem gera SQL, e o alvo do atual é perguntado na própria sessão: a conexão à parte abre o arquivo da conexão, onde a tabela é outra.
+    /// não se edita nem gera SQL, e o alvo do atual sai do catálogo lido na própria sessão antes do comando: a conexão à parte abre o arquivo da conexão, onde a tabela é outra.
     /// </summary>
     [TestCase("USE outro")]
     [TestCase("SET schema = 'outro.main'")]

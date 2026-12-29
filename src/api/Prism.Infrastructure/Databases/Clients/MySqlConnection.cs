@@ -246,6 +246,8 @@ internal sealed class MySqlDatabaseConnection(ConnectionSettings settings, ILogg
                ORDER BY is_system, TABLE_SCHEMA, TABLE_NAME
                LIMIT {rows}";
 
+    protected override string PlaceSql => "SELECT NULL, DATABASE()";
+
     protected override (string Sql, IReadOnlyList<object> Parameters) EditRelationQuery(EditTableName table)
         => ($@"SELECT TABLE_SCHEMA,
                       TABLE_NAME,
@@ -253,9 +255,9 @@ internal sealed class MySqlDatabaseConnection(ConnectionSettings settings, ILogg
                       CAST(NULL AS SIGNED),
                       0
                  FROM information_schema.TABLES
-                WHERE TABLE_SCHEMA = {(table.Schema is null ? "DATABASE()" : "?")}
+                WHERE TABLE_SCHEMA = {(table.SchemaOrCurrent is null ? "DATABASE()" : "?")}
                   AND TABLE_NAME = ?",
-            table.Schema is null ? [table.Name] : [table.Schema, table.Name]);
+            table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]);
 
     protected override string EditKeysSql => @"SELECT INDEX_NAME,
                                                       CASE WHEN INDEX_NAME = 'PRIMARY' THEN 1 ELSE 0 END AS is_primary,

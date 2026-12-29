@@ -480,6 +480,12 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     protected abstract (string Sql, IReadOnlyList<object> Parameters) EditRelationQuery(EditTableName table);
 
     /// <summary>
+    /// RN-EDIT-003: a consulta do banco e do esquema atuais da sessão (<see cref="ReadPlaceAsync"/>), uma linha de duas colunas, a primeira nula no banco que não
+    /// tem outro além do esquema. Nula, por padrão: não há o que perguntar.
+    /// </summary>
+    protected virtual string? PlaceSql => null;
+
+    /// <summary>
     /// RN-EDIT-003: a mesma consulta de <see cref="EditRelationQuery"/>, pelo identificador que a resposta de um comando dá à tabela de
     /// cada coluna (PostgreSQL); nula no banco cuja resposta não o dá.
     /// </summary>
@@ -1872,6 +1878,11 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     public Task<Result<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>> DescribeEditTablesAsync(EditTables tables, CancellationToken cancellationToken)
         => RunAsync(nameof(DescribeEditTablesAsync), EDatabaseFailure.ExecutionFailed, token => DescribeCoreAsync(tables, inTheSession: false, token), cancellationToken);
 
+    public async Task<Result<SessionPlace?, DatabaseFailure>> ReadPlaceAsync(CancellationToken cancellationToken)
+        => PlaceSql is { } sql
+            ? (await QueryAsync(nameof(ReadPlaceAsync), EDatabaseFailure.ExecutionFailed, sql, [], reader => new SessionPlace(NullableText(reader, 0)?.TrimEnd(), NullableText(reader, 1)?.TrimEnd()), cancellationToken)).Map(rows => rows.FirstOrDefault())
+            : Result.Success<SessionPlace?, DatabaseFailure>(null);
+
     public async Task<UnitResult<DatabaseFailure>> LimitLockWaitAsync(CancellationToken cancellationToken)
         => await RunAsync(nameof(LimitLockWaitAsync), EDatabaseFailure.ExecutionFailed, async token =>
         {
@@ -2169,7 +2180,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         {
             // Se ele lança, quem o descarta é o fim do cursor abandonado, como no "Salvar".
             var command = _connection!.CreateCommand();
-            command.CommandText = $"DELETE FROM {QuotedName(schema)}.{QuotedName(table)}";
+            command.CommandText = $"DELETE FROM {QuotedTable(schema, table)}";
             command.CommandTimeout = EffectiveCommandTimeout;
             command.Transaction = CommandTransaction;
             await ExecuteLoadCommandAsync(command, token);
@@ -2607,7 +2618,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
             synonym ??= target.Synonym;
             var database = string.IsNullOrEmpty(target.Database) ? table.Database : new EditDatabaseName(target.Database, string.IsNullOrEmpty(target.Server) ? table.Database?.Server : target.Server);
-            table = new EditTableName(string.IsNullOrEmpty(target.Schema) ? null : target.Schema, target.Name, string.Empty, database);
+            table = new EditTableName(string.IsNullOrEmpty(target.Schema) ? null : target.Schema, target.Name, string.Empty, database, CurrentSchema: table.CurrentSchema);
 
             if (await DescribeCoreAsync(EditRelationQuery(table), cancellationToken, database) is { Columns.Count: > 0 } described)
                 return described with { Schema = synonym.Value.Schema, Name = synonym.Value.Name, Kind = EditTableKind.Other, Id = null, Synonym = true };
@@ -2819,6 +2830,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     protected virtual string QuotedName(string name)
         => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
+    /// <summary>RN-TABELA-002: a tabela como um comando a escreve, com o esquema dela na frente quando o banco tem esquemas.</summary>
+    private string QuotedTable(string schema, string table)
+        => QueryDialect.HasSchemas() ? $"{QuotedName(schema)}.{QuotedName(table)}" : QuotedName(table);
+
     /// <summary>RN-IMPORT-016: a recusa de um dado (classe 22) ou de uma restrição (classe 23), que o Db2 desfaz só no comando recusado.</summary>
     private static bool IsDataOrConstraintRefusal(DatabaseFailure failure)
         => failure.SqlState is { Length: 5 } state && (state.StartsWith("22", StringComparison.Ordinal) || state.StartsWith("23", StringComparison.Ordinal));
@@ -2952,7 +2967,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>RN-IMPORT-015: o `INSERT` da carga, com os nomes do catálogo entre aspas e `rows` linhas de marcadores de parâmetro.</summary>
     private string InsertSql(LoadTarget target, int rows)
     {
-        var text = new StringBuilder($"INSERT INTO {QuotedName(target.Schema)}.{QuotedName(target.Table)} ({string.Join(", ", target.Columns.Select(QuotedName))}) VALUES ");
+        var text = new StringBuilder($"INSERT INTO {QuotedTable(target.Schema, target.Table)} ({string.Join(", ", target.Columns.Select(QuotedName))}) VALUES ");
         var position = 0;
         for (var row = 0; row < rows; row++)
         {

@@ -9,6 +9,7 @@ import { inDatabase } from "../../_lib/navigator-model";
 import { tabEntries } from "../../_lib/tab-focus";
 import { createRefreshSlot, refreshFromKey } from "../../_lib/tab-refresh";
 import type { TableRef } from "../../_lib/table-diagram";
+import { diagramSelectSql } from "../../_lib/table-sql";
 import { tableViews, viewOf } from "../../_lib/table-view";
 import type { QueryRunner } from "../../_lib/use-query-runner";
 import type { TableTab, TableTarget, TableView } from "../../_lib/workbench-model";
@@ -131,7 +132,7 @@ export const TableTabPanel = memo(function TableTabPanel({ tab, table, runner, c
             }
             onGenerateSelect={
               onOpenQuery
-                ? (ref) => onOpenQuery(tab.connectionId, `SELECT *\nFROM ${ref.schema}.${ref.name}\nLIMIT 100;`, tab.database)
+                ? (ref) => onOpenQuery(tab.connectionId, diagramSelectSql(connection?.engine, ref), tab.database)
                 : undefined
             }
             memoryKey={tab.id}

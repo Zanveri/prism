@@ -23,20 +23,13 @@ describe("sqlTargetKey: a identidade do resultado para o alvo do SQL (RN-GRADE-0
     expect(sqlTargetKey("c1", undefined, { sql: "select id, status from pedido" }, [columns[1], columns[0]])).not.toBe(same);
   });
 
-  it("depois de um comando que pode ter trocado o esquema ou o banco da sessão, o mesmo comando dá outra chave", () => {
+  it("o mesmo comando que leu outra tabela dá outra chave, e o que leu a mesma dá a mesma", () => {
     const sql = "select id, status from pedido";
-    const after = sqlTargetKey("c1", undefined, { sql }, columns, { sessionId: "s1", schemaChanges: 1 });
+    const there = sqlTargetKey("c1", undefined, { sql }, columns, "outro.dbo");
 
-    expect(after).not.toBe(same);
-    expect(sqlTargetKey("c1", undefined, { sql }, columns, { sessionId: "s1", schemaChanges: 1 })).toBe(after);
-    expect(sqlTargetKey("c1", undefined, { sql }, columns, { sessionId: "s1", schemaChanges: 2 })).not.toBe(after);
-    // Outra sessão com a mesma conta pode ter trocado para outro lugar.
-    expect(sqlTargetKey("c1", undefined, { sql }, columns, { sessionId: "s2", schemaChanges: 1 })).not.toBe(after);
-  });
-
-  it("sem troca nenhuma, a sessão não importa: a reaberta está no mesmo lugar", () => {
-    expect(sqlTargetKey("c1", undefined, { sql: "select id, status from pedido" }, columns, { sessionId: "s1", schemaChanges: 0 })).toBe(same);
-    expect(sqlTargetKey("c1", undefined, { sql: "select id, status from pedido" }, columns, { sessionId: "s2" })).toBe(same);
+    expect(there).not.toBe(same);
+    expect(sqlTargetKey("c1", undefined, { sql }, columns, "outro.dbo")).toBe(there);
+    expect(sqlTargetKey("c1", undefined, { sql }, columns, "terceiro.dbo")).not.toBe(there);
   });
 
   it("o banco da conexão e a conexão sem banco escolhido não se confundem com nome nenhum", () => {

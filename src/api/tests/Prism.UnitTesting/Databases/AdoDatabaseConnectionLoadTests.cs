@@ -223,6 +223,25 @@ public sealed partial class AdoDatabaseConnectionTests
         Assert.Equal([[1, "a"], [2, "b"], [3, "c"]], _sentValues);
     }
 
+    /// <summary>RN-TABELA-002: o Firebird não tem esquemas: o esvaziamento e o `INSERT` da carga levam só o nome da tabela.</summary>
+    [Trait("AdoDatabaseConnection", "EmptyTableAsync")]
+    [Fact(DisplayName = "OK no Firebird a carga esvazia e insere sem o esquema")]
+    public async Task Load_ShouldNotWriteTheSchemaInFirebird()
+    {
+        //Arrange
+        await OpenForLoadAsync();
+        var connection = (await new DialectEngineConnection(ESqlDialect.Firebird, _driver.Object, BeginProbe, () => _probeRoundTrip(), Logger.None).OpenAsync(CancellationToken.None)).Value;
+        await connection.BeginLoadTransactionAsync(CancellationToken.None);
+
+        //Act
+        var emptied = await connection.EmptyTableAsync("PUBLIC", "pe\"dido", CancellationToken.None);
+        var loaded = await connection.InsertRowsAsync(Target, Rows((1, "um")), CancellationToken.None);
+
+        //Assert
+        Assert.Equal((true, true), (emptied.IsSuccess, loaded.IsSuccess));
+        Assert.Equal(["BEGIN TRANSACTION", "DELETE FROM \"pe\"\"dido\"", "INSERT INTO \"pe\"\"dido\" (\"id\", \"nome\") VALUES (?, ?)"], _sent);
+    }
+
     [Trait("AdoDatabaseConnection", "EmptyTableAsync")]
     [Fact(DisplayName = "OK o esvaziamento é um DELETE sem WHERE, na transação da carga")]
     public async Task EmptyTable_ShouldDeleteEveryRowInTheTransaction()

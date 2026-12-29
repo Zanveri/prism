@@ -1,7 +1,7 @@
 import type { Engine } from "@/components/ui";
 
 import { statementCount } from "../sql-statements";
-import { quoteIdentifier } from "../table-sql";
+import { qualifiedTable, quoteIdentifier } from "../table-sql";
 import { nameKey, type Targets } from "./import-mapping";
 import type { ImportTable } from "./imports.schema";
 
@@ -14,6 +14,7 @@ import type { ImportTable } from "./imports.schema";
 const postgres: Engine = 1;
 const db2: Engine = 2;
 const informix: Engine = 3;
+const firebird: Engine = 9;
 
 export type MissingColumn = {
   /** Posição da coluna na lista de colunas escolhidas na etapa Extração. */
@@ -190,13 +191,14 @@ export function findMissingTargetColumns(
  * usando identificadores delimitados (`quoteIdentifier`, RN-TABELA-002) nos três bancos.
  */
 export function addColumnSql(target: { schema: string; table: string }, column: { name: string; type: string }, targetEngine: Engine | undefined): string {
-  const qualifiedTable = `${quoteIdentifier(target.schema, targetEngine)}.${quoteIdentifier(target.table, targetEngine)}`;
+  const table = qualifiedTable(target.schema, target.table, targetEngine);
   const quotedColumn = quoteIdentifier(column.name, targetEngine);
   const type = column.type.trim();
   if (targetEngine === informix) {
-    return `ALTER TABLE ${qualifiedTable} ADD (${quotedColumn} ${type})`;
+    return `ALTER TABLE ${table} ADD (${quotedColumn} ${type})`;
   }
-  return `ALTER TABLE ${qualifiedTable} ADD COLUMN ${quotedColumn} ${type}`;
+  // O Firebird não tem a palavra `COLUMN` no `ADD`.
+  return `ALTER TABLE ${table} ADD ${targetEngine === firebird ? "" : "COLUMN "}${quotedColumn} ${type}`;
 }
 
 /**

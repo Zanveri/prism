@@ -192,6 +192,7 @@ export function DatabaseDiagramBody({
   initial,
   onViewChange,
   preferences,
+  engine,
 }: {
   database: string;
   schemas: readonly { schema: string; diagram: SchemaDiagram }[];
@@ -203,6 +204,7 @@ export function DatabaseDiagramBody({
   initial?: DiagramMemory;
   onViewChange?: (view: DiagramMemory) => void;
   preferences?: Preferences;
+  engine?: Engine;
 }) {
   const layout = useMemo(() => layoutDatabaseDiagram(schemas, { columnsMode }), [schemas, columnsMode]);
   const tableCount = useMemo(() => schemas.reduce((sum, item) => sum + item.diagram.tables.length, 0), [schemas]);
@@ -235,6 +237,7 @@ export function DatabaseDiagramBody({
       initial={initial}
       onViewChange={onViewChange}
       preferences={preferences}
+      engine={engine}
       columnsMode={columnsMode}
       onColumnsModeChange={onColumnsModeChange}
       showIncomingNotice={false}
@@ -353,6 +356,7 @@ function DatabaseDiagramView({
   visible,
   onOpenTable,
   refreshSlot,
+  engine,
 }: {
   tabId: string;
   connectionId: string;
@@ -361,6 +365,7 @@ function DatabaseDiagramView({
   visible: boolean;
   onOpenTable: (ref: TableRef) => void;
   refreshSlot?: RefreshSlot;
+  engine?: Engine;
 }) {
   const queryClient = useQueryClient();
   const { preferences } = usePreferences();
@@ -433,6 +438,7 @@ function DatabaseDiagramView({
       initial={recall(tabId, "diagram")}
       onViewChange={rememberView}
       preferences={preferences}
+      engine={engine}
     />
   );
 }
@@ -557,6 +563,7 @@ export const DatabaseTabPanel = memo(function DatabaseTabPanel({
             visible={visible}
             onOpenTable={(ref) => onOpenTable(tab.connectionId, { ...ref, ...inDatabase(tab.database) })}
             refreshSlot={refreshSlot}
+            engine={connection?.engine}
           />
         ) : null}
         {!disconnected && view === "properties" ? (

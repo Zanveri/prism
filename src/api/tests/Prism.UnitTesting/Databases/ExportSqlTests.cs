@@ -10,9 +10,13 @@ namespace Prism.UnitTesting.Databases;
 public sealed class ExportSqlTests
 {
     [Trait("ExportSql", "Table")]
-    [Fact(DisplayName = "OK a tabela vira o SELECT das colunas marcadas, na ordem dada, com as aspas dobradas")]
-    public void Table_ShouldQuoteEveryName()
-        => Assert.Equal("SELECT \"id\", \"cli\"\"ente\" FROM \"esto que\".\"Pedido\"", ExportSql.Table("esto que", "Pedido", ["id", "cli\"ente"]));
+    [Theory(DisplayName = "OK a tabela vira o SELECT das colunas marcadas, na ordem dada, com os nomes como cada banco os lê, e sem o esquema no Firebird")]
+    [InlineData(EDatabaseEngine.PostgreSql, "SELECT \"id\", \"cli\"\"ente\" FROM \"esto que\".\"Pedido\"")]
+    [InlineData(EDatabaseEngine.Informix, "SELECT \"id\", \"cli\"\"ente\" FROM \"esto que\".\"Pedido\"")]
+    [InlineData(EDatabaseEngine.MySql, "SELECT `id`, `cli\"ente` FROM `esto que`.`Pedido`")]
+    [InlineData(EDatabaseEngine.Firebird, "SELECT \"id\", \"cli\"\"ente\" FROM \"Pedido\"")]
+    public void Table_ShouldQuoteEveryName(EDatabaseEngine engine, string expected)
+        => Assert.Equal(expected, ExportSql.Table("esto que", "Pedido", ["id", "cli\"ente"], engine));
 
     [Trait("ExportSql", "Query")]
     [Theory(DisplayName = "OK o comando de leitura vai como veio, ou com o filtro junto")]

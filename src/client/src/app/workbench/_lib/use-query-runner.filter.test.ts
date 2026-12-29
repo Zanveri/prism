@@ -53,12 +53,12 @@ const command = { sql: "select * from pedidos", offset: 12, engine: 1 as const }
 beforeEach(() => vi.stubGlobal("window", { prism: bridge }));
 afterEach(() => vi.unstubAllGlobals());
 
-describe("a página diz quantas vezes o esquema da sessão pode ter mudado (schemaChanges, RN-SQL-024)", () => {
+describe("a página diz que tabelas o comando leu (tablesRead, RN-GRADE-020)", () => {
   const body = { columns: [{ name: "id", type: "int4", kind: "number" }], rows: [["1"]], elapsedMs: 1 };
 
-  it("a conta vem só quando houve troca; zero, ausente ou fora do formato é nenhuma", () => {
-    expect(queryResultSchema.parse({ ...body, schemaChanges: 2 })).toMatchObject({ kind: "rows", schemaChanges: 2 });
-    for (const schemaChanges of [0, null, undefined, "2"]) expect(queryResultSchema.parse({ ...body, schemaChanges })).not.toHaveProperty("schemaChanges");
+  it("a identidade vem quando algo mudou; vazia, ausente ou fora do formato é nenhuma", () => {
+    expect(queryResultSchema.parse({ ...body, tablesRead: "outro.dbo" })).toMatchObject({ kind: "rows", tablesRead: "outro.dbo" });
+    for (const tablesRead of ["", null, undefined, 2]) expect(queryResultSchema.parse({ ...body, tablesRead })).not.toHaveProperty("tablesRead");
   });
 });
 

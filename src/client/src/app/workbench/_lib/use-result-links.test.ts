@@ -275,6 +275,17 @@ describe("useResultLinks: o clique no valor (RN-TABELA-007)", () => {
     expect(rt.handoff.request).toHaveBeenCalledWith("c1", { schema: "logistica", name: "pallet_movement_status", database: "producao" }, "\"id\" = 'a\\b'");
   });
 
+  it("o resultado lido em outro banco, depois de um USE ou de um DATABASE, leva à tabela daquele banco (RN-GRADE-020)", async () => {
+    const there = { schema: "logistica", name: "pallet_movement_status", database: "loja" };
+    const view = mount({ database: "producao", sqlTarget: vi.fn(async (): Promise<TargetAnswer> => ({ kind: "target", target: { ...target, database: "loja" } })) });
+    const { follow } = await settle(view);
+
+    follow(1, "7");
+
+    expect(rt.handoff.request).toHaveBeenCalledWith("c1", there, '"id" = 7');
+    expect(view.onOpenTable).toHaveBeenCalledWith(there);
+  });
+
   it("o valor de uma coluna que não é link, o nulo, o que não cabe no filtro e o clique antes do alvo chegar não abrem nada", async () => {
     const view = mount();
     view.show().follow(1, "7");

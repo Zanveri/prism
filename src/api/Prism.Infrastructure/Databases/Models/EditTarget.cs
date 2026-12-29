@@ -5,8 +5,9 @@ namespace Prism.Infrastructure.Databases.Models;
 /// editar. Vale para aquele resultado (`resultID`); cada "Salvar" confere de novo, dentro da própria transação (RN-EDIT-005 e 010).
 /// </summary>
 /// <param name="RowOperations">"Adicionar linha", "Duplicar linha" e "Excluir linha" (RN-EDIT-002 e 016): só num resultado de uma tabela só que se edita.</param>
+/// <param name="Database">RN-GRADE-020: o banco em que o resultado foi lido, quando não é o da aba (um `USE` ou um `DATABASE` antes dele).</param>
 /// <param name="OneAtATime">RN-EDIT-012: o banco não tem log de transação (Informix sem log), e o "Salvar" grava uma alteração por vez.</param>
-public sealed record EditTarget(IReadOnlyList<EditTable> Tables, IReadOnlyList<EditColumn> Columns, bool RowOperations, bool OneAtATime);
+public sealed record EditTarget(IReadOnlyList<EditTable> Tables, IReadOnlyList<EditColumn> Columns, bool RowOperations, bool OneAtATime, string? Database = null);
 
 /// <summary>Chave virtual escolhida pelo usuário para uma tabela sem chave primária/única no resultado.</summary>
 public sealed record VirtualTableKey(int Table, IReadOnlyList<int> Columns);

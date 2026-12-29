@@ -44,6 +44,14 @@ public sealed class SqlExportWriterTests
         Assert.Equal($"BLOB(X'{first}')", exact);
     }
 
+    /// <summary>RN-TABELA-002: o Firebird não tem esquemas: o `INSERT` do arquivo leva só o nome da tabela.</summary>
+    [Trait("ExportText", "QualifiedTable")]
+    [Theory(DisplayName = "OK a tabela do INSERT leva o esquema, menos no Firebird")]
+    [InlineData(EDatabaseEngine.PostgreSql, "\"PUBLIC\".\"PEDIDO\"")]
+    [InlineData(EDatabaseEngine.Firebird, "\"PEDIDO\"")]
+    public void QualifiedTable_ShouldNotWriteTheSchemaInFirebird(EDatabaseEngine engine, string expected)
+        => Assert.Equal(expected, ExportText.QualifiedTable(engine, "PUBLIC", "PEDIDO"));
+
     /// <summary>O PostgreSQL não tem teto de constante: o `decode` leva o valor inteiro.</summary>
     [Trait("ExportText", "BinaryLiteral")]
     [Fact(DisplayName = "OK o binário do PostgreSQL inteiro num decode só")]

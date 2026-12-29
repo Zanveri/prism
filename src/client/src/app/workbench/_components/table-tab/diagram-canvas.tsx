@@ -27,6 +27,7 @@ import {
   MoveIcon,
   PlusIcon,
   RefreshIcon,
+  type Engine,
 } from "@/components/ui";
 import { cn } from "@/lib/utils/cn";
 
@@ -54,6 +55,7 @@ import {
   type DiagramStripTone,
   type TableRef,
 } from "../../_lib/table-diagram";
+import { diagramSelectSql } from "../../_lib/table-sql";
 import type { DiagramMemory } from "../../_lib/tab-memory";
 import { workbenchCopy } from "../../_lib/workbench.copy";
 
@@ -539,6 +541,8 @@ export type DiagramCanvasProps = {
   onOpenData?: (ref: TableRef) => void;
   onOpenStructure?: (ref: TableRef) => void;
   onGenerateSelect?: (ref: TableRef) => void;
+  /** O banco da conexão, para o "Gerar SELECT" copiado: o Firebird não tem esquemas (RN-TABELA-002). */
+  engine?: Engine;
 };
 
 /**
@@ -579,6 +583,7 @@ export function DiagramCanvas({
   onOpenData,
   onOpenStructure,
   onGenerateSelect,
+  engine,
 }: DiagramCanvasProps) {
   const scroller = useRef<HTMLDivElement | null>(null);
   // O que estava lembrado ao abrir: lido uma vez, porque quem lembra grava a cada rolada e a propriedade mudaria o tempo todo.
@@ -1516,9 +1521,7 @@ export function DiagramCanvas({
                     onGenerateSelect(selectedBox.ref);
                     return;
                   }
-                  const cols = selectedBox.columns?.map((c) => c.name).join(", ") || "*";
-                  const sql = `SELECT ${cols}\nFROM ${selectedBox.ref.schema}.${selectedBox.ref.name}\nLIMIT 100;`;
-                  void navigator.clipboard?.writeText(sql);
+                  void navigator.clipboard?.writeText(diagramSelectSql(engine, selectedBox.ref, selectedBox.columns?.map((column) => column.name)));
                 }}
               >
                 {copy.generateSelect}

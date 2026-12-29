@@ -275,8 +275,8 @@ public sealed class EditableSqlTests
     }
 
     /// <summary>
-    /// RN-EDIT-003: num banco `MODE ANSI` do Informix o dono sem aspas vale em maiúsculas, e entre aspas, duplas ou simples, como está. O texto do comando só
-    /// diz qual dos dois ele é; o modo do banco é o catálogo quem diz.
+    /// RN-EDIT-003: num banco `MODE ANSI` do Informix o dono sem aspas vale em maiúsculas, menos o `informix`, e entre aspas, duplas ou simples, como está. O texto
+    /// do comando só diz qual dos dois ele é; o modo do banco é o catálogo quem diz.
     /// </summary>
     [Trait("EditableSql", "Read")]
     [Theory(DisplayName = "OK no Informix o dono sem aspas é marcado, e o entre aspas, não")]
@@ -285,6 +285,8 @@ public sealed class EditableSqlTests
     [InlineData("SELECT * FROM \"loja\".pedido", "Informix", "loja", false)]
     [InlineData("SELECT * FROM 'loja'.pedido", "Informix", "loja", false)]
     [InlineData("SELECT * FROM banco:\"loja\".pedido", "Informix", "loja", false)]
+    [InlineData("SELECT * FROM informix.pedido", "Informix", "informix", false)]
+    [InlineData("SELECT * FROM banco:INFORMIX.pedido", "Informix", "informix", false)]
     [InlineData("SELECT * FROM pedido", "Informix", null, false)]
     [InlineData("SELECT * FROM loja.pedido", "PostgreSql", "loja", false)]
     public void Read_ShouldMarkTheUnquotedOwnerOfInformix(string sql, string dialect, string? owner, bool unquoted)
@@ -400,9 +402,9 @@ public sealed class EditableSqlTests
 
     /// <summary>
     /// RN-SQL-024: o comando que pode trocar o esquema atual da sessão começa, depois dos comentários, dos `;` soltos e dos parênteses de abertura, por
-    /// `USE`, `SET`, `CALL` ou `EXECUTE`, é o `ALTER SESSION` ou um bloco do Oracle, um bloco do Db2, ou o que troca o banco. A palavra dentro de texto, de
+    /// `USE`, `SET`, `CALL` ou `EXECUTE`, é o `ALTER SESSION SET CURRENT_SCHEMA` ou um bloco do Oracle, um bloco do Db2, ou o que troca o banco. A palavra dentro de texto, de
     /// comentário ou mais adiante no comando não conta, menos no SQL Server, em que um envio tem vários comandos sem `;` entre eles. No SQLite e no DuckDB, também
-    /// a tabela temporária, que cobre a de mesmo nome.
+    /// a tabela temporária, que cobre a de mesmo nome. No MySQL e no MariaDB a rotina volta ao banco de quem a chamou, e o Firebird não tem esquemas.
     /// </summary>
     [Trait("EditableSql", "MayChangeTheCurrentSchema")]
     [Theory(DisplayName = "OK SET, CALL, EXECUTE, USE e o que cada banco tem a mais podem trocar o esquema atual, e o resto não")]
@@ -439,7 +441,17 @@ public sealed class EditableSqlTests
     [InlineData("/*!50000 USE outro */", "MySql", true)]
     [InlineData("# USE outro\nSELECT 1", "MySql", false)]
     [InlineData("USE outro", "ClickHouse", true)]
+    [InlineData("CALL troca()", "MySql", false)]
+    [InlineData("EXECUTE s", "MySql", true)]
+    [InlineData("SET TERM ^", "Firebird", false)]
+    [InlineData("EXECUTE PROCEDURE TROCA", "Firebird", false)]
+    [InlineData("EXECUTE BLOCK AS BEGIN END", "Firebird", false)]
+    [InlineData("SET TRANSACTION READ ONLY", "Firebird", false)]
     [InlineData("ALTER SESSION SET CURRENT_SCHEMA = OUTRO", "Oracle", true)]
+    [InlineData("alter session set nls_date_format = 'YYYY-MM-DD' current_schema = OUTRO", "Oracle", true)]
+    [InlineData("ALTER SESSION SET CONTAINER = OUTRO", "Oracle", true)]
+    [InlineData("ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD'", "Oracle", false)]
+    [InlineData("ALTER SESSION SET NLS_COMP = 'CURRENT_SCHEMA'", "Oracle", false)]
     [InlineData("BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET CURRENT_SCHEMA = OUTRO'; END;", "Oracle", true)]
     [InlineData("DECLARE n NUMBER; BEGIN TROCA(n); END;", "Oracle", true)]
     [InlineData("ALTER TABLE PEDIDO ADD (X NUMBER)", "Oracle", false)]

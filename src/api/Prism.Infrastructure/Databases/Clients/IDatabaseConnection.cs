@@ -187,6 +187,14 @@ public interface IDatabaseConnection : IAsyncDisposable
     /// </summary>
     Task<Result<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>> DescribeEditTablesAsync(EditTables tables, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// RN-EDIT-003 e 010: o banco e o esquema atuais desta sessão, numa consulta de uma linha que não toca em tabela de usuário nem abre transação. Nulo, sem ir ao
+    /// banco, no que não tem um esquema atual a perguntar: o PostgreSQL diz a tabela na resposta do comando, o Firebird não tem esquemas, e no SQLite e no DuckDB
+    /// quem responde é o catálogo da própria sessão.
+    /// </summary>
+    Task<Result<SessionPlace?, DatabaseFailure>> ReadPlaceAsync(CancellationToken cancellationToken)
+        => Task.FromResult(Result.Success<SessionPlace?, DatabaseFailure>(null));
+
     /// <summary>RN-EDIT-010: o catálogo da edição numa conexão à parte espera uma trava por um prazo, e não para sempre.</summary>
     Task<UnitResult<DatabaseFailure>> LimitLockWaitAsync(CancellationToken cancellationToken);
 
