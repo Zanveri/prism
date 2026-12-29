@@ -26,7 +26,7 @@ A 0.10.0 mostra o código e os parâmetros das procedures e das funções, os re
 - **Resultado antigo depois de trocar de banco:** depois de um comando que troca o banco da sessão, como `DATABASE` no Informix, `USE` no SQL Server ou `ATTACH` no SQLite, dava para salvar um resultado guardado na tabela de mesmo nome do outro banco. Agora o Prism não deixa e diz o que fazer, e a edição e o "Gerar SQL" usam sempre a tabela que a consulta leu. Quando ele não tem certeza, o resultado fica só leitura e diz por quê.
 - **Edição no Informix:** a tabela certa é achada também em bancos `MODE ANSI`, e a importação sem cabeçalho não preenche mais as colunas ocultas.
 - **Edição no SQLite:** as tabelas com chave `INTEGER PRIMARY KEY` também se editam.
-- **Procedures e funções numa consulta:** no SQL Server, no Oracle, no Firebird e no MariaDB, o Prism separava o `CREATE` de uma rotina em vários comandos, e no Oracle tirava o `;` do fim, que deixava a rotina inválida.
+- **Procedures, funções e blocos numa consulta:** no SQL Server, no Oracle, no Firebird e no MariaDB, o Prism separava o `CREATE` de uma rotina em vários comandos, e no Oracle tirava o `;` do fim, que deixava a rotina inválida. O bloco `BEGIN ... END;` do Oracle e o `EXECUTE BLOCK` do Firebird também rodam agora.
 
 ## [0.9.0] - 2026-12-25
 

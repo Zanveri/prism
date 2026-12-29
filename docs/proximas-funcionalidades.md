@@ -30,7 +30,6 @@ O mapeamento esbarrou em cinco defeitos do próprio Prism, já consertados: o fi
 - **No DuckDB, a chave primária não aparece na lista de colunas e a lista de índices vem vazia.** *Visto lendo o `ManagedEngineDatabaseConnection`.*
 - **O "Formatar SQL" muda o comando em três casos.** O número `1e5` vira `1 e5` (o 1 com o nome `e5`), e `0x1F`, `0 x1F`; o `;` na linha de baixo de um comentário `--` vai para dentro dele; e `:nome` vira `: nome`. *Visto rodando.*
 - **"Contar total" falha em duas consultas comuns.** No SQL Server, com `ORDER BY`; no SQL Server e no Firebird, com uma coluna sem nome (`SELECT COUNT(*) FROM t`). *Visto rodando nos dois bancos.*
-- **O bloco do Oracle (`BEGIN ...; END;`) e o `EXECUTE BLOCK` do Firebird não rodam.** No Oracle o Prism tira o `;` do fim, que o bloco exige; no Firebird os `;` de dentro contam como mais de um comando. *Visto rodando nos dois bancos.*
 - **No DuckDB, a lista de esquemas mostra `main` três vezes.** *Visto rodando.*
 - **O `UPDATE OR INSERT` do Firebird pede a confirmação de "altera todas as linhas".** Ele só grava uma. *Visto rodando.*
 - **Depois de um `SET NOCOUNT ON`, o "Salvar" da grade é recusado no SQL Server.** O banco deixa de dizer quantas linhas mudaram, e o Prism lê "-1 linhas". Nada é gravado. *Visto rodando.*
