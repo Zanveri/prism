@@ -202,6 +202,8 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                                                   AND systables.tabname = ?
                                                 ORDER BY sysindexes.idxname, slots.slot";
 
+    protected override string PlaceSql => "SELECT DBINFO('dbname'), USER FROM systables WHERE tabid = 1";
+
     /// <summary>
     /// RN-EDIT-003 e 012: a tabela sem dono é a que o banco resolveria, a do usuário da sessão antes das outras (num banco que não é ANSI
     /// o nome é único no banco inteiro, menos o do sinônimo privado, <see cref="OwnerCondition"/>). `T` é tabela e `V` visão; o sinônimo (`S`, `P`) não é uma tabela. O banco sem log de transação
@@ -213,7 +215,7 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                       CASE systables.tabtype WHEN 'T' THEN 'table' WHEN 'V' THEN 'view' ELSE 'other' END,
                       systables.tabid,
                       (SELECT CASE WHEN is_logging = 0 THEN 1 ELSE 0 END FROM sysmaster:sysdatabases WHERE name = DBINFO('dbname')),
-                      CASE WHEN systables.owner = USER THEN 0 ELSE 1 END AS preference
+                      CASE WHEN systables.owner = {UserOf(table)} THEN 0 ELSE 1 END AS preference
                  FROM {In(table.Database, "systables")}
                 WHERE systables.tabname = ?{OwnerCondition(table)}
                 ORDER BY 6", ParametersOf(table));
@@ -229,7 +231,7 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                       TRIM(NVL(base_table.tabname, syssyntable.tabname)),
                       TRIM(syssyntable.dbname),
                       TRIM(syssyntable.servername),
-                      CASE WHEN systables.owner = USER THEN 0 ELSE 1 END AS preference
+                      CASE WHEN systables.owner = {UserOf(table)} THEN 0 ELSE 1 END AS preference
                  FROM {In(table.Database, "systables")}
                  JOIN {In(table.Database, "syssyntable")} ON syssyntable.tabid = systables.tabid
                  LEFT JOIN {In(table.Database, "systables", "base_table")} ON base_table.tabid = syssyntable.btabid
@@ -244,20 +246,28 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     private static string OwnerCondition(EditTableName table)
         => table switch
         {
-            { Schema: null } => " AND NOT (systables.tabtype = 'P' AND systables.owner <> USER)",
+            { Schema: null } => $" AND NOT (systables.tabtype = 'P' AND systables.owner <> {UserOf(table)})",
             { OwnerInCapitalsInAnsi: true } => $" AND ((systables.owner = ? AND NOT {IsAnsi}) OR (systables.owner = ? AND {IsAnsi}))",
             _ => " AND systables.owner = ?"
         };
 
     private const string IsAnsi = "EXISTS (SELECT 1 FROM sysmaster:sysdatabases WHERE name = DBINFO('dbname') AND is_ansi = 1)";
 
+    /// <summary>O usuário por quem o nome sem dono se resolve: o da sessão que leu o resultado, quando a consulta vai em outra conexão, ou o desta.</summary>
+    private static string UserOf(EditTableName table)
+        => table.CurrentSchema is null ? "USER" : "?";
+
     private static IReadOnlyList<object> ParametersOf(EditTableName table)
-        => table switch
+    {
+        object[] user = table.CurrentSchema is { } current ? [current] : [];
+
+        return table switch
         {
-            { Schema: null } => [table.Name],
-            { OwnerInCapitalsInAnsi: true } => [table.Name, table.Schema, table.Schema.ToUpperInvariant()],
-            _ => [table.Name, table.Schema]
+            { Schema: null } => [.. user, table.Name, .. user],
+            { OwnerInCapitalsInAnsi: true } => [.. user, table.Name, table.Schema, table.Schema.ToUpperInvariant()],
+            _ => [.. user, table.Name, table.Schema]
         };
+    }
 
     protected override (string Columns, string Keys) CatalogSql(EditDatabaseName? database)
         => (ColumnsSqlIn(database), EditKeysSqlIn(database));

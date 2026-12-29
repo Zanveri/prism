@@ -504,6 +504,17 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
 
     protected override IReadOnlyList<string> PropertiesSql => [];
 
+    protected override string? PlaceSql => engine switch
+    {
+        EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => "SELECT NULL, DATABASE()",
+        EDatabaseEngine.SqlServer => "SELECT DB_NAME(), SCHEMA_NAME()",
+        // O banco fica nulo: a troca de `CONTAINER` leva a um serviço que a sessão não diz qual é, e o que se lê depois dela não tem alvo.
+        EDatabaseEngine.Oracle => "SELECT CAST(NULL AS VARCHAR2(1)), SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL",
+        EDatabaseEngine.ClickHouse => "SELECT CAST(NULL AS Nullable(String)), currentDatabase()",
+        EDatabaseEngine.Databricks => "SELECT current_catalog(), current_schema()",
+        _ => null
+    };
+
     protected override (string Sql, IReadOnlyList<object> Parameters) EditRelationQuery(EditTableName table)
         => engine switch
         {
@@ -524,8 +535,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                                            CAST(NULL AS SIGNED),
                                                                            0
                                                                       FROM information_schema.TABLES
-                                                                     WHERE TABLE_SCHEMA = {(table.Schema is null ? "DATABASE()" : "?")}
-                                                                       AND TABLE_NAME = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
+                                                                     WHERE TABLE_SCHEMA = {(table.SchemaOrCurrent is null ? "DATABASE()" : "?")}
+                                                                       AND TABLE_NAME = ?", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]),
             EDatabaseEngine.SqlServer => ($@"SELECT s.name,
                                                     o.name,
                                                     CASE o.type WHEN 'U' THEN 'table' WHEN 'V' THEN 'view' ELSE 'other' END,
@@ -533,18 +544,18 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                     0
                                                FROM {SqlServerCatalog(table.Database)}.objects AS o
                                                JOIN {SqlServerCatalog(table.Database)}.schemas AS s ON s.schema_id = o.schema_id
-                                              WHERE s.name = {(table.Schema is null ? "SCHEMA_NAME()" : "?")}
+                                              WHERE s.name = {(table.SchemaOrCurrent is null ? "SCHEMA_NAME()" : "?")}
                                                 AND o.name = ?
-                                                AND o.type IN ('U', 'V')", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
+                                                AND o.type IN ('U', 'V')", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]),
             EDatabaseEngine.Oracle => ($@"SELECT OWNER,
                                                  OBJECT_NAME,
                                                  CASE OBJECT_TYPE WHEN 'TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' WHEN 'MATERIALIZED VIEW' THEN 'materializedView' ELSE 'other' END,
                                                  CAST(NULL AS NUMBER(19)),
                                                  0
                                             FROM ALL_OBJECTS
-                                           WHERE OWNER = {(table.Schema is null ? "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')" : "?")}
+                                           WHERE OWNER = {(table.SchemaOrCurrent is null ? "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')" : "?")}
                                              AND OBJECT_NAME = ?
-                                             AND OBJECT_TYPE IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
+                                             AND OBJECT_TYPE IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]),
             EDatabaseEngine.Firebird => (@"SELECT 'PUBLIC',
                                                   TRIM(RDB$RELATION_NAME),
                                                   CASE WHEN RDB$VIEW_BLR IS NULL THEN 'table' ELSE 'view' END,
@@ -560,8 +571,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                      CAST(NULL AS Nullable(Int64)),
                                                      0
                                                 FROM information_schema.tables
-                                               WHERE table_schema = {(table.Schema is null ? "currentDatabase()" : "?")}
-                                                 AND table_name = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
+                                               WHERE table_schema = {(table.SchemaOrCurrent is null ? "currentDatabase()" : "?")}
+                                                 AND table_name = ?", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]),
             // Como o DuckDB procura: na temporária (também a escrita com `main`), nos esquemas do caminho de busca, na ordem dele, e na `main`. Só no banco atual: o nome
             // de duas partes que o Prism escreve é dele. O caminho que passa por mais de um banco não é seguido.
             EDatabaseEngine.DuckDb => ($@"SELECT CASE t.table_catalog WHEN 'temp' THEN 'temp' ELSE t.table_schema END,
@@ -587,8 +598,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                             CAST(NULL AS BIGINT),
                             0
                        FROM information_schema.tables
-                      WHERE {(table.Schema is null ? "1 = 1" : "table_schema = ?")}
-                        AND table_name = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name])
+                      WHERE {(table.SchemaOrCurrent is null ? "1 = 1" : "table_schema = ?")}
+                        AND table_name = ?", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name])
         };
 
     /// <summary>
@@ -607,19 +618,19 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                  DB_LINK
                                             FROM ALL_SYNONYMS
                                            WHERE SYNONYM_NAME = ?
-                                             AND {(table.Schema is null ? "OWNER IN (SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'), 'PUBLIC')" : "OWNER = ?")}
-                                           ORDER BY CASE OWNER WHEN 'PUBLIC' THEN 1 ELSE 0 END", table.Schema is null ? [table.Name] : [table.Name, table.Schema]),
+                                             AND {(table.Schema is null ? $"OWNER IN ({(table.CurrentSchema is null ? "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')" : "?")}, 'PUBLIC')" : "OWNER = ?")}
+                                           ORDER BY CASE OWNER WHEN 'PUBLIC' THEN 1 ELSE 0 END", table.SchemaOrCurrent is { } schema ? [table.Name, schema] : [table.Name]),
             EDatabaseEngine.SqlServer => ($@"SELECT s.name,
                                                     y.name,
-                                                    COALESCE(PARSENAME(y.base_object_name, 2), CASE WHEN PARSENAME(y.base_object_name, 3) IS NULL THEN SCHEMA_NAME() ELSE 'dbo' END),
+                                                    COALESCE(PARSENAME(y.base_object_name, 2), CASE WHEN PARSENAME(y.base_object_name, 3) IS NULL THEN {(table.CurrentSchema is null ? "SCHEMA_NAME()" : "?")} ELSE 'dbo' END),
                                                     PARSENAME(y.base_object_name, 1),
                                                     PARSENAME(y.base_object_name, 3),
                                                     CAST(NULL AS NVARCHAR(1))
                                                FROM sys.synonyms AS y
                                                JOIN sys.schemas AS s ON s.schema_id = y.schema_id
                                               WHERE y.name = ?
-                                                AND s.name = {(table.Schema is null ? "SCHEMA_NAME()" : "?")}
-                                                AND PARSENAME(y.base_object_name, 4) IS NULL", table.Schema is null ? [table.Name] : [table.Name, table.Schema]),
+                                                AND s.name = {(table.SchemaOrCurrent is null ? "SCHEMA_NAME()" : "?")}
+                                                AND PARSENAME(y.base_object_name, 4) IS NULL", [.. table.CurrentSchema is { } current ? [current] : Array.Empty<object>(), table.Name, .. table.SchemaOrCurrent is { } schema ? [schema] : Array.Empty<object>()]),
             _ => null
         };
 

@@ -480,6 +480,12 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     protected abstract (string Sql, IReadOnlyList<object> Parameters) EditRelationQuery(EditTableName table);
 
     /// <summary>
+    /// RN-EDIT-003: a consulta do banco e do esquema atuais da sessão (<see cref="ReadPlaceAsync"/>), uma linha de duas colunas, a primeira nula no banco que não
+    /// tem outro além do esquema. Nula, por padrão: não há o que perguntar.
+    /// </summary>
+    protected virtual string? PlaceSql => null;
+
+    /// <summary>
     /// RN-EDIT-003: a mesma consulta de <see cref="EditRelationQuery"/>, pelo identificador que a resposta de um comando dá à tabela de
     /// cada coluna (PostgreSQL); nula no banco cuja resposta não o dá.
     /// </summary>
@@ -1872,6 +1878,11 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     public Task<Result<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>> DescribeEditTablesAsync(EditTables tables, CancellationToken cancellationToken)
         => RunAsync(nameof(DescribeEditTablesAsync), EDatabaseFailure.ExecutionFailed, token => DescribeCoreAsync(tables, inTheSession: false, token), cancellationToken);
 
+    public async Task<Result<SessionPlace?, DatabaseFailure>> ReadPlaceAsync(CancellationToken cancellationToken)
+        => PlaceSql is { } sql
+            ? (await QueryAsync(nameof(ReadPlaceAsync), EDatabaseFailure.ExecutionFailed, sql, [], reader => new SessionPlace(NullableText(reader, 0)?.TrimEnd(), NullableText(reader, 1)?.TrimEnd()), cancellationToken)).Map(rows => rows.FirstOrDefault())
+            : Result.Success<SessionPlace?, DatabaseFailure>(null);
+
     public async Task<UnitResult<DatabaseFailure>> LimitLockWaitAsync(CancellationToken cancellationToken)
         => await RunAsync(nameof(LimitLockWaitAsync), EDatabaseFailure.ExecutionFailed, async token =>
         {
@@ -2607,7 +2618,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
             synonym ??= target.Synonym;
             var database = string.IsNullOrEmpty(target.Database) ? table.Database : new EditDatabaseName(target.Database, string.IsNullOrEmpty(target.Server) ? table.Database?.Server : target.Server);
-            table = new EditTableName(string.IsNullOrEmpty(target.Schema) ? null : target.Schema, target.Name, string.Empty, database);
+            table = new EditTableName(string.IsNullOrEmpty(target.Schema) ? null : target.Schema, target.Name, string.Empty, database, CurrentSchema: table.CurrentSchema);
 
             if (await DescribeCoreAsync(EditRelationQuery(table), cancellationToken, database) is { Columns.Count: > 0 } described)
                 return described with { Schema = synonym.Value.Schema, Name = synonym.Value.Name, Kind = EditTableKind.Other, Id = null, Synonym = true };

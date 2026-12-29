@@ -149,7 +149,7 @@ describe("sqlTarget: um pedido à API por resultado, e por comando e colunas (RN
     const runner = fakeRunner(rowsState({ sessionId: "s1" }));
     const view = mount(runner);
     await view.show().sqlTarget();
-    nextResult(runner, "r2", { sessionId: "s1", schemaChanges: 1 });
+    nextResult(runner, "r2", { sessionId: "s1", tablesRead: "outro.dbo" });
     const edits = view.show();
 
     expect(known(edits)).toBeNull();

@@ -51,8 +51,8 @@
   <data name="DatabaseMayHaveChanged" xml:space="preserve">
     <value>A statement run after this result (such as a DATABASE or a USE) may have changed the session's current database, and {0} may be the table of another database now, even with the schema written. Nothing was written; go back to this result's database and run the statement again.</value>
   </data>
-  <data name="OnlyTheSessionKnows" xml:space="preserve">
-    <value>An earlier statement may have changed the session's current schema or database, and only the session knows which table {0} is. The result still has rows to read: read it to the end, or write the full table name in the statement, and try again.</value>
+  <data name="PlaceUnknown" xml:space="preserve">
+    <value>An earlier command may have changed the session's current schema or database, and the session did not say which one it is in: Prism does not know which table this result is from. Run the command again.</value>
   </data>
   <data name="NameMayHaveChanged" xml:space="preserve">
     <value>A statement run after this result (such as an ATTACH or a USE) may have changed what {0} means in this session, and it may be another table now. Nothing was written; run the statement again.</value>

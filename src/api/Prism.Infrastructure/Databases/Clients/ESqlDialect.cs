@@ -71,6 +71,10 @@ internal static class SqlDialectExtensions
     public static bool NamesBelongToTheSession(this ESqlDialect dialect)
         => dialect is ESqlDialect.Sqlite or ESqlDialect.DuckDb;
 
+    /// <summary>RN-EDIT-003: o banco em que o esquema É o banco: o `USE` troca os dois de uma vez, e a aba se abre no esquema.</summary>
+    public static bool SchemaIsTheDatabase(this ESqlDialect dialect)
+        => dialect is ESqlDialect.MySql or ESqlDialect.ClickHouse;
+
     /// <summary>O banco em que `BEGIN` seguido de mais alguma coisa pode começar um bloco (`BEGIN ... END`). No SQLite, no DuckDB e no ClickHouse ele só abre transação.</summary>
     public static bool HasBlocks(this ESqlDialect dialect)
         => dialect.UsesDb2Rules() && dialect is not (ESqlDialect.Sqlite or ESqlDialect.DuckDb or ESqlDialect.ClickHouse);

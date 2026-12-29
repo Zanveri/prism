@@ -252,6 +252,41 @@ public sealed class InformixSelectOriginTests : SelectOriginTests
     }
 
     /// <summary>
+    /// RN-EDIT-003 e RN-GRADE-020: depois de um `DATABASE`, o alvo é o da tabela do banco em que a sessão entrou, também a que só ele tem, a do sinônimo e a sem
+    /// dono, e diz esse banco, em que o "Gerar SQL" abre a aba. Vem com linhas por ler, e o "Salvar" grava lá. De volta ao banco da aba, ele não diz mais nenhum.
+    /// </summary>
+    [Test]
+    public async Task EditTarget_AfterADatabaseStatement_IsTheTableOfThatDatabase()
+    {
+        var session = await OpenSessionAsync();
+        await ReadAsync(session, $"DATABASE {Other}");
+
+        var many = await ReadAsync(session, $"SELECT P.id, P.situacao FROM {_owner}.{Table("pedido")} P, syscolumns C");
+        var withRowsLeft = Value(await Service.GetEditTargetAsync(session, many.ResultID!.Value, null, CancellationToken.None));
+        var more = await Service.FetchNextAsync(session, CancellationToken.None);
+        var onlyThere = await KnownTargetAsync(session, $"SELECT * FROM {Table("la")}");
+        var synonym = await KnownTargetAsync(session, $"SELECT * FROM {Table("beta")}");
+        var twin = await ReadAsync(session, $"SELECT * FROM {Table("gemea")}");
+        var target = Value(await Service.GetEditTargetAsync(session, twin.ResultID!.Value, null, CancellationToken.None));
+        var saved = Value(await Service.ApplyEditsAsync(session, twin.ResultID.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "gravada")])], CancellationToken.None));
+        var there = (await ReadAsync(session, $"SELECT status FROM {Table("gemea")}")).Rows[0][0];
+        await ReadAsync(session, $"UPDATE {Table("gemea")} SET status = 'do outro'");
+        await ReadAsync(session, $"DATABASE {Ansi}");
+        var ansi = await KnownTargetAsync(session, $"SELECT * FROM {Table("do_servidor")}");
+        await ReadAsync(session, $"DATABASE {Settings.Database}");
+        var back = await ReadAsync(session, $"SELECT * FROM {Table("gemea")}");
+        var here = Value(await Service.GetEditTargetAsync(session, back.ResultID!.Value, null, CancellationToken.None));
+
+        Assert.That((many.HasMore, more.IsSuccess, withRowsLeft.Database, withRowsLeft.Tables[0].Schema, string.Join(',', BaseColumns(withRowsLeft))), Is.EqualTo((true, true, Other, _owner, "id,situacao")));
+        Assert.That((onlyThere.Database, onlyThere.Tables[0].Schema, onlyThere.Tables[0].KeyColumns.Single()), Is.EqualTo((Other, _owner, "id")));
+        Assert.That((synonym.Database, synonym.Tables[0].Schema, string.Join(',', BaseColumns(synonym))), Is.EqualTo((Other, _owner, "id,situacao,numero")));
+        Assert.That((target.Database, target.Tables[0].Editable, saved, there), Is.EqualTo((Other, true, 1, "gravada")));
+        Assert.That((ansi.Database, ansi.Tables[0].Schema, ansi.Tables[0].Editable), Is.EqualTo((Ansi, "informix", true)));
+        Assert.That((here.Database, here.Tables[0].Schema, back.Rows[0][1]), Is.EqualTo(((string?)null, _owner, "daqui")));
+        Assert.That((many.TablesRead, twin.TablesRead, back.TablesRead), Is.EqualTo(($"{Other}.{Settings.UserName}", $"{Other}.{Settings.UserName}", $".{Settings.UserName}")));
+    }
+
+    /// <summary>
     /// RN-SQL-024: o resultado atual também muda de banco sem outro comando: o nível de isolamento novo abre outra ligação, que volta ao banco da conexão, e o
     /// plano de um `DATABASE` o executa. O "Salvar" dele recusa, e nenhuma das duas tabelas muda.
     /// </summary>

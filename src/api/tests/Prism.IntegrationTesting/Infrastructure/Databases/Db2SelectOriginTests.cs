@@ -64,7 +64,7 @@ public sealed class Db2SelectOriginTests : SelectOriginTests
 
     /// <summary>
     /// RN-EDIT-003: depois de um `SET SCHEMA`, a tabela sem esquema é a do esquema da sessão, que a conexão à parte não tem: o alvo do resultado diz a que a
-    /// consulta leu, e o "Salvar" grava nela. Com linhas por ler, o alvo espera, e o "Carregar mais" continua.
+    /// consulta leu, também pelo apelido do esquema e pelo público, e o "Salvar" grava nela. Vem com linhas por ler, e o "Carregar mais" continua.
     /// </summary>
     [Test]
     public async Task EditTarget_AfterASetSchema_IsTheTableTheSessionRead()
@@ -77,12 +77,15 @@ public sealed class Db2SelectOriginTests : SelectOriginTests
         var target = Value(await Service.GetEditTargetAsync(session, page.ResultID!.Value, null, CancellationToken.None));
         var saved = await Service.ApplyEditsAsync(session, page.ResultID.Value, [new EditChange(EEditKind.Update, 0, ["1"], [new EditValue(1, "paga")])], CancellationToken.None);
         var many = await ReadAsync(session, $"SELECT P.ID FROM PEDIDO P, SYSCAT.COLUMNS C");
-        var waiting = await Service.GetEditTargetAsync(session, many.ResultID!.Value, null, CancellationToken.None);
+        var withRowsLeft = Value(await Service.GetEditTargetAsync(session, many.ResultID!.Value, null, CancellationToken.None));
         var more = await Service.FetchNextAsync(session, CancellationToken.None);
+        var alias = await KnownTargetAsync(session, "SELECT * FROM APELIDO");
+        var ofEveryone = await KnownTargetAsync(session, $"SELECT * FROM PUB_{_suffix}");
 
         Assert.That((target.Tables[0].Schema, target.Tables[0].Editable, string.Join(',', BaseColumns(target))), Is.EqualTo((Schema, true, "ID,STATUS")));
         Assert.That(Value(saved), Is.EqualTo(1));
-        Assert.That((many.HasMore, waiting.IsFailure && waiting.Error.Kind == EDatabaseFailure.SessionBusy), Is.EqualTo((true, true)), waiting.IsFailure ? waiting.Error.Message : null);
+        Assert.That((many.HasMore, withRowsLeft.Tables[0].Schema), Is.EqualTo((true, Schema)));
+        Assert.That((alias.Tables[0].Schema, alias.Tables[0].KeyColumns.Single(), ofEveryone.Tables[0].Schema), Is.EqualTo((Schema, "ID", "SYSPUBLIC")));
         Assert.That(more.IsSuccess, Is.True, more.IsFailure ? more.Error.Message : null);
     }
 

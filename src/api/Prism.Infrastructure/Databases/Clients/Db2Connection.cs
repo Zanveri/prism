@@ -120,6 +120,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                                                  AND SYSCAT.INDEXCOLUSE.COLORDER <> 'I'
                                                ORDER BY SYSCAT.INDEXES.INDNAME, SYSCAT.INDEXCOLUSE.COLSEQ";
 
+    protected override string PlaceSql => "SELECT CAST(NULL AS VARCHAR(1)), RTRIM(CURRENT SCHEMA) FROM SYSIBM.SYSDUMMY1";
+
     /// <summary>
     /// RN-EDIT-003: a tabela sem esquema é a do esquema atual da sessão (`CURRENT SCHEMA`). `T` é a tabela comum, `V` a visão, `S` a
     /// tabela de consulta materializada e `N` o apelido federado (a tabela de outro servidor); o apelido de tabela (`A`) não é uma tabela.
@@ -131,8 +133,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                       CAST(NULL AS BIGINT),
                       0
                  FROM SYSCAT.TABLES
-                WHERE TABSCHEMA = {(table.Schema is null ? "CURRENT SCHEMA" : "?")}
-                  AND TABNAME = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]);
+                WHERE TABSCHEMA = {(table.SchemaOrCurrent is null ? "CURRENT SCHEMA" : "?")}
+                  AND TABNAME = ?", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]);
 
     /// <summary>RN-EDIT-026: o apelido de tabela (`TYPE` `A`), o do esquema e, sem esquema no comando, também o público (`CREATE PUBLIC ALIAS`), que fica em `SYSPUBLIC`.</summary>
     protected override (string Sql, IReadOnlyList<object> Parameters)? SynonymQuery(EditTableName table)
@@ -145,8 +147,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                  FROM SYSCAT.TABLES
                 WHERE TYPE = 'A'
                   AND TABNAME = ?
-                  AND {(table.Schema is null ? "TABSCHEMA IN (CURRENT SCHEMA, 'SYSPUBLIC')" : "TABSCHEMA = ?")}
-                ORDER BY CASE TABSCHEMA WHEN 'SYSPUBLIC' THEN 1 ELSE 0 END", table.Schema is null ? [table.Name] : [table.Name, table.Schema]);
+                  AND {(table.Schema is null ? $"TABSCHEMA IN ({(table.CurrentSchema is null ? "CURRENT SCHEMA" : "?")}, 'SYSPUBLIC')" : "TABSCHEMA = ?")}
+                ORDER BY CASE TABSCHEMA WHEN 'SYSPUBLIC' THEN 1 ELSE 0 END", table.SchemaOrCurrent is { } schema ? [table.Name, schema] : [table.Name]);
 
     /// <summary>RN-EDIT-002: os índices da chave primária (`P`) e os únicos (`U`), que são também os das restrições únicas, sem as colunas de `INCLUDE`.</summary>
     protected override string EditKeysSql => @"SELECT SYSCAT.INDEXES.INDNAME,

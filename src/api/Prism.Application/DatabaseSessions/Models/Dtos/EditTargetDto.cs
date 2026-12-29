@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace Prism.Application.DatabaseSessions.Models.Dtos;
 
 /// <summary>A resposta do `edit-target` (seção 22): o que se edita no resultado, sem o tipo de catálogo de cada coluna, que só a API usa.</summary>
-public sealed record EditTargetDto(IReadOnlyList<EditTableDto> Tables, IReadOnlyList<EditColumnDto> Columns, bool RowOperations, bool OneAtATime);
+public sealed record EditTargetDto(IReadOnlyList<EditTableDto> Tables, IReadOnlyList<EditColumnDto> Columns, bool RowOperations, bool OneAtATime, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Database = null);
 
 /// <summary>Chave primária virtual escolhida pelo usuário para uma tabela sem chave real no resultado.</summary>
 public sealed record VirtualTableKeyDto(int Table, IReadOnlyList<int> Columns);

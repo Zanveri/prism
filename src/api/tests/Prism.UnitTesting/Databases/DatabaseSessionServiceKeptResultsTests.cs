@@ -398,133 +398,170 @@ public sealed partial class DatabaseSessionServiceTests
     }
 
     /// <summary>
-    /// RN-EDIT-003: a conexão à parte está no esquema e no banco da abertura. Depois de um comando que pode ter trocado os da sessão, só ela sabe a que
-    /// tabela o nome leva: o alvo do resultado atual é perguntado nela, e o "Gerar SQL" não escreve a tabela que a consulta não leu.
+    /// RN-EDIT-003 e 010: depois de um comando que pode ter trocado o esquema ou o banco, o lugar é lido na sessão uma vez, antes do próximo comando que lê tabelas,
+    /// e o catálogo é perguntado fora dela, com esse esquema; o de outro banco, numa conexão aberta nele. Assim o alvo vem com linhas por ler, e a sessão não
+    /// espera a trava de outra. Sem comando desses, nenhuma consulta a mais.
     /// </summary>
     [Trait("DatabaseSessionService", "GetEditTargetAsync")]
-    [Theory(DisplayName = "OK o alvo do resultado lido depois de uma troca de esquema ou de banco é perguntado na própria sessão")]
-    [InlineData(EDatabaseEngine.MySql, "USE LOJA", "SELECT ID, STATUS FROM PEDIDO", "LOJA")]
-    [InlineData(EDatabaseEngine.Db2, "SET SCHEMA LOJA", "SELECT ID, STATUS FROM PEDIDO", "LOJA")]
-    [InlineData(EDatabaseEngine.SqlServer, "USE OUTRO", "SELECT ID, STATUS FROM PEDIDO", "LOJA")]
-    [InlineData(EDatabaseEngine.MySql, "SET NAMES utf8mb4", "SELECT ID, STATUS FROM PEDIDO", "ABERTURA")]
-    [InlineData(EDatabaseEngine.Db2, "SET CURRENT LOCK TIMEOUT 5", "SELECT ID, STATUS FROM PEDIDO", "ABERTURA")]
-    [InlineData(EDatabaseEngine.MySql, null, "SELECT ID, STATUS FROM PEDIDO", "ABERTURA")]
-    public async Task GetEditTarget_OfTheCurrentResult_AsksTheSessionThatChangedItsSchema(EDatabaseEngine engine, string? command, string sql, string schema)
+    [Theory(DisplayName = "OK o alvo do resultado lido depois de uma troca é perguntado fora da sessão, no esquema e no banco em que ela estava")]
+    [InlineData(EDatabaseEngine.MySql, "USE LOJA", null, "LOJA", null, "LOJA")]
+    [InlineData(EDatabaseEngine.MySql, "USE producao", null, "producao", null, null)]
+    [InlineData(EDatabaseEngine.Db2, "SET SCHEMA LOJA", null, "LOJA", null, null)]
+    [InlineData(EDatabaseEngine.SqlServer, "USE OUTRO", "OUTRO", "dbo", "OUTRO", "OUTRO")]
+    [InlineData(EDatabaseEngine.SqlServer, "USE producao", "producao", "dbo", null, null)]
+    [InlineData(EDatabaseEngine.SqlServer, "EXEC dbo.troca", "producao", "dbo", null, null)]
+    [InlineData(EDatabaseEngine.Informix, "DATABASE outro", "outro", "operador", "outro", "outro")]
+    [InlineData(EDatabaseEngine.MySql, "SET NAMES utf8mb4", null, null, null, null)]
+    [InlineData(EDatabaseEngine.MySql, "CALL p()", null, null, null, null)]
+    [InlineData(EDatabaseEngine.MySql, null, null, null, null, null)]
+    public async Task GetEditTarget_AfterTheSessionMoved_AsksElsewhereInThatPlace(EDatabaseEngine engine, string? command, string? database, string? schema, string? connects, string? answered)
     {
         //Arrange
-        var elsewhere = new FakeConnection { Catalog = [Db2Pedido with { Schema = "ABERTURA" }] };
-        _connection.Catalog = [Db2Pedido];
-        var service = new DatabaseSessionService([new TwoPlacesClient(engine, _connection, elsewhere)], _vault.Object, _clock, Logger.None);
+        var elsewhere = new FakeConnection { Catalog = [Db2Pedido] };
+        var client = new TwoPlacesClient(engine, _connection, elsewhere);
+        _connection.Place = () => Task.FromResult(Result.Success<SessionPlace?, DatabaseFailure>(new SessionPlace(database, schema)));
+        var service = new DatabaseSessionService([client], _vault.Object, _clock, Logger.None);
         var session = (await service.OpenAsync(Guid.NewGuid(), Settings with { Engine = engine }, 0, CancellationToken.None)).Value.ID;
         if (command is not null)
             await RunAsync(service, session, command);
 
-        var current = await ReadAsync(service, session, sql);
+        await ReadAsync(service, session, "SELECT ID, STATUS FROM PEDIDO");
+        var current = await ReadAsync(service, session, "SELECT ID, STATUS FROM PEDIDO", true);
 
         //Act
         var target = await service.GetEditTargetAsync(session, current, null, CancellationToken.None);
 
         //Assert
         Assert.True(target.IsSuccess, target.IsFailure ? target.Error.Message : null);
-        Assert.Equal(schema, Assert.Single(target.Value.Tables).Schema);
-        Assert.Equal((schema == "LOJA" ? 1 : 0, schema == "LOJA" ? 0 : 1), (_connection.DescribeCalls, elsewhere.DescribeCalls));
+        Assert.Equal((0, 1, true), (_connection.DescribeCalls, elsewhere.DescribeCalls, _connection.HasOpenCursor));
+        Assert.Equal(schema is null ? 0 : 1, _connection.PlaceReads);
+        Assert.Equal(schema, Assert.Single(Assert.Single(elsewhere.Described).Names).CurrentSchema);
+        Assert.Equal((connects ?? Settings.Database, answered), (client.Databases[^1], target.Value.Database));
     }
 
     /// <summary>
-    /// Com o cursor aberto, perguntar na sessão fecharia o "Carregar mais": a resposta diz o que fazer, e não fica guardada: lido até o fim, o alvo vem.
-    /// </summary>
-    [Trait("DatabaseSessionService", "GetEditTargetAsync")]
-    [Fact(DisplayName = "Fail com linhas por ler, o alvo do resultado lido depois da troca de esquema espera a leitura até o fim, e o da tabela com o esquema não")]
-    public async Task GetEditTarget_AfterTheSchemaChanged_WaitsForTheEndOfTheCursor()
-    {
-        //Arrange
-        var (service, session) = await OpenAsync(EDatabaseEngine.MySql);
-        await RunAsync(service, session, "USE LOJA");
-        var qualified = await ReadAsync(service, session, "SELECT ID, STATUS FROM LOJA.PEDIDO", true);
-        var withTheSchema = await service.GetEditTargetAsync(session, qualified, null, CancellationToken.None);
-        var current = await ReadAsync(service, session, "SELECT ID, STATUS FROM PEDIDO", true);
-
-        //Act
-        var open = await service.GetEditTargetAsync(session, current, null, CancellationToken.None);
-        var stillOpen = _connection.HasOpenCursor;
-        await service.FetchNextAsync(session, CancellationToken.None);
-        var atTheEnd = await service.GetEditTargetAsync(session, current, null, CancellationToken.None);
-
-        //Assert
-        Assert.True(withTheSchema.IsSuccess);
-        Assert.Equal((EDatabaseFailure.SessionBusy, "Um comando anterior pode ter trocado o esquema ou o banco atual da sessão, e só ela sabe qual é a tabela PEDIDO. O resultado ainda tem linhas por ler: leia-o até o fim, ou escreva o nome completo da tabela no comando, e tente de novo."), (open.Error.Kind, open.Error.Message));
-        Assert.True(stillOpen);
-        Assert.True(atTheEnd.IsSuccess, atTheEnd.IsFailure ? atTheEnd.Error.Message : null);
-    }
-
-    /// <summary>
-    /// RN-SQL-024: a página diz quantos comandos que podem trocar o esquema a sessão já executou, também no PostgreSQL: a tela, que guarda o alvo do "Gerar SQL"
-    /// por comando, não usa o de antes da troca.
+    /// RN-EDIT-003: sem saber onde a sessão está, o resultado fica só leitura, e nunca com a tabela do lugar em que ela abriu; o comando roda do mesmo jeito. O
+    /// próximo pergunta de novo. No banco de outro servidor do Informix nem se pergunta: nenhuma outra conexão chega lá.
     /// </summary>
     [Trait("DatabaseSessionService", "ExecuteAsync")]
-    [Theory(DisplayName = "OK a página traz a conta dos comandos que podem ter trocado o esquema")]
-    [InlineData(EDatabaseEngine.MySql, "USE OUTRO")]
-    [InlineData(EDatabaseEngine.PostgreSql, "SET search_path TO outro")]
-    [InlineData(EDatabaseEngine.Informix, "DATABASE outro")]
-    public async Task ExecuteAsync_ShouldCountTheSchemaChangesInThePage(EDatabaseEngine engine, string command)
+    [Theory(DisplayName = "OK sem saber o lugar da sessão o comando roda, e o resultado é só leitura")]
+    [InlineData(EDatabaseEngine.SqlServer, "USE OUTRO", 1)]
+    [InlineData(EDatabaseEngine.Informix, "DATABASE outro@servidor", 0)]
+    public async Task ExecuteAsync_WithoutKnowingThePlace_RunsAndStaysReadOnly(EDatabaseEngine engine, string command, int reads)
     {
         //Arrange
         var (service, session) = await OpenAsync(engine);
-        async Task<int> CountAsync()
-        {
-            _connection.Outcomes.Enqueue(new QueryOutcome(new QueryPage(PedidoColumns, [["1", "aberta"]], false, 1, []), null, 1));
-
-            return (await service.ExecuteAsync(session, "SELECT ID, STATUS FROM PEDIDO", null, QueryPaging.DefaultPageSize, false, [], CancellationToken.None)).Value.Page!.SchemaChanges;
-        }
+        _connection.Place = () => Task.FromResult(Result.Failure<SessionPlace?, DatabaseFailure>(new DatabaseFailure(EDatabaseFailure.ExecutionFailed, "sem resposta")));
+        await RunAsync(service, session, command);
 
         //Act
-        var before = await CountAsync();
-        await RunAsync(service, session, command);
-        var after = await CountAsync();
+        var current = await ReadAsync(service, session, "SELECT ID, STATUS FROM PEDIDO");
+        var target = await service.GetEditTargetAsync(session, current, null, CancellationToken.None);
+        _connection.Place = () => Task.FromResult(Result.Success<SessionPlace?, DatabaseFailure>(new SessionPlace("producao", "dbo")));
+        await RunAsync(service, session, engine == EDatabaseEngine.Informix ? "DATABASE producao" : "SET NOCOUNT ON");
+        var again = await service.GetEditTargetAsync(session, await ReadAsync(service, session, "SELECT ID, STATUS FROM PEDIDO"), null, CancellationToken.None);
 
         //Assert
-        Assert.Equal((0, 1), (before, after));
+        Assert.Equal(EDatabaseFailure.ResultNotEditable, target.Error.Kind);
+        Assert.StartsWith("Um comando anterior pode ter trocado o esquema ou o banco atual da sessão, e ela não disse em qual está", target.Error.Reason);
+        Assert.Equal((reads + 1, 1), (_connection.PlaceReads, _connection.DescribeCalls));
+        Assert.True(again.IsSuccess, again.IsFailure ? again.Error.Message : null);
     }
 
-    /// <summary>No PostgreSQL o Rollback desfaz o `SET search_path` da transação: a conta muda outra vez, e a tela pergunta o alvo de novo.</summary>
-    [Trait("DatabaseSessionService", "RollbackAsync")]
-    [Fact(DisplayName = "OK o Rollback do PostgreSQL, que desfaz o SET da transação, muda a conta da página")]
-    public async Task Rollback_InPostgreSql_CountsAsASchemaChange()
+    /// <summary>RN-SQL-010: o "cancelar" que chega durante a leitura do lugar é do comando inteiro: o SELECT não roda depois dela.</summary>
+    [Trait("DatabaseSessionService", "Cancel")]
+    [Fact(DisplayName = "OK cancelar durante a leitura do lugar da sessão cancela o comando, que não chega ao banco")]
+    public async Task Cancel_WhileThePlaceIsRead_StopsTheCommand()
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(EDatabaseEngine.SqlServer);
+        var place = new TaskCompletionSource<Result<SessionPlace?, DatabaseFailure>>();
+        _connection.Place = () => place.Task;
+        await RunAsync(service, session, "USE OUTRO");
+        var running = service.ExecuteAsync(session, "SELECT ID, STATUS FROM PEDIDO", null, QueryPaging.DefaultPageSize, false, [], CancellationToken.None);
+
+        //Act
+        service.Cancel(session);
+        place.SetResult(new SessionPlace("OUTRO", "dbo"));
+        var ran = await running;
+
+        //Assert
+        Assert.Equal(ECancelOutcome.Canceled, ran.Error.Outcome);
+        Assert.Equal(["USE OUTRO"], _connection.Executed);
+    }
+
+    /// <summary>
+    /// RN-GRADE-020: a tela guarda o alvo do "Gerar SQL" por comando, e o mesmo texto pode ler outra tabela: a página leva a identidade das tabelas lidas, que só
+    /// muda quando elas podem ter mudado.
+    /// </summary>
+    [Trait("DatabaseSessionService", "ExecuteAsync")]
+    [Theory(DisplayName = "OK a identidade das tabelas da página é a do lugar da sessão, e volta a ser a mesma quando ela volta")]
+    [InlineData(EDatabaseEngine.MySql, "USE outro", null, "outro", ".outro")]
+    [InlineData(EDatabaseEngine.SqlServer, "USE outro", "outro", "dbo", "outro.dbo")]
+    [InlineData(EDatabaseEngine.Informix, "DATABASE outro", "outro", "operador", "outro.operador")]
+    public async Task ExecuteAsync_ShouldIdentifyTheTablesByThePlace(EDatabaseEngine engine, string command, string? database, string schema, string identity)
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(engine);
+        _connection.Place = () => Task.FromResult(Result.Success<SessionPlace?, DatabaseFailure>(new SessionPlace(database, schema)));
+
+        //Act
+        var before = await TablesReadAsync(service, session, PedidoColumns);
+        await RunAsync(service, session, command);
+        var after = await TablesReadAsync(service, session, PedidoColumns);
+        await RunAsync(service, session, command);
+        var again = await TablesReadAsync(service, session, PedidoColumns);
+
+        //Assert
+        Assert.Equal((null, identity, identity), (before, after, again));
+    }
+
+    /// <summary>
+    /// No PostgreSQL a resposta diz a tabela de cada coluna, e a identidade é a delas: não muda com a conta de outra sessão, nem com um `SET` que não trocou a
+    /// tabela, e muda quando o caminho de busca leva a outra, também depois do Rollback que o desfaz.
+    /// </summary>
+    [Trait("DatabaseSessionService", "ExecuteAsync")]
+    [Fact(DisplayName = "OK no PostgreSQL a identidade das tabelas da página são os identificadores que a resposta traz")]
+    public async Task ExecuteAsync_InPostgreSql_ShouldIdentifyTheTablesByTheResponse()
     {
         //Arrange
         var (service, session) = await OpenAsync(EDatabaseEngine.PostgreSql);
-        _connection.ManualCommit = true;
-        async Task<int> CountAsync()
-        {
-            _connection.Outcomes.Enqueue(new QueryOutcome(new QueryPage(PedidoColumns, [["1", "aberta"]], false, 1, []), null, 1));
-
-            return (await service.ExecuteAsync(session, "SELECT ID, STATUS FROM PEDIDO", null, QueryPaging.DefaultPageSize, false, [], CancellationToken.None)).Value.Page!.SchemaChanges;
-        }
-
-        await CountAsync();
-        await service.RollbackAsync(session, CancellationToken.None);
-        var withoutASet = await CountAsync();
-        await RunAsync(service, session, "SET search_path TO outro");
-        var inTheTransaction = await CountAsync();
+        static QueryColumn[] From(long table) => [.. PedidoColumns.Select((column, index) => column with { Origin = new ColumnOrigin(table, index + 1) })];
 
         //Act
-        var ended = await service.RollbackAsync(session, CancellationToken.None);
-        var afterTheRollback = await CountAsync();
+        var before = await TablesReadAsync(service, session, From(10));
+        await RunAsync(service, session, "SET lock_timeout = '5s'");
+        var same = await TablesReadAsync(service, session, From(10));
+        await RunAsync(service, session, "SET search_path TO outro");
+        var other = await TablesReadAsync(service, session, From(20));
 
         //Assert
-        Assert.True(ended.IsSuccess);
-        Assert.Equal((0, 1, 2), (withoutASet, inTheTransaction, afterTheRollback));
+        Assert.Equal(("10", "10", "20"), (before, same, other));
+        Assert.Null(await TablesReadAsync(service, session, PedidoColumns));
+    }
+
+    /// <summary>Executa o SELECT de `PEDIDO` com as colunas dadas, e devolve a identidade das tabelas que a página traz.</summary>
+    private async Task<string?> TablesReadAsync(DatabaseSessionService service, Guid session, IReadOnlyList<QueryColumn> columns)
+    {
+        _connection.Outcomes.Enqueue(new QueryOutcome(new QueryPage(columns, [["1", "aberta"]], false, 1, []), null, 1));
+
+        return (await service.ExecuteAsync(session, "SELECT ID, STATUS FROM PEDIDO", null, QueryPaging.DefaultPageSize, false, [], CancellationToken.None)).Value.Page!.TablesRead;
     }
 
     /// <summary>O client de mentira em que a primeira conexão é a da sessão, e as seguintes, as abertas à parte, estão em outro lugar.</summary>
     private sealed class TwoPlacesClient(EDatabaseEngine engine, FakeConnection session, FakeConnection elsewhere) : IDatabaseClient
     {
-        private int _opened;
+        /// <summary>O banco de cada conexão aberta, na ordem: a da sessão e a do catálogo à parte.</summary>
+        public List<string> Databases { get; } = [];
 
         public EDatabaseEngine Engine => engine;
 
         public Task<Result<IDatabaseConnection, DatabaseFailure>> OpenAsync(ConnectionSettings settings, CancellationToken cancellationToken)
-            => Task.FromResult(Result.Success<IDatabaseConnection, DatabaseFailure>(Interlocked.Increment(ref _opened) == 1 ? session : elsewhere));
+        {
+            Databases.Add(settings.Database);
+
+            return Task.FromResult(Result.Success<IDatabaseConnection, DatabaseFailure>(Databases.Count == 1 ? session : elsewhere));
+        }
     }
 
     /// <summary>O client de mentira de um banco dado, com a mesma conexão sempre (a da sessão, a do catálogo à parte).</summary>

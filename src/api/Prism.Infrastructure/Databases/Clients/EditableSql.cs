@@ -161,7 +161,7 @@ internal static class EditableSql
     /// <summary>
     /// RN-SQL-024: o comando pode ter trocado a tabela que um nome escrito sem esquema leva: começa, depois dos comentários, dos `;` soltos e dos parênteses
     /// de abertura (o leitor da RN-PROT-005), por `USE`, `SET` (`SET SCHEMA`, `SET CURRENT SCHEMA`, `SET CURRENT SQLID`, `SET SESSION AUTHORIZATION`...),
-    /// `CALL` ou `EXECUTE` (a rotina pode trocá-lo por dentro), é o `ALTER SESSION` ou um bloco do Oracle, um bloco do Db2, o `RESET`, o `DISCARD` ou o `DO`
+    /// `CALL` ou `EXECUTE` (a rotina pode trocá-lo por dentro), é o `ALTER SESSION SET CURRENT_SCHEMA` ou um bloco do Oracle, um bloco do Db2, o `RESET`, o `DISCARD` ou o `DO`
     /// do PostgreSQL, ou troca o banco inteiro (<see cref="MayChangeTheDatabase"/>). No SQL Server, que não pede `;` entre os comandos de um envio, o `EXEC` e o que troca o usuário contam em qualquer lugar
     /// dele. Onde o texto tem mais de uma leitura (o comentário de bloco do Db2, do banco e do driver), basta uma delas. Na dúvida, sim: do `SET`, só não conta o que com certeza mexe em outra coisa
     /// (<see cref="SetsSomethingElse"/>).
@@ -207,9 +207,13 @@ internal static class EditableSql
     {
         var (first, second, third) = StartOf(tokens);
 
+        // O Firebird não tem esquemas, e a rotina do MySQL e do MariaDB volta ao banco de quem a chamou: nela o `USE` não vale, e só o `EXECUTE` de um texto o roda.
+        if (dialect == ESqlDialect.Firebird || dialect == ESqlDialect.MySql && first == "CALL")
+            return false;
+
         return first is "USE" or "CALL" or "EXECUTE" or "EXEC" || (first == "SET" && !SetsSomethingElse(second, third, dialect)) || dialect switch
         {
-            ESqlDialect.Oracle => first is "BEGIN" or "DECLARE" || (first == "ALTER" && second == "SESSION"),
+            ESqlDialect.Oracle => first is "BEGIN" or "DECLARE" || (first == "ALTER" && second == "SESSION" && tokens.Any(token => token.IsWord("CURRENT_SCHEMA"))),
             ESqlDialect.Db2 => first == "BEGIN",
             ESqlDialect.PostgreSql => first is "RESET" or "DISCARD" or "DO",
             ESqlDialect.SqlServer => tokens.Any(token => token.Kind == ETokenKind.Word && token.Upper is "EXEC" or "EXECUTE" or "SETUSER" or "REVERT" or "DEFAULT_SCHEMA"),

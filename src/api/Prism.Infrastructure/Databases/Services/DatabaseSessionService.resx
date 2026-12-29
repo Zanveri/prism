@@ -51,8 +51,8 @@
   <data name="DatabaseMayHaveChanged" xml:space="preserve">
     <value>Um comando executado depois deste resultado (como um DATABASE ou um USE) pode ter trocado o banco atual da sessão, e {0} pode ser a tabela de outro banco agora, mesmo com o esquema escrito. Nada foi gravado; volte ao banco deste resultado e execute o comando de novo.</value>
   </data>
-  <data name="OnlyTheSessionKnows" xml:space="preserve">
-    <value>Um comando anterior pode ter trocado o esquema ou o banco atual da sessão, e só ela sabe qual é a tabela {0}. O resultado ainda tem linhas por ler: leia-o até o fim, ou escreva o nome completo da tabela no comando, e tente de novo.</value>
+  <data name="PlaceUnknown" xml:space="preserve">
+    <value>Um comando anterior pode ter trocado o esquema ou o banco atual da sessão, e ela não disse em qual está: o Prism não sabe de que tabela é este resultado. Execute o comando de novo.</value>
   </data>
   <data name="NameMayHaveChanged" xml:space="preserve">
     <value>Um comando executado depois deste resultado (como um ATTACH ou um USE) pode ter trocado o que {0} quer dizer nesta sessão, e ela pode ser outra tabela agora. Nada foi gravado; execute o comando de novo.</value>

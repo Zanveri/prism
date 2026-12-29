@@ -10,7 +10,15 @@ namespace Prism.Infrastructure.Databases.Models;
 /// RN-EDIT-003: no Informix, o dono foi escrito sem aspas, e `Schema` o traz em minúsculas. Num banco criado com `MODE ANSI` ele vale em maiúsculas, e só o
 /// catálogo diz de que modo é o banco. O dono entre aspas, duplas ou simples, e o `informix`, com aspas ou sem elas, valem como estão em qualquer um.
 /// </param>
-public sealed record EditTableName(string? Schema, string Name, string Written, EditDatabaseName? Database = null, bool OwnerInCapitalsInAnsi = false);
+/// <param name="CurrentSchema">
+/// RN-EDIT-003: o esquema atual (no Informix, o usuário) da sessão que leu o resultado (<see cref="SessionPlace"/>), para a consulta que vai em outra conexão;
+/// nulo quando vale o da própria conexão que consulta.
+/// </param>
+public sealed record EditTableName(string? Schema, string Name, string Written, EditDatabaseName? Database = null, bool OwnerInCapitalsInAnsi = false, string? CurrentSchema = null)
+{
+    /// <summary>O esquema em que a tabela se procura: o escrito, ou o atual da sessão que a leu; nulo é o atual da conexão que consulta.</summary>
+    public string? SchemaOrCurrent => Schema ?? CurrentSchema;
+}
 
 /// <summary>RN-EDIT-024: o banco escrito na frente de uma tabela no Informix, `banco:` ou `banco@servidor:`, com os nomes como o banco os guarda.</summary>
 /// <param name="Server">O servidor; nulo quando o comando não o escreveu, que é o da sessão.</param>

@@ -41,10 +41,10 @@ public sealed record QueryResultDto
     public bool Read { get; init; }
 
     /// <summary>
-    /// RN-SQL-024: quantos comandos que podem trocar o esquema ou o banco atual a sessão já tinha executado; zero nas linhas afetadas. A tela, que guarda o alvo do
-    /// "Gerar SQL" por comando, não usa o de outra conta: o mesmo texto pode ler outra tabela.
+    /// RN-GRADE-020: a identidade das tabelas que o comando leu; nula nas linhas afetadas e quando nada mudou desde a abertura da sessão. A tela, que guarda o alvo
+    /// do "Gerar SQL" por comando, não usa o de outra identidade: o mesmo texto pode ler outra tabela.
     /// </summary>
-    public int SchemaChanges { get; init; }
+    public string? TablesRead { get; init; }
 
     /// <summary>RN-TX-003: o estado da transação da sessão depois do comando (no "carregar mais", depois da página).</summary>
     public TransactionDto? Transaction { get; init; }
