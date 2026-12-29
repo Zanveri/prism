@@ -129,11 +129,11 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                              (SELECT COUNT(*) FROM RDB$RELATIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$VIEW_BLR IS NOT NULL) AS views,
                                              {Firebird.CountSql} AS routines
                                         FROM RDB$DATABASE",
-        EDatabaseEngine.ClickHouse => @"SELECT d.name AS schema_name,
+        EDatabaseEngine.ClickHouse => $@"SELECT d.name AS schema_name,
                                                CASE WHEN d.name IN ('system', 'information_schema', 'INFORMATION_SCHEMA') THEN 1 ELSE 0 END AS is_system,
                                                COALESCE(SUM(CASE WHEN t.engine NOT IN ('View', 'MaterializedView') AND t.name IS NOT NULL THEN 1 ELSE 0 END), 0) AS tables,
                                                COALESCE(SUM(CASE WHEN t.engine IN ('View', 'MaterializedView') THEN 1 ELSE 0 END), 0) AS views,
-                                               CASE WHEN d.name = currentDatabase() THEN (SELECT COUNT() FROM system.functions WHERE origin <> 'System') ELSE 0 END AS routines
+                                               CASE WHEN d.name = currentDatabase() THEN {ClickHouse.CountSql} ELSE 0 END AS routines
                                           FROM system.databases AS d
                                           LEFT JOIN system.tables AS t ON t.database = d.name
                                          GROUP BY d.name
@@ -696,12 +696,14 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         EDatabaseEngine.SqlServer => new SqlServerRoutines(),
         EDatabaseEngine.Oracle => new OracleRoutines(),
         EDatabaseEngine.Firebird => new FirebirdRoutines(ServerVersion),
-        EDatabaseEngine.ClickHouse => new ClickHouseRoutines(),
+        EDatabaseEngine.ClickHouse => new ClickHouseRoutines(ServerVersion),
         EDatabaseEngine.DuckDb => new DuckDbRoutines(),
         _ => null
     };
 
     private FirebirdRoutines Firebird => (FirebirdRoutines)Routines!;
+
+    private ClickHouseRoutines ClickHouse => (ClickHouseRoutines)Routines!;
 
     private RoutineCatalog? _routines;
 
@@ -872,7 +874,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                         WHERE database = ?
                                                           AND engine IN ('View', 'MaterializedView')
                                                         ORDER BY name",
-            (EDatabaseEngine.ClickHouse, "routines") => ClickHouseRoutines.ObjectsSql,
+            (EDatabaseEngine.ClickHouse, "routines") => ClickHouse.ObjectsSql,
             (EDatabaseEngine.DuckDb, "routines") => DuckDbRoutines.ObjectsSql,
             (_, "tables") => @"SELECT table_name AS object_name,
                                       'table' AS object_kind,

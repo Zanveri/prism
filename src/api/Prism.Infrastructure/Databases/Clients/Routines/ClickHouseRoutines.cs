@@ -1,4 +1,5 @@
 using Prism.Infrastructure.Databases.Models;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Prism.Infrastructure.Databases.Clients.Routines;
@@ -6,32 +7,53 @@ namespace Prism.Infrastructure.Databases.Clients.Routines;
 /// <summary>
 /// RN-ROTINA-002 a 004 no ClickHouse: as funções que não são do servidor, em `system.functions`. Elas não têm banco: valem no servidor inteiro, e aparecem no banco da
 /// conexão (`currentDatabase()`), que está sempre na árvore. A em SQL é uma expressão (`(x, k) -> x * k`), sem tipo nenhum, e o servidor guarda o `CREATE FUNCTION`
-/// dela; a executável e a em WebAssembly são de arquivos do servidor, e não têm texto.
+/// dela; a executável e a em WebAssembly são de arquivos do servidor, e não têm texto. As colunas do catálogo são as da versão do servidor: a que falta faria falhar a
+/// lista e também a árvore inteira, que conta as rotinas.
 /// </summary>
-internal sealed partial class ClickHouseRoutines : RoutineCatalog
+internal sealed partial class ClickHouseRoutines(string serverVersion) : RoutineCatalog
 {
-    public const string ObjectsSql = @"SELECT name AS object_name,
-                                              'function' AS object_kind,
-                                              CAST(NULL AS Nullable(Int64)) AS estimated_rows,
-                                              NULLIF(description, '') AS object_comment
-                                         FROM system.functions
-                                        WHERE currentDatabase() = ?
-                                          AND origin <> 'System'
-                                        ORDER BY name";
+    private static readonly Version FirstWithOrigin = new(21, 11);
+    private static readonly Version FirstWithDescription = new(22, 9);
+
+    /// <summary>A versão do `version()`: `22.8.21.38`. A que não se reconhece é tratada como nova.</summary>
+    private readonly Version _version = VersionText().Match(serverVersion) is { Success: true } match
+        ? new Version(int.Parse(match.Groups[1].ValueSpan, CultureInfo.InvariantCulture), int.Parse(match.Groups[2].ValueSpan, CultureInfo.InvariantCulture))
+        : FirstWithDescription;
+
+    /// <summary>As funções que não são do servidor. Antes da 21.11 o catálogo não diz quais são, e a lista vem vazia.</summary>
+    private string User => _version >= FirstWithOrigin ? "origin <> 'System'" : "1 = 0";
+
+    /// <summary>O `toString`: o `CASE` da 22.8 não compara o enum da coluna com um texto.</summary>
+    private string Origin => _version >= FirstWithOrigin ? "CASE toString(origin) WHEN 'SQLUserDefined' THEN 'SQL' ELSE toString(origin) END" : "'SQL'";
+
+    private string CreateQuery => _version >= FirstWithOrigin ? "create_query" : "''";
+
+    private string Description => _version >= FirstWithDescription ? "NULLIF(description, '')" : "CAST(NULL AS Nullable(String))";
+
+    public string CountSql => $"(SELECT COUNT() FROM system.functions WHERE {User})";
+
+    public string ObjectsSql => $@"SELECT name AS object_name,
+                                          'function' AS object_kind,
+                                          CAST(NULL AS Nullable(Int64)) AS estimated_rows,
+                                          {Description} AS object_comment
+                                     FROM system.functions
+                                    WHERE currentDatabase() = ?
+                                      AND {User}
+                                    ORDER BY name";
 
     public override RoutineQuery? Heads(RoutineTarget target)
         => target.Kind != RoutineKind.Function ? null : new($@"SELECT name AS routine_key,
                                                                       CAST(NULL AS Nullable(String)) AS identifier,
                                                                       CAST(NULL AS Nullable(String)) AS signature,
-                                                                      CASE origin WHEN 'SQLUserDefined' THEN 'SQL' ELSE toString(origin) END AS language,
+                                                                      {Origin} AS language,
                                                                       CAST(NULL AS Nullable(String)) AS returns,
-                                                                      NULLIF(description, '') AS comment,
+                                                                      {Description} AS comment,
                                                                       '{RoutineDefinitionMissing.External}' AS missing,
-                                                                      create_query AS create_query
+                                                                      {CreateQuery} AS create_query
                                                                  FROM system.functions
                                                                 WHERE currentDatabase() = ?
                                                                   AND name = ?
-                                                                  AND origin <> 'System'", target.Schema, target.Name);
+                                                                  AND {User}", target.Schema, target.Name);
 
     public override RoutineQuery? Parameters(RoutineTarget target, RoutineHead head)
         => null;
@@ -52,6 +74,9 @@ internal sealed partial class ClickHouseRoutines : RoutineCatalog
 
     [GeneratedRegex(@"\ACREATE\s+FUNCTION\s+(?:`[^`]+`|\S+)\s+AS\s+(?:\((?<names>[^)]*)\)|(?<names>`[^`]+`|\w+))\s*->", RegexOptions.CultureInvariant)]
     private static partial Regex Lambda();
+
+    [GeneratedRegex(@"\A(\d{1,4})\.(\d{1,4})", RegexOptions.CultureInvariant)]
+    private static partial Regex VersionText();
 
     [GeneratedRegex(@"`[^`]+`|\w+", RegexOptions.CultureInvariant)]
     private static partial Regex Name();

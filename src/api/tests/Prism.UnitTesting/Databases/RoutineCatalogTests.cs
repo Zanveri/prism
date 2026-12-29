@@ -232,6 +232,30 @@ public sealed class RoutineCatalogTests
         Assert.Equal([expected], sources.Select(source => source.Sql));
     }
 
+    [Trait("ClickHouseRoutines", "ObjectsSql")]
+    [Theory(DisplayName = "OK o ClickHouse antigo não tem as colunas novas de system.functions, e a árvore e a lista não as pedem")]
+    [InlineData("21.8.15.7", false, false)]
+    [InlineData("21.11.1.1", true, false)]
+    [InlineData("22.3.20.29", true, false)]
+    [InlineData("22.8.21.38", true, false)]
+    [InlineData("22.9.7.34", true, true)]
+    [InlineData("26.1.2.11", true, true)]
+    [InlineData("", true, true)]
+    public void ClickHouse_ShouldAskOnlyTheColumnsOfTheVersion(string version, bool origin, bool description)
+    {
+        //Arrange
+        var catalog = new ClickHouseRoutines(version);
+
+        //Act
+        var head = catalog.Heads(new RoutineTarget("default", "linha", RoutineKind.Function))!.Sql;
+
+        //Assert
+        Assert.All([catalog.CountSql, catalog.ObjectsSql, head], sql => Assert.Equal(origin, sql.Contains("origin", StringComparison.Ordinal)));
+        Assert.All([catalog.ObjectsSql, head], sql => Assert.Equal(description, sql.Contains("description", StringComparison.Ordinal)));
+        Assert.Equal(origin, head.Contains("create_query AS create_query", StringComparison.Ordinal));
+        Assert.DoesNotContain("CASE origin", head, StringComparison.Ordinal);
+    }
+
     [Trait("ClickHouseRoutines", "Build")]
     [Theory(DisplayName = "OK os nomes dos parâmetros do ClickHouse saem do código, antes da seta")]
     [InlineData("CREATE FUNCTION linha AS (x, k, b) -> ((k * x) + b)", "x|k|b")]
@@ -241,7 +265,7 @@ public sealed class RoutineCatalogTests
     public void ClickHouse_ShouldReadTheParametersOfTheLambda(string definition, string names)
     {
         //Act
-        var routine = Build(new ClickHouseRoutines(), new RoutineTarget("default", "linha", RoutineKind.Function), Head(RoutineDefinitionMissing.External, definition), []);
+        var routine = Build(new ClickHouseRoutines("26.1.2.11"), new RoutineTarget("default", "linha", RoutineKind.Function), Head(RoutineDefinitionMissing.External, definition), []);
 
         //Assert
         Assert.Equal((definition, null), (routine.Definition, routine.DefinitionMissing));
@@ -254,7 +278,7 @@ public sealed class RoutineCatalogTests
     public void ClickHouse_ShouldSayWhenItIsExternal()
     {
         //Act
-        var routine = Build(new ClickHouseRoutines(), new RoutineTarget("default", "linha", RoutineKind.Function), Head(RoutineDefinitionMissing.External, string.Empty), []);
+        var routine = Build(new ClickHouseRoutines("26.1.2.11"), new RoutineTarget("default", "linha", RoutineKind.Function), Head(RoutineDefinitionMissing.External, string.Empty), []);
 
         //Assert
         Assert.Equal((null, RoutineDefinitionMissing.External), (routine.Definition, routine.DefinitionMissing));
