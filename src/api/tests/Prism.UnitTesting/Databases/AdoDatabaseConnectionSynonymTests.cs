@@ -59,6 +59,28 @@ public sealed partial class AdoDatabaseConnectionTests
         Assert.Equal(8, _sent.Count(sql => sql == "SYNONYM sin"));
     }
 
+    /// <summary>
+    /// O link do Oracle: a tabela está em outro servidor, e a de mesmo nome que se acha neste (a de um sinônimo público, na segunda linha, ou a do esquema) é outra.
+    /// </summary>
+    [Trait("AdoDatabaseConnection", "DescribeEditTablesAsync")]
+    [Fact(DisplayName = "OK o sinônimo que passa por um link não é seguido, nem o público de mesmo nome no lugar dele")]
+    public async Task DescribeEditTables_ShouldNotFollowASynonymThroughALink()
+    {
+        //Arrange
+        _catalog["RELATION sin"] = [];
+        _catalog["COLUMNS"] = [["id", "INTEGER", false, true, 1, null, null]];
+        _catalog["EDIT KEYS"] = [["pk_pedido", true, "id"]];
+        _catalog["SYNONYM sin"] = [["loja", "sin", "dona", "pedido", null, "MATRIZ"], ["PUBLIC", "sin", "dona", "pedido", null, null]];
+        _catalog["RELATION dona.pedido"] = [["dona", "pedido", "table", 9L, false]];
+
+        //Act
+        var described = await (await OpenSynonymsAsync()).DescribeEditTablesAsync(new EditTables([Synonym], []), CancellationToken.None);
+
+        //Assert
+        Assert.Null(Assert.Single(described.Value));
+        Assert.DoesNotContain("RELATION dona.pedido", _sent);
+    }
+
     /// <summary>O que o banco recusa ler atrás de um sinônimo, ou em outro banco, não derruba a leitura das outras tabelas; o que ele recusa no da sessão, sim.</summary>
     [Trait("AdoDatabaseConnection", "DescribeEditTablesAsync")]
     [Fact(DisplayName = "OK a recusa do banco atrás de um sinônimo e em outro banco não é a falha da leitura")]

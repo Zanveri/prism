@@ -172,8 +172,8 @@ internal static class EditableSql
     /// <summary>
     /// RN-SQL-024: o comando pode ter trocado o banco atual da sessão, e com ele a tabela de todo nome sem o banco na frente, também o que tem o esquema: o
     /// `DATABASE`, o `CREATE DATABASE` (que entra no banco que cria) e o `CLOSE DATABASE` do Informix; o `USE` do SQL Server, em qualquer lugar do envio, do
-    /// DuckDB e do Databricks; no DuckDB, também o `SET`, o `RESET` e o `PRAGMA` (o `SET schema` aceita `banco.esquema`), o `ATTACH` e o `DETACH`, que também
-    /// são os do SQLite; e o `ALTER SESSION SET CONTAINER` do Oracle. No MySQL, no MariaDB e no ClickHouse o banco É o esquema: o `USE` deles troca só o nome
+    /// DuckDB e do Databricks; no DuckDB, também o `SET`, o `RESET` e o `PRAGMA` do esquema (o `SET schema` aceita `banco.esquema`); nele e no SQLite, o
+    /// `ATTACH`, o `DETACH` e o que cria ou apaga uma tabela temporária, que cobre a de mesmo nome; e o `ALTER SESSION SET CONTAINER` do Oracle. No MySQL, no MariaDB e no ClickHouse o banco É o esquema: o `USE` deles troca só o nome
     /// sem ele (<see cref="MayChangeTheCurrentSchema"/>).
     /// </summary>
     internal static bool MayChangeTheDatabase(string sql, ESqlDialect dialect)
@@ -227,13 +227,28 @@ internal static class EditableSql
 
             // O `USE` do `OPTION (USE HINT(...))` e do `OPTION (USE PLAN N'...')` é de uma orientação da consulta.
             ESqlDialect.SqlServer => tokens.Prepend(default).Zip(tokens).Any(pair => pair.Second.IsWord("USE") && !pair.First.Is("(") && !pair.First.Is(",")),
-            ESqlDialect.DuckDb => first is "USE" or "SET" or "RESET" or "PRAGMA" or "ATTACH" or "DETACH",
-            ESqlDialect.Sqlite => first is "ATTACH" or "DETACH",
+            ESqlDialect.DuckDb => first is "USE" or "SET" or "RESET" or "CALL" or "EXECUTE" or "ATTACH" or "DETACH" || (first == "PRAGMA" && tokens.Any(token => token.Upper is "SCHEMA" or "SEARCH_PATH")) || ChangesATemporary(first, tokens),
+            ESqlDialect.Sqlite => first is "ATTACH" or "DETACH" || ChangesATemporary(first, tokens),
             ESqlDialect.Databricks => first == "USE" || (first == "SET" && second == "CATALOG"),
             ESqlDialect.Oracle => first == "ALTER" && second == "SESSION" && tokens.Any(token => token.IsWord("CONTAINER")),
             _ => false
         };
     }
+
+    /// <summary>A tabela temporária do SQLite e do DuckDB cobre a de mesmo nome da sessão inteira: criá-la ou apagá-la troca o que o nome diz.</summary>
+    private static bool ChangesATemporary(string first, IEnumerable<Token> tokens)
+        => first is "CREATE" or "ALTER" or "DROP" && tokens.Any(IsTemporary);
+
+    /// <summary>`TEMP`, `TEMPORARY`, ou o esquema `temp`, também entre aspas.</summary>
+    private static bool IsTemporary(Token token)
+        => token.Kind is ETokenKind.Word or ETokenKind.Identifier && (token.Text.Equals("TEMP", StringComparison.OrdinalIgnoreCase) || token.Text.Equals("TEMPORARY", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// RN-SQL-024: depois de um comando de <see cref="MayChangeTheDatabase"/>, o nome pode levar a outra tabela, com ou sem o esquema escrito. O com o banco na
+    /// frente (RN-EDIT-024) é sempre o daquele banco, e no SQLite `main` e `temp` são sempre os da sessão.
+    /// </summary>
+    internal static bool MayBeInAnotherDatabase(EditTableName table, ESqlDialect dialect)
+        => table.Database is null && !(dialect == ESqlDialect.Sqlite && (dialect.SameName(table.Schema, "main") || dialect.SameName(table.Schema, "temp")));
 
     /// <summary>
     /// As tabelas do `FROM`, na ordem em que aparecem, ou o motivo de o resultado inteiro ficar só leitura. `Merged` diz se há `USING` ou

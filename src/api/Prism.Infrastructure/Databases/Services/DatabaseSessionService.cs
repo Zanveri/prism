@@ -343,6 +343,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (readOnly && ReadOnlySql.Refusal(sent, session.Info.Engine) is { } reason)
             return new DatabaseFailure(EDatabaseFailure.ConnectionReadOnly, ReadOnlySql.Message(reason));
 
+        var catalogs = await DescribeBeforeExecutingAsync(session, sent, dialect, cancellationToken);
         var outcome = readOnly ? await session.Connection.ExecuteReadOnlyAsync(sent, pageSize, cancellationToken, parameters) : await session.Connection.ExecuteAsync(sent, pageSize, cancellationToken, parameters);
 
         // RN-LOG-001 e RN-VAR-036: quantos parâmetros o comando levou, nunca o valor.
@@ -378,7 +379,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
                 : EditableSql.Read(sent, dialect);
             // RN-EXPORT-001 e 002: exportar executa o comando de novo, numa conexão à parte; só vale para a leitura só, pelo comando montado, que não gravou.
             var read = page.TotalRows is null && ReadOnlySql.ExportRefusal(sent, session.Info.Engine) is null;
-            var result = new ResultState(source, page.Columns, session.SchemaChanges, session.DatabaseChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget);
+            var result = new ResultState(source, page.Columns, session.SchemaChanges, session.DatabaseChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget) { Catalogs = source.Tables.Count > 0 ? catalogs : null };
             var withoutFullValue = result.Cells.Add(page);
             ReplaceResult(session, result);
 
@@ -405,6 +406,22 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         session.SchemaChanges++;
         if (EditableSql.MayChangeTheDatabase(sent, dialect))
             session.DatabaseChanges++;
+    }
+
+    /// <summary>
+    /// RN-EDIT-003 e 010, no SQLite e no DuckDB: a tabela temporária, o arquivo do `ATTACH` e o `USE` só existem nesta sessão, e a consulta do catálogo do
+    /// `edit-target`, que vai em outra conexão, acharia a tabela de mesmo nome que o comando não leu. Depois de um comando desses, as tabelas do `FROM` são
+    /// procuradas aqui, antes de o comando rodar, e ficam com o resultado. Os dois rodam no próprio processo, e a consulta não atravessa a rede. Nulo quando
+    /// não é o caso; as que o banco recusa ler ficam como as que ele não achou.
+    /// </summary>
+    private static async Task<IReadOnlyList<EditCatalogTable?>?> DescribeBeforeExecutingAsync(Session session, string sql, ESqlDialect dialect, CancellationToken cancellationToken)
+    {
+        if (session.SchemaChanges == 0 || !dialect.NamesBelongToTheSession() || EditableSql.Read(sql, dialect) is not { Tables.Count: > 0 } source)
+            return null;
+
+        var described = await session.Connection.DescribeEditTablesAsync(new EditTables([.. source.Tables.Select(table => table.Name)], []), cancellationToken);
+
+        return described.IsSuccess ? described.Value : new EditCatalogTable?[source.Tables.Count];
     }
 
     /// <summary>"um DELETE não é leitura" vira "um DELETE não é": o detalhe já diz "tem de ser uma leitura". O fim de cada idioma está no `.resx`.</summary>
@@ -1041,11 +1058,12 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             return ResultChanged();
 
         // No PostgreSQL a sessão é de um banco só, e a tabela de um resultado é a do identificador que a resposta trouxe.
-        if (DialectOf(session) == ESqlDialect.PostgreSql)
+        var dialect = DialectOf(session);
+        if (dialect == ESqlDialect.PostgreSql)
             return result;
 
-        if (result.DatabaseChanges != session.DatabaseChanges && result.Source.Tables.FirstOrDefault(table => table.Name.Database is null) is { } ofTheSession)
-            return new DatabaseFailure(EDatabaseFailure.ResultChanged, Texts.Get("DatabaseMayHaveChanged", ofTheSession.Name.Name));
+        if (result.DatabaseChanges != session.DatabaseChanges && result.Source.Tables.FirstOrDefault(table => EditableSql.MayBeInAnotherDatabase(table.Name, dialect)) is { } ofTheSession)
+            return new DatabaseFailure(EDatabaseFailure.ResultChanged, Texts.Get(dialect.NamesBelongToTheSession() ? "NameMayHaveChanged" : "DatabaseMayHaveChanged", ofTheSession.Name.Name));
 
         if (result.SchemaChanges == session.SchemaChanges)
             return result;

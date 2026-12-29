@@ -39,6 +39,12 @@
   <data name="ElsewhereReason" xml:space="preserve">
     <value>{0}, escrita sin esquema, lleva ahora a otra tabla en la sesión</value>
   </data>
+  <data name="TemporaryReason" xml:space="preserve">
+    <value>{0} es una tabla temporal de la sesión</value>
+  </data>
+  <data name="NotInTheDatabaseReason" xml:space="preserve">
+    <value>{0} no se encontró en la base de datos actual de la sesión</value>
+  </data>
   <data name="NotATableReason" xml:space="preserve">
     <value>{0} no es una tabla</value>
   </data>

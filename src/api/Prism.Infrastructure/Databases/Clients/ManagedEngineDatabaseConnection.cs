@@ -175,7 +175,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                            p.cid + 1 AS column_position,
                                            p.dflt_value AS default_value,
                                            CASE WHEN p.hidden IN (2, 3) THEN '{ColumnGeneration.Always}' END AS generated
-                                      FROM pragma_table_xinfo((SELECT name FROM sqlite_master WHERE 'main' = ? AND name = ?)) AS p
+                                      FROM {SqliteTable}
+                                     CROSS JOIN pragma_table_xinfo(w.table_name, d.name) AS p
                                      WHERE p.hidden <> 1
                                      ORDER BY p.cid",
         EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => $@"SELECT COLUMN_NAME AS column_name,
@@ -266,20 +267,7 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                          ORDER BY position",
         // O DuckDB põe a expressão da coluna calculada no lugar do padrão, e nenhuma coluna do catálogo separa as duas: quem separa é o texto da tabela, que ele mesmo
         // escreve (`nome TIPO GENERATED ALWAYS AS(...)`, com o nome entre aspas só quando precisa).
-        EDatabaseEngine.DuckDb => $@"SELECT c.column_name AS column_name,
-                                            c.data_type AS column_type,
-                                            CASE c.is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
-                                            0 AS is_primary_key,
-                                            c.ordinal_position AS column_position,
-                                            c.column_default AS default_value,
-                                            CASE WHEN regexp_matches(t.sql, '[( ](' || regexp_escape(c.column_name) || '|' || regexp_escape('""' || replace(c.column_name, '""', '""""') || '""') || ') '
-                                                                            || regexp_escape(c.data_type) || ' GENERATED ALWAYS AS[(]') THEN '{ColumnGeneration.Always}'
-                                             END AS generated
-                                       FROM information_schema.columns AS c
-                                       LEFT JOIN duckdb_tables() AS t ON t.database_name = c.table_catalog AND t.schema_name = c.table_schema AND t.table_name = c.table_name
-                                      WHERE c.table_schema = ?
-                                        AND c.table_name = ?
-                                      ORDER BY c.ordinal_position",
+        EDatabaseEngine.DuckDb => DuckDbColumnsSql("c.table_schema = ? AND c.table_name = ?"),
         _ => @"SELECT column_name AS column_name,
                       data_type AS column_type,
                       CASE is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
@@ -292,6 +280,30 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                   AND table_name = ?
                 ORDER BY ordinal_position"
     };
+
+    /// <param name="scope">De que tabela são as colunas: a condição, com os parâmetros do esquema e da tabela, nessa ordem.</param>
+    private static string DuckDbColumnsSql(string scope)
+        => $@"SELECT c.column_name AS column_name,
+                                            c.data_type AS column_type,
+                                            CASE c.is_nullable WHEN 'YES' THEN 1 ELSE 0 END AS is_nullable,
+                                            0 AS is_primary_key,
+                                            c.ordinal_position AS column_position,
+                                            c.column_default AS default_value,
+                                            CASE WHEN regexp_matches(t.sql, '[( ](' || regexp_escape(c.column_name) || '|' || regexp_escape('""' || replace(c.column_name, '""', '""""') || '""') || ') '
+                                                                            || regexp_escape(c.data_type) || ' GENERATED ALWAYS AS[(]') THEN '{ColumnGeneration.Always}'
+                                             END AS generated
+                                       FROM information_schema.columns AS c
+                                       LEFT JOIN duckdb_tables() AS t ON t.database_name = c.table_catalog AND t.schema_name = c.table_schema AND t.table_name = c.table_name
+                                      WHERE {scope}
+                                      ORDER BY c.ordinal_position";
+
+    /// <summary>RN-EDIT-003: a tabela de um esquema do SQLite, que é um arquivo da sessão (`main`, `temp` ou o nome do `ATTACH`): o que não existe não devolve nada.</summary>
+    private const string SqliteTable = @"(SELECT ? AS schema_name, ? AS table_name) AS w
+                                     CROSS JOIN pragma_database_list AS d ON d.name = w.schema_name COLLATE NOCASE";
+
+    /// <summary>O DuckDB só iguala as letras do ASCII, e o `lower` dele iguala todas.</summary>
+    private static string DuckDbFold(string name)
+        => $"translate({name}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')";
 
     protected override string IndexesSql => engine switch
     {
@@ -495,14 +507,17 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
     protected override (string Sql, IReadOnlyList<object> Parameters) EditRelationQuery(EditTableName table)
         => engine switch
         {
-            EDatabaseEngine.Sqlite => (@"SELECT 'main',
-                                                name,
-                                                CASE type WHEN 'table' THEN 'table' WHEN 'view' THEN 'view' ELSE 'other' END,
-                                                CAST(NULL AS INTEGER),
-                                                0
-                                           FROM sqlite_master
-                                          WHERE type IN ('table', 'view')
-                                            AND name = ?", [table.Name]),
+            // Como o SQLite procura o nome sem esquema: na temporária, na `main` e nos arquivos anexados, na ordem do `ATTACH`.
+            EDatabaseEngine.Sqlite => ($@"SELECT t.schema,
+                                                 t.name,
+                                                 CASE t.type WHEN 'view' THEN 'view' ELSE 'table' END,
+                                                 CAST(NULL AS INTEGER),
+                                                 0
+                                            FROM pragma_table_list(?) AS t
+                                            JOIN pragma_database_list AS d ON d.name = t.schema
+                                           WHERE t.name NOT IN ('sqlite_schema', 'sqlite_temp_schema'){(table.Schema is null ? string.Empty : " AND t.schema = ? COLLATE NOCASE")}
+                                           ORDER BY CASE t.schema WHEN 'temp' THEN -1 ELSE d.seq END
+                                           LIMIT 1", table.Schema is null ? [table.Name] : [table.Name, table.Schema]),
             EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => ($@"SELECT TABLE_SCHEMA,
                                                                            TABLE_NAME,
                                                                            CASE TABLE_TYPE WHEN 'BASE TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' ELSE 'other' END,
@@ -547,6 +562,25 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                 FROM information_schema.tables
                                                WHERE table_schema = {(table.Schema is null ? "currentDatabase()" : "?")}
                                                  AND table_name = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]),
+            // Como o DuckDB procura: na temporária (também a escrita com `main`), nos esquemas do caminho de busca, na ordem dele, e na `main`. Só no banco atual: o nome
+            // de duas partes que o Prism escreve é dele. O caminho que passa por mais de um banco não é seguido.
+            EDatabaseEngine.DuckDb => ($@"SELECT CASE t.table_catalog WHEN 'temp' THEN 'temp' ELSE t.table_schema END,
+                                                 t.table_name,
+                                                 CASE t.table_type WHEN 'BASE TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' WHEN 'LOCAL TEMPORARY' THEN '{EditCatalogTable.Temporary}' ELSE 'other' END,
+                                                 CAST(NULL AS BIGINT),
+                                                 0
+                                            FROM (SELECT *,
+                                                         {DuckDbFold("table_schema")} AS schema_key,
+                                                         table_catalog <> 'temp' AND {DuckDbFold("table_catalog")} = {DuckDbFold("current_database()")} AS is_current,
+                                                         list_position(string_split({DuckDbFold("array_to_string(current_schemas(false), chr(31))")}, chr(31)), {DuckDbFold("table_schema")}) AS path_position
+                                                    FROM information_schema.tables
+                                                   WHERE {DuckDbFold("table_name")} = {DuckDbFold("CAST(? AS VARCHAR)")}
+                                                     AND NOT (contains(current_setting('search_path'), '.') AND contains(current_setting('search_path'), ','))) AS t
+                                           WHERE {(table.Schema is null
+                                                     ? "t.table_catalog = 'temp' OR (t.is_current AND (t.path_position > 0 OR t.schema_key = 'main'))"
+                                                     : $"(t.table_catalog = 'temp' AND {DuckDbFold("CAST(? AS VARCHAR)")} IN ('temp', 'main')) OR (t.is_current AND t.schema_key = {DuckDbFold("CAST(? AS VARCHAR)")})")}
+                                           ORDER BY CASE WHEN t.table_catalog = 'temp' THEN 0 WHEN t.path_position > 0 THEN t.path_position ELSE 2147483647 END
+                                           LIMIT 1", table.Schema is null ? [table.Name] : [table.Name, table.Schema, table.Schema]),
             _ => ($@"SELECT table_schema,
                             table_name,
                             CASE table_type WHEN 'BASE TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' ELSE 'other' END,
@@ -559,7 +593,8 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
 
     /// <summary>
     /// RN-EDIT-026: o sinônimo do Oracle (o do esquema e, sem esquema no comando, também o público) e o do SQL Server, que pode levar a outro banco do mesmo
-    /// servidor. O que passa por outro servidor (`DB_LINK`, o nome de quatro partes) não é seguido.
+    /// servidor. O que passa por outro servidor (`DB_LINK`, o nome de quatro partes) não é seguido: no Oracle o link vem na linha, porque é o sinônimo do esquema
+    /// que vale, e não o público de mesmo nome.
     /// </summary>
     protected override (string Sql, IReadOnlyList<object> Parameters)? SynonymQuery(EditTableName table)
         => engine switch
@@ -569,11 +604,10 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
                                                  TABLE_OWNER,
                                                  TABLE_NAME,
                                                  CAST(NULL AS VARCHAR2(1)),
-                                                 CAST(NULL AS VARCHAR2(1))
+                                                 DB_LINK
                                             FROM ALL_SYNONYMS
                                            WHERE SYNONYM_NAME = ?
                                              AND {(table.Schema is null ? "OWNER IN (SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'), 'PUBLIC')" : "OWNER = ?")}
-                                             AND DB_LINK IS NULL
                                            ORDER BY CASE OWNER WHEN 'PUBLIC' THEN 1 ELSE 0 END", table.Schema is null ? [table.Name] : [table.Name, table.Schema]),
             EDatabaseEngine.SqlServer => ($@"SELECT s.name,
                                                     y.name,
@@ -590,7 +624,19 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
         };
 
     protected override (string Columns, string Keys) CatalogSql(EditDatabaseName? database)
-        => engine == EDatabaseEngine.SqlServer ? (SqlServerColumnsSql(database), SqlServerEditKeysSql(database)) : base.CatalogSql(database);
+        => engine switch
+        {
+            EDatabaseEngine.SqlServer => (SqlServerColumnsSql(database), SqlServerEditKeysSql(database)),
+            // A árvore lista os esquemas de todos os bancos anexados; a edição, só o da tabela que `EditRelationQuery` achou.
+            EDatabaseEngine.DuckDb => (DuckDbColumnsSql($@"EXISTS (SELECT 1
+                                                      FROM (SELECT CAST(? AS VARCHAR) AS schema_name, CAST(? AS VARCHAR) AS table_name) AS w
+                                                     WHERE c.table_name = w.table_name
+                                                       AND CASE w.schema_name
+                                                                WHEN 'temp' THEN c.table_catalog = 'temp'
+                                                                ELSE c.table_schema = w.schema_name AND {DuckDbFold("c.table_catalog")} = {DuckDbFold("current_database()")}
+                                                            END)"), EditKeysSql),
+            _ => base.CatalogSql(database)
+        };
 
     /// <summary>RN-EDIT-026: o catálogo do SQL Server do banco da sessão (nulo) ou do banco de um sinônimo, com o nome dele entre colchetes, que é como ele entra no comando.</summary>
     private static string SqlServerCatalog(EditDatabaseName? database)
@@ -652,10 +698,16 @@ internal sealed class ManagedEngineDatabaseConnection(EDatabaseEngine engine, Co
 
     protected override string EditKeysSql => engine switch
     {
-        EDatabaseEngine.Sqlite => @"SELECT 'pk',
+        // A `INTEGER PRIMARY KEY` sozinha é o próprio número da linha (o `rowid`) e nunca é nula, mas o catálogo não o diz. Quem a separa da que aceita nulo é a falta
+        // do índice da chave: a `INTEGER PRIMARY KEY DESC`, a `INT`, a composta e a `WITHOUT ROWID` têm um (a última já vem como não nula no catálogo).
+        EDatabaseEngine.Sqlite => $@"SELECT 'pk',
                                            1,
-                                           p.name
-                                      FROM pragma_table_info((SELECT name FROM sqlite_master WHERE 'main' = ? AND name = ?)) AS p
+                                           p.name,
+                                           CASE WHEN COUNT(*) OVER () = 1
+                                                 AND p.type = 'INTEGER' COLLATE NOCASE
+                                                 AND NOT EXISTS (SELECT 1 FROM pragma_index_list(w.table_name, d.name) AS i WHERE i.origin = 'pk') THEN 1 ELSE 0 END AS never_null
+                                      FROM {SqliteTable}
+                                     CROSS JOIN pragma_table_info(w.table_name, d.name) AS p
                                      WHERE p.pk > 0
                                      ORDER BY p.pk",
         EDatabaseEngine.MySql or EDatabaseEngine.MariaDb => @"SELECT INDEX_NAME,

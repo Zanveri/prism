@@ -39,6 +39,12 @@
   <data name="ElsewhereReason" xml:space="preserve">
     <value>{0}, written without a schema, now leads to another table in the session</value>
   </data>
+  <data name="TemporaryReason" xml:space="preserve">
+    <value>{0} is a temporary table of the session</value>
+  </data>
+  <data name="NotInTheDatabaseReason" xml:space="preserve">
+    <value>{0} was not found in the current database of the session</value>
+  </data>
   <data name="NotATableReason" xml:space="preserve">
     <value>{0} is not a table</value>
   </data>

@@ -269,6 +269,9 @@ public sealed partial class DatabaseSessionServiceTests
     [InlineData(EDatabaseEngine.DuckDb, "USE outro")]
     [InlineData(EDatabaseEngine.DuckDb, "SET schema = 'outro.LOJA'")]
     [InlineData(EDatabaseEngine.Sqlite, "DETACH LOJA")]
+    [InlineData(EDatabaseEngine.Sqlite, "CREATE TEMP TABLE PEDIDO (ID INT)")]
+    [InlineData(EDatabaseEngine.DuckDb, "CREATE OR REPLACE TEMP TABLE PEDIDO (ID INT)")]
+    [InlineData(EDatabaseEngine.DuckDb, "CALL troca()")]
     [InlineData(EDatabaseEngine.Oracle, "ALTER SESSION SET CONTAINER = OUTRO")]
     [InlineData(EDatabaseEngine.Databricks, "USE CATALOG outro")]
     public async Task Keep_QualifiedTable_IsLockedAfterACommandThatMayChangeTheDatabase(EDatabaseEngine engine, string command)
@@ -284,7 +287,10 @@ public sealed partial class DatabaseSessionServiceTests
         var saved = await service.ApplyEditsAsync(session, qualified, [PaidOrder], CancellationToken.None);
 
         //Assert
-        var message = $"Um comando executado depois deste resultado (como um DATABASE ou um USE) pode ter trocado o banco atual da sessão, e {(engine == EDatabaseEngine.Informix ? "pedido" : "PEDIDO")} pode ser a tabela de outro banco agora, mesmo com o esquema escrito. Nada foi gravado; volte ao banco deste resultado e execute o comando de novo.";
+        // No SQLite e no DuckDB o nome pode ter passado a outro arquivo, banco ou tabela temporária, e a frase não fala só do banco.
+        var message = engine is EDatabaseEngine.Sqlite or EDatabaseEngine.DuckDb
+            ? "Um comando executado depois deste resultado (como um ATTACH ou um USE) pode ter trocado o que PEDIDO quer dizer nesta sessão, e ela pode ser outra tabela agora. Nada foi gravado; execute o comando de novo."
+            : $"Um comando executado depois deste resultado (como um DATABASE ou um USE) pode ter trocado o banco atual da sessão, e {(engine == EDatabaseEngine.Informix ? "pedido" : "PEDIDO")} pode ser a tabela de outro banco agora, mesmo com o esquema escrito. Nada foi gravado; volte ao banco deste resultado e execute o comando de novo.";
         Assert.Equal([(EDatabaseFailure.ResultChanged, message), (EDatabaseFailure.ResultChanged, message), (EDatabaseFailure.ResultChanged, message)], new[] { target.Error, preview.Error, saved.Error }.Select(failure => (failure.Kind, failure.Message)));
         Assert.Empty(_connection.Saved);
     }
@@ -337,6 +343,36 @@ public sealed partial class DatabaseSessionServiceTests
 
         //Assert
         Assert.False(preview.IsFailure && preview.Error.Kind == EDatabaseFailure.ResultChanged, preview.IsFailure ? preview.Error.Message : null);
+    }
+
+    /// <summary>
+    /// No SQL Server o `USE` troca o banco da sessão, e o `dbo.pedido` do guardado passa a ser o do outro: também com o esquema escrito, nada se grava. O `USE` vale em
+    /// qualquer ponto do lote, porque o T-SQL dispensa o `;`; o da dica de consulta (`USE HINT`) não é ele, e um `SET` não troca o banco.
+    /// </summary>
+    [Trait("DatabaseSessionService", "Keep")]
+    [Theory(DisplayName = "Erro a tabela de um guardado depois de um USE do SQL Server, e OK depois do que não troca o banco")]
+    [InlineData("USE outro", true)]
+    [InlineData("-- troca\nuse [outro]", true)]
+    [InlineData("DECLARE @a INT = 1 USE outro", true)]
+    [InlineData("SET NOCOUNT ON", false)]
+    [InlineData("SELECT 1 OPTION (USE HINT ('RECOMPILE'))", false)]
+    [InlineData("SELECT 'USE outro' AS [use]", false)]
+    public async Task Keep_InSqlServer_IsLockedAfterAUse(string command, bool locked)
+    {
+        //Arrange
+        var (service, session) = await OpenAsync(EDatabaseEngine.SqlServer);
+        var kept = await ReadAsync(service, session, "SELECT ID, STATUS FROM LOJA.PEDIDO");
+        await RunAsync(service, session, command, kept);
+
+        //Act
+        var preview = await service.PreviewEditsAsync(session, kept, [PaidOrder], CancellationToken.None);
+        var saved = await service.ApplyEditsAsync(session, kept, [PaidOrder], CancellationToken.None);
+
+        //Assert
+        Assert.Equal((!locked, !locked), (preview.IsSuccess, saved.IsSuccess));
+        Assert.Equal(locked ? 0 : 1, _connection.Saved.Count);
+        if (locked)
+            Assert.Equal((EDatabaseFailure.ResultChanged, "Um comando executado depois deste resultado (como um DATABASE ou um USE) pode ter trocado o banco atual da sessão, e PEDIDO pode ser a tabela de outro banco agora, mesmo com o esquema escrito. Nada foi gravado; volte ao banco deste resultado e execute o comando de novo."), (saved.Error.Kind, saved.Error.Message));
     }
 
     /// <summary>

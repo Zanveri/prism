@@ -401,7 +401,8 @@ public sealed class EditableSqlTests
     /// <summary>
     /// RN-SQL-024: o comando que pode trocar o esquema atual da sessão começa, depois dos comentários, dos `;` soltos e dos parênteses de abertura, por
     /// `USE`, `SET`, `CALL` ou `EXECUTE`, é o `ALTER SESSION` ou um bloco do Oracle, um bloco do Db2, ou o que troca o banco. A palavra dentro de texto, de
-    /// comentário ou mais adiante no comando não conta, menos no SQL Server, em que um envio tem vários comandos sem `;` entre eles.
+    /// comentário ou mais adiante no comando não conta, menos no SQL Server, em que um envio tem vários comandos sem `;` entre eles. No SQLite e no DuckDB, também
+    /// a tabela temporária, que cobre a de mesmo nome.
     /// </summary>
     [Trait("EditableSql", "MayChangeTheCurrentSchema")]
     [Theory(DisplayName = "OK SET, CALL, EXECUTE, USE e o que cada banco tem a mais podem trocar o esquema atual, e o resto não")]
@@ -448,6 +449,25 @@ public sealed class EditableSqlTests
     [InlineData("ALTER USER ana WITH DEFAULT_SCHEMA = outro", "SqlServer", true)]
     [InlineData("UPDATE pedido SET status = 'EXEC x'", "SqlServer", false)]
     [InlineData("SELECT [exec] FROM pedido -- EXEC x", "SqlServer", false)]
+    [InlineData("ATTACH DATABASE 'x.db' AS outro", "Sqlite", true)]
+    [InlineData("detach outro", "Sqlite", true)]
+    [InlineData("CREATE TEMP TABLE pedido (id INT)", "Sqlite", true)]
+    [InlineData("CREATE TEMPORARY VIEW pedido AS SELECT 1", "Sqlite", true)]
+    [InlineData("CREATE TABLE \"temp\".pedido (id INT)", "Sqlite", true)]
+    [InlineData("DROP TABLE temp.pedido", "Sqlite", true)]
+    [InlineData("CREATE TABLE pedido (id INT)", "Sqlite", false)]
+    [InlineData("PRAGMA foreign_keys = ON", "Sqlite", false)]
+    [InlineData("SELECT * FROM temp.pedido", "Sqlite", false)]
+    [InlineData("ATTACH 'x.duckdb'", "DuckDb", true)]
+    [InlineData("USE outro", "DuckDb", true)]
+    [InlineData("SET search_path = 'abc'", "DuckDb", true)]
+    [InlineData("RESET search_path", "DuckDb", true)]
+    [InlineData("PRAGMA search_path = 'abc'", "DuckDb", true)]
+    [InlineData("CREATE OR REPLACE TEMP TABLE pedido (id INT)", "DuckDb", true)]
+    [InlineData("INSERT INTO pedido VALUES (1)", "DuckDb", false)]
+    [InlineData("PRAGMA threads = 4", "DuckDb", false)]
+    [InlineData("ATTACH DATABASE x", "MySql", false)]
+    [InlineData("CREATE TEMPORARY TABLE pedido (id INT)", "MySql", false)]
     public void MayChangeTheCurrentSchema_ShouldReadTheFirstWord(string sql, string dialect, bool changes)
         => Assert.Equal(changes, EditableSql.MayChangeTheCurrentSchema(sql, Enum.Parse<ESqlDialect>(dialect)));
 
@@ -482,6 +502,9 @@ public sealed class EditableSqlTests
     [InlineData("RESET schema", "DuckDb", true)]
     [InlineData("ATTACH 'x.duckdb' AS outro", "DuckDb", true)]
     [InlineData("DETACH DATABASE outro", "Sqlite", true)]
+    [InlineData("CREATE TEMP TABLE pedido (id INT)", "Sqlite", true)]
+    [InlineData("DROP TABLE temp.pedido", "DuckDb", true)]
+    [InlineData("CREATE TABLE pedido (id INT)", "DuckDb", false)]
     [InlineData("SELECT * FROM pedido", "Sqlite", false)]
     [InlineData("ALTER SESSION SET CONTAINER = OUTRO", "Oracle", true)]
     [InlineData("ALTER SESSION SET CURRENT_SCHEMA = OUTRO", "Oracle", false)]

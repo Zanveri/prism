@@ -44,6 +44,26 @@ internal static class SqlDialectExtensions
     public static bool QuotesNamesWithBackticks(this ESqlDialect dialect)
         => dialect is ESqlDialect.MySql or ESqlDialect.BigQuery or ESqlDialect.Databricks;
 
+    /// <summary>
+    /// RN-EDIT-003: os dois nomes são o mesmo. No SQLite, no DuckDB e no SQL Server a caixa não conta, nem entre aspas, e o nome fica guardado como foi escrito:
+    /// quem compara o comando com o catálogo tem de ignorá-la. Os dois primeiros só igualam as letras do ASCII. No SQL Server quem diz é a collation do banco, e a que
+    /// diferencia a caixa aceita dois nomes que só mudam nela: a grafia exata vale antes, e entre duas parecidas não se escolhe.
+    /// </summary>
+    public static bool SameName(this ESqlDialect dialect, string? first, string? second)
+        => first == second || first is not null && second is not null && dialect switch
+        {
+            ESqlDialect.SqlServer => first.Equals(second, StringComparison.OrdinalIgnoreCase),
+            ESqlDialect.Sqlite or ESqlDialect.DuckDb => first.Length == second.Length && first.Zip(second).All(pair => pair.First == pair.Second || char.IsAsciiLetter(pair.First) && char.IsAsciiLetter(pair.Second) && (pair.First | ' ') == (pair.Second | ' ')),
+            _ => false
+        };
+
+    /// <summary>
+    /// RN-EDIT-003: o banco em que a sessão tem tabelas e bancos que nenhuma outra conexão vê (a tabela temporária, o arquivo do `ATTACH`, o `USE`): depois de um
+    /// comando assim, só ela sabe de que tabela é um nome.
+    /// </summary>
+    public static bool NamesBelongToTheSession(this ESqlDialect dialect)
+        => dialect is ESqlDialect.Sqlite or ESqlDialect.DuckDb;
+
     /// <summary>O banco em que `BEGIN` seguido de mais alguma coisa pode começar um bloco (`BEGIN ... END`). No SQLite, no DuckDB e no ClickHouse ele só abre transação.</summary>
     public static bool HasBlocks(this ESqlDialect dialect)
         => dialect.UsesDb2Rules() && dialect is not (ESqlDialect.Sqlite or ESqlDialect.DuckDb or ESqlDialect.ClickHouse);

@@ -54,6 +54,9 @@
   <data name="OnlyTheSessionKnows" xml:space="preserve">
     <value>Una sentencia anterior puede haber cambiado el esquema o la base de datos actual de la sesión, y solo ella sabe cuál es la tabla {0}. El resultado todavía tiene filas por leer: léelo hasta el final, o escribe el nombre completo de la tabla en la sentencia, e inténtalo de nuevo.</value>
   </data>
+  <data name="NameMayHaveChanged" xml:space="preserve">
+    <value>Una sentencia ejecutada después de este resultado (como un ATTACH o un USE) puede haber cambiado lo que {0} significa en esta sesión, y puede ser otra tabla ahora. No se escribió nada; ejecuta la sentencia de nuevo.</value>
+  </data>
   <data name="ReadsAnotherTable" xml:space="preserve">
     <value>La sentencia ahora lee otra tabla ({0}.{1}, y no {2}.{3}): el esquema actual de la sesión cambió desde la consulta. No se escribió nada; ejecuta la sentencia de nuevo.</value>
   </data>

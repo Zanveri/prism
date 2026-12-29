@@ -20,7 +20,7 @@ namespace Prism.IntegrationTesting.Infrastructure.Drivers;
 /// a tentativa chegar à rede: a recusa é a da porta fechada, e não a de um assembly que falta.
 /// </summary>
 [TestFixture]
-public sealed class RealDriversTests
+public sealed partial class RealDriversTests
 {
     private const string ServerPassword = "senha-que-nao-chega-a-lugar-nenhum";
 
@@ -200,7 +200,7 @@ public sealed class RealDriversTests
         Assert.That((kept.Rows[0][1], now.Rows[0][1]), Is.EqualTo(("daqui", "do outro")));
         Assert.That((target.IsFailure, saved.IsFailure), Is.EqualTo((true, true)));
         Assert.That((target.Error.Kind, saved.Error.Kind), Is.EqualTo((EDatabaseFailure.ResultChanged, EDatabaseFailure.ResultChanged)));
-        Assert.That(saved.Error.Message, Does.Contain("pode ter trocado o banco atual da sessão"));
+        Assert.That(saved.Error.Message, Does.Contain("pode ter trocado o que pedido quer dizer nesta sessão"));
         Assert.That(current.IsSuccess, Is.True, current.IsFailure ? current.Error.Message : null);
         Assert.That((current.Value.Tables.Single().Schema, current.Value.Tables.Single().Name, current.Value.Tables.Single().Kind), Is.EqualTo(("main", "so_la", EditTableKind.Table)));
     }
