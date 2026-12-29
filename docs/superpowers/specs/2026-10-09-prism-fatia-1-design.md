@@ -442,7 +442,11 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
   Um bloco com `;` no corpo (procedimento, função, gatilho, bloco composto) conta como um
   comando só, em qualquer das formas em que o banco o escreve: `CREATE PROC`, `CREATE OR ALTER` e `ALTER` no SQL Server,
   `CREATE [OR REPLACE] PACKAGE` no Oracle e no MariaDB, `CREATE OR ALTER`, `RECREATE` e `ALTER` no Firebird. *Corrigida em
-  2026-12-29, na revisão da seção 47: essas formas contavam como vários comandos.* No Db2 e no Informix a API repete a conferência e responde 422
+  2026-12-29, na revisão da seção 47: essas formas contavam como vários comandos.* O bloco acaba no fim do corpo dele, e o
+  que vem depois do `END` é outro comando, menos no SQL Server, em que o resto do lote é o corpo, e no Db2, em que o banco
+  recusa o texto inteiro. O corpo que não se fecha até o fim do texto não é bloco: todo `;` dele separa. *Corrigida em
+  2026-12-29, na revisão da seção 47: um `DROP` ou um `DELETE` depois da rotina passava por parte dela, sem a confirmação de
+  irreversível.* No Db2 e no Informix a API repete a conferência e responde 422
   `MULTIPLE_STATEMENTS_NOT_SUPPORTED`, porque o driver da IBM executaria os comandos um a um
   sem parar no erro.
   Uma declaração de variável (`let`, `const` e a reatribuição, seção 41) é um item como um comando: com o cursor
@@ -460,7 +464,8 @@ Uma **sessão** é uma conexão aberta com um banco, mantida pela API até ser f
   Cada banco é lido com as regras de texto, nome e comentário dele, as da tabela da RN-PROT-005, na tela e na API; o destaque, o
   autocompletar e o "Formatar SQL" seguem as mesmas. *Alterada a pedido do dono em 2026-12-24.*
   No Oracle, a linha só com `/` termina o bloco PL/SQL e não vai ao banco, e o `;` do fim do bloco vai, porque faz parte dele.
-  *Corrigida em 2026-12-29, na revisão da seção 47: o `;` do fim era tirado, e o banco guardava a rotina com erro.*
+  O gatilho que só tem um `CALL` vai sem o `;`, porque com ele o banco o guarda com erro.
+  *Corrigida em 2026-12-29, na revisão da seção 47: o `;` do fim era tirado do bloco, ou ia com o gatilho do `CALL`, e o banco guardava os dois com erro.*
 - **RN-SQL-003.** Qualquer comando SQL é aceito e enviado como está ao banco, sem ser dividido
   nem reescrito. Se o banco não aceita mais de um comando por envio, a recusa é a dele. A
   exceção são os comandos de controle de transação (`BEGIN`, `START TRANSACTION`, `COMMIT`,

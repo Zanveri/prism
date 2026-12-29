@@ -153,7 +153,7 @@ it.each<[string, Engine, number]>([
   ["Db2", 2, 1],
 ])("o BEGIN do %s (banco %i): onde ele só abre a transação, o `;` depois dele separa", (_, engine, count) => {
   expect(statementCount("BEGIN; INSERT INTO t VALUES (1); COMMIT", engine)).toBe(count);
-  expect(statementCount("CREATE TRIGGER g AFTER INSERT ON t BEGIN DELETE FROM u; END", engine === 4 ? 2 : engine)).toBe(1);
+  expect(statementCount("CREATE TRIGGER g AFTER INSERT ON t BEGIN DELETE FROM u; END", engine)).toBe(1);
 });
 
 describe("o E'...' do PostgreSQL, que continua na linha de baixo", () => {

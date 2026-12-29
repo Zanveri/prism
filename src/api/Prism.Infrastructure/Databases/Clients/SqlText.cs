@@ -397,12 +397,14 @@ internal static class SqlText
     }
 
     /// <summary>
-    /// RN-SQL-001, no Db2 e no Informix: o envio tem mais de um comando? É o que tem outro comando depois de um `;`, fora de texto, de
-    /// identificador entre aspas e de comentário; o `;` do fim e o comentário depois dele não são um segundo comando. O driver da IBM
-    /// executaria os comandos um por um, cada um com a própria confirmação: um erro no meio deixaria gravado o que veio antes, e um
-    /// `BEGIN WORK` no fim deixaria a conexão dentro de uma transação.
+    /// RN-SQL-001: o envio tem mais de um comando? É o que tem outro comando depois de um `;`, fora de texto, de identificador entre aspas e de comentário; o `;` do fim e
+    /// o comentário depois dele não são um segundo comando. O driver executaria os comandos um por um: um erro no meio deixaria gravado o que veio antes, e um `BEGIN WORK`
+    /// no fim deixaria a conexão dentro de uma transação. No Db2 e no Informix cada um teria a própria confirmação.
     ///
-    /// O bloco que tem `;` no corpo é um comando só. No Db2, o que começa por `CREATE [OR REPLACE] PROCEDURE`, `FUNCTION` ou `TRIGGER`,
+    /// O bloco que tem `;` no corpo é um comando só, até o fim dele (<see cref="SqlRoutineBody"/>, <see cref="Statements"/>), e o corpo que nunca se fecha não é bloco nenhum:
+    /// nele todo `;` separa.
+    ///
+    /// No Db2 o bloco vai até o fim do envio: é o que começa por `CREATE [OR REPLACE] PROCEDURE`, `FUNCTION` ou `TRIGGER`,
     /// a rotina acrescentada a um módulo (`ALTER MODULE ... ADD` ou `PUBLISH PROCEDURE` ou `FUNCTION`) e o bloco composto
     /// (`BEGIN ... END`): o driver manda o texto que começa assim inteiro, e o banco, que só executa um comando por envio, recusa
     /// o que vier depois do fim do bloco sem executar nada.
@@ -414,74 +416,93 @@ internal static class SqlText
     /// palavras dele, e fora do bloco basta uma delas ver um `;` ao lado de um comando para o envio ser mais de um. Nada legítimo
     /// se perde: o bloco com um comentário aninhado na frente já não era executado.
     ///
-    /// No Informix, `CREATE [OR REPLACE] [DBA] PROCEDURE` e
-    /// `FUNCTION`, até o `END PROCEDURE` ou `END FUNCTION`: o servidor executa o que vier depois, e por isso depois do fim o `;` volta
-    /// a separar. A rotina externa do Informix (`EXTERNAL NAME '...'` no cabeçalho, a única forma que o banco aceita) não tem corpo
-    /// nem fim: nela todo `;` separa, mesmo que o envio tenha, mais adiante, o `END PROCEDURE` de outra rotina. O par sem o texto
-    /// entre aspas depois não é rotina externa: `SELECT external name FROM t` lê a coluna `external` com o apelido `name`. O
-    /// gatilho do Informix não tem `;` no corpo.
+    /// No Informix o servidor executa o que vier depois do `END PROCEDURE` ou do `END FUNCTION`, e por isso ali o `;` volta a separar.
     /// </summary>
     public static bool HasSeveralStatements(string sql, ESqlDialect dialect)
     {
-        if (dialect.UsesDb2Rules())
-        {
-            // A segunda leitura só difere no Db2, o único em que o driver divide o envio.
-            var sent = Statement(sql, dialect);
+        if (dialect != ESqlDialect.Db2)
+            return Statements(sql, dialect).Skip(1).Any();
 
-            return HasMoreAfterTheOracleBlock(sql, dialect) || !(StartsABlock(sent, dialect, asTheDriver: false) && StartsABlock(sent, dialect, asTheDriver: true))
-                && (HasSemicolonBesideAStatement(sent, dialect, asTheDriver: false) || HasSemicolonBesideAStatement(sent, dialect, asTheDriver: true));
-        }
+        var sent = Statement(sql, dialect);
 
-        if (dialect == ESqlDialect.MySql)
-            return HasSeveralMySqlStatements(sql);
+        return !(StartsADb2Block(sent, asTheDriver: false) && StartsADb2Block(sent, asTheDriver: true))
+            && (HasSemicolonBesideAStatement(sent, asTheDriver: false) || HasSemicolonBesideAStatement(sent, asTheDriver: true));
+    }
 
-        // O cabeçalho: o que vem antes do primeiro `;`, sem os soltos da frente.
-        var header = Tokens(sql, dialect).Select(token => token.Token).SkipWhile(token => token == ";").TakeWhile(token => token != ";").ToArray();
+    /// <summary>
+    /// Os comandos do texto, na ordem, com os comentários de cada um e sem o `;` que os separa (RN-SQL-001). É a mesma divisão dos comandos do script da tela
+    /// (`scriptStatements`): o bloco com `;` no corpo é um comando só (<see cref="SqlRoutineBody"/>), e, quando o corpo não se fecha, todo `;` separa. No bloco do Oracle o
+    /// `;` do fim é dele, e a linha só com uma barra o acaba e não é de comando nenhum.
+    /// </summary>
+    internal static IEnumerable<(int Start, int End)> Statements(string sql, ESqlDialect dialect)
+    {
+        var body = SqlRoutineBody.Of(dialect);
 
-        // As duas primeiras palavras, sem o que fica entre `CREATE` e o tipo do objeto.
-        var words = header.Where(token => token is not ("OR" or "REPLACE" or "DBA")).Take(2).ToArray();
-        var routine = words is ["CREATE", "PROCEDURE" or "FUNCTION"] && !header.Zip(header.Skip(1), header.Skip(2)).Any(triple => triple is ("EXTERNAL", "NAME", "'"));
-
-        // `routine` daqui em diante: dentro do corpo de uma rotina do Informix, onde o `;` ainda não separa comandos.
-        var afterSemicolon = false;
-        var semicolonInTheBody = false;
+        // Os comandos que o corpo segura, separados em todo `;`: valem se ele acabar sem se fechar.
+        List<(int Start, int End)> pieces = [];
+        var start = 0;
+        var pieceStart = 0;
         var started = false;
-        var previous = string.Empty;
+        var pieceStarted = false;
 
-        foreach (var (token, _, _) in Tokens(sql, dialect))
+        foreach (var (token, tokenStart, tokenEnd) in Tokens(sql, dialect))
         {
-            if (token == ";")
+            // A barra que vem depois do `;`, ou de outra barra, também sai: comando nenhum começa por ela.
+            var slash = token == "/" && dialect == ESqlDialect.Oracle && (!started || body.IsOpen) && IsAloneInLine(sql, tokenStart);
+            if (!slash)
+                body.Next(token);
+
+            if (!slash && token != ";")
             {
-                afterSemicolon = started;
+                started = pieceStarted = true;
                 continue;
             }
 
-            if (afterSemicolon && !routine)
-                return true;
+            if (pieceStarted)
+                pieces.Add((pieceStart, tokenStart));
 
-            semicolonInTheBody |= afterSemicolon;
-            afterSemicolon = false;
-            started = true;
+            pieceStart = tokenEnd;
+            pieceStarted = false;
+            if (!slash && body.IsOpen)
+                continue;
 
-            if (previous == "END" && token is "PROCEDURE" or "FUNCTION")
-                routine = false;
+            if (body.IsUnfinished)
+                foreach (var piece in pieces)
+                    yield return piece;
+            else if (started)
+                yield return (start, !slash && body.KeepsSemicolon ? tokenEnd : tokenStart);
 
-            previous = token;
+            pieces.Clear();
+            body = SqlRoutineBody.Of(dialect);
+            start = tokenEnd;
+            started = false;
         }
 
-        return routine && semicolonInTheBody;
+        if (!started)
+            yield break;
+
+        if (!body.IsUnfinished)
+        {
+            yield return (start, sql.Length);
+            yield break;
+        }
+
+        foreach (var piece in pieces)
+            yield return piece;
+
+        if (pieceStarted)
+            yield return (pieceStart, sql.Length);
     }
 
     /// <summary>
     /// O texto que vai ao driver começa pelas palavras de um bloco do Db2, na leitura pedida do comentário de bloco? São as que
     /// fazem o driver mandar o envio inteiro, sem dividir: `CREATE [OR REPLACE] PROCEDURE`, `FUNCTION` ou `TRIGGER`, `BEGIN` e
-    /// `ALTER MODULE ... ADD` ou `PUBLISH PROCEDURE` ou `FUNCTION`. Os bancos do driver gerenciado seguem as mesmas palavras; no que não
-    /// tem bloco (<see cref="SqlDialectExtensions.HasBlocks"/>), o `BEGIN` só abre transação, e o `;` depois dele separa.
+    /// `ALTER MODULE ... ADD` ou `PUBLISH PROCEDURE` ou `FUNCTION`.
     /// </summary>
-    private static bool StartsABlock(string sent, ESqlDialect dialect, bool asTheDriver)
+    private static bool StartsADb2Block(string sent, bool asTheDriver)
     {
         // O cabeçalho: o que vem antes do primeiro `;`.
-        var header = Tokens(sent, dialect, asTheDriver).Select(token => token.Token).TakeWhile(token => token != ";").ToArray();
+        var header = Tokens(sent, ESqlDialect.Db2, asTheDriver).Select(token => token.Token).TakeWhile(token => token != ";").ToArray();
 
         // As duas primeiras palavras, sem o que fica entre `CREATE` e o tipo do objeto.
         var words = header.Where(token => token is not ("OR" or "REPLACE")).Take(2).ToArray();
@@ -491,207 +512,39 @@ internal static class SqlText
         // pergunta é feita nas duas leituras). Se uma versão dele passar a dividir, contar a profundidade de `BEGIN` e `END` para
         // achar o fim do bloco.
         return words is ["CREATE", "PROCEDURE" or "FUNCTION" or "TRIGGER"]
-            || (dialect.HasBlocks() && words is ["BEGIN", ..])
-            || (header is ["ALTER", "MODULE", ..] && header.Zip(header.Skip(1)).Any(pair => pair is ("ADD" or "PUBLISH", "PROCEDURE" or "FUNCTION")))
-            || StartsARoutineOf(header, dialect);
+            || words is ["BEGIN", ..]
+            || (header is ["ALTER", "MODULE", ..] && header.Zip(header.Skip(1)).Any(pair => pair is ("ADD" or "PUBLISH", "PROCEDURE" or "FUNCTION")));
     }
 
     /// <summary>
-    /// As outras formas de cada banco para começar uma rotina, que são as do código que a aba dela mostra (RN-ROTINA-007) e as de quem o altera. O `ALTER TRIGGER` do
-    /// Firebird costuma só ligar e desligar o gatilho num script, e nele o `;` separa.
+    /// Só há espaços dos dois lados, até a quebra de linha? Anda a partir do caractere e para no primeiro que não é espaço: procurar o começo e o fim da linha custaria a
+    /// linha inteira a cada barra.
     /// </summary>
-    private static bool StartsARoutineOf(string[] header, ESqlDialect dialect)
-        => dialect switch
-        {
-            ESqlDialect.SqlServer => header is ["CREATE", "PROC", ..]
-                or ["CREATE", "OR", "ALTER", "PROC" or "PROCEDURE" or "FUNCTION" or "TRIGGER", ..]
-                or ["ALTER", "PROC" or "PROCEDURE" or "FUNCTION" or "TRIGGER", ..],
-            ESqlDialect.Oracle => header is ["CREATE", "PACKAGE", ..] or ["CREATE", "OR", "REPLACE", "PACKAGE", ..],
-            ESqlDialect.Firebird => header is ["CREATE", "PACKAGE", ..]
-                or ["CREATE", "OR", "ALTER", "PROCEDURE" or "FUNCTION" or "TRIGGER" or "PACKAGE", ..]
-                or ["RECREATE", "PROCEDURE" or "FUNCTION" or "TRIGGER" or "PACKAGE", ..]
-                or ["ALTER", "PROCEDURE" or "FUNCTION" or "PACKAGE", ..],
-            _ => false
-        };
-
-    /// <summary>
-    /// O texto é um bloco do Oracle que acaba numa linha só com uma barra, e depois dela vem outro comando? O banco tomaria a barra e o resto por parte do bloco: a rotina
-    /// ficaria gravada, inválida, no lugar da que funcionava.
-    /// </summary>
-    private static bool HasMoreAfterTheOracleBlock(string sql, ESqlDialect dialect)
-        => IsOracleBlock(sql, dialect)
-            && Tokens(sql, dialect).SkipWhile(token => !EndsTheOracleBlock(sql, token.Token, token.Start)).Any(token => token.Token is not ("/" or ";"));
-
-    /// <summary>O texto, sem os `;` soltos da frente, começa por um bloco do Oracle?</summary>
-    private static bool IsOracleBlock(string sql, ESqlDialect dialect)
-        => dialect == ESqlDialect.Oracle && StartsABlock(sql[Tokens(sql, dialect).SkipWhile(token => token.Token == ";").FirstOrDefault().Start..], dialect, asTheDriver: false);
-
-    /// <summary>A barra que é o único caractere da linha dela. Num bloco do Oracle ela o acaba, como num script, e não vai ao banco.</summary>
-    private static bool EndsTheOracleBlock(string sql, string token, int start)
+    private static bool IsAloneInLine(string sql, int position)
     {
-        if (token != "/")
-            return false;
+        var before = position - 1;
+        while (before >= 0 && sql[before] != '\n' && IsSpace(sql[before]))
+            before--;
 
-        var line = sql.LastIndexOf('\n', start) + 1;
-        var end = sql.IndexOf('\n', start);
+        var after = position + 1;
+        while (after < sql.Length && sql[after] != '\n' && IsSpace(sql[after]))
+            after++;
 
-        return sql.AsSpan(line, (end < 0 ? sql.Length : end) - line).Trim().Length == 1;
+        return (before < 0 || sql[before] == '\n') && (after == sql.Length || sql[after] == '\n');
+
+        static bool IsSpace(char character)
+            => character is ' ' or (>= '\t' and <= '\r') or '\u00a0' or '\ufeff';
     }
 
     /// <summary>
     /// O texto que vai ao driver tem, na leitura pedida do comentário de bloco, um `;` e um comando? Sem os `;` das pontas
     /// (<see cref="Statement"/>), o que sobra separa dois comandos, ou é um `;` que só uma das duas leituras vê fora de comentário.
     /// </summary>
-    private static bool HasSemicolonBesideAStatement(string sent, ESqlDialect dialect, bool asTheDriver)
+    private static bool HasSemicolonBesideAStatement(string sent, bool asTheDriver)
     {
-        var tokens = Tokens(sent, dialect, asTheDriver).Select(token => token.Token).ToArray();
+        var tokens = Tokens(sent, ESqlDialect.Db2, asTheDriver).Select(token => token.Token).ToArray();
 
         return tokens.Contains(";") && tokens.Any(token => token != ";");
-    }
-
-    /// <summary>
-    /// No MySQL e no MariaDB a rotina, o gatilho, o evento e o package são um comando só até o fim do corpo (<see cref="MySqlBody"/>), e depois dele o `;` volta a separar.
-    /// </summary>
-    private static bool HasSeveralMySqlStatements(string sql)
-    {
-        var body = new MySqlBody();
-        var started = false;
-        var afterSemicolon = false;
-
-        foreach (var (token, _, _) in Tokens(sql, ESqlDialect.MySql).SkipWhile(token => token.Token == ";"))
-        {
-            if (token == ";")
-                afterSemicolon |= started && !body.IsOpen;
-            else if (afterSemicolon)
-                return true;
-
-            started = true;
-            body.Next(token);
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// O corpo de um `CREATE [DEFINER=...] PROCEDURE|FUNCTION|TRIGGER|EVENT`, com a profundidade do `BEGIN` e dos comandos que têm `END` (`CASE`, `IF`, `LOOP`,
-    /// `REPEAT`, `WHILE` e `FOR`) até o `END` correspondente (igual ao `mysqlBody` da tela). No `sql_mode=ORACLE` do MariaDB há declarações com `;` entre o `AS` (ou o
-    /// `IS`) e o `BEGIN`, o `WHILE` e o `FOR` acabam no `END LOOP`, e o package vai do `AS` dele até o `END`: o `BEGIN` que não é de uma rotina dele é o do bloco que o
-    /// inicia, sem `END` próprio.
-    /// </summary>
-    private sealed class MySqlBody
-    {
-        private string _first = string.Empty;
-        private string _kind = string.Empty;
-        private string _previous = string.Empty;
-        private bool _mayBePackage = true;
-
-        /// <summary>Entre o nome da rotina e o corpo dela.</summary>
-        private bool _header;
-
-        /// <summary>A função com o `RETURNS`, que a do `sql_mode=ORACLE` escreve `RETURN`.</summary>
-        private bool _standard;
-
-        private bool _oracleMode;
-
-        /// <summary>Nas declarações da rotina do `sql_mode=ORACLE`, entre o `AS` e o `BEGIN`.</summary>
-        private bool _declaring;
-
-        /// <summary>No começo de uma rotina de dentro do package.</summary>
-        private bool _unit;
-
-        private int _depth;
-        private int _parentheses;
-
-        /// <summary>Um `;` agora é do corpo, e não separa?</summary>
-        public bool IsOpen => _depth > 0 || _declaring;
-
-        /// <summary>Lê o próximo pedaço do texto, em maiúsculas.</summary>
-        public void Next(string token)
-        {
-            if (token == "(")
-                _parentheses++;
-            else if (token == ")")
-                _parentheses--;
-            else if (token == ";")
-                _unit = false;
-            else
-                Read(token);
-
-            _previous = token;
-        }
-
-        private void Read(string token)
-        {
-            if (_first.Length == 0)
-                _first = token;
-
-            if (_first != "CREATE")
-                return;
-
-            if (_kind.Length == 0)
-            {
-                if (token is "PROCEDURE" or "FUNCTION" or "TRIGGER" or "EVENT" || (token == "PACKAGE" && _mayBePackage))
-                {
-                    _kind = token;
-                    _header = token is "PROCEDURE" or "FUNCTION";
-                    _oracleMode = token == "PACKAGE";
-                }
-
-                _mayBePackage = _mayBePackage && (token is "CREATE" or "OR" or "REPLACE" or "DEFINER" or "CURRENT_USER" or "CURRENT_ROLE" or "=" or "@" || _previous is "=" or "@");
-                return;
-            }
-
-            var declares = token is "AS" or "IS";
-            var starts = StartsACommand(_previous);
-            if (_kind == "PACKAGE")
-            {
-                if (_depth == 0 && declares)
-                    _depth = 1;
-                else if (_depth == 1 && !_declaring)
-                {
-                    _declaring = _unit && declares;
-                    _unit = (_unit && !declares) || token is "PROCEDURE" or "FUNCTION";
-                }
-            }
-            else if (_header && _parentheses == 0)
-            {
-                if (token == "RETURNS")
-                    _standard = true;
-                else if (declares && !_standard)
-                    _oracleMode = _declaring = true;
-
-                starts |= StartsABody(token) && (token != "RETURN" || _standard) && (token != "SET" || _previous != "CHARACTER");
-                _header = !_declaring && !starts;
-            }
-
-            Count(token, starts);
-        }
-
-        private void Count(string token, bool starts)
-        {
-            if (token == "END")
-                _depth = Math.Max(_depth - 1, 0);
-            else if (_previous == "END")
-                return;
-            else if (token == "BEGIN")
-            {
-                if (_kind != "PACKAGE" || _declaring || _depth != 1)
-                    _depth++;
-
-                _declaring = false;
-            }
-            else if (token is "CASE" or "LOOP" || (starts && (token is "IF" or "REPEAT" || (!_oracleMode && token is "WHILE" or "FOR"))))
-                _depth++;
-        }
-
-        /// <summary>As palavras que começam o corpo de uma rotina sem `BEGIN`: depois delas o `AS` e o `IS` são outra coisa (`SELECT 1 AS x`, `RETURN a IS NULL`).</summary>
-        private static bool StartsABody(string token)
-            => token is "BEGIN" or "SELECT" or "INSERT" or "REPLACE" or "UPDATE" or "DELETE" or "WITH" or "VALUES" or "CREATE" or "ALTER" or "SET" or "DO" or "CALL" or "EXPLAIN" or "RETURN"
-                or "IF" or "CASE" or "WHILE" or "REPEAT" or "LOOP" or "FOR";
-
-        /// <summary>Depois do que um comando do corpo começa: ali o `IF` é o que tem `END IF`, e não a função `IF(…)` nem o `DROP TABLE IF EXISTS`.</summary>
-        private static bool StartsACommand(string previous)
-            => previous is ";" or ":" or "BEGIN" or "THEN" or "ELSE" or "DO" or "LOOP" or "REPEAT" or "ROW" or "FOUND" or "SQLEXCEPTION" or "SQLWARNING";
     }
 
     /// <summary>
@@ -702,23 +555,19 @@ internal static class SqlText
     /// banco. Os `;` são os que o banco vê fora de comentário; o que o driver do Db2 vê a mais, dentro de um comentário aninhado,
     /// fica no texto, e é a <see cref="HasSeveralStatements"/> que recusa o envio.
     ///
-    /// No bloco do Oracle o `;` do fim é dele, e vai: sem ele o banco recusa o bloco solto e grava a rotina inválida. O que vem da linha só com uma barra em diante, não.
+    /// No Oracle o texto vai do primeiro comando ao último (<see cref="Statements"/>): o `;` do fim do bloco é dele, e vai; a linha só com uma barra, não.
     /// </summary>
     public static string Statement(string sql, ESqlDialect dialect)
     {
+        if (dialect == ESqlDialect.Oracle)
+            return Statements(sql, dialect).ToArray() is [var first, ..] statements ? sql[first.Start..statements[^1].End] : sql;
+
         var start = 0;
         var end = sql.Length;
         var started = false;
-        var oracleBlock = IsOracleBlock(sql, dialect);
 
         foreach (var (token, tokenStart, tokenEnd) in Tokens(sql, dialect))
         {
-            if (oracleBlock && EndsTheOracleBlock(sql, token, tokenStart))
-            {
-                end = Math.Min(end, tokenStart);
-                break;
-            }
-
             if (token != ";")
             {
                 started = true;
@@ -727,7 +576,7 @@ internal static class SqlText
             else if (!started)
                 start = tokenEnd;
             else if (end == sql.Length)
-                end = oracleBlock ? tokenEnd : tokenStart;
+                end = tokenStart;
         }
 
         return started ? sql[start..end] : sql;
