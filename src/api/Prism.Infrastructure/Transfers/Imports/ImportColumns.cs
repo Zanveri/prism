@@ -61,6 +61,12 @@ public sealed record ImportTargetColumn(string Name, string Type, bool Nullable,
     /// <summary>`timestamp with time zone` e `time with time zone`, no PostgreSQL.</summary>
     public bool TimeZone { get; init; }
 
+    /// <summary>
+    /// RN-EDIT-025: o `SELECT *` não a traz (a `IMPLICITLY HIDDEN` do Db2, a `INVISIBLE` do MySQL e do Oracle). O mapeamento pela posição a pula; pelo nome e na
+    /// escolha à mão, ela recebe valores como as outras.
+    /// </summary>
+    public bool Hidden { get; init; }
+
     /// <summary>`NaN`, `Infinity` e `-Infinity` passam: `real`, `double precision` e `numeric` do PostgreSQL.</summary>
     public bool SpecialFloats { get; init; }
 
@@ -95,7 +101,7 @@ public static partial class ImportColumns
 
         var reason = generated == ColumnGeneration.Always ? GeneratedReason : shape.Class == EImportClass.Other && dialect != ESqlDialect.PostgreSql ? UnsupportedReason : null;
 
-        return shape with { Name = column.Name, Type = column.Type, Nullable = column.IsNullable, DefaultValue = column.DefaultValue, Generated = generated, Importable = reason is null, Reason = reason };
+        return shape with { Name = column.Name, Type = column.Type, Nullable = column.IsNullable, DefaultValue = column.DefaultValue, Generated = generated, Importable = reason is null, Reason = reason, Hidden = column.Hidden };
     }
 
     /// <summary>
