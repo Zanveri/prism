@@ -22,13 +22,14 @@ export const workbenchCopyEn: WorkbenchCopy = {
     primaryKey: "PK",
     unique: "unique",
     defaultDatabase: "default",
-    routineKinds: { procedure: "procedure", function: "function" },
+    routineKinds: { procedure: "procedure", function: "function", package: "package" },
 
     openHint: {
       table: "Double-click opens the table tab",
       view: "Double-click opens the view tab",
       schema: "Double-click opens the schema tab",
       database: "Double-click opens the database tab",
+      routine: "Double-click opens the routine tab",
     },
 
     search: {
@@ -65,6 +66,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
       openSchemaDiagram: "View schema diagram",
       openDatabase: "Open database",
       openDatabaseDiagram: "View database diagram",
+      openRoutine: "View code",
       generateSelect: "Generate SELECT",
       copyName: "Copy name",
       copyQualifiedName: "Copy qualified name",
@@ -319,6 +321,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
       description: "Description",
       columns: { title: "Columns", empty: "The API found no columns for this table.", number: "#", name: "Name", type: "Type", nullable: "Allows null", defaultValue: "Default", key: "Key", description: "Description", yes: "yes", no: "no",
         collation: (name: string) => `Collation: ${name}`,
+        hidden: "Hidden: SELECT * leaves it out",
         fill: {
           identityAlways: "Identity (always)",
           identityAlwaysHint: "The database numbers the row and accepts no other value.",
@@ -434,6 +437,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
     },
     openTable: "Open table",
     openView: "Open view",
+    openRoutine: "Open the routine tab",
     openDiagram: "View diagram",
     largeDiagramNotice: (count: number) => `This schema has ${formatCount(count, "table", "tables")}. We recommend “Show keys only” to make it easier to read.`,
     renderAnyway: "Draw diagram",
@@ -441,7 +445,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
   },
 
   databaseTab: {
-    views: { schemas: "Schemas", diagram: "Diagram", properties: "Properties" },
+    views: { schemas: "Schemas", diagram: "Diagram", properties: "Properties", replicates: "Replicates" },
     viewsLabel: "Database views",
     location: (connection: string) => connection,
     refresh: "Refresh",

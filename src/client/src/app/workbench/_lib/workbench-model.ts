@@ -1,9 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
 
+import type { RoutineKind } from "./database-sessions.schema";
 import { parseNavKey } from "./navigator-model";
 import type { ScriptRef } from "./saved-scripts";
 import type { RunValueEntry } from "./scripts.schema";
 import { evictSharedCatalogForConnection } from "./sql-catalog-cache";
+import { replicatesOfKey } from "./table-structure.service";
 
 /** As vistas da aba de uma tabela: os registros, a estrutura (colunas, chaves estrangeiras e índices) e o diagrama. */
 export type TableView = "data" | "structure" | "diagram";
@@ -18,15 +20,28 @@ export type SchemaView = "tables" | "views" | "routines" | "diagram";
 export type SchemaTarget = { schema: string; view: SchemaView };
 
 /** As vistas da aba de um banco (RN-BANCO-001 + Diagrama): Esquemas, Diagrama e Propriedades. */
-export type DatabaseView = "schemas" | "diagram" | "properties";
+/** `replicates` é só do Informix (RN-REPL-007): quem monta a aba a tira nos outros (`databaseViewsOf`). */
+export type DatabaseView = "schemas" | "diagram" | "properties" | "replicates";
 
 /** O banco que uma aba mostra, e a vista em que ele está. */
-export type DatabaseTarget = { name: string; view: DatabaseView };
+export type DatabaseTarget = {
+  name: string;
+  view: DatabaseView;
+  /** RN-REPL-007: o replicate escolhido na vista Replicates, pelo nome. */
+  replicate?: string;
+};
+
+/**
+ * A rotina que uma aba mostra (RN-ROTINA-005). `identifier` é o do banco e muda quando a rotina é recriada; `signature`, a da lista. Os dois são nulos nos bancos em
+ * que o nome basta (sem sobrecarga).
+ */
+export type RoutineTarget = { schema: string; name: string; kind: RoutineKind; identifier: string | null; signature: string | null };
 
 /**
  * Uma aba. `sessionId` é a sessão da aba (RN-SESSAO-001), aberta na primeira execução; `sql`, o texto do editor.
  * Com `table`, é a aba de uma tabela, aberta pelo navegador (RN-TABELA-001): tem a sessão dela como qualquer aba, e os
  * registros vêm do mesmo executor. Com `schemaTarget`, é a aba de um esquema (RN-ESQUEMA-001). Com `databaseTarget`, é a aba de um banco (RN-BANCO-001).
+ * Com `routineTarget`, é a aba de uma rotina (RN-ROTINA-005).
  * Com `database`, foi aberta a partir de outro banco do servidor da conexão (RN-ARVORE-006):
  * a sessão dela, a Estrutura e o Diagrama são desse banco.
  *
@@ -48,6 +63,7 @@ export type QueryTab = {
   table?: TableTarget;
   schemaTarget?: SchemaTarget;
   databaseTarget?: DatabaseTarget;
+  routineTarget?: RoutineTarget;
   script?: ScriptRef;
   resultPlace?: ResultPlace;
   execution?: ExecutionTarget;
@@ -94,6 +110,21 @@ export type DatabaseTab = QueryTab & { databaseTarget: DatabaseTarget; connectio
 
 export function isDatabaseTab(tab: QueryTab): tab is DatabaseTab {
   return tab.databaseTarget !== undefined && tab.connectionId !== null;
+}
+
+/** A aba de uma rotina (RN-ROTINA-005): sempre tem a conexão dela. */
+export type RoutineTab = QueryTab & { routineTarget: RoutineTarget; connectionId: string };
+
+export function isRoutineTab(tab: QueryTab): tab is RoutineTab {
+  return tab.routineTarget !== undefined && tab.connectionId !== null;
+}
+
+/**
+ * RN-ROTINA-005: a mesma rotina, para a que já está aberta vir à frente em vez de abrir outra. Entre sobrecargas vale a assinatura, que continua a mesma quando a
+ * rotina é recriada; sem ela, o identificador.
+ */
+export function isSameRoutine(a: RoutineTarget, b: RoutineTarget): boolean {
+  return a.schema === b.schema && a.name === b.name && a.kind === b.kind && (a.signature !== null && b.signature !== null ? a.signature === b.signature : a.identifier === b.identifier);
 }
 
 /**
@@ -204,4 +235,8 @@ export function purgeDisconnectedCaches(queryClient: QueryClient, connectionId: 
       predicate: (query) => query.getObserversCount() === 0,
     });
   }
+  // RN-REPL-006: os replicates são também da árvore, que recomeça ao conectar de novo. O grupo aberto ainda observa a consulta dele nesta hora: ela volta ao começo, em
+  // vez de sair do cache, para ninguém buscar (e abrir outra sessão) antes de a pessoa conectar.
+  const replicates = queryClient.getQueryCache().findAll({ queryKey: ["table-structure", connectionId], predicate: (query) => replicatesOfKey(query.queryKey) !== null });
+  for (const query of replicates) query.reset();
 }

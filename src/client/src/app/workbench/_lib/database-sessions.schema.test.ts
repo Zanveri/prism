@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { columnsSchema, databaseSessionSchema, objectNamesSchema, referencingForeignKeysSchema, viewDefinitionSchema } from "./database-sessions.schema";
+import { columnsSchema, databaseObjectsSchema, databaseSessionSchema, objectNamesSchema, referencingForeignKeysSchema, routineSchema, viewDefinitionSchema } from "./database-sessions.schema";
 
 describe("databaseSessionSchema", () => {
   it("a resposta completa passa", () => {
@@ -52,6 +52,25 @@ describe("viewDefinitionSchema (RN-CAT-006: GET …/views/{view}/definition)", (
   it("sem o campo, ou com outra coisa nele, a resposta é recusada", () => {
     expect(viewDefinitionSchema.safeParse({}).success).toBe(false);
     expect(viewDefinitionSchema.safeParse({ definition: 1 }).success).toBe(false);
+  });
+});
+
+describe("routineSchema e a rotina na lista (RN-ROTINA-001 a 004)", () => {
+  const routine = { name: "soma", kind: "function", identifier: "16402", signature: "(integer)", language: "sql", returns: "integer", comment: null, definition: " CREATE …\n", definitionMissing: null, definitionNote: null, parameters: [{ position: 1, name: null, type: "integer", mode: "in", defaultValue: null }] };
+
+  it("o código passa como veio, e o que o banco não guarda vem nulo", () => {
+    expect(routineSchema.parse(routine)).toEqual(routine);
+    expect(routineSchema.parse({ ...routine, definition: null, definitionMissing: "encrypted" }).definitionMissing).toBe("encrypted");
+  });
+
+  it("um tipo, um motivo ou uma direção que a tela não conhece é recusado", () => {
+    for (const wrong of [{ kind: "trigger" }, { definitionMissing: "outro" }, { definitionNote: "outro" }, { parameters: [{ ...routine.parameters[0], mode: "outro" }] }]) expect(routineSchema.safeParse({ ...routine, ...wrong }).success).toBe(false);
+  });
+
+  it("na lista, a assinatura e o identificador são opcionais: a tabela e a visão não os têm", () => {
+    const items = [{ name: "soma", kind: "function", estimatedRows: null, comment: null, signature: "(integer)", identifier: "16402" }, { name: "pack", kind: "package" }, { name: "pedido", kind: "table" }];
+
+    expect(databaseObjectsSchema.parse(items)).toEqual(items);
   });
 });
 

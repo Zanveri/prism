@@ -39,8 +39,20 @@
   <data name="ElsewhereReason" xml:space="preserve">
     <value>{0}, escrita sin esquema, lleva ahora a otra tabla en la sesión</value>
   </data>
+  <data name="TemporaryReason" xml:space="preserve">
+    <value>{0} es una tabla temporal de la sesión</value>
+  </data>
+  <data name="NotInTheDatabaseReason" xml:space="preserve">
+    <value>{0} no se encontró en la base de datos actual de la sesión</value>
+  </data>
   <data name="NotATableReason" xml:space="preserve">
     <value>{0} no es una tabla</value>
+  </data>
+  <data name="OtherDatabaseReason" xml:space="preserve">
+    <value>{0} se escribió con la base de datos delante: para editarla, ábrela en la conexión de esa base de datos</value>
+  </data>
+  <data name="OnlyReason" xml:space="preserve">
+    <value>{0} se leyó con ONLY, sin las filas de sus subtablas: para editarla, quita el ONLY</value>
   </data>
   <data name="AppearsManyTimesReason" xml:space="preserve">
     <value>{0} aparece más de una vez en la sentencia</value>

@@ -5,6 +5,7 @@ import { sqlName } from "./sql-completion";
 import { aliasFor, joinCondition, type TableLink } from "./sql-join";
 import { analyzeAt, type Reference } from "./sql-references";
 import { sqlTokens, statementAt, type SqlToken } from "./sql-statements";
+import { hasSchemas } from "./table-sql";
 
 /**
  * A árvore recursiva de sugestões de ligação (`JOIN`) do modal aberto pelo menu de contexto ou por `Ctrl+.` no editor SQL.
@@ -204,8 +205,8 @@ export function buildSelectedJoins(roots: readonly JoinTreeRoot[], options: Buil
       const inDefaultSchema = defaultSchemas !== null && defaultSchemas.includes(node.targetSchema);
       const needsSchema =
         schemaCompletion === "always"
-          ? true
-          : schemaCompletion === "never"
+          ? hasSchemas(engine)
+          : schemaCompletion === "never" || !hasSchemas(engine)
             ? false
             : hasSameNameInOtherSchema || (statementQualified === true ? true : parentQualified && !inDefaultSchema);
 

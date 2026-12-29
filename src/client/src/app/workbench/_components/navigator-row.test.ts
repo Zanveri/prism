@@ -136,6 +136,26 @@ describe("a linha de uma tabela ou visão (RN-TABELA-001)", () => {
   });
 });
 
+describe("a linha de uma rotina (RN-ROTINA-005)", () => {
+  const [routine] = objectNodes("c1", "vendas", "routines", [{ name: "calcula", kind: "function", signature: "(integer)", identifier: "16402" }]);
+  const render = (onOpenRoutine?: NavigatorRowProps["onOpenRoutine"]) => {
+    const props: NavigatorRowProps = { node: routine, index: 0, open: false, tabbable: true, selected: false, onSelect: noop, onToggle: noop, onRetry: noop, onRefresh: noop, onNewQuery: noop, onDisconnect: noop, onOpenTable: noop, onOpenRoutine, onContextMenu: () => true, onKeyDown: noop };
+    return elementsOf(NavigatorRow(props));
+  };
+
+  it("o duplo clique abre a aba dela, a dica o diz, e a assinatura aparece em texto apagado", () => {
+    const onOpenRoutine = vi.fn();
+    const found = render(onOpenRoutine);
+    const row = found.find((element) => element.props.onDoubleClick !== undefined)!;
+
+    (row.props.onDoubleClick as () => void)();
+
+    expect(onOpenRoutine).toHaveBeenCalledExactlyOnceWith(routine);
+    expect(row.props.title).toBe("calcula — (integer) · função\nDuplo clique abre a aba da rotina");
+    expect(found.find((element) => element.props.children === "(integer) · função")?.props.className).toContain("text-subtle");
+  });
+});
+
 describe("o destaque da busca na linha (RN-BUSCA-001)", () => {
   const [table] = objectNodes("c1", "public", "tables", [{ name: "pedido_item", kind: "table" }]);
   const withMatch = (match?: readonly [number, number]) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(NavigatorRow, { node: table, index: 0, open: false, tabbable: true, selected: false, match, onSelect: noop, onToggle: noop, onRetry: noop, onRefresh: noop, onNewQuery: noop, onDisconnect: noop, onOpenTable: noop, onContextMenu: () => true, onKeyDown: noop })));
@@ -416,5 +436,40 @@ describe("arrastar e soltar na linha do navegador", () => {
 
     expect(onDragOver).toHaveBeenCalledTimes(2);
     expect(onDrop).toHaveBeenCalledExactlyOnceWith(event, folderNode);
+  });
+});
+
+describe("a linha de um replicate do Informix (RN-REPL-005)", () => {
+  const replicate = (extra: Partial<NavNode> = {}): NavNode => ({ key: "k#replicate:0", kind: "replicate", label: "r_cliente", depth: 3, hasChildren: false, detail: "Ativo", ...extra });
+
+  it("o ativo mostra o estado apagado, sem sinal; o que não está ativo ganha o sinal e a palavra, e não só a cor", () => {
+    const active = render(replicate());
+    expect(active).toContain("Ativo");
+    expect(active).not.toContain('data-icon="alert"');
+
+    const suspended = render(replicate({ detail: "Suspenso", attention: true }));
+    expect(suspended).toContain('data-icon="alert"');
+    expect(suspended).toMatch(/text-accent[^>]*>Suspenso</);
+    expect(suspended).toContain('title="r_cliente — Suspenso"');
+  });
+
+  it("o duplo clique abre os detalhes, e a dica diz isso", () => {
+    const onOpenReplicate = vi.fn();
+    const node = replicate();
+    const button = elementsOf(NavigatorRow({ node, index: 0, open: false, tabbable: true, selected: false, onSelect: noop, onToggle: noop, onRetry: noop, onRefresh: noop, onNewQuery: noop, onDisconnect: noop, onOpenTable: noop, onContextMenu: () => false, onKeyDown: noop, onOpenReplicate })).find(
+      (element) => element.props["data-row-toggle"] === true,
+    )!.props as { onDoubleClick: () => void; title: string };
+
+    button.onDoubleClick();
+    expect(onOpenReplicate).toHaveBeenCalledExactlyOnceWith(node);
+    expect(button.title).toBe("r_cliente — Ativo\nDuplo clique abre os detalhes do replicate");
+  });
+
+  it("a linha de aviso é um texto que o teclado alcança, sem botão nem ação", () => {
+    const markup = render(replicate({ kind: "notice", label: "Nenhum replicate neste banco.", detail: undefined }));
+
+    expect(markup).toContain("Nenhum replicate neste banco.");
+    expect(markup).toMatch(/^<p data-row-toggle="true" tabindex="-1"/);
+    expect(markup).not.toContain("<button");
   });
 });

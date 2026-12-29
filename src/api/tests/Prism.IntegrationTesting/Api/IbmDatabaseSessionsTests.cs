@@ -107,6 +107,9 @@ public abstract class IbmDatabaseSessionsTests
         var definition = await StepAsync("GET views/definition", await client.GetAsync($"{session}/schemas/{schema}/views/{Uri.EscapeDataString(Name("pedido_resumo"))}/definition"), HttpStatusCode.OK);
         var diagram = await StepAsync("GET diagram", await client.GetAsync($"{session}/schemas/{schema}/diagram"), HttpStatusCode.OK);
         var properties = await StepAsync("GET properties", await client.GetAsync($"{session}/properties"), HttpStatusCode.OK);
+        // RN-REPL-001: a carga não tem replicação, o que no Informix é uma resposta; o Db2 não tem replicates, e recusa.
+        var hasReplicates = _settings.Engine == EDatabaseEngine.Informix;
+        var replicates = await StepAsync("GET replicates", await client.GetAsync($"{session}/replicates"), hasReplicates ? HttpStatusCode.OK : HttpStatusCode.UnprocessableEntity);
         // RN-BUSCA-002: o índice de nomes da busca, com o corpo na saída (é o exemplo do contrato).
         var objectNames = await StepAsync("GET object-names", await client.GetAsync($"{session}/object-names"), HttpStatusCode.OK);
         var quoted = await StepAsync("GET columns (nome com aspas)", await client.GetAsync($"{session}/schemas/{schema}/tables/{Uri.EscapeDataString("O'Brien \"x\"")}/columns"), HttpStatusCode.OK);
@@ -174,6 +177,7 @@ public abstract class IbmDatabaseSessionsTests
         Assert.That(Names(diagram.GetProperty("tables")), Is.SupersetOf(new[] { Name("cliente"), Name("pedido"), "O'Brien \"x\"" }));
         Assert.That(Names(diagram.GetProperty("foreignKeys")), Is.EqualTo(new[] { Name("fk_pedido_cliente") }));
         Assert.That(properties.GetArrayLength(), Is.GreaterThan(1));
+        Assert.That(replicates.GetRawText(), hasReplicates ? Is.EqualTo("""{"configured":false,"databaseLogged":true,"running":null,"server":null,"replicates":[]}""") : Does.Contain("SQL_EXECUTION_FAILED"));
         Assert.That(objectNames.EnumerateObject().Select(property => property.Name), Is.EqualTo(new[] { "schemas", "truncated" }));
         Assert.That(objectNames.GetProperty("truncated").GetBoolean(), Is.False);
         Assert.That(objectNames.GetProperty("schemas").EnumerateArray().Select(item => item.EnumerateObject().Select(property => property.Name)), Is.All.EqualTo(new[] { "name", "isSystem", "tables", "views" }));

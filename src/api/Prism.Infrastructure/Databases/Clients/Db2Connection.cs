@@ -1,4 +1,5 @@
 #if PRISM_IBM_DRIVER
+using Prism.Infrastructure.Databases.Clients.Routines;
 using Prism.Infrastructure.Databases.Models;
 using ILogger = Serilog.ILogger;
 
@@ -61,6 +62,7 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                                                  LEFT JOIN (SELECT ROUTINESCHEMA, COUNT(*) AS routines
                                                               FROM SYSCAT.ROUTINES
                                                              WHERE ROUTINETYPE IN ({RoutineTypes})
+                                                               AND ROUTINEMODULENAME IS NULL
                                                              GROUP BY ROUTINESCHEMA) AS routines ON routines.ROUTINESCHEMA = SYSCAT.SCHEMATA.SCHEMANAME
                                                 ORDER BY is_system, SYSCAT.SCHEMATA.SCHEMANAME";
 
@@ -69,7 +71,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
     /// padrão é o texto de `DEFAULT`, como o Db2 o guarda (`'abc'`, `42`, `CURRENT TIMESTAMP`). `GENERATED` diz quem gera o valor: `A` é
     /// "sempre" (a identidade, a coluna calculada e a de data da última alteração da linha) e `D`, "por padrão". A expressão da coluna
     /// calculada está em `TEXT`, que começa por `AS (`: sai só a expressão, sem o `AS` e sem o parêntese que a envolve. RN-CAT-012: quem diz
-    /// que a coluna é identidade é `IDENTITY`, porque a de data da última alteração da linha também pode ser "por padrão".
+    /// que a coluna é identidade é `IDENTITY`, porque a de data da última alteração da linha também pode ser "por padrão". RN-EDIT-025: em `HIDDEN`, `I` é
+    /// a coluna `IMPLICITLY HIDDEN` e `S` a que o próprio Db2 escondeu.
     /// </summary>
     protected override string ColumnsSql => $@"SELECT COLNAME AS column_name,
                                                       {ColumnType} AS column_type,
@@ -81,7 +84,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                                                        END AS default_value,
                                                       CASE GENERATED WHEN 'A' THEN '{ColumnGeneration.Always}' WHEN 'D' THEN '{ColumnGeneration.ByDefault}' END AS generated,
                                                       REMARKS AS comment,
-                                                      CASE IDENTITY WHEN 'Y' THEN 1 ELSE 0 END AS is_identity
+                                                      CASE IDENTITY WHEN 'Y' THEN 1 ELSE 0 END AS is_identity,
+                                                      CASE WHEN HIDDEN IN ('I', 'S') THEN 1 ELSE 0 END AS is_hidden
                                                  FROM SYSCAT.COLUMNS
                                                 WHERE TABSCHEMA = ?
                                                   AND TABNAME = ?
@@ -116,6 +120,8 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                                                  AND SYSCAT.INDEXCOLUSE.COLORDER <> 'I'
                                                ORDER BY SYSCAT.INDEXES.INDNAME, SYSCAT.INDEXCOLUSE.COLSEQ";
 
+    protected override string PlaceSql => "SELECT CAST(NULL AS VARCHAR(1)), RTRIM(CURRENT SCHEMA) FROM SYSIBM.SYSDUMMY1";
+
     /// <summary>
     /// RN-EDIT-003: a tabela sem esquema é a do esquema atual da sessão (`CURRENT SCHEMA`). `T` é a tabela comum, `V` a visão, `S` a
     /// tabela de consulta materializada e `N` o apelido federado (a tabela de outro servidor); o apelido de tabela (`A`) não é uma tabela.
@@ -127,8 +133,22 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                       CAST(NULL AS BIGINT),
                       0
                  FROM SYSCAT.TABLES
-                WHERE TABSCHEMA = {(table.Schema is null ? "CURRENT SCHEMA" : "?")}
-                  AND TABNAME = ?", table.Schema is null ? [table.Name] : [table.Schema, table.Name]);
+                WHERE TABSCHEMA = {(table.SchemaOrCurrent is null ? "CURRENT SCHEMA" : "?")}
+                  AND TABNAME = ?", table.SchemaOrCurrent is { } schema ? [schema, table.Name] : [table.Name]);
+
+    /// <summary>RN-EDIT-026: o apelido de tabela (`TYPE` `A`), o do esquema e, sem esquema no comando, também o público (`CREATE PUBLIC ALIAS`), que fica em `SYSPUBLIC`.</summary>
+    protected override (string Sql, IReadOnlyList<object> Parameters)? SynonymQuery(EditTableName table)
+        => ($@"SELECT RTRIM(TABSCHEMA),
+                      TABNAME,
+                      RTRIM(BASE_TABSCHEMA),
+                      BASE_TABNAME,
+                      CAST(NULL AS VARCHAR(1)),
+                      CAST(NULL AS VARCHAR(1))
+                 FROM SYSCAT.TABLES
+                WHERE TYPE = 'A'
+                  AND TABNAME = ?
+                  AND {(table.Schema is null ? $"TABSCHEMA IN ({(table.CurrentSchema is null ? "CURRENT SCHEMA" : "?")}, 'SYSPUBLIC')" : "TABSCHEMA = ?")}
+                ORDER BY CASE TABSCHEMA WHEN 'SYSPUBLIC' THEN 1 ELSE 0 END", table.SchemaOrCurrent is { } schema ? [table.Name, schema] : [table.Name]);
 
     /// <summary>RN-EDIT-002: os índices da chave primária (`P`) e os únicos (`U`), que são também os das restrições únicas, sem as colunas de `INCLUDE`.</summary>
     protected override string EditKeysSql => @"SELECT SYSCAT.INDEXES.INDNAME,
@@ -199,6 +219,9 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                                                                     AND MEMBER = CURRENT MEMBER
                                                                   ORDER BY CASE NAME WHEN 'codepage' THEN 1 WHEN 'codeset' THEN 2 WHEN 'territory' THEN 3 ELSE 4 END"];
 
+    /// <summary>RN-ROTINA-002.</summary>
+    protected override RoutineCatalog Routines { get; } = new Db2Routines();
+
     /// <summary>
     /// Tabela tipada, temporária criada e apelido de tabela de outro servidor aparecem como tabela; visão tipada e tabela de consulta
     /// materializada, como visão. Os apelidos (`ALIAS`) ficam de fora: a árvore não tem lugar para eles. RN-CAT-009: a estimativa é o
@@ -209,14 +232,19 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
         {
             "tables" => TablesSql(TableTypes, "table", "CASE WHEN CARD >= 0 THEN CARD END"),
             "views" => TablesSql(ViewTypes, "view", "CAST(NULL AS BIGINT)"),
-            "routines" => $@"SELECT ROUTINENAME AS object_name,
-                                    CASE ROUTINETYPE WHEN 'P' THEN 'procedure' ELSE 'function' END AS object_kind,
+            "routines" => $@"SELECT SYSCAT.ROUTINES.ROUTINENAME AS object_name,
+                                    CASE SYSCAT.ROUTINES.ROUTINETYPE WHEN 'P' THEN 'procedure' ELSE 'function' END AS object_kind,
                                     CAST(NULL AS BIGINT) AS estimated_rows,
-                                    CAST(NULL AS VARCHAR(254)) AS object_comment
+                                    CAST(NULL AS VARCHAR(254)) AS object_comment,
+                                    {Db2Routines.Signature} AS signature,
+                                    SYSCAT.ROUTINES.SPECIFICNAME AS identifier
                                FROM SYSCAT.ROUTINES
-                              WHERE ROUTINESCHEMA = ?
-                                AND ROUTINETYPE IN ({RoutineTypes})
-                              ORDER BY ROUTINENAME, SPECIFICNAME",
+                               {Db2Routines.ParametersJoin}
+                              WHERE SYSCAT.ROUTINES.ROUTINESCHEMA = ?
+                                AND SYSCAT.ROUTINES.ROUTINETYPE IN ({RoutineTypes})
+                                AND SYSCAT.ROUTINES.ROUTINEMODULENAME IS NULL
+                              GROUP BY SYSCAT.ROUTINES.ROUTINENAME, SYSCAT.ROUTINES.ROUTINETYPE, SYSCAT.ROUTINES.SPECIFICNAME, SYSCAT.ROUTINES.PARM_COUNT
+                              ORDER BY SYSCAT.ROUTINES.ROUTINENAME, SYSCAT.ROUTINES.SPECIFICNAME",
             "sequences" => $@"SELECT SEQNAME AS object_name,
                                      'sequence' AS object_kind,
                                      CAST(NULL AS BIGINT) AS estimated_rows,
@@ -245,11 +273,15 @@ internal sealed class Db2Connection(ConnectionSettings settings, ILogger logger)
                FETCH FIRST {rows} ROWS ONLY";
 
     /// <summary>O tipo da coluna de `SYSCAT.COLUMNS`, com o tamanho.</summary>
-    private static string ColumnType => @"CASE WHEN SYSCAT.COLUMNS.TYPENAME IN ('CHARACTER', 'VARCHAR', 'GRAPHIC', 'VARGRAPHIC', 'BINARY', 'VARBINARY', 'CLOB', 'BLOB', 'DBCLOB') THEN SYSCAT.COLUMNS.TYPENAME || '(' || SYSCAT.COLUMNS.LENGTH || ')'
-                                               WHEN SYSCAT.COLUMNS.TYPENAME = 'DECIMAL' THEN SYSCAT.COLUMNS.TYPENAME || '(' || SYSCAT.COLUMNS.LENGTH || ',' || SYSCAT.COLUMNS.SCALE || ')'
-                                               WHEN SYSCAT.COLUMNS.TYPENAME = 'DECFLOAT' THEN SYSCAT.COLUMNS.TYPENAME || '(' || CASE SYSCAT.COLUMNS.LENGTH WHEN 8 THEN 16 ELSE 34 END || ')'
-                                               WHEN SYSCAT.COLUMNS.TYPENAME = 'TIMESTAMP' AND SYSCAT.COLUMNS.SCALE <> 6 THEN SYSCAT.COLUMNS.TYPENAME || '(' || SYSCAT.COLUMNS.SCALE || ')'
-                                               ELSE SYSCAT.COLUMNS.TYPENAME
+    private static string ColumnType => TypeSql("SYSCAT.COLUMNS");
+
+    /// <summary>O tipo com o tamanho, das colunas `TYPENAME`, `LENGTH` e `SCALE`, que `SYSCAT.COLUMNS` e `SYSCAT.ROUTINEPARMS` têm com os mesmos nomes e valores.</summary>
+    internal static string TypeSql(string source)
+        => $@"CASE WHEN {source}.TYPENAME IN ('CHARACTER', 'VARCHAR', 'GRAPHIC', 'VARGRAPHIC', 'BINARY', 'VARBINARY', 'CLOB', 'BLOB', 'DBCLOB') THEN {source}.TYPENAME || '(' || {source}.LENGTH || ')'
+                                               WHEN {source}.TYPENAME = 'DECIMAL' THEN {source}.TYPENAME || '(' || {source}.LENGTH || ',' || {source}.SCALE || ')'
+                                               WHEN {source}.TYPENAME = 'DECFLOAT' THEN {source}.TYPENAME || '(' || CASE {source}.LENGTH WHEN 8 THEN 16 ELSE 34 END || ')'
+                                               WHEN {source}.TYPENAME = 'TIMESTAMP' AND {source}.SCALE <> 6 THEN {source}.TYPENAME || '(' || {source}.SCALE || ')'
+                                               ELSE {source}.TYPENAME
                                            END";
 
     /// <summary>

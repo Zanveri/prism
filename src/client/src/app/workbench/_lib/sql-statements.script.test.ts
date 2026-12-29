@@ -2,11 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import type { Engine } from "@/components/ui/engine-tag";
 
-import { scriptStatements, statementCount } from "./sql-statements";
+import { scriptStatements, statementCount, statementHasBody } from "./sql-statements";
 
 const postgres: Engine = 1;
 const db2: Engine = 2;
 const informix: Engine = 3;
+const mysql: Engine = 5;
+const mariadb: Engine = 6;
+const sqlServer: Engine = 7;
+const oracle: Engine = 8;
+const firebird: Engine = 9;
 
 const texts = (sql: string, engine?: Engine, blankLines = false) => scriptStatements(sql, engine, { blankLines }).map((statement) => statement.text);
 
@@ -85,6 +90,91 @@ describe("scriptStatements: os comandos do script (RN-SQL-019)", () => {
     it("o `BEGIN` fora de rotina não é bloco no PostgreSQL e no Informix: cada `;` separa", () => {
       expect(texts("BEGIN; UPDATE t SET a = 1; COMMIT", postgres)).toEqual(["BEGIN", "UPDATE t SET a = 1", "COMMIT"]);
       expect(texts("BEGIN WORK; UPDATE t SET a = 1; COMMIT WORK", informix)).toEqual(["BEGIN WORK", "UPDATE t SET a = 1", "COMMIT WORK"]);
+    });
+  });
+
+  // O código que a aba de uma rotina abre numa consulta (RN-ROTINA-007), como cada banco o guarda ou o Prism o monta. Dividido no `;`, o `DELETE` do meio do corpo rodaria solto.
+  describe("o código de uma rotina é um comando só (RN-SQL-001 e RN-ROTINA-007)", () => {
+    const body = "BEGIN\n  DELETE FROM a;\n\n  DELETE FROM b;\nEND";
+    const routines: readonly (readonly [Engine, string])[] = [
+      [sqlServer, `CREATE PROC dbo.limpa AS ${body}`],
+      [sqlServer, `CREATE OR ALTER PROCEDURE dbo.limpa @a int AS ${body}`],
+      [sqlServer, `ALTER PROCEDURE dbo.limpa AS ${body}`],
+      [sqlServer, `alter proc dbo.limpa AS ${body}`],
+      [firebird, `CREATE OR ALTER PROCEDURE LIMPA (\n    DIAS INTEGER = 3)\nAS\n${body}`],
+      [firebird, `CREATE OR ALTER FUNCTION F (\n    A INTEGER)\nRETURNS INTEGER\nAS\n${body}`],
+      [firebird, `ALTER PROCEDURE LIMPA AS ${body}`],
+      [firebird, `RECREATE PROCEDURE LIMPA AS ${body}`],
+      // A especificação e o corpo vão juntos, e o banco recusa os dois sem executar nada: cada um se executa selecionado.
+      [firebird, `CREATE OR ALTER PACKAGE PK\nAS\nBEGIN PROCEDURE P1; END\n\nRECREATE PACKAGE BODY PK\nAS\nBEGIN PROCEDURE P1 AS ${body} END`],
+      [oracle, `CREATE OR REPLACE PROCEDURE limpa AS\n${body};`],
+      [oracle, `CREATE OR REPLACE PACKAGE pk AS\n  PROCEDURE a;\n  PROCEDURE b;\nEND;`],
+      [oracle, `CREATE OR REPLACE PACKAGE BODY pk AS\n  n NUMBER := 6\n    / 2;\n  PROCEDURE a AS ${body};\nEND;`],
+      [mariadb, `CREATE DEFINER="root"@"localhost" PROCEDURE "ora"(a INT)\nAS x INT; ${body}`],
+      [mariadb, `CREATE DEFINER="root"@"localhost" FUNCTION "ora"(a VARCHAR(10)) RETURN varchar(10) CHARSET latin1\n    DETERMINISTIC\nIS\n  x INT;\n${body}`],
+      [mariadb, `CREATE DEFINER="root"@"localhost" PACKAGE "pk" AS PROCEDURE p1(x INT); FUNCTION f1 RETURN INT; END`],
+      [mariadb, `CREATE DEFINER="root"@"localhost" PACKAGE BODY "pk" AS n INT; CURSOR c IS SELECT 1; PROCEDURE p1 AS x INT; ${body}; FUNCTION f1 RETURN INT IS ${body}; BEGIN n := 1; m := 2; END`],
+      [mariadb, "CREATE PROCEDURE p AS x INT; BEGIN WHILE x IS NULL LOOP DELETE FROM a; END LOOP; FOR i IN 1..3 LOOP DELETE FROM b; END LOOP; END"],
+      [mariadb, "CREATE PROCEDURE p() BEGIN FOR i IN 1..3 DO DELETE FROM a; END FOR; DELETE FROM b; END"],
+      [mysql, "CREATE DEFINER=`root`@`%` PROCEDURE `p`(IN x INT)\nIF x = 1 THEN DELETE FROM a; DELETE FROM b; END IF"],
+      [mysql, "CREATE FUNCTION `f`(x INT) RETURNS varchar(10) CHARACTER SET utf8mb4\n    DETERMINISTIC\nCASE x WHEN 1 THEN RETURN 'a'; ELSE RETURN 'b'; END CASE"],
+      [mysql, "CREATE PROCEDURE p() BEGIN DROP TABLE IF EXISTS t; SELECT IF(1, 2, 3), REPEAT('a', 3); l: WHILE TRUE DO LEAVE l; END WHILE; END"],
+    ];
+
+    it.each(routines)("banco %i: %j", (engine, sql) => {
+      for (const blankLines of [false, true]) expect(texts(sql, engine, blankLines)).toEqual([sql]);
+      expect(statementCount(sql, engine)).toBe(1);
+      expect(statementHasBody(sql, engine)).toBe(true);
+    });
+
+    it("Oracle: a linha só com a barra acaba o bloco, e não vai com ele", () => {
+      const spec = "CREATE OR REPLACE PACKAGE pk AS\n  PROCEDURE a;\nEND;";
+      const packageBody = `CREATE OR REPLACE PACKAGE BODY pk AS\n  PROCEDURE a AS ${body};\nEND;`;
+
+      for (const slash of ["\n/\n", "\r\n/\r\n", "\n\n  /  \n\n"]) {
+        const sql = `${spec}${slash}${packageBody}${slash}SELECT 1 FROM dual`;
+
+        for (const blankLines of [false, true]) expect(texts(sql, oracle, blankLines)).toEqual([spec, packageBody, "SELECT 1 FROM dual"]);
+        expect(statementCount(sql, oracle)).toBe(3);
+        for (const { text, start, end } of scriptStatements(sql, oracle)) expect(sql.slice(start, end)).toBe(text);
+      }
+      expect(texts("SELECT 1 FROM dual\n\nBEGIN\n  a;\n\n  b;\nEND;\n/\n\nSELECT 2 FROM dual\n\nSELECT 3 FROM dual", oracle, true)).toEqual([
+        "SELECT 1 FROM dual",
+        "BEGIN\n  a;\n\n  b;\nEND;",
+        "SELECT 2 FROM dual",
+        "SELECT 3 FROM dual",
+      ]);
+      expect(texts(`${spec}\n/`, oracle)).toEqual([spec]);
+      expect(statementCount(`${spec}\n/`, oracle)).toBe(1);
+    });
+
+    it("Oracle: a barra da divisão, a de dentro de um comentário e a de fora de um bloco não acabam nada", () => {
+      const block = "BEGIN\n  /*\n/\n  */\n  x := '\n/\n';\n  y := 4 /\n  2;\nEND;";
+
+      expect(texts(block, oracle)).toEqual([block]);
+      expect(texts("SELECT 4\n/\n2 FROM dual", oracle)).toEqual(["SELECT 4\n/\n2 FROM dual"]);
+    });
+
+    it("o que só parece o começo de um corpo continua separado no `;`", () => {
+      expect(texts("ALTER TRIGGER t INACTIVE; ALTER TRIGGER u INACTIVE", firebird)).toEqual(["ALTER TRIGGER t INACTIVE", "ALTER TRIGGER u INACTIVE"]);
+      expect(texts("ALTER PROCEDURE p COMPILE; DELETE FROM a", oracle)).toEqual(["ALTER PROCEDURE p COMPILE", "DELETE FROM a"]);
+      expect(texts("ALTER TABLE t ADD a INT; DELETE FROM a", sqlServer)).toEqual(["ALTER TABLE t ADD a INT", "DELETE FROM a"]);
+      expect(texts("CREATE TABLE t (package INT); DELETE FROM a", mariadb)).toEqual(["CREATE TABLE t (package INT)", "DELETE FROM a"]);
+      expect(texts("CREATE PROCEDURE p() SELECT 1 AS x; DELETE FROM a", mysql)).toEqual(["CREATE PROCEDURE p() SELECT 1 AS x", "DELETE FROM a"]);
+      expect(texts("CREATE FUNCTION f(a INT) RETURNS INT RETURN a IS NULL; DELETE FROM a", mariadb)).toEqual(["CREATE FUNCTION f(a INT) RETURNS INT RETURN a IS NULL", "DELETE FROM a"]);
+      expect(texts(`CREATE PROCEDURE p AS x INT; BEGIN IF x = 1 THEN DELETE FROM a; END IF; END; DELETE FROM b`, mariadb)).toEqual(["CREATE PROCEDURE p AS x INT; BEGIN IF x = 1 THEN DELETE FROM a; END IF; END", "DELETE FROM b"]);
+      // A função `IF(…)` não abre nada: sem isto o que vem depois do `END` passaria por corpo, e o servidor o executaria.
+      expect(texts("CREATE PROCEDURE p() BEGIN SELECT IF(1, 2, 3); END; DELETE FROM b", mysql)).toEqual(["CREATE PROCEDURE p() BEGIN SELECT IF(1, 2, 3); END", "DELETE FROM b"]);
+      expect(texts("CREATE PACKAGE BODY pk AS PROCEDURE a AS BEGIN b; END; BEGIN c; END; DELETE FROM b", mariadb)).toEqual(["CREATE PACKAGE BODY pk AS PROCEDURE a AS BEGIN b; END; BEGIN c; END", "DELETE FROM b"]);
+    });
+
+    it("MariaDB: a especificação e o corpo do package, sem `;` entre eles, só se separam na linha em branco", () => {
+      const spec = "CREATE PACKAGE pk AS PROCEDURE p1; END";
+      const packageBody = `CREATE PACKAGE BODY pk AS PROCEDURE p1 AS ${body}; END`;
+
+      expect(texts(`${spec}\n\n${packageBody}`, mariadb, true)).toEqual([spec, packageBody]);
+      // Sem ela vão juntos, e o banco recusa os dois sem executar nada.
+      expect(texts(`${spec}\n\n${packageBody}`, mariadb)).toEqual([`${spec}\n\n${packageBody}`]);
     });
   });
 

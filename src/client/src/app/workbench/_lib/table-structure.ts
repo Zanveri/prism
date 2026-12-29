@@ -20,7 +20,7 @@ export function supportsTablePermissions(engine: Engine | undefined): boolean {
 export type ColumnFill = { kind: "default"; expression: string } | { kind: "identity"; always: boolean } | { kind: "generated"; expression: string | null } | null;
 
 /** Uma coluna da tabela de colunas. `keys` na ordem em que aparecem: a primária, depois a estrangeira. */
-export type StructureColumn = { position: number; name: string; type: string; collation: string | null; nullable: boolean; fill: ColumnFill; keys: ("PK" | "FK")[]; comment?: string | null };
+export type StructureColumn = { position: number; name: string; type: string; collation: string | null; hidden: boolean; nullable: boolean; fill: ColumnFill; keys: ("PK" | "FK")[]; comment?: string | null };
 
 const typeName = String.raw`(?:"(?:[^"]|"")+"|[\p{L}_][\p{L}\p{N}_$]*)`;
 /** A conversão para um tipo, como o PostgreSQL a escreve: `::bpchar`, `::"bit"`, `::character varying(20)`, `::timestamp(3) without time zone`, `::loja."Cor"[]`. */
@@ -59,6 +59,7 @@ export function structureColumns(columns: Column[], foreignKeys: ForeignKey[] | 
       name: column.name,
       type: column.type,
       collation: column.collation ?? null,
+      hidden: column.hidden === true,
       nullable: column.isNullable,
       fill: columnFill(column),
       keys: [...(column.isPrimaryKey ? (["PK"] as const) : []), ...(inForeignKey.has(column.name) ? (["FK"] as const) : [])],

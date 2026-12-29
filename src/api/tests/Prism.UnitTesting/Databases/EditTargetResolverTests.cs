@@ -399,6 +399,125 @@ public sealed class EditTargetResolverTests
     }
 
     /// <summary>
+    /// RN-EDIT-025: a coluna oculta não sai no `SELECT *`, e o `*` da lista a pula; escrita pelo nome, ela é achada, e se edita como as outras. A chave única
+    /// que ela compõe só serve com ela no resultado.
+    /// </summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK o * pula a coluna oculta, e a coluna oculta escrita pelo nome é achada")]
+    public void Resolve_ShouldSkipTheHiddenColumnsInAStar()
+    {
+        //Arrange
+        ColumnInfo[] columns = [new("ID", "INTEGER", false, true, 1, null, null), new("VERSAO", "INTEGER", false, false, 2, null, null, Hidden: true), new("STATUS", "VARCHAR(20)", true, false, 3, null, null)];
+        var table = IbmPedido with { Columns = columns };
+        var named = new SelectItem[] { new SelectItem.Column([], "VERSAO", "VERSAO"), new SelectItem.Column(["PEDIDO"], "ID", "ID") };
+        var both = new SelectItem[] { new SelectItem.Column([], "VERSAO", "VERSAO"), new SelectItem.AllOf(["PEDIDO"]) };
+
+        //Act
+        var star = Resolve(ESqlDialect.Db2, IbmSource(new SelectItem.All()), [Ibm("ID"), Ibm("STATUS")], table);
+        var written = Resolve(ESqlDialect.Db2, IbmSource(named), [Ibm("VERSAO"), Ibm("ID")], table);
+        var together = Resolve(ESqlDialect.Db2, IbmSource(both), [Ibm("VERSAO"), Ibm("ID"), Ibm("STATUS")], table);
+        var join = Resolve(ESqlDialect.Db2, IbmJoin(new SelectItem.All()), [Ibm("ID"), Ibm("STATUS"), Ibm("ID"), Ibm("NOME")], table, IbmCliente);
+
+        //Assert
+        Assert.Equal(["ID", "STATUS"], star.Columns.Select(column => column.BaseColumn));
+        Assert.True(star.Tables[0].Editable);
+        Assert.Equal([("VERSAO", true), ("ID", true)], written.Columns.Select(column => (column.BaseColumn!, column.Editable)));
+        Assert.Equal(["VERSAO", "ID", "STATUS"], together.Columns.Select(column => column.BaseColumn));
+        Assert.Equal([0, 0, 1, 1], join.Columns.Select(column => column.Table));
+    }
+
+    /// <summary>
+    /// RN-EDIT-026: o sinônimo vem do catálogo com o nome dele e as colunas e as chaves da tabela a que ele leva: o `*` e as colunas escritas dizem de onde vêm, e
+    /// a chave vem pelo nome (RN-GRADE-020). A edição não muda: não é uma tabela.
+    /// </summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK o sinônimo traz as colunas e a chave da tabela a que leva, e continua só leitura")]
+    public void Resolve_ShouldTellTheColumnsAndTheKeyBehindASynonym()
+    {
+        //Arrange
+        var synonym = IbmPedido with { Schema = "OPERADOR", Name = "PED", Kind = EditTableKind.Other, Synonym = true, Columns = [.. IbmPedido.Columns, new("TOTAL", "INTEGER", true, false, 3, null, ColumnGeneration.Always)] };
+        var source = new ResultSource(null, [new FromTable(new EditTableName(null, "PED", "\"PED\""), null)], [new SelectItem.All()]);
+        var named = source with { Items = [new SelectItem.Column(["PED"], "STATUS", "SITUACAO")] };
+
+        //Act
+        var star = Resolve(ESqlDialect.Db2, source, [Ibm("ID"), Ibm("STATUS"), Ibm("TOTAL")], synonym);
+        var written = Resolve(ESqlDialect.Db2, named, [Ibm("SITUACAO")], synonym);
+
+        //Assert
+        var table = Assert.Single(star.Tables);
+        Assert.Equal(("OPERADOR", "PED", EditTableKind.Other, false, "PED não é uma tabela"), (table.Schema, table.Name, table.Kind, table.Editable, table.Reason));
+        Assert.Equal(["ID"], table.KeyColumns);
+        Assert.Empty(table.Key);
+        Assert.Empty(table.VirtualKeyCandidates!);
+        Assert.Equal([(0, "ID", false, null), (0, "STATUS", false, null), (0, "TOTAL", false, ColumnGeneration.Always)], star.Columns.Select(column => (column.Table, column.BaseColumn, column.Editable, column.Generated)));
+        Assert.All(star.Columns, column => Assert.Equal("PED não é uma tabela", column.Reason));
+        Assert.False(star.RowOperations);
+        Assert.Equal("STATUS", Assert.Single(written.Columns).BaseColumn);
+        Assert.Equal(["ID"], written.Tables[0].KeyColumns);
+    }
+
+    /// <summary>
+    /// RN-EDIT-024: a tabela escrita com o banco na frente traz as colunas e a chave lidas no catálogo daquele banco, e o banco, como se escreve. Não se edita,
+    /// com o motivo dela, também quando o catálogo do outro banco não pôde ser lido (as colunas são dela, sem o nome delas).
+    /// </summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK a tabela com o banco na frente traz o banco, as colunas e a chave, e fica só leitura com o motivo dela")]
+    public void Resolve_ShouldTellTheDatabaseOfATableWrittenWithIt()
+    {
+        //Arrange
+        const string reason = "pedido foi escrita com o banco na frente: para editar, abra-a na conexão desse banco";
+        var name = new EditTableName(null, "pedido", "\"pedido\"", new EditDatabaseName("banco", "servidor"));
+        var catalog = new EditCatalogTable("loja", "pedido", "table", null, false, [new("id", "INTEGER", false, true, 1, null, null), new("status", "VARCHAR(20)", true, false, 2, null, null)], [new EditKey("pk_pedido", true, ["id"])]);
+        var view = catalog with { Kind = EditTableKind.View, Keys = [] };
+        var source = new ResultSource(null, [new FromTable(name, null)], [new SelectItem.All()]);
+        var qualified = source with { Items = [new SelectItem.AllOf(["pedido"], new EditDatabaseName("banco", null))] };
+        var other = source with { Items = [new SelectItem.AllOf(["pedido"], new EditDatabaseName("outro", null))] };
+
+        //Act
+        var star = Resolve(ESqlDialect.Informix, source, [Ibm("id"), Ibm("status")], catalog);
+        var byDatabase = Resolve(ESqlDialect.Informix, qualified, [Ibm("id"), Ibm("status")], catalog);
+        var unknown = EditTargetResolver.Resolve(ESqlDialect.Informix, other, [Ibm("id"), Ibm("status")], [catalog]);
+        var ofAView = Resolve(ESqlDialect.Informix, source, [Ibm("id"), Ibm("status")], view);
+        var unread = Resolve(ESqlDialect.Informix, source, [Ibm("id"), Ibm("status")], (EditCatalogTable?)null);
+        var plain = Resolve(ESqlDialect.Informix, source with { Tables = [new FromTable(name with { Database = null }, null)] }, [Ibm("id"), Ibm("status")], catalog);
+
+        //Assert
+        var table = Assert.Single(star.Tables);
+        Assert.Equal(("banco@servidor", "loja", "pedido", EditTableKind.Table, false, reason), (table.Database, table.Schema, table.Name, table.Kind, table.Editable, table.Reason));
+        Assert.Equal(["id"], table.KeyColumns);
+        Assert.Empty(table.VirtualKeyCandidates!);
+        Assert.Equal([(0, "id", false, reason), (0, "status", false, reason)], star.Columns.Select(column => (column.Table, column.BaseColumn, column.Editable, column.Reason)));
+        Assert.False(star.RowOperations);
+        Assert.Equal(["id", "status"], byDatabase.Columns.Select(column => column.BaseColumn));
+        Assert.Equal(EditableSql.UnknownOrigin, unknown.Error.Reason);
+        Assert.Equal((EditTableKind.View, "banco@servidor", reason), (ofAView.Tables[0].Kind, ofAView.Tables[0].Database, ofAView.Tables[0].Reason));
+        Assert.Equal((EditTableKind.Other, "banco@servidor", reason, "pedido"), (unread.Tables[0].Kind, unread.Tables[0].Database, unread.Tables[0].Reason, unread.Tables[0].Name));
+        Assert.Equal([(0, null, reason), (0, null, reason)], unread.Columns.Select(column => (column.Table, column.BaseColumn, column.Reason)));
+        Assert.Equal((null, true), (plain.Tables[0].Database, plain.Tables[0].Editable));
+        Assert.False(EditTargetResolver.Same(star, star with { Tables = [table with { Database = null }] }));
+    }
+
+    /// <summary>RN-EDIT-024: a leitura com `ONLY` deixa de fora as linhas das subtabelas, e um `UPDATE` na tabela as alcançaria: a tabela fica só leitura, com o motivo.</summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK a tabela lida com ONLY diz de onde vêm as colunas e a chave, e fica só leitura")]
+    public void Resolve_ShouldKeepATableReadWithOnlyReadOnly()
+    {
+        //Arrange
+        const string reason = "pedido foi lida com ONLY, sem as linhas das subtabelas: para editar, tire o ONLY";
+        var catalog = new EditCatalogTable("loja", "pedido", "table", null, false, [new("id", "INTEGER", false, true, 1, null, null)], [new EditKey("pk_pedido", true, ["id"])]);
+        var source = new ResultSource(null, [new FromTable(new EditTableName(null, "pedido", "\"pedido\""), null, Only: true)], [new SelectItem.All()]);
+
+        //Act
+        var target = Resolve(ESqlDialect.Informix, source, [Ibm("id")], catalog);
+
+        //Assert
+        var table = Assert.Single(target.Tables);
+        Assert.Equal((EditTableKind.Table, false, reason), (table.Kind, table.Editable, table.Reason));
+        Assert.Equal(["id"], table.KeyColumns);
+        Assert.Equal((0, "id", false, reason), (target.Columns[0].Table, target.Columns[0].BaseColumn, target.Columns[0].Editable, target.Columns[0].Reason));
+    }
+
+    /// <summary>
     /// RN-GRADE-020: o tipo de cada tabela e a chave pelo nome. A chave que a edição usa, quando ela acha uma; senão a primeira candidata, a primária antes,
     /// também a que não está inteira no resultado e a de coluna binária (que a edição pula); vazia sem chave nenhuma.
     /// </summary>
@@ -508,6 +627,118 @@ public sealed class EditTargetResolverTests
         Assert.True(target.RowOperations);
     }
 
+    private static readonly ColumnInfo[] MixedColumns = [new("Id", "int", false, true, 1, null, null), new("Nome", "nvarchar(20)", true, false, 2, null, null)];
+
+    private static EditCatalogTable Mixed(string schema, string name, params ColumnInfo[] columns)
+        => new(schema, name, "table", null, false, columns.Length == 0 ? MixedColumns : columns, [new EditKey("pk", true, ["Id"])]);
+
+    private static ResultSource From(string? alias, string schema, string name, params SelectItem[] items)
+        => new(null, [new FromTable(new EditTableName(schema, name, name), alias)], items);
+
+    /// <summary>
+    /// RN-EDIT-003: no SQLite, no DuckDB e no SQL Server a caixa do comando não é a do catálogo, e a do resultado é a do comando (o SQL Server devolve o nome como foi
+    /// escrito). O alvo leva a do catálogo. Nos outros bancos o nome vem na caixa em que o banco o guarda, e o que não bate continua sem origem.
+    /// </summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Theory(DisplayName = "OK a tabela, o apelido e a coluna em outra caixa são achados no SQLite, no DuckDB e no SQL Server, e só neles")]
+    [InlineData("SqlServer", true)]
+    [InlineData("Sqlite", true)]
+    [InlineData("DuckDb", true)]
+    [InlineData("MySql", false)]
+    [InlineData("Db2", false)]
+    [InlineData("Informix", false)]
+    public void Resolve_ShouldFindTheNamesInAnyCase(string engine, bool found)
+    {
+        //Arrange
+        var dialect = Enum.Parse<ESqlDialect>(engine);
+        QueryColumn[] result = [Ibm("ID"), Ibm("nome")];
+        ResultSource[] sources =
+        [
+            From(null, "DBO", "PEDIDO", new SelectItem.Column([], "ID", "ID"), new SelectItem.Column([], "nome", "nome")),
+            From("P", "DBO", "PEDIDO", new SelectItem.Column(["p"], "ID", "ID"), new SelectItem.Column(["P"], "nome", "nome")),
+            From(null, "DBO", "PEDIDO", new SelectItem.Column(["dbo", "pedido"], "ID", "ID"), new SelectItem.Column(["PEDIDO"], "nome", "nome")),
+            From("P", "DBO", "PEDIDO", new SelectItem.AllOf(["p"]))
+        ];
+
+        foreach (var source in sources)
+        {
+            //Act
+            var target = EditTargetResolver.Resolve(dialect, source, result, [Mixed("dbo", "Pedido")]);
+
+            //Assert
+            Assert.Equal(found, target.IsSuccess && target.Value.Tables[0].Editable);
+            if (!found)
+                continue;
+
+            Assert.Equal(("dbo", "Pedido"), (target.Value.Tables[0].Schema, target.Value.Tables[0].Name));
+            Assert.Equal(["Id"], target.Value.Tables[0].KeyColumns);
+            Assert.Equal(["Id", "Nome"], target.Value.Columns.Select(column => column.BaseColumn));
+        }
+    }
+
+    /// <summary>
+    /// RN-EDIT-003: o SQL Server de collation que diferencia a caixa aceita dois nomes que só mudam nela. A grafia exata vale; sem ela, e com mais de um parecido, não
+    /// se escolhe.
+    /// </summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK no SQL Server que diferencia a caixa, a coluna de grafia exata vale, e entre duas parecidas não se escolhe")]
+    public void Resolve_InSqlServer_ShouldPreferTheExactName()
+    {
+        //Arrange
+        var twins = Mixed("dbo", "Pedido", new("Id", "int", false, true, 1, null, null), new("Nome", "nvarchar(20)", true, false, 2, null, null), new("NOME", "nvarchar(20)", true, false, 3, null, null));
+
+        //Act
+        var exact = Resolve(ESqlDialect.SqlServer, From(null, "dbo", "Pedido", new SelectItem.Column([], "Id", "Id"), new SelectItem.Column([], "NOME", "NOME")), [Ibm("Id"), Ibm("NOME")], twins);
+        var neither = Resolve(ESqlDialect.SqlServer, From(null, "dbo", "Pedido", new SelectItem.Column([], "Id", "Id"), new SelectItem.Column([], "nome", "nome")), [Ibm("Id"), Ibm("nome")], twins);
+
+        //Assert
+        Assert.Equal(["Id", "NOME"], exact.Columns.Select(column => column.BaseColumn));
+        Assert.Equal(["Id", null], neither.Columns.Select(column => column.BaseColumn));
+        Assert.False(neither.Columns[1].Editable);
+    }
+
+    /// <summary>
+    /// Duas tabelas que só mudam na caixa, no mesmo esquema, são duas (só a collation que a diferencia as aceita): a origem de cada uma sai certa. A coluna sem
+    /// qualificador de grafia exata em uma e parecida na outra é a da exata; nos bancos em que a caixa nunca conta, ela é ambígua.
+    /// </summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK duas tabelas que só mudam na caixa ficam cada uma com as colunas dela, e a parecida das duas fica sem origem")]
+    public void Resolve_InSqlServer_ShouldTellApartTheTablesThatDifferInCase()
+    {
+        //Arrange
+        FromTable[] tables = [new(new EditTableName("dbo", "Pedido", "Pedido"), null), new(new EditTableName("dbo", "PEDIDO", "PEDIDO"), null)];
+        var other = Mixed("dbo", "PEDIDO", new ColumnInfo("Id", "int", false, true, 1, null, null), new ColumnInfo("NOME", "nvarchar(20)", true, false, 2, null, null));
+        QueryColumn[] result = [Ibm("Id"), Ibm("Id"), Ibm("Nome")];
+        var source = new ResultSource(null, tables, [new SelectItem.Column(["Pedido"], "Id", "Id"), new SelectItem.Column(["PEDIDO"], "Id", "Id"), new SelectItem.Column([], "Nome", "Nome")]);
+        var alike = new ResultSource(null, tables, [new SelectItem.Column(["pedido"], "Id", "Id")]);
+
+        //Act
+        var target = Resolve(ESqlDialect.SqlServer, source, result, Mixed("dbo", "Pedido"), other);
+        var neither = Resolve(ESqlDialect.SqlServer, alike, [Ibm("Id")], Mixed("dbo", "Pedido"), other);
+        var ambiguous = Resolve(ESqlDialect.Sqlite, source with { Tables = [tables[0], new(new EditTableName("dbo", "Cliente", "Cliente"), null)], Items = [new SelectItem.Column([], "Nome", "Nome")] }, [Ibm("Nome")], Mixed("dbo", "Pedido"), other with { Name = "Cliente" });
+
+        //Assert
+        Assert.Equal([0, 1, 0], target.Columns.Select(column => column.Table));
+        Assert.All(target.Tables, table => Assert.True(table.Editable, table.Reason));
+        Assert.Null(Assert.Single(neither.Columns).BaseColumn);
+        Assert.Null(Assert.Single(ambiguous.Columns).BaseColumn);
+    }
+
+    /// <summary>A mesma tabela escrita duas vezes, em caixas diferentes, continua sendo a mesma: não se edita por nenhuma das duas.</summary>
+    [Trait("EditTargetResolver", "Resolve")]
+    [Fact(DisplayName = "OK a tabela que aparece duas vezes em caixas diferentes fica só leitura")]
+    public void Resolve_ShouldSeeTheSameTableTwice_WhateverTheCase()
+    {
+        //Arrange
+        var source = new ResultSource(null, [new FromTable(new EditTableName("dbo", "Pedido", "Pedido"), "a"), new FromTable(new EditTableName("DBO", "PEDIDO", "PEDIDO"), "b")], [new SelectItem.AllOf(["A"])]);
+
+        //Act
+        var target = Resolve(ESqlDialect.SqlServer, source, [Ibm("Id"), Ibm("Nome")], Mixed("dbo", "Pedido"), Mixed("dbo", "Pedido"));
+
+        //Assert
+        Assert.All(target.Tables, table => Assert.Equal("Pedido aparece mais de uma vez no comando", table.Reason));
+    }
+
     private static readonly EditCatalogTable IbmPedido = new("LOJA", "PEDIDO", "table", null, false, [new("ID", "INTEGER", false, true, 1, null, null), new("STATUS", "VARCHAR(20)", true, false, 2, null, null)], [new EditKey("PK_PEDIDO", true, ["ID"])]);
 
     private static readonly EditCatalogTable IbmCliente = new("LOJA", "CLIENTE", "table", null, false, [new("ID", "INTEGER", false, true, 1, null, null), new("NOME", "VARCHAR(40)", true, false, 2, null, null)], [new EditKey("PK_CLIENTE", true, ["ID"])]);
@@ -525,6 +756,9 @@ public sealed class EditTargetResolverTests
 
     private static ResultSource Source(IReadOnlyList<SelectItem> items, string? alias = null)
         => new(null, [new FromTable(Pedido, alias)], items);
+
+    private static ResultSource IbmSource(params SelectItem[] items)
+        => new(null, [new FromTable(new EditTableName("LOJA", "PEDIDO", "\"LOJA\".\"PEDIDO\""), null)], items);
 
     private static ResultSource Join(params SelectItem[] items)
         => new(null, [new FromTable(Pedido, "p"), new FromTable(Cliente, "c")], items);

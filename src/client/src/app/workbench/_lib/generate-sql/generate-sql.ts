@@ -2,7 +2,7 @@ import type { Engine } from "@/components/ui/engine-tag";
 
 import { binaryDigitsOf, binaryLiteral, scriptLiteral } from "../grid-export/script-literal";
 import type { QueryColumn } from "../query.schema";
-import { quoteIdentifier } from "../table-sql";
+import { qualifiedTable, quoteIdentifier } from "../table-sql";
 import { generateSqlCopy } from "./generate-sql.copy";
 
 /**
@@ -19,8 +19,14 @@ export type SqlItem = (typeof sqlItems)[number];
 /** Os itens que escrevem um comando por linha escolhida (ou um só, o `IN`), e não o DDL da tabela. */
 export type RowSqlItem = Exclude<SqlItem, "create">;
 
-/** Esquema e nome da tabela como o banco os guarda (sem aspas: o Prism as põe). No Informix, o esquema é o dono. */
-export type SqlTable = { schema: string; name: string };
+/**
+ * Esquema e nome da tabela como o banco os guarda (sem aspas: o Prism as põe). No Informix, o esquema é o dono, e `database` é o banco escrito na frente da
+ * tabela, quando ela é de outro (RN-EDIT-024): já vem da API como se escreve (`outro` ou `outro@servidor`).
+ */
+export type SqlTable = { schema: string; name: string; database?: string };
+
+/** O nome de uma tabela do alvo, sem o resto dela; `database` só quando ela é de outro banco. */
+export const sqlTableOf = ({ schema, name, database }: SqlTable): SqlTable => ({ schema, name, ...(database === undefined ? {} : { database }) });
 
 /**
  * Uma coluna da tabela que está no resultado (RN-GRADE-006): `at` é a posição dela no resultado (de onde a linha tira o valor) e `name` o nome dela na tabela
@@ -48,6 +54,8 @@ export type SqlPlan = {
   unknownReason: string | null;
   columns: readonly SqlColumn[];
   key: SqlKey;
+  /** RN-GRADE-020: o banco em que o comando leu, quando não é o da aba: o SQL abre numa aba dele, e o CREATE lê a Estrutura de lá. */
+  database?: string;
 };
 
 /**
@@ -91,11 +99,13 @@ const copy = generateSqlCopy.sql;
 
 const comment = (text: string) => `-- ${text}`;
 
-/** O nome da tabela no comando: `"esquema"."tabela"` (ou crase no MySQL/MariaDB) com "Nomes completos" e esquema; senão, só o nome da tabela. */
+/**
+ * O nome da tabela no comando: `"esquema"."tabela"` (ou crase no MySQL/MariaDB) com "Nomes completos" e esquema; senão, só o nome da tabela. O banco da
+ * tabela de outro (RN-EDIT-024) vai na frente nos dois casos: sem ele, o comando iria para a tabela de mesmo nome do banco da sessão.
+ */
 export function tableName(table: SqlTable, qualified: boolean, engine?: Engine): string {
-  return qualified && table.schema !== ""
-    ? `${quoteIdentifier(table.schema, engine)}.${quoteIdentifier(table.name, engine)}`
-    : quoteIdentifier(table.name, engine);
+  const name = qualified && table.schema !== "" ? qualifiedTable(table.schema, table.name, engine) : quoteIdentifier(table.name, engine);
+  return table.database === undefined ? name : `${table.database}:${name}`;
 }
 
 /** Os números das linhas num comentário: `3, 4, 20-23, 40` (três ou mais seguidas viram faixa). */

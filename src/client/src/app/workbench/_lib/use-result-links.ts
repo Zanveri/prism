@@ -29,7 +29,7 @@ type Params = {
   /** O alvo `purpose: "sql"` do resultado (`useRecordEdits`), sem a faixa de "Conferindo…". */
   sqlTarget: () => Promise<SqlTargetAnswer>;
   /** Abre (ou traz à frente) a aba da tabela referenciada, na vista Registros, na conexão e no banco do resultado. */
-  onOpenTable: (table: TableRef) => void;
+  onOpenTable: (table: TableRef & { database?: string }) => void;
 };
 
 /** A pergunta que lança (fora do contrato do `useRecordEdits`, que já devolve a falha como resposta) vale como a falha: sem link, sem aviso e sem nada guardado, e a execução seguinte da pessoa pergunta de novo. */
@@ -51,7 +51,8 @@ export function useResultLinks({ shown, connectionId, database, engine, connecte
   const columnCount = columns?.length ?? 0;
   const sql = shown?.target.sql;
   const filter = shown?.target.filter;
-  const key = useMemo(() => (columns === undefined || sql === undefined ? null : sqlTargetKey(connectionId, database, { sql, filter }, columns)), [connectionId, database, sql, filter, columns]);
+  const tablesRead = shown?.tablesRead;
+  const key = useMemo(() => (columns === undefined || sql === undefined ? null : sqlTargetKey(connectionId, database, { sql, filter }, columns, tablesRead)), [connectionId, database, sql, filter, columns, tablesRead]);
   // A execução da pessoa (o F5, o filtro, outro comando) muda; a atualização automática, que traz as mesmas colunas, não (`RowsState.id`).
   const run = shown?.id;
   const ready = onView && connected && connectionId !== null && key !== null && (shown?.rows.length ?? 0) > 0;
@@ -89,10 +90,13 @@ export function useResultLinks({ shown, connectionId, database, engine, connecte
   }, [ready, key, run, again]);
   const target = answered !== null && answered.key === key ? answered.target : null;
 
+  // RN-GRADE-020: o banco em que o comando leu, quando um `USE` ou um `DATABASE` o trocou: as chaves são as de lá, e o link abre lá.
+  const readIn = target?.database ?? database;
+
   const tables = useMemo(() => sourceTables(columnCount, target), [columnCount, target]);
   // Em silêncio como o alvo: o catálogo que falha (privilégio, sessão da árvore perdida) deixa os valores como texto, sem aviso (a Estrutura e os Registros, que
   // dizem o erro no próprio lugar, compartilham a consulta sem o `meta`).
-  const catalogs = useQueries({ queries: tables.map((table) => ({ ...foreignKeysQuery(connectionId ?? "", table.schema, table.name, queryClient, ready, database), meta: { silent: true } })), combine: foreignKeysOfAll });
+  const catalogs = useQueries({ queries: tables.map((table) => ({ ...foreignKeysQuery(connectionId ?? "", table.schema, table.name, queryClient, ready, readIn), meta: { silent: true } })), combine: foreignKeysOfAll });
   const byTable = new Map(tables.map((table, index) => [tableKey(table), catalogs[index]] as const));
   const computed = shownResultLinks(connected, columnCount, target, (table) => byTable.get(tableKey(table)));
   // Os mesmos links são o mesmo mapa: a grade memorizada não redesenha a cada execução da atualização automática.
@@ -103,9 +107,9 @@ export function useResultLinks({ shown, connectionId, database, engine, connecte
   const linkable = useCallback((value: string) => engine !== undefined && sqlLiteral(engine, value, "text") !== null, [engine]);
 
   // O clique tem identidade fixa (a linha da grade é memorizada) e lê o que muda por uma ref atualizada depois de cada renderização.
-  const latest = useRef({ engine, links, shown, connectionId, database, onOpenTable });
+  const latest = useRef({ engine, links, shown, connectionId, readIn, onOpenTable });
   useEffect(() => {
-    latest.current = { engine, links, shown, connectionId, database, onOpenTable };
+    latest.current = { engine, links, shown, connectionId, readIn, onOpenTable };
   });
   const follow = useCallback((columnIndex: number, value: string) => {
     const current = latest.current;
@@ -117,8 +121,9 @@ export function useResultLinks({ shown, connectionId, database, engine, connecte
     if (request === null) return;
 
     // O pedido sai antes de a aba abrir: a vista de lá, ainda por montar, ou já montada e escondida, o encontra à espera (RN-TABELA-007).
-    filterHandoff.request(current.connectionId, { ...request.table, ...inDatabase(current.database) }, request.where);
-    current.onOpenTable(request.table);
+    const table = { ...request.table, ...inDatabase(current.readIn) };
+    filterHandoff.request(current.connectionId, table, request.where);
+    current.onOpenTable(table);
   }, []);
 
   return { links, linkable, follow };

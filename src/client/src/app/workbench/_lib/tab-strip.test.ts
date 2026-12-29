@@ -258,6 +258,10 @@ describe("closeConfirmation: uma pergunta só, e só quando fechar perde SQL dig
     expect(closeConfirmation("all", [query("a", "select 1"), script("b")], "a")).toEqual({ total: 2, withSql: 1 });
   });
 
+  it("a aba de uma rotina não tem SQL digitado por ninguém: não conta (RN-ROTINA-005)", () => {
+    expect(closeConfirmation("all", [query("a"), { ...query("r", "create function f()"), routineTarget: { schema: "s", name: "f" } }], "a")).toBeNull();
+  });
+
   it("sem SQL digitado nas que fecham (vazias, só espaço, ou abas de tabela), não pergunta", () => {
     const tabs = [query("a", "select 1"), query("b", "  \n\t "), query("c"), table("d")];
 

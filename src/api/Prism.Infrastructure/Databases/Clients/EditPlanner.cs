@@ -133,7 +133,7 @@ internal static class EditPlanner
             }
         }
 
-        var name = $"{Quote(table.Schema, dialect)}.{Quote(table.Name, dialect)}";
+        var name = TableName(table.Schema, table.Name, dialect);
         var where = string.Join(" AND ", conditions);
         var sql = change.Kind switch
         {
@@ -152,6 +152,10 @@ internal static class EditPlanner
         => dialect.QuotesNamesWithBackticks()
             ? $"`{name.Replace("`", "``", StringComparison.Ordinal)}`"
             : Quote(name);
+
+    /// <summary>RN-TABELA-002: a tabela como um comando a escreve, com o esquema dela na frente quando o banco tem esquemas.</summary>
+    internal static string TableName(string schema, string table, ESqlDialect dialect)
+        => dialect.HasSchemas() ? $"{Quote(schema, dialect)}.{Quote(table, dialect)}" : Quote(table, dialect);
 
     /// <summary>
     /// Escreve cada valor no lugar dele, na ordem do texto: no comando, o marcador do parâmetro (e o valor convertido vai para a lista);

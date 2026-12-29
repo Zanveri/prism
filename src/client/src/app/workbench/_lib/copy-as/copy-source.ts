@@ -1,5 +1,6 @@
 import type { Engine } from "@/components/ui/engine-tag";
 
+import { sqlTableOf, type SqlTable } from "../generate-sql/generate-sql";
 import type { TargetAnswer } from "../generate-sql/generate-sql-flow";
 import type { SelectionSlice } from "../grid-selection";
 import type { SqlTarget } from "../record-edits.schema";
@@ -15,7 +16,7 @@ import { resultSourceName, type CopyColumn, type CopyScope, type CopySource } fr
 export type CopyOrigin = {
   engine: Engine;
   sourceName: string;
-  table: { schema: string; name: string } | null;
+  table: SqlTable | null;
   /** O `generated` do alvo para a coluna da grade (a posição no resultado); nulo quando ele não a diz da tabela de destino. */
   generated: (column: number) => CopyColumn["generated"];
 };
@@ -39,7 +40,7 @@ const generationOf = (generated: string | null | undefined): CopyColumn["generat
 export function copyOriginOf(engine: Engine, records: { schema: string; name: string } | null, answer: TargetAnswer | null): CopyOrigin {
   const target = answer?.kind === "target" ? answer.target : null;
   const single = target === null ? null : singleTableOf(target);
-  const table = records ?? (single === null ? null : { schema: single.schema, name: single.name });
+  const table = records ?? (single === null ? null : sqlTableOf(single));
   return {
     engine,
     sourceName: records?.name ?? resultSourceName,

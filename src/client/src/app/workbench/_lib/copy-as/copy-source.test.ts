@@ -64,6 +64,10 @@ describe("a origem do Copiar como (RN-GRADE-016)", () => {
     expect(singleTableOf(target())?.name).toBe("pedido");
   });
 
+  it("RN-EDIT-024: a tabela escrita com outro banco na frente o leva na tabela de destino", () => {
+    expect(copyOriginOf(3, null, { kind: "target", target: target({ database: "outro", editable: false, reason: "outro banco" }) }).table).toEqual({ schema: "estoque", name: "pedido", database: "outro" });
+  });
+
   it("copySourceOf: as colunas com o `generated` da coluna da grade, o número da grade (nulo na linha nova) e as marcas por linha", () => {
     const origin = copyOriginOf(1, null, { kind: "target", target: target() });
     const source = copySourceOf(slice, origin);

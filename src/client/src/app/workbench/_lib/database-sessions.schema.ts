@@ -48,17 +48,61 @@ export type DatabaseSchema = z.infer<typeof databaseSchemaSchema>;
 
 export const databaseSchemasSchema = z.array(databaseSchemaSchema);
 
-/** O que `objects?kind=` lista: tabelas, visões, rotinas (procedimentos e funções) ou sequências, mais estimativa de linhas e comentário (RN-ESQUEMA-002 e RN-CAT-009). */
+/** Os três tipos de rotina (RN-ROTINA-001): o package existe no Oracle, no Firebird e no MariaDB. */
+export const routineKindSchema = z.enum(["procedure", "function", "package"]);
+
+export type RoutineKind = z.infer<typeof routineKindSchema>;
+
+/**
+ * O que `objects?kind=` lista: tabelas, visões, rotinas (procedimentos, funções e packages) ou sequências, mais estimativa de linhas e comentário (RN-ESQUEMA-002 e
+ * RN-CAT-009). `signature` e `identifier` são só da rotina, nos bancos em que duas podem ter o mesmo nome (RN-ROTINA-001).
+ */
 export const databaseObjectSchema = z.object({
   name: z.string(),
-  kind: z.enum(["table", "view", "procedure", "function", "sequence"]),
+  kind: z.enum(["table", "view", "sequence", ...routineKindSchema.options]),
   estimatedRows: z.number().nullish(),
   comment: z.string().nullish(),
+  signature: z.string().nullish(),
+  identifier: z.string().nullish(),
 });
 
 export type DatabaseObject = z.infer<typeof databaseObjectSchema>;
 
 export const databaseObjectsSchema = z.array(databaseObjectSchema);
+
+/**
+ * RN-ROTINA-003: um parâmetro de uma rotina. `return` é a coluna do que ela devolve (a função de tabela), numerada à parte; `variadic`, o último, que recebe quantos
+ * valores vierem. O que o catálogo do banco não guarda vem nulo.
+ */
+export const routineParameterSchema = z.object({
+  position: z.number().int(),
+  name: z.string().nullable(),
+  type: z.string().nullable(),
+  mode: z.enum(["in", "out", "inout", "variadic", "return"]),
+  defaultValue: z.string().nullable(),
+});
+
+export type RoutineParameter = z.infer<typeof routineParameterSchema>;
+
+/**
+ * RN-ROTINA-002 e 004: uma rotina com o código inteiro. Sem código, `definitionMissing` diz o motivo. `definitionNote` diz quando o banco guarda só o corpo e o
+ * `CREATE` em volta dele é montado pelo Prism (e quando nem o padrão dos parâmetros o banco conta).
+ */
+export const routineSchema = z.object({
+  name: z.string(),
+  kind: routineKindSchema,
+  identifier: z.string().nullable(),
+  signature: z.string().nullable(),
+  language: z.string().nullable(),
+  returns: z.string().nullable(),
+  comment: z.string().nullable(),
+  definition: z.string().nullable(),
+  definitionMissing: z.enum(["external", "encrypted", "noPermission", "notStored"]).nullable(),
+  definitionNote: z.enum(["assembled", "assembledWithoutDefaults"]).nullable(),
+  parameters: z.array(routineParameterSchema),
+});
+
+export type Routine = z.infer<typeof routineSchema>;
 
 /**
  * RN-BUSCA-002: os nomes das tabelas e das visões de um esquema, no índice que a busca do navegador lê (`GET …/object-names`). Os nomes vêm exatamente como o
@@ -80,8 +124,9 @@ export type ObjectNames = z.infer<typeof objectNamesSchema>;
  * `generated` (RN-CAT-001): a coluna que o banco calcula, `always` (a identidade "sempre", a calculada) ou `byDefault` (a identidade "por padrão", o
  * `serial`); nula nas outras. O SQL da exportação de dados deixa de fora a `always` (RN-EXPORT-011). Fora do formato vale nula: a lista não cai por ela.
  * `identity` (RN-CAT-012) separa a coluna que o banco numera da que ele calcula, e `collation` (RN-CAT-013) só vem quando não é a padrão.
+ * `hidden` (RN-EDIT-025): a coluna que o `SELECT *` não traz, e que a Estrutura marca.
  */
-export const columnSchema = z.object({ name: z.string(), type: z.string(), isNullable: z.boolean(), isPrimaryKey: z.boolean(), position: z.number().int(), defaultValue: z.string().nullish().catch(null), generated: z.enum(["always", "byDefault"]).nullish().catch(null), comment: z.string().nullish().catch(null), identity: z.boolean().nullish().catch(null), collation: z.string().nullish().catch(null) });
+export const columnSchema = z.object({ name: z.string(), type: z.string(), isNullable: z.boolean(), isPrimaryKey: z.boolean(), position: z.number().int(), defaultValue: z.string().nullish().catch(null), generated: z.enum(["always", "byDefault"]).nullish().catch(null), comment: z.string().nullish().catch(null), identity: z.boolean().nullish().catch(null), collation: z.string().nullish().catch(null), hidden: z.boolean().nullish().catch(null) });
 
 export type Column = z.infer<typeof columnSchema>;
 

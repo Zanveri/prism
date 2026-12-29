@@ -257,11 +257,19 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     public Task<Result<ViewDefinitionInfo, DatabaseFailure>> GetViewDefinitionAsync(Guid sessionID, string schema, string view, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetViewDefinitionAsync), waitsForTurn: true, session => session.Connection.GetViewDefinitionAsync(schema, view, cancellationToken), cancellationToken);
 
+    public Task<Result<RoutineInfo, DatabaseFailure>> GetRoutineAsync(Guid sessionID, string schema, string routine, string kind, string? identifier, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(GetRoutineAsync), waitsForTurn: true, session => session.Connection.GetRoutineAsync(schema, routine, kind, identifier, cancellationToken), cancellationToken);
+
     public Task<Result<SchemaDiagramInfo, DatabaseFailure>> GetDiagramAsync(Guid sessionID, string schema, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetDiagramAsync), waitsForTurn: true, session => session.Connection.GetDiagramAsync(schema, cancellationToken), cancellationToken);
 
     public Task<Result<IReadOnlyList<DatabasePropertyInfo>, DatabaseFailure>> GetPropertiesAsync(Guid sessionID, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetPropertiesAsync), waitsForTurn: true, session => session.Connection.GetPropertiesAsync(cancellationToken), cancellationToken);
+
+    public Task<Result<ReplicatesInfo, DatabaseFailure>> GetReplicatesAsync(Guid sessionID, CancellationToken cancellationToken)
+        => RunAsync(sessionID, nameof(GetReplicatesAsync), waitsForTurn: true, async session => session.Info.Engine == EDatabaseEngine.Informix
+            ? await session.Connection.GetReplicatesAsync(cancellationToken)
+            : new DatabaseFailure(EDatabaseFailure.ExecutionFailed, Texts.Get("ReplicatesNotSupported")), cancellationToken);
 
     public Task<Result<IReadOnlyList<DatabaseInfo>, DatabaseFailure>> GetDatabasesAsync(Guid sessionID, CancellationToken cancellationToken)
         => RunAsync(sessionID, nameof(GetDatabasesAsync), waitsForTurn: true, session => session.Connection.GetDatabasesAsync(cancellationToken), cancellationToken);
@@ -335,7 +343,11 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (readOnly && ReadOnlySql.Refusal(sent, session.Info.Engine) is { } reason)
             return new DatabaseFailure(EDatabaseFailure.ConnectionReadOnly, ReadOnlySql.Message(reason));
 
-        var outcome = readOnly ? await session.Connection.ExecuteReadOnlyAsync(sent, pageSize, cancellationToken, parameters) : await session.Connection.ExecuteAsync(sent, pageSize, cancellationToken, parameters);
+        // RN-SQL-010: o "cancelar" que chega durante a leitura de antes é do comando inteiro: o que a pessoa pediu não roda depois dela.
+        var canceled = Volatile.Read(ref session.CancelRequests);
+        var origin = await ReadBeforeExecutingAsync(session, sent, dialect, cancellationToken);
+        var outcome = Volatile.Read(ref session.CancelRequests) != canceled ? new DatabaseFailure(EDatabaseFailure.ExecutionFailed, CanceledBeforeItRanMessage, Outcome: ECancelOutcome.Canceled)
+            : readOnly ? await session.Connection.ExecuteReadOnlyAsync(sent, pageSize, cancellationToken, parameters) : await session.Connection.ExecuteAsync(sent, pageSize, cancellationToken, parameters);
 
         // RN-LOG-001 e RN-VAR-036: quantos parâmetros o comando levou, nunca o valor.
         if (parameters.Count > 0)
@@ -346,14 +358,13 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             outcome = outcome.Error with { Position = null };
 
         // RN-SQL-024: o comando que foi ao banco (deu certo, o banco recusou, ou rodou e foi desfeito) guarda os resultados da lista, entre o
-        // atual e os já guardados, antes de o atual ser trocado, e conta, no Db2 e no Informix, o que pode ter trocado o esquema atual da
-        // sessão. A recusa pelo texto, antes de executar, não muda nada.
+        // atual e os já guardados, antes de o atual ser trocado, e conta o que pode ter trocado o esquema ou o banco atual da sessão. A recusa
+        // pelo texto, antes de executar, não muda nada.
         var ran = outcome.IsSuccess || outcome.Error.Kind == EDatabaseFailure.ExecutionFailed || outcome.Error.Executed;
         if (ran)
         {
             Keep(session, keep);
-            if (dialect != ESqlDialect.PostgreSql && EditableSql.MayChangeTheCurrentSchema(sent, dialect))
-                session.SchemaChanges++;
+            CountChanges(session, sent);
         }
 
         // RN-SQL-006: "contar total" vale para o último comando que devolveu linhas, mesmo que outros sem linhas venham depois.
@@ -369,13 +380,16 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             var source = page.TotalRows is not null ? ResultSource.ReadOnly(EditableSql.WroteRows)
                 : filtered is { Applied: EFilterApplied.Wrapped } ? ResultSource.ReadOnly(EditableSql.Read(sql, dialect).Reason ?? EditableSql.FilteredOutside)
                 : EditableSql.Read(sent, dialect);
+            if (!origin.Known && source.Tables.Count > 0)
+                source = ResultSource.ReadOnly(Texts.Get("PlaceUnknown"));
+
             // RN-EXPORT-001 e 002: exportar executa o comando de novo, numa conexão à parte; só vale para a leitura só, pelo comando montado, que não gravou.
             var read = page.TotalRows is null && ReadOnlySql.ExportRefusal(sent, session.Info.Engine) is null;
-            var result = new ResultState(source, page.Columns, session.SchemaChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget);
+            var result = new ResultState(source, page.Columns, session.SchemaChanges, session.DatabaseChanges, filtered?.Applied, read, readOnly ? ReadOnlySql.ResultReason : null, sent, parameters, _cellsBudget) { Catalogs = source.Tables.Count > 0 ? origin.Catalogs : null, Place = origin.Place };
             var withoutFullValue = result.Cells.Add(page);
             ReplaceResult(session, result);
 
-            return outcome.Value with { Page = page with { ResultID = result.ID, Editable = result.Editability, FullValues = null, CellsWithoutFullValue = withoutFullValue, FilterApplied = result.FilterApplied, Read = result.Read } };
+            return outcome.Value with { Page = page with { ResultID = result.ID, Editable = result.Editability, FullValues = null, CellsWithoutFullValue = withoutFullValue, FilterApplied = result.FilterApplied, Read = result.Read, TablesRead = TablesRead(session, result, origin.Known) } };
         }
 
         // O comando que rodou deixa a sessão sem resultado (RN-SQL-017: e larga os valores completos dele); a recusa pelo texto, antes
@@ -384,6 +398,84 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             ReplaceResult(session, null);
 
         return outcome;
+    }
+
+    /// <summary>
+    /// RN-SQL-024: conta, com a vez tomada, o comando que foi ao banco e pode ter trocado o esquema ou o banco atual da sessão.
+    /// </summary>
+    private static void CountChanges(Session session, string sent)
+    {
+        var dialect = DialectOf(session);
+        if (!EditableSql.MayChangeTheCurrentSchema(sent, dialect))
+            return;
+
+        session.SchemaChanges++;
+        session.PlaceMayHaveChanged = true;
+        if (!EditableSql.MayChangeTheDatabase(sent, dialect))
+            return;
+
+        // O banco de outro servidor do Informix (`outro@servidor`): a sessão só diz o nome dele, e neste servidor o mesmo nome é outro banco.
+        session.DatabaseChanges++;
+        session.OnAnotherServer = dialect == ESqlDialect.Informix && sent.Contains('@');
+    }
+
+    /// <summary>
+    /// RN-EDIT-003 e 010, com a vez tomada e antes de o comando rodar: o que só a própria sessão sabe do lugar em que ele vai ler. Só depois de um comando que pode
+    /// ter trocado o esquema ou o banco atual, e só quando o texto lê tabelas; antes disso, nada vai ao banco. O lugar é lido uma vez, e vale até o próximo comando
+    /// desses. A leitura que falha não impede o comando: o resultado dele fica só leitura.
+    /// </summary>
+    private static async Task<ReadOrigin> ReadBeforeExecutingAsync(Session session, string sql, ESqlDialect dialect, CancellationToken cancellationToken)
+    {
+        var inTheCatalog = session.SchemaChanges > 0 && dialect.NamesBelongToTheSession();
+        if (!(inTheCatalog || session.PlaceMayHaveChanged) || EditableSql.Read(sql, dialect) is not { Tables.Count: > 0 } source)
+            return new ReadOrigin(Known: true, session.Place);
+
+        if (inTheCatalog)
+            return new ReadOrigin(Known: true, Catalogs: await DescribeBeforeExecutingAsync(session, source, cancellationToken));
+
+        if (session.OnAnotherServer)
+            return new ReadOrigin(Known: false);
+
+        var read = await session.Connection.ReadPlaceAsync(cancellationToken);
+        if (read.IsFailure || (session.DatabaseChanges > 0 && read.Value is { Database: null }))
+            return new ReadOrigin(Known: false);
+
+        // O banco só conta depois de uma troca dele, e o da abertura é o que toda outra conexão já abre.
+        session.Place = read.Value is { } place && (session.DatabaseChanges == 0 || place.Database == session.Settings.Database) ? place with { Database = null } : read.Value;
+        session.PlaceMayHaveChanged = false;
+
+        return new ReadOrigin(Known: true, session.Place);
+    }
+
+    /// <summary>
+    /// RN-GRADE-020: que tabelas o resultado leu, num texto curto: a tela, que guarda o alvo do "Gerar SQL" por comando, só usa o de antes quando ele é o mesmo. No
+    /// PostgreSQL são os identificadores que a resposta trouxe; no SQLite e no DuckDB, os nomes achados antes de o comando rodar; nos outros, o lugar da sessão.
+    /// Nulo quando nada mudou desde a abertura dela.
+    /// </summary>
+    private static string? TablesRead(Session session, ResultState result, bool known)
+    {
+        if (!known)
+            return $"{result.ID}";
+
+        if (DialectOf(session) == ESqlDialect.PostgreSql)
+            return RelationsOf(result) is { Count: > 0 } relations ? string.Join(',', relations) : null;
+
+        return result.Catalogs is { } catalogs
+            ? $"{session.Info.ID} {session.SchemaChanges} {string.Join(',', catalogs.Select(table => $"{table?.Schema}.{table?.Name}"))}"
+            : result.Place is { } place ? $"{place.Database}.{place.Schema}" : null;
+    }
+
+    /// <summary>
+    /// RN-EDIT-003 e 010, no SQLite e no DuckDB: a tabela temporária, o arquivo do `ATTACH` e o `USE` só existem nesta sessão, e a consulta do catálogo do
+    /// `edit-target`, que vai em outra conexão, acharia a tabela de mesmo nome que o comando não leu. Depois de um comando desses, as tabelas do `FROM` são
+    /// procuradas aqui, antes de o comando rodar, e ficam com o resultado. Os dois rodam no próprio processo, e a consulta não atravessa a rede. As que o
+    /// banco recusa ler ficam como as que ele não achou.
+    /// </summary>
+    private static async Task<IReadOnlyList<EditCatalogTable?>> DescribeBeforeExecutingAsync(Session session, ResultSource source, CancellationToken cancellationToken)
+    {
+        var described = await session.Connection.DescribeEditTablesAsync(new EditTables([.. source.Tables.Select(table => table.Name)], []), cancellationToken);
+
+        return described.IsSuccess ? described.Value : new EditCatalogTable?[source.Tables.Count];
     }
 
     /// <summary>"um DELETE não é leitura" vira "um DELETE não é": o detalhe já diz "tem de ser uma leitura". O fim de cada idioma está no `.resx`.</summary>
@@ -515,6 +607,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             // RN-PROT-002: com e sem ANALYZE, porque é o texto que diz se o EXPLAIN alcança tudo o que o banco vai ler.
             if (readOnly && ReadOnlySql.Refusal(sql, session.Info.Engine) is { } reason)
                 return new DatabaseFailure(EDatabaseFailure.ConnectionReadOnly, ReadOnlySql.Message(reason));
+
+            // RN-SQL-024: o plano não troca o resultado da grade, e o Informix executa, para dar o plano, o que não é uma leitura (o `DATABASE` também).
+            CountChanges(session, sql);
 
             return await InTheTransactionAsync(
                 session,
@@ -652,7 +747,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (result.IsFailure)
             return result.Error;
 
-        return await TargetOfAsync(session, result.Value, catalogSessionID, keep: true, virtualKeys, cancellationToken);
+        return (await TargetOfAsync(session, result.Value, catalogSessionID, keep: true, virtualKeys, cancellationToken)).Map(target => InItsDatabase(session, result.Value, target));
     }
 
     public async Task<Result<EditTarget, DatabaseFailure>> GetReadOnlyEditTargetAsync(Guid sessionID, Guid resultID, Guid? catalogSessionID, string reason, CancellationToken cancellationToken)
@@ -664,7 +759,15 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (result.IsFailure)
             return result.Error;
 
-        return (await TargetOfAsync(session, result.Value, catalogSessionID, keep: false, virtualKeys: null, cancellationToken)).Map(target => EditTargetResolver.ReadOnly(target, reason));
+        return (await TargetOfAsync(session, result.Value, catalogSessionID, keep: false, virtualKeys: null, cancellationToken)).Map(target => EditTargetResolver.ReadOnly(InItsDatabase(session, result.Value, target), reason));
+    }
+
+    /// <summary>RN-GRADE-020: o alvo diz o banco em que o resultado foi lido quando ele não é o da aba: o SQL gerado e os links de chave estrangeira abrem nele.</summary>
+    private static EditTarget InItsDatabase(Session session, ResultState result, EditTarget target)
+    {
+        var database = DialectOf(session).SchemaIsTheDatabase() ? result.Place?.Schema : result.Place?.Database;
+
+        return database is null || database == session.Settings.Database ? target : target with { Database = database };
     }
 
     public async Task<Result<EditPreview, DatabaseFailure>> PreviewEditsAsync(Guid sessionID, Guid resultID, IReadOnlyList<EditChange> changes, CancellationToken cancellationToken)
@@ -841,6 +944,15 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (changed.IsFailure)
             return changed.Error with { Transaction = TransactionOf(session) };
 
+        // RN-SQL-024: no Informix o nível novo vale numa ligação nova, que volta ao banco da conexão: o que um `DATABASE` trocou antes se desfaz aqui.
+        if (DialectOf(session) == ESqlDialect.Informix && session.SchemaChanges > 0)
+        {
+            session.SchemaChanges++;
+            session.DatabaseChanges++;
+            session.PlaceMayHaveChanged = true;
+            session.OnAnotherServer = false;
+        }
+
         _logger.Information("Sessão {SessionID}: nível de isolamento {IsolationLevel}.", session.Info.ID, session.Connection.IsolationLevel);
 
         return TransactionOf(session);
@@ -865,6 +977,13 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         var ended = commit ? await session.Connection.CommitAsync(CancellationToken.None) : await session.Connection.RollbackAsync(CancellationToken.None);
         session.Commands = 0;
         session.OpenedAt = null;
+
+        // RN-EDIT-003: o fim da transação pode desfazer a troca do esquema feita dentro dela (o `ALTER USER` do SQL Server).
+        session.PlaceMayHaveChanged |= session.SchemaChanges > 0;
+
+        // RN-SQL-024: no PostgreSQL o Rollback desfaz o `SET search_path` da transação, e o nome sem esquema volta a levar à tabela de antes.
+        if (!commit && session.SchemaChanges > 0 && DialectOf(session) == ESqlDialect.PostgreSql)
+            session.SchemaChanges++;
 
         // RN-TX-016 e RN-LOG-001: a sessão, os comandos e a duração, nunca o SQL.
         if (ended.IsFailure)
@@ -992,10 +1111,12 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         => new(EDatabaseFailure.ResultChanged, Texts.Get("ResultNoLongerKept"));
 
     /// <summary>
-    /// RN-SQL-024: o resultado que a edição pede, o atual ou um dos guardados. Um que não é nenhum dos dois é `ResultChanged`. No Db2 e no
-    /// Informix, o guardado que lê uma tabela escrita sem esquema também é, quando a sessão executou depois dele um comando que pode ter
-    /// trocado o esquema atual (ou o banco, no Informix): a tabela que o nome leva agora pode ser outra, e o driver não diz o esquema sem uma
-    /// consulta. Na dúvida, recusa. O atual nunca tem comando depois dele: o seguinte o substitui.
+    /// RN-SQL-024: o resultado que a edição pede, o atual ou um dos guardados. Um que não é nenhum dos dois é `ResultChanged`. Fora do
+    /// PostgreSQL, também é o que lê uma tabela escrita sem esquema, quando a sessão executou depois dele um comando que pode ter trocado o
+    /// esquema atual, e o que lê qualquer tabela sem o banco na frente, com ou sem o esquema, quando o comando pode ter trocado o banco: o
+    /// nome pode levar agora a outra tabela, e o driver não diz qual sem uma consulta. Na dúvida, recusa. A escrita com o banco na frente
+    /// (RN-EDIT-024) é sempre a daquele banco. O comando seguinte substitui o atual, mas o plano de execução e a troca do nível de isolamento
+    /// não: por isso ele também é conferido.
     /// </summary>
     private static Result<ResultState, DatabaseFailure> EditableResult(Session session, Guid resultID)
     {
@@ -1003,10 +1124,18 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         if (result is null)
             return ResultChanged();
 
-        if (DialectOf(session) == ESqlDialect.PostgreSql || result.SchemaChanges == session.SchemaChanges)
+        // No PostgreSQL a sessão é de um banco só, e a tabela de um resultado é a do identificador que a resposta trouxe.
+        var dialect = DialectOf(session);
+        if (dialect == ESqlDialect.PostgreSql)
             return result;
 
-        return result.Source.Tables.FirstOrDefault(table => table.Name.Schema is null) is { } unqualified
+        if (result.DatabaseChanges != session.DatabaseChanges && result.Source.Tables.FirstOrDefault(table => EditableSql.MayBeInAnotherDatabase(table.Name, dialect)) is { } ofTheSession)
+            return new DatabaseFailure(EDatabaseFailure.ResultChanged, Texts.Get(dialect.NamesBelongToTheSession() ? "NameMayHaveChanged" : "DatabaseMayHaveChanged", ofTheSession.Name.Name));
+
+        if (result.SchemaChanges == session.SchemaChanges)
+            return result;
+
+        return result.Source.Tables.FirstOrDefault(table => table.Name is { Schema: null, Database: null }) is { } unqualified
             ? new DatabaseFailure(EDatabaseFailure.ResultChanged, Texts.Get("SchemaMayHaveChanged", unqualified.Name.Name))
             : result;
     }
@@ -1059,7 +1188,10 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
 
     /// <summary>RN-EDIT-003: as tabelas do `FROM` e, no PostgreSQL, as que a resposta do comando diz de onde vêm as colunas.</summary>
     private static EditTables TablesOf(ResultState result)
-        => new([.. result.Source.Tables.Select(table => table.Name)], [.. result.Columns.Select(column => column.Origin?.Table ?? 0).Where(table => table != 0).Distinct()]);
+        => new([.. result.Source.Tables.Select(table => table.Name)], RelationsOf(result));
+
+    private static IReadOnlyList<long> RelationsOf(ResultState result)
+        => [.. result.Columns.Select(column => column.Origin?.Table ?? 0).Where(table => table != 0).Distinct()];
 
     private static ESqlDialect DialectOf(Session session)
         => ReadOnlySql.DialectOf(session.Info.Engine);
@@ -1085,7 +1217,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         }
         else
         {
-            var described = await DescribeElsewhereAsync(session, TablesOf(result), catalogSessionID, cancellationToken);
+            var described = await DescribeElsewhereAsync(session, result, catalogSessionID, cancellationToken);
             if (described.IsFailure)
             {
                 Log(session, nameof(GetEditTargetAsync), started, described);
@@ -1118,14 +1250,19 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     }
 
     /// <summary>
-    /// RN-EDIT-010: o catálogo da edição nunca vai na sessão do resultado, que pode ter o cursor aberto. Vai na sessão da árvore (a da
-    /// mesma conexão, do mesmo banco e do mesmo cofre), esperando a vez como qualquer consulta de catálogo; sem ela, numa conexão à
-    /// parte, com as credenciais da sessão e prazo de espera de trava, que o "cancelar" e o fechamento da sessão interrompem como a
-    /// contagem.
+    /// RN-EDIT-010: o catálogo da edição nunca vai na sessão do resultado, que pode ter o cursor aberto. Vai na sessão da árvore (a da mesma conexão, do mesmo banco
+    /// e do mesmo cofre), esperando a vez como qualquer consulta de catálogo; sem ela, numa conexão à parte, com as credenciais da sessão e prazo de espera de
+    /// trava, que o "cancelar" e o fechamento da sessão interrompem como a contagem. RN-EDIT-003: o nome sem esquema é procurado no esquema em que a sessão estava
+    /// quando leu o resultado, e o lido em outro banco, numa conexão aberta naquele banco.
     /// </summary>
-    private async Task<Result<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>> DescribeElsewhereAsync(Session session, EditTables tables, Guid? catalogSessionID, CancellationToken cancellationToken)
+    private async Task<Result<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>> DescribeElsewhereAsync(Session session, ResultState result, Guid? catalogSessionID, CancellationToken cancellationToken)
     {
-        if (catalogSessionID is { } catalogID && catalogID != session.Info.ID && _sessions.TryGetValue(catalogID, out var tree) && tree.Info.ConnectionID == session.Info.ConnectionID && tree.Info.Database == session.Info.Database && tree.VaultGeneration == session.VaultGeneration)
+        var tables = TablesOf(result);
+        if (result.Place is { } place)
+            tables = tables with { Names = [.. tables.Names.Select(table => table with { CurrentSchema = place.Schema })] };
+
+        var database = result.Place?.Database;
+        if (database is null && catalogSessionID is { } catalogID && catalogID != session.Info.ID && _sessions.TryGetValue(catalogID, out var tree) && tree.Info.ConnectionID == session.Info.ConnectionID && tree.Info.Database == session.Info.Database && tree.VaultGeneration == session.VaultGeneration)
         {
             var described = await RunAsync(catalogID, nameof(DescribeElsewhereAsync), waitsForTurn: true, other => other.Connection.DescribeEditTablesAsync(tables, cancellationToken), cancellationToken);
             if (described.IsSuccess || described.Error.Kind != EDatabaseFailure.SessionNotFound)
@@ -1133,7 +1270,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         }
 
         using var describing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, session.CountCancellation.Token);
-        var opened = await ConnectAsync(session.Settings, describing.Token);
+        var opened = await ConnectAsync(database is null ? session.Settings : session.Settings with { Database = database }, describing.Token);
         if (opened.IsFailure)
             return opened.Error;
 
@@ -1381,10 +1518,25 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         public volatile IReadOnlyDictionary<Guid, ResultState> Kept = new Dictionary<Guid, ResultState>();
 
         /// <summary>
-        /// RN-SQL-024: quantos comandos que podem trocar o esquema atual da sessão (`SET`, `CALL`, `EXECUTE` e, no Informix, `DATABASE`) ela
-        /// executou, no Db2 e no Informix. Cada resultado guarda o número de quando foi lido; um guardado com número menor teve um deles depois.
+        /// RN-SQL-024: quantos comandos que podem trocar o esquema atual da sessão ela executou, fora do PostgreSQL (<see
+        /// cref="EditableSql.MayChangeTheCurrentSchema"/>). Cada resultado guarda o número de quando foi lido; um com número menor teve um deles depois.
         /// </summary>
         public volatile int SchemaChanges;
+
+        /// <summary>
+        /// RN-SQL-024: destes, quantos podem ter trocado o banco atual (<see cref="EditableSql.MayChangeTheDatabase"/>): depois de um deles, nem o nome com o
+        /// esquema é o da mesma tabela.
+        /// </summary>
+        public volatile int DatabaseChanges;
+
+        /// <summary>RN-EDIT-003: onde a sessão está, como ela respondeu na última pergunta; nulo antes da primeira, e ela está onde abriu.</summary>
+        public SessionPlace? Place;
+
+        /// <summary>RN-EDIT-003: rodou um comando que pode ter trocado o lugar, e o próximo que lê tabelas pergunta de novo antes de rodar.</summary>
+        public bool PlaceMayHaveChanged;
+
+        /// <summary>RN-EDIT-003: a sessão do Informix entrou no banco de outro servidor, aonde nenhuma outra conexão chega.</summary>
+        public bool OnAnotherServer;
 
         /// <summary>O último comando que devolveu linhas (RN-SQL-006). Lido pela contagem sem a vez da sessão.</summary>
         public volatile RowQuery? LastRowQuery;
@@ -1445,6 +1597,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// guarda também o valor completo das células cortadas das páginas entregues, enquanto é o atual.
     /// </summary>
     /// <param name="schemaChanges">RN-SQL-024: o <see cref="Session.SchemaChanges"/> da sessão quando o resultado foi lido.</param>
+    /// <param name="databaseChanges">RN-SQL-024: o <see cref="Session.DatabaseChanges"/> da sessão quando o resultado foi lido.</param>
     /// <param name="filterApplied">RN-GRADE-011: como o filtro entrou no comando do resultado; nulo sem filtro.</param>
     /// <param name="read">RN-EXPORT-002: o comando do resultado, com o filtro, é uma leitura só e não gravou: o resultado inteiro se exporta.</param>
     /// <param name="sql">RN-EDIT-023: o comando executado, com o filtro junto.</param>
@@ -1454,7 +1607,7 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
     /// <paramref name="source"/>: o alvo do "Gerar SQL" nela (RN-GRADE-020) e o da edição, quando ela deixa de ser somente leitura, saem dele. Quem recusa
     /// a edição na conexão somente leitura é a rota, pela opção de agora.
     /// </param>
-    private sealed class ResultState(ResultSource source, IReadOnlyList<QueryColumn> columns, int schemaChanges, EFilterApplied? filterApplied = null, bool read = false, string? readOnlyReason = null, string? sql = null, IReadOnlyList<QueryParameter>? parameters = null, ResultCellsBudget? cellsBudget = null)
+    private sealed class ResultState(ResultSource source, IReadOnlyList<QueryColumn> columns, int schemaChanges, int databaseChanges, EFilterApplied? filterApplied = null, bool read = false, string? readOnlyReason = null, string? sql = null, IReadOnlyList<QueryParameter>? parameters = null, ResultCellsBudget? cellsBudget = null)
     {
         public bool Read => read;
 
@@ -1471,6 +1624,8 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
         public string? Sql => sql;
 
         public int SchemaChanges => schemaChanges;
+
+        public int DatabaseChanges => databaseChanges;
 
         private volatile EditTarget? _target;
         private volatile IReadOnlyList<EditCatalogTable?>? _catalogs;
@@ -1490,6 +1645,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             set => _catalogs = value;
         }
 
+        /// <summary>RN-EDIT-003: onde a sessão estava quando leu o resultado; nulo é onde ela abriu.</summary>
+        public SessionPlace? Place { get; init; }
+
         public IReadOnlyList<VirtualTableKey>? VirtualKeys
         {
             get => _virtualKeys;
@@ -1506,6 +1664,9 @@ internal sealed class DatabaseSessionService : IDatabaseSessionService, IAsyncDi
             set => _target = value;
         }
     }
+
+    /// <summary>RN-EDIT-003: o que se leu na sessão antes de o comando rodar: o lugar dela ou, no SQLite e no DuckDB, as tabelas. Sem `Known`, a leitura falhou.</summary>
+    private sealed record ReadOrigin(bool Known, SessionPlace? Place = null, IReadOnlyList<EditCatalogTable?>? Catalogs = null);
 
     /// <summary>O comando e, quando ele gravou e foi executado até o fim (RN-SQL-013), o total de linhas que devolveu. Não é um record: o SQL não se imprime.</summary>
     private sealed class RowQuery(string sql, long? totalRows, IReadOnlyList<QueryParameter> parameters)

@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using Prism.Core.Extensions;
+using Prism.Infrastructure.Databases.Clients.Routines;
 using Prism.Infrastructure.Databases.Models;
 using Serilog.Events;
 using System.Data;
@@ -66,6 +67,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     private const string ViewObjectKind = "view";
 
     private static string UnknownObjectKindMessage => Texts.Get(nameof(UnknownObjectKindMessage));
+
+    private static string RoutineNotFoundMessage => Texts.Get(nameof(RoutineNotFoundMessage));
+
+    private static string RoutineAmbiguousMessage => Texts.Get(nameof(RoutineAmbiguousMessage));
     private static string TransactionControlMessage => Texts.Get(nameof(TransactionControlMessage));
     private static string NeverTransactionControlMessage => Texts.Get(nameof(NeverTransactionControlMessage));
     private static string NotAllowedInTransactionMessage => Texts.Get(nameof(NotAllowedInTransactionMessage));
@@ -78,6 +83,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
     /// <summary>RN-EDIT-005: o ponto de salvamento do "Salvar" dentro da transação manual, desfeito quando ele falha.</summary>
     private const string EditSavepoint = "prism_edit";
+
+    /// <summary>RN-EDIT-026: quantos sinônimos o Prism segue até a tabela. Um sinônimo que leva a ele mesmo por outros não acaba.</summary>
+    private const int MostSynonyms = 8;
+
     private static string UndoneTransactionMessage => Texts.Get(nameof(UndoneTransactionMessage), TransactionControlMessage);
     /// <summary>RN-SESSAO-005: o que se responde ao comando que o banco executou e que deixou uma transação aberta, já desfeita.</summary>
     protected virtual string StrayTransactionMessage => TransactionControlMessage;
@@ -333,7 +342,8 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// Parâmetros: esquema e tabela. Colunas: nome, tipo, se aceita nulo, se é da chave primária, a posição, a expressão padrão (ou nulo) e
     /// quem gera o valor (<see cref="ColumnGeneration"/>, ou nulo), na ordem da tabela (RN-CAT-001). Podem vir mais três, nesta ordem: o
     /// comentário, se a coluna é identidade (RN-CAT-012) e a collation dela, só quando não é a padrão (RN-CAT-013). Sem a da identidade, ela é
-    /// a coluna "por padrão": é a consulta de um banco em que nenhuma identidade é "sempre" e nada mais é "por padrão".
+    /// a coluna "por padrão": é a consulta de um banco em que nenhuma identidade é "sempre" e nada mais é "por padrão". RN-EDIT-025: no banco que
+    /// tem coluna oculta (a que o `SELECT *` não traz), a última se chama `is_hidden` e diz, como 0 ou 1, se é o caso dela.
     /// </summary>
     protected abstract string ColumnsSql { get; }
 
@@ -375,6 +385,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>RN-CAT-006. Parâmetros: esquema e visão. Coluna: um pedaço do texto que o banco guarda para a visão, na ordem (<see cref="JoinChunks"/>). Nenhuma linha quando ele não devolve nada.</summary>
     protected abstract string ViewDefinitionSql { get; }
 
+    /// <summary>RN-ROTINA-002: o catálogo das rotinas deste banco; nulo no que não as tem.</summary>
+    protected virtual RoutineCatalog? Routines => null;
+
     /// <summary>
     /// RN-CAT-008. Parâmetro: esquema. As colunas de todas as tabelas dele (as visões não entram), pela tabela e depois pela posição:
     /// tabela, coluna, tipo, se aceita nulo e se é da chave primária. Na tabela sem coluna nenhuma, uma linha com a coluna nula.
@@ -389,6 +402,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// `loggingMode`...) e valor em texto. O valor nulo não vem, e a consulta que o banco recusa a esta conta é deixada de lado.
     /// </summary>
     protected abstract IReadOnlyList<string> PropertiesSql { get; }
+
+    /// <summary>RN-REPL-001: as consultas dos replicates. Nulo no banco que não os tem.</summary>
+    protected virtual ReplicationSql? ReplicationSql => null;
 
     /// <summary>
     /// RN-ARVORE-006: os bancos do servidor a que a conta pode se conectar, sem parâmetro. Colunas: nome, sem os espaços do fim, e se é o
@@ -464,6 +480,12 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     protected abstract (string Sql, IReadOnlyList<object> Parameters) EditRelationQuery(EditTableName table);
 
     /// <summary>
+    /// RN-EDIT-003: a consulta do banco e do esquema atuais da sessão (<see cref="ReadPlaceAsync"/>), uma linha de duas colunas, a primeira nula no banco que não
+    /// tem outro além do esquema. Nula, por padrão: não há o que perguntar.
+    /// </summary>
+    protected virtual string? PlaceSql => null;
+
+    /// <summary>
     /// RN-EDIT-003: a mesma consulta de <see cref="EditRelationQuery"/>, pelo identificador que a resposta de um comando dá à tabela de
     /// cada coluna (PostgreSQL); nula no banco cuja resposta não o dá.
     /// </summary>
@@ -473,9 +495,25 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>
     /// RN-EDIT-002: as chaves da tabela que servem à edição (a primária, as restrições únicas e os índices únicos sem condição e só de
     /// colunas), uma coluna por linha: o nome da chave, se ela é a primária (0 ou 1) e a coluna, a primária primeiro e as colunas na ordem
-    /// da chave. Os parâmetros são o esquema e a tabela, como em <see cref="ColumnsSql"/>.
+    /// da chave; e, no banco cujo catálogo não o diz na coluna, se ela nunca é nula (0 ou 1). Os parâmetros são o esquema e a tabela, como em <see cref="ColumnsSql"/>.
     /// </summary>
     protected abstract string EditKeysSql { get; }
+
+    /// <summary>
+    /// RN-EDIT-024 e 026: <see cref="ColumnsSql"/> e <see cref="EditKeysSql"/> no catálogo do banco da tabela: o da sessão (nulo) ou o que veio escrito na
+    /// frente dela, ou no sinônimo que leva a ela.
+    /// </summary>
+    protected virtual (string Columns, string Keys) CatalogSql(EditDatabaseName? database)
+        => (ColumnsSql, EditKeysSql);
+
+    /// <summary>
+    /// RN-EDIT-026: a consulta que diz aonde leva um sinônimo (ou o apelido de tabela do Db2), com os parâmetros dela, e devolve uma linha com o esquema e o
+    /// nome dele e o esquema, o nome, o banco e o servidor da tabela, os dois últimos nulos quando ela é do mesmo banco. Nenhuma linha quando o nome não é
+    /// de um sinônimo; nula no banco que não os tem. A primeira linha é a do sinônimo que o banco escolhe. O servidor sem o banco é um caminho que não se segue
+    /// (o link do Oracle): vem na linha para que nenhum outro sinônimo tome o lugar dele.
+    /// </summary>
+    protected virtual (string Sql, IReadOnlyList<object> Parameters)? SynonymQuery(EditTableName table)
+        => null;
 
     /// <summary>
     /// RN-EDIT-021: o nível de isolamento da transação do "Salvar" com a coluna inteira, para a conferência do catálogo, a contagem e o `UPDATE` verem o
@@ -616,9 +654,9 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         => "?";
 
     /// <summary>
-    /// Parâmetro: esquema. Colunas: nome, tipo (`table`, `view`, `procedure` ou `function`), a estimativa de linhas das estatísticas (nula
-    /// quando não há estatística, e em tudo o que não é tabela) e o comentário (ou nulo), pelo nome (RN-CAT-009). Nulo para um tipo de
-    /// objeto que não existe.
+    /// Parâmetro: esquema. Colunas: nome, tipo (`table`, `view`, `procedure`, `function` ou `package`), a estimativa de linhas das
+    /// estatísticas (nula quando não há estatística, e em tudo o que não é tabela) e o comentário (ou nulo), pelo nome (RN-CAT-009). Nas
+    /// rotinas do banco com sobrecarga, mais duas: a assinatura e o identificador (RN-ROTINA-001). Nulo para um tipo de objeto que não existe.
     /// </summary>
     /// <param name="kind">`tables`, `views`, `routines` ou `sequences`.</param>
     protected abstract string? ObjectsSql(string kind);
@@ -1478,7 +1516,15 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         if (ObjectsSql(kind) is not { } sql)
             return new DatabaseFailure(EDatabaseFailure.ExecutionFailed, UnknownObjectKindMessage);
 
-        return await QueryAsync(nameof(GetObjectsAsync), EDatabaseFailure.ExecutionFailed, sql, [schema], reader => new DatabaseObjectInfo(Text(reader, 0), Text(reader, 1), reader.IsDBNull(2) ? null : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture), NullableText(reader, 3)), cancellationToken);
+        return await QueryAsync(nameof(GetObjectsAsync), EDatabaseFailure.ExecutionFailed, sql, [schema], ReadObject, cancellationToken);
+    }
+
+    private static DatabaseObjectInfo ReadObject(DbDataReader reader)
+    {
+        var estimatedRows = reader.IsDBNull(2) ? (long?)null : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture);
+        var (signature, identifier) = reader.FieldCount > 5 ? (NullableText(reader, 4), NullableText(reader, 5)) : (null, null);
+
+        return new DatabaseObjectInfo(Text(reader, 0), Text(reader, 1), estimatedRows, NullableText(reader, 3), signature, identifier);
     }
 
     /// <summary>
@@ -1670,6 +1716,53 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         return new ViewDefinitionInfo(string.IsNullOrWhiteSpace(text) ? null : text);
     }
 
+    /// <summary>
+    /// RN-ROTINA-002: acha a rotina no catálogo pelo nome e pelo tipo, e a sobrecarga pelo identificador; só então pede os parâmetros e o código dela. A
+    /// rotina recriada muda de identificador: se o nome continua com uma só, é ela.
+    /// </summary>
+    public async Task<Result<RoutineInfo, DatabaseFailure>> GetRoutineAsync(string schema, string routine, string kind, string? identifier, CancellationToken cancellationToken)
+    {
+        var target = new RoutineTarget(schema, routine, kind);
+        if (Routines is not { } catalog || catalog.Heads(target) is not { } query)
+            return new DatabaseFailure(EDatabaseFailure.RoutineNotFound, RoutineNotFoundMessage);
+
+        var heads = await QueryAsync(nameof(GetRoutineAsync), EDatabaseFailure.ExecutionFailed, query.Sql, query.Parameters, ReadRoutineHead, cancellationToken);
+        if (heads.IsFailure)
+            return heads.Error;
+
+        var head = heads.Value.Count == 1 ? heads.Value[0] : heads.Value.FirstOrDefault(found => identifier is not null && found.Identifier == identifier);
+        if (head is null)
+            return new DatabaseFailure(EDatabaseFailure.RoutineNotFound, heads.Value.Count > 1 && identifier is null ? RoutineAmbiguousMessage : RoutineNotFoundMessage);
+
+        var parameters = await ReadRowsAsync(catalog.Parameters(target, head), cancellationToken);
+        if (parameters.IsFailure)
+            return parameters.Error;
+
+        var sources = new List<IReadOnlyList<IReadOnlyList<string?>>>();
+        foreach (var source in catalog.Sources(target, head))
+        {
+            var rows = await ReadRowsAsync(source, cancellationToken);
+            if (rows.IsFailure)
+                return rows.Error;
+
+            sources.Add(rows.Value);
+        }
+
+        return catalog.Build(target, head, catalog.ReadParameters(head, parameters.Value), sources);
+    }
+
+    /// <summary>As linhas de uma consulta das rotinas, em texto; nenhuma quando não há consulta.</summary>
+    private async Task<Result<IReadOnlyList<IReadOnlyList<string?>>, DatabaseFailure>> ReadRowsAsync(RoutineQuery? query, CancellationToken cancellationToken)
+        => query is null
+            ? Result.Success<IReadOnlyList<IReadOnlyList<string?>>, DatabaseFailure>([])
+            : await QueryAsync(nameof(GetRoutineAsync), EDatabaseFailure.ExecutionFailed, query.Sql, query.Parameters, reader => ReadTexts(reader, 0), cancellationToken);
+
+    private static RoutineHead ReadRoutineHead(DbDataReader reader)
+        => new(Text(reader, 0), NullableText(reader, 1), NullableText(reader, 2), NullableText(reader, 3), NullableText(reader, 4), NullableText(reader, 5) is { } comment && !string.IsNullOrWhiteSpace(comment) ? comment : null, NullableText(reader, 6), ReadTexts(reader, 7));
+
+    private static IReadOnlyList<string?> ReadTexts(DbDataReader reader, int first)
+        => [.. Enumerable.Range(first, Math.Max(0, reader.FieldCount - first)).Select(ordinal => NullableText(reader, ordinal))];
+
     /// <summary>RN-CAT-008: duas consultas de catálogo para o esquema inteiro, e não uma por tabela: a tela desenha o esquema com esta chamada só.</summary>
     public async Task<Result<SchemaDiagramInfo, DatabaseFailure>> GetDiagramAsync(string schema, CancellationToken cancellationToken)
     {
@@ -1706,12 +1799,89 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         return properties;
     }
 
+    /// <summary>
+    /// RN-REPL-001 a 004. O estado, a lista e os participantes são a resposta, e a recusa de um deles também. As datas, os `SELECT`, os conjuntos e o
+    /// nome deste servidor vêm de visões que mudam com a versão e que a conta pode não ler: o que o banco recusar deles vem nulo, e a lista vem do
+    /// mesmo jeito, a não ser que a conexão tenha caído ou a requisição desistido.
+    /// </summary>
+    public async Task<Result<ReplicatesInfo, DatabaseFailure>> GetReplicatesAsync(CancellationToken cancellationToken)
+    {
+        if (ReplicationSql is not { } sql)
+            return ReplicatesInfo.NotConfigured;
+
+        var status = await QueryAsync(nameof(GetReplicatesAsync), EDatabaseFailure.ExecutionFailed, sql.Status, [], reader => (Logged: Flag(reader, 0), Configured: Flag(reader, 1)), cancellationToken);
+        if (status.IsFailure)
+            return status.Error;
+
+        var logged = status.Value.Any(row => row.Logged);
+        if (!status.Value.Any(row => row.Configured))
+            return ReplicatesInfo.NotConfigured with { DatabaseLogged = logged };
+
+        if (!logged)
+            return new ReplicatesInfo(true, false, null, null, []);
+
+        var replicates = await QueryAsync(nameof(GetReplicatesAsync), EDatabaseFailure.ExecutionFailed, sql.Replicates, [], ReadReplicate, cancellationToken);
+        if (replicates.IsFailure)
+            return replicates.Error;
+
+        var participants = await QueryAsync(nameof(GetReplicatesAsync), EDatabaseFailure.ExecutionFailed, sql.Participants, [], reader => (Replicate: Text(reader, 0), Participant: new ReplicateParticipantInfo(Text(reader, 1), FilledText(reader, 2), FilledText(reader, 3), Flag(reader, 4), FilledText(reader, 5), FilledText(reader, 6), FilledText(reader, 7), null)), cancellationToken);
+        if (participants.IsFailure)
+            return participants.Error;
+
+        var servers = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Servers, reader => (Name: FilledText(reader, 0), Local: Flag(reader, 1), Running: Flag(reader, 2)), cancellationToken);
+        if (servers.IsFailure)
+            return servers.Error;
+
+        var dates = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Dates, reader => (ID: Number(reader, 0), Created: FilledText(reader, 1), Modified: FilledText(reader, 2)), cancellationToken);
+        if (dates.IsFailure)
+            return dates.Error;
+
+        var selects = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Selects, reader => (ID: Number(reader, 0), Server: Text(reader, 1), Chunk: Text(reader, 2)), cancellationToken);
+        if (selects.IsFailure)
+            return selects.Error;
+
+        var sets = await OptionalQueryAsync(nameof(GetReplicatesAsync), sql.Sets, reader => (Replicate: Text(reader, 0), Set: Text(reader, 1)), cancellationToken);
+        if (sets.IsFailure)
+            return sets.Error;
+
+        var datesByID = dates.Value?.DistinctBy(row => row.ID).ToDictionary(row => row.ID);
+        var selectsByParticipant = selects.Value?.GroupBy(row => (row.ID, row.Server)).ToDictionary(group => group.Key, group => string.Concat(group.Select(row => row.Chunk)).TrimEnd());
+        var setsByReplicate = sets.Value?.ToLookup(row => row.Replicate, row => row.Set, StringComparer.Ordinal);
+        var participantsByReplicate = participants.Value.ToLookup(row => row.Replicate, row => row.Participant, StringComparer.Ordinal);
+
+        return new ReplicatesInfo(true, true, servers.Value?.Any(row => row.Running), servers.Value?.FirstOrDefault(row => row.Local).Name, [.. replicates.Value.Select(replicate => replicate with
+        {
+            CreatedAt = datesByID?.GetValueOrDefault(replicate.ID).Created,
+            ModifiedAt = datesByID?.GetValueOrDefault(replicate.ID).Modified,
+            Sets = setsByReplicate is null ? null : [.. setsByReplicate[replicate.Name]],
+            Participants = [.. participantsByReplicate[replicate.Name].Select(participant => participant with { Select = selectsByParticipant?.GetValueOrDefault((replicate.ID, participant.Server)) })]
+        })]);
+    }
+
+    /// <summary>Uma consulta cuja recusa não é a resposta: nulo no lugar das linhas, a não ser que a conexão tenha caído ou a requisição desistido.</summary>
+    private async Task<Result<IReadOnlyList<T>?, DatabaseFailure>> OptionalQueryAsync<T>(string operation, string sql, Func<DbDataReader, T> map, CancellationToken cancellationToken)
+    {
+        var rows = await QueryAsync(operation, EDatabaseFailure.ExecutionFailed, sql, [], map, cancellationToken);
+        if (rows.IsSuccess)
+            return Result.Success<IReadOnlyList<T>?, DatabaseFailure>(rows.Value);
+
+        return !IsOpen || cancellationToken.IsCancellationRequested ? rows.Error : Result.Success<IReadOnlyList<T>?, DatabaseFailure>(null);
+    }
+
+    private static ReplicateInfo ReadReplicate(DbDataReader reader)
+        => new(Number(reader, 0), Text(reader, 1), FilledText(reader, 2), Flag(reader, 3), FilledText(reader, 4), FilledText(reader, 5), FilledText(reader, 6), FilledText(reader, 7), new ReplicateFrequencyInfo(FilledText(reader, 8), NullableNumber(reader, 9), NullableNumber(reader, 10), NullableNumber(reader, 11)), FilledText(reader, 12), Flag(reader, 13), Flag(reader, 14), Flag(reader, 15), Flag(reader, 16), null, null, null, []);
+
     public async Task<Result<IReadOnlyList<DatabaseInfo>, DatabaseFailure>> GetDatabasesAsync(CancellationToken cancellationToken)
         => (await QueryAsync(nameof(GetDatabasesAsync), EDatabaseFailure.ExecutionFailed, DatabasesSql, [], reader => new DatabaseInfo(Text(reader, 0), Flag(reader, 1)), cancellationToken)).Map(CurrentFirst);
 
     /// <summary>RN-ARVORE-006: o banco da sessão sobe para o começo; os outros ficam na ordem de nome em que o banco os devolveu.</summary>
     public Task<Result<IReadOnlyList<EditCatalogTable?>, DatabaseFailure>> DescribeEditTablesAsync(EditTables tables, CancellationToken cancellationToken)
         => RunAsync(nameof(DescribeEditTablesAsync), EDatabaseFailure.ExecutionFailed, token => DescribeCoreAsync(tables, inTheSession: false, token), cancellationToken);
+
+    public async Task<Result<SessionPlace?, DatabaseFailure>> ReadPlaceAsync(CancellationToken cancellationToken)
+        => PlaceSql is { } sql
+            ? (await QueryAsync(nameof(ReadPlaceAsync), EDatabaseFailure.ExecutionFailed, sql, [], reader => new SessionPlace(NullableText(reader, 0)?.TrimEnd(), NullableText(reader, 1)?.TrimEnd()), cancellationToken)).Map(rows => rows.FirstOrDefault())
+            : Result.Success<SessionPlace?, DatabaseFailure>(null);
 
     public async Task<UnitResult<DatabaseFailure>> LimitLockWaitAsync(CancellationToken cancellationToken)
         => await RunAsync(nameof(LimitLockWaitAsync), EDatabaseFailure.ExecutionFailed, async token =>
@@ -2010,7 +2180,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         {
             // Se ele lança, quem o descarta é o fim do cursor abandonado, como no "Salvar".
             var command = _connection!.CreateCommand();
-            command.CommandText = $"DELETE FROM {QuotedName(schema)}.{QuotedName(table)}";
+            command.CommandText = $"DELETE FROM {QuotedTable(schema, table)}";
             command.CommandTimeout = EffectiveCommandTimeout;
             command.Transaction = CommandTransaction;
             await ExecuteLoadCommandAsync(command, token);
@@ -2255,15 +2425,18 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
 
     private static ColumnInfo ReadColumn(DbDataReader reader)
     {
-        var comment = reader.FieldCount > 7 ? NullableText(reader, 7) : null;
+        // RN-EDIT-025: a consulta do banco que tem coluna oculta a diz na última coluna, que se chama `is_hidden`.
+        var saysHidden = string.Equals(reader.GetName(reader.FieldCount - 1), "is_hidden", StringComparison.OrdinalIgnoreCase);
+        var count = saysHidden ? reader.FieldCount - 1 : reader.FieldCount;
+        var comment = count > 7 ? NullableText(reader, 7) : null;
         if (string.IsNullOrWhiteSpace(comment))
             comment = null;
 
         var generated = NullableText(reader, 6);
-        var identity = reader.FieldCount > 8 ? Flag(reader, 8) : generated == ColumnGeneration.ByDefault;
-        var collation = reader.FieldCount > 9 ? NullableText(reader, 9) : null;
+        var identity = count > 8 ? Flag(reader, 8) : generated == ColumnGeneration.ByDefault;
+        var collation = count > 9 ? NullableText(reader, 9) : null;
 
-        return new(Text(reader, 0), Text(reader, 1), Flag(reader, 2), Flag(reader, 3), Number(reader, 4), NullableText(reader, 5), generated, comment, identity, collation);
+        return new(Text(reader, 0), Text(reader, 1), Flag(reader, 2), Flag(reader, 3), Number(reader, 4), NullableText(reader, 5), generated, comment, identity, collation, saysHidden && Flag(reader, count));
     }
 
     private static string Text(DbDataReader reader, int ordinal)
@@ -2272,6 +2445,13 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>O texto do catálogo que pode faltar: nulo continua nulo, e não vira texto vazio.</summary>
     private static string? NullableText(DbDataReader reader, int ordinal)
         => reader.IsDBNull(ordinal) ? null : Text(reader, ordinal);
+
+    /// <summary>O texto do catálogo que o banco completa com espaços e deixa em branco no lugar do nulo: em branco, nulo.</summary>
+    private static string? FilledText(DbDataReader reader, int ordinal)
+        => NullableText(reader, ordinal)?.Trim() is { Length: > 0 } text ? text : null;
+
+    private static int? NullableNumber(DbDataReader reader, int ordinal)
+        => reader.IsDBNull(ordinal) ? null : Number(reader, ordinal);
 
     private static int Number(DbDataReader reader, int ordinal)
         => Convert.ToInt32(reader.GetValue(ordinal), CultureInfo.InvariantCulture);
@@ -2394,12 +2574,82 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
                 found = found with { Kind = EditCatalogTable.Elsewhere };
 
             if (found is null && !described.TryGetValue(table, out found))
-                described[table] = found = await DescribeCoreAsync(EditRelationQuery(table), cancellationToken);
+                described[table] = found = await DescribeByNameAsync(table, cancellationToken);
 
             catalogs.Add(found);
         }
 
         return catalogs;
+    }
+
+    /// <summary>
+    /// A tabela do `FROM` pelo nome escrito. A de outro banco (RN-EDIT-024) e a que está atrás de um sinônimo (RN-EDIT-026) são lidas sem derrubar a
+    /// resposta: a que o banco recusa ler fica como a que o catálogo não achou, e o sinônimo que não leva a lugar nenhum, só com o nome dele.
+    /// </summary>
+    private async Task<EditCatalogTable?> DescribeByNameAsync(EditTableName table, CancellationToken cancellationToken)
+    {
+        var found = table.Database is null
+            ? await DescribeCoreAsync(EditRelationQuery(table), cancellationToken)
+            : await ReadOrSkipAsync(() => DescribeCoreAsync(EditRelationQuery(table), cancellationToken, table.Database), cancellationToken);
+
+        // Um sinônimo não tem colunas no catálogo de banco nenhum: o que as tem é a tabela.
+        if (found is { Columns.Count: > 0 } || SynonymQuery(table) is null)
+            return found;
+
+        return await ReadOrSkipAsync(() => DescribeBehindSynonymAsync(table, cancellationToken), cancellationToken) ?? found;
+    }
+
+    /// <summary>
+    /// RN-EDIT-026: o sinônimo, com o esquema e o nome dele, e as colunas e as chaves da tabela a que ele leva, por quantos sinônimos houver no caminho, até
+    /// <see cref="MostSynonyms"/>. Nulo quando o nome não é de um sinônimo ou quando o caminho não acaba numa tabela.
+    /// </summary>
+    private async Task<EditCatalogTable?> DescribeBehindSynonymAsync(EditTableName table, CancellationToken cancellationToken)
+    {
+        (string Schema, string Name)? synonym = null;
+        for (var step = 0; step < MostSynonyms && SynonymQuery(table) is var (sql, parameters); step++)
+        {
+            var targets = await ReadAllAsync(sql, parameters, reader => (Synonym: (Text(reader, 0).TrimEnd(), Text(reader, 1).TrimEnd()), Schema: NullableText(reader, 2)?.Trim(), Name: Text(reader, 3).TrimEnd(), Database: NullableText(reader, 4)?.Trim(), Server: NullableText(reader, 5)?.Trim()), cancellationToken);
+            if (targets.Count == 0)
+                return null;
+
+            var target = targets[0];
+            if (string.IsNullOrEmpty(target.Database) && !string.IsNullOrEmpty(target.Server))
+                return null;
+
+            synonym ??= target.Synonym;
+            var database = string.IsNullOrEmpty(target.Database) ? table.Database : new EditDatabaseName(target.Database, string.IsNullOrEmpty(target.Server) ? table.Database?.Server : target.Server);
+            table = new EditTableName(string.IsNullOrEmpty(target.Schema) ? null : target.Schema, target.Name, string.Empty, database, CurrentSchema: table.CurrentSchema);
+
+            if (await DescribeCoreAsync(EditRelationQuery(table), cancellationToken, database) is { Columns.Count: > 0 } described)
+                return described with { Schema = synonym.Value.Schema, Name = synonym.Value.Name, Kind = EditTableKind.Other, Id = null, Synonym = true };
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Uma leitura do catálogo que o banco pode recusar sem que a resposta falhe: nula quando recusou. O cancelamento e a conexão que caiu são a falha da
+    /// operação: depois deles nada mais é lido.
+    /// </summary>
+    private async Task<EditCatalogTable?> ReadOrSkipAsync(Func<Task<EditCatalogTable?>> read, CancellationToken cancellationToken)
+    {
+        EditCatalogTable? table = null;
+        if (await TryAsync(nameof(DescribeEditTablesAsync), async () => table = await read()))
+            return table;
+
+        // O comando recusado ficou nos campos, para o `Cancel`: sai daqui, descartado.
+        if (_reader is { } reader)
+            await reader.DisposeAsync();
+
+        if (_command is { } command)
+            await command.DisposeAsync();
+
+        (_reader, _command) = (null, null);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsOpen)
+            await ReadAllAsync(PingSql, [], _ => true, cancellationToken);
+
+        return null;
     }
 
     /// <summary>O identificador da tabela a que o nome leva agora, nesta sessão (<see cref="EditRelationQuery"/>); nulo quando não leva a nenhuma.</summary>
@@ -2411,18 +2661,19 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
         return ids.Count == 0 ? null : ids[0];
     }
 
-    private async Task<EditCatalogTable?> DescribeCoreAsync((string Sql, IReadOnlyList<object> Parameters) query, CancellationToken cancellationToken)
+    private async Task<EditCatalogTable?> DescribeCoreAsync((string Sql, IReadOnlyList<object> Parameters) query, CancellationToken cancellationToken, EditDatabaseName? database = null)
     {
         var (sql, parameters) = query;
+        var (columnsSql, keysSql) = CatalogSql(database);
         var relations = await ReadAllAsync(sql, parameters, reader => (Schema: Text(reader, 0).TrimEnd(), Name: Text(reader, 1).TrimEnd(), Kind: Text(reader, 2).Trim(), ID: reader.IsDBNull(3) ? (long?)null : Convert.ToInt64(reader.GetValue(3), CultureInfo.InvariantCulture), OneAtATime: Flag(reader, 4)), cancellationToken);
         if (relations.Count == 0)
             return null;
 
         var relation = relations[0];
-        var columns = await ReadAllAsync(ColumnsSql, [relation.Schema, relation.Name], ReadColumn, cancellationToken);
-        var keys = await ReadAllAsync(EditKeysSql, [relation.Schema, relation.Name], reader => (Name: Text(reader, 0), Primary: Flag(reader, 1), Column: Text(reader, 2)), cancellationToken);
+        var columns = await ReadAllAsync(columnsSql, [relation.Schema, relation.Name], ReadColumn, cancellationToken);
+        var keys = await ReadAllAsync(keysSql, [relation.Schema, relation.Name], reader => (Name: Text(reader, 0), Primary: Flag(reader, 1), Column: Text(reader, 2), NeverNull: reader.FieldCount > 3 && Flag(reader, 3)), cancellationToken);
 
-        return new EditCatalogTable(relation.Schema, relation.Name, relation.Kind, relation.ID, relation.OneAtATime, columns, [.. keys.GroupBy(key => key.Name).Select(key => new EditKey(key.Key, key.First().Primary, [.. key.Select(row => row.Column)]))]);
+        return new EditCatalogTable(relation.Schema, relation.Name, relation.Kind, relation.ID, relation.OneAtATime, columns, [.. keys.GroupBy(key => key.Name).Select(key => new EditKey(key.Key, key.First().Primary, [.. key.Select(row => row.Column)], key.First().NeverNull))]);
     }
 
     /// <summary>Um comando do "Salvar", com os valores em parâmetros, dentro da transação dele quando há uma. Devolve as linhas afetadas.</summary>
@@ -2579,6 +2830,10 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     protected virtual string QuotedName(string name)
         => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
+    /// <summary>RN-TABELA-002: a tabela como um comando a escreve, com o esquema dela na frente quando o banco tem esquemas.</summary>
+    private string QuotedTable(string schema, string table)
+        => QueryDialect.HasSchemas() ? $"{QuotedName(schema)}.{QuotedName(table)}" : QuotedName(table);
+
     /// <summary>RN-IMPORT-016: a recusa de um dado (classe 22) ou de uma restrição (classe 23), que o Db2 desfaz só no comando recusado.</summary>
     private static bool IsDataOrConstraintRefusal(DatabaseFailure failure)
         => failure.SqlState is { Length: 5 } state && (state.StartsWith("22", StringComparison.Ordinal) || state.StartsWith("23", StringComparison.Ordinal));
@@ -2712,7 +2967,7 @@ internal abstract class AdoDatabaseConnection(ILogger logger) : IDatabaseConnect
     /// <summary>RN-IMPORT-015: o `INSERT` da carga, com os nomes do catálogo entre aspas e `rows` linhas de marcadores de parâmetro.</summary>
     private string InsertSql(LoadTarget target, int rows)
     {
-        var text = new StringBuilder($"INSERT INTO {QuotedName(target.Schema)}.{QuotedName(target.Table)} ({string.Join(", ", target.Columns.Select(QuotedName))}) VALUES ");
+        var text = new StringBuilder($"INSERT INTO {QuotedTable(target.Schema, target.Table)} ({string.Join(", ", target.Columns.Select(QuotedName))}) VALUES ");
         var position = 0;
         for (var row = 0; row < rows; row++)
         {

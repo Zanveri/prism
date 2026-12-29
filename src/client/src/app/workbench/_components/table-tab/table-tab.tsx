@@ -9,6 +9,7 @@ import { inDatabase } from "../../_lib/navigator-model";
 import { tabEntries } from "../../_lib/tab-focus";
 import { createRefreshSlot, refreshFromKey } from "../../_lib/tab-refresh";
 import type { TableRef } from "../../_lib/table-diagram";
+import { diagramSelectSql } from "../../_lib/table-sql";
 import { tableViews, viewOf } from "../../_lib/table-view";
 import type { QueryRunner } from "../../_lib/use-query-runner";
 import type { TableTab, TableTarget, TableView } from "../../_lib/workbench-model";
@@ -17,7 +18,7 @@ import type { FilterFieldHandle } from "../filter-field";
 import { DiagramView } from "./diagram-view";
 import { DisconnectedView } from "./disconnected-view";
 import { RecordsView } from "./records-view";
-import { StructureView } from "./structure-view";
+import { StructureView, type ReplicateTarget } from "./structure-view";
 import { tableViewPanelId, tableViewTabId, TableViewTabs } from "./table-view-tabs";
 
 const copy = workbenchCopy.tableTab;
@@ -41,6 +42,8 @@ type TableTabPanelProps = {
   onOpenTable: (connectionId: string, table: TableRef & { view?: TableView; database?: string }) => void;
   /** RN-GRADE-018 e RN-CAT-011: o "Abrir numa aba de consulta" do "Gerar SQL" dos Registros e o "Abrir no editor" do código da visão: a aba nova da conexão e do banco desta, com o texto. Estável. */
   onOpenQuery?: (connectionId: string, sql: string, database?: string) => void;
+  /** RN-REPL-008: o clique num replicate, na Estrutura de uma tabela do Informix, abre a aba do banco na vista Replicates. Estável. */
+  onOpenReplicate?: (connectionId: string, target: ReplicateTarget) => void;
 };
 
 /**
@@ -52,7 +55,7 @@ type TableTabPanelProps = {
  * Nada reconecta sozinho: com a conexão desconectada pela pessoa, a Estrutura e o Diagrama mostram o aviso com "Conectar", e os
  * Registros esperam o "Atualizar". E a aba escondida (`visible` falso) não busca nada até ser aberta.
  */
-export const TableTabPanel = memo(function TableTabPanel({ tab, table, runner, connection, environment, visible, disconnected, onView, onOpenTable, onOpenQuery }: TableTabPanelProps) {
+export const TableTabPanel = memo(function TableTabPanel({ tab, table, runner, connection, environment, visible, disconnected, onView, onOpenTable, onOpenQuery, onOpenReplicate }: TableTabPanelProps) {
   const { schema, name } = table;
   const view = viewOf(table.view);
   const hasViews = tableViews.length > 1;
@@ -108,7 +111,7 @@ export const TableTabPanel = memo(function TableTabPanel({ tab, table, runner, c
       <div ref={panel} tabIndex={-1} role={hasViews ? "tabpanel" : undefined} id={tableViewPanelId(tab.id)} aria-labelledby={hasViews ? tableViewTabId(tab.id, view) : undefined} className="flex min-h-0 flex-1 flex-col">
         {view === "data" ? <RecordsView tabId={tab.id} runner={runner} engine={connection?.engine} connectionId={tab.connectionId} database={tab.database} schema={schema} name={name} connected={tab.sessionId !== null} environmentColor={environment?.color ?? null} visible={visible} disconnected={disconnected} onOpenTable={(ref) => onOpenTable(tab.connectionId, { ...ref, ...inDatabase(tab.database) })} onOpenQuery={onOpenQuery} refreshSlot={refreshSlot} filterRef={filter} /> : null}
         {view !== "data" && disconnected ? <DisconnectedView connectionId={tab.connectionId} database={tab.database} /> : null}
-        {view === "structure" && !disconnected ? <StructureView tabId={tab.id} connectionId={tab.connectionId} database={tab.database} engine={connection?.engine} schema={schema} name={name} visible={visible} onOpenDiagram={() => onView(tab.id, "diagram")} onOpenQuery={onOpenQuery} refreshSlot={refreshSlot} /> : null}
+        {view === "structure" && !disconnected ? <StructureView tabId={tab.id} connectionId={tab.connectionId} database={tab.database} engine={connection?.engine} schema={schema} name={name} visible={visible} onOpenDiagram={() => onView(tab.id, "diagram")} onOpenQuery={onOpenQuery} onOpenReplicate={onOpenReplicate} refreshSlot={refreshSlot} /> : null}
         {view === "diagram" && !disconnected ? (
           <DiagramView
             connectionId={tab.connectionId}
@@ -129,7 +132,7 @@ export const TableTabPanel = memo(function TableTabPanel({ tab, table, runner, c
             }
             onGenerateSelect={
               onOpenQuery
-                ? (ref) => onOpenQuery(tab.connectionId, `SELECT *\nFROM ${ref.schema}.${ref.name}\nLIMIT 100;`, tab.database)
+                ? (ref) => onOpenQuery(tab.connectionId, diagramSelectSql(connection?.engine, ref), tab.database)
                 : undefined
             }
             memoryKey={tab.id}

@@ -112,6 +112,8 @@ export const tableColumnSchema = z.object({
   class: z.enum(columnClasses).catch("other"),
   importable: z.boolean(),
   reason: z.string().nullish().catch(null),
+  // RN-EDIT-025: a coluna que o `SELECT *` não traz; o mapeamento pela posição a pula. Ausente ou fora do formato, vale como as outras.
+  hidden: z.boolean().nullish().catch(null),
 });
 
 export type TableColumn = z.infer<typeof tableColumnSchema>;

@@ -6,7 +6,7 @@ import { ShownEnvironmentPill } from "@/app/connections/_components/shown-enviro
 import { connectionsQuery, foldersQuery } from "@/app/connections/_lib/connections.service";
 import { environmentLookup } from "@/app/connections/_lib/environment";
 import { sessionQuery } from "@/app/sign-in/_lib/sign-in.service";
-import { DocumentIcon, EngineTag, PlusIcon, SearchIcon, TableIcon, useToast } from "@/components/ui";
+import { DocumentIcon, EngineTag, PlusIcon, RoutineIcon, SearchIcon, TableIcon, useToast } from "@/components/ui";
 import { throughMutationCache } from "@/lib/api/mutation-cache";
 import { allowRefusal } from "@/lib/api/prism-api";
 import { cn } from "@/lib/utils/cn";
@@ -19,7 +19,7 @@ import { scriptsCopy } from "../_lib/scripts.copy";
 import { getScript, scriptsQuery } from "../_lib/scripts.service";
 import { choiceKeyTarget } from "../_lib/tab-connection";
 import { useConnectedIds } from "../_lib/use-connected-ids";
-import { isTableTab } from "../_lib/workbench-model";
+import { isRoutineTab, isTableTab } from "../_lib/workbench-model";
 import { useWorkbench } from "../_lib/workbench-state";
 
 type QuickOpenDialogProps = {
@@ -263,7 +263,7 @@ export function QuickOpenDialog({ open, onClose }: QuickOpenDialogProps) {
                         </>
                       ) : item.kind === "tab" ? (
                         <>
-                          {isTableTab(item.tab) ? <TableIcon className="size-4 flex-none text-subtle" /> : <DocumentIcon className="size-4 flex-none text-subtle" />}
+                          {isTableTab(item.tab) ? <TableIcon className="size-4 flex-none text-subtle" /> : isRoutineTab(item.tab) ? <RoutineIcon className="size-4 flex-none text-subtle" /> : <DocumentIcon className="size-4 flex-none text-subtle" />}
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
                               <span className="truncate font-medium text-ink">{item.tab.title}</span>

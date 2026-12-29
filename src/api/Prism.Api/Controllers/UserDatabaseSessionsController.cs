@@ -18,8 +18,10 @@ using Prism.Application.DatabaseSessions.Features.GetColumnValues;
 using Prism.Application.DatabaseSessions.Features.GetDatabases;
 using Prism.Application.DatabaseSessions.Features.GetEditTarget;
 using Prism.Application.DatabaseSessions.Features.GetObjectNames;
+using Prism.Application.DatabaseSessions.Features.GetReplicates;
 using Prism.Application.DatabaseSessions.Features.GetResultCells;
 using Prism.Application.DatabaseSessions.Features.GetDatabaseProperties;
+using Prism.Application.DatabaseSessions.Features.GetRoutine;
 using Prism.Application.DatabaseSessions.Features.GetSchemaDiagram;
 using Prism.Application.DatabaseSessions.Features.GetSchemaObjects;
 using Prism.Application.DatabaseSessions.Features.GetSchemas;
@@ -243,6 +245,20 @@ public sealed class UserDatabaseSessionsController(IMediator mediator) : Control
         return Ok(result.Value);
     }
 
+    /// <summary>
+    /// RN-ROTINA-002: o código, os parâmetros e o que mais o catálogo diz de uma procedure, função ou package. `kind` e `identifier` são os da lista
+    /// (`objects?kind=routines`); o segundo escolhe entre as rotinas de mesmo nome.
+    /// </summary>
+    [HttpGet("{id:guid}/schemas/{schema}/routines/{routine}")]
+    public async Task<IActionResult> GetRoutine(Guid id, [FromQuery] string? kind, [FromQuery] string? identifier, CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(new GetRoutineCommand(id, PathName(3), PathName(1), kind ?? string.Empty, identifier), cancellationToken);
+        if (result.IsFailure)
+            return result.ToIActionResult();
+
+        return Ok(result.Value);
+    }
+
     /// <summary>RN-CAT-008: `{ tables, foreignKeys }` do esquema inteiro.</summary>
     [HttpGet("{id:guid}/schemas/{schema}/diagram")]
     public async Task<IActionResult> GetSchemaDiagram(Guid id, CancellationToken cancellationToken)
@@ -259,6 +275,17 @@ public sealed class UserDatabaseSessionsController(IMediator mediator) : Control
     public async Task<IActionResult> GetDatabaseProperties(Guid id, CancellationToken cancellationToken)
     {
         var result = await mediator.Send(new GetDatabasePropertiesCommand(id), cancellationToken);
+        if (result.IsFailure)
+            return result.ToIActionResult();
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>RN-REPL-001: os replicates do servidor do Informix; nos outros bancos, `SQL_EXECUTION_FAILED`.</summary>
+    [HttpGet("{id:guid}/replicates")]
+    public async Task<IActionResult> GetReplicates(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(new GetReplicatesCommand(id), cancellationToken);
         if (result.IsFailure)
             return result.ToIActionResult();
 
@@ -452,7 +479,8 @@ public sealed class UserDatabaseSessionsController(IMediator mediator) : Control
     /// nome com `encodeURIComponent`, e o valor de rota que o ASP.NET Core entrega já foi decodificado pelo Kestrel, menos o `%2F`: a barra
     /// do nome (`a%2Fb`) e o texto literal `%2F` dele (`a%252Fb`) chegam iguais (`a%2Fb`), e decodificar o valor de novo desfaria um nome
     /// com `%41` no meio. O alvo cru ainda distingue os dois. Conta-se a partir do fim do caminho, que é fixo (`.../schemas/{schema}/objects`
-    /// e `.../schemas/{schema}/tables/{table}/{rota}`, `.../schemas/{schema}/tables/{table}/values/check`, `.../schemas/{schema}/views/{view}/definition` e `.../schemas/{schema}/diagram`),
+    /// e `.../schemas/{schema}/tables/{table}/{rota}`, `.../schemas/{schema}/tables/{table}/values/check`, `.../schemas/{schema}/views/{view}/definition`,
+    /// `.../schemas/{schema}/routines/{routine}` e `.../schemas/{schema}/diagram`),
     /// para não depender do que vem antes dele.
     /// </summary>
     private string PathName(int segmentsFromEnd)

@@ -1,10 +1,10 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { databaseSessionKey, treeKey } from "./database-sessions.service";
 import { navKey, type NavPath } from "./navigator-model";
-import { structureKey } from "./table-structure.service";
-import { connectedConnectionIds, connectionOwnedFamilies, forgetMissingConnections, isConnected, isDatabaseTab, isSchemaTab, isTableTab, nextActiveTab, ownedByMissingConnection, pruneWorkbench, purgeDisconnectedCaches, type QueryTab } from "./workbench-model";
+import { replicatesKey, structureKey } from "./table-structure.service";
+import { connectedConnectionIds, connectionOwnedFamilies, forgetMissingConnections, isConnected, isDatabaseTab, isRoutineTab, isSameRoutine, isSchemaTab, isTableTab, nextActiveTab, ownedByMissingConnection, pruneWorkbench, purgeDisconnectedCaches, type QueryTab, type RoutineTarget } from "./workbench-model";
 
 function tab(id: string, connectionId: string): QueryTab {
   return { id, title: `consulta-${id}.sql`, connectionId, sessionId: `sessao-${id}`, sql: `select '${id}'` };
@@ -197,6 +197,34 @@ describe("isTableTab, isSchemaTab e isDatabaseTab", () => {
     expect([isTableTab(schemaTab), isSchemaTab(schemaTab), isDatabaseTab(schemaTab)]).toEqual([false, true, false]);
     expect([isTableTab(databaseTab), isSchemaTab(databaseTab), isDatabaseTab(databaseTab)]).toEqual([false, false, true]);
   });
+
+  it("a aba de uma rotina é só dela (RN-ROTINA-005)", () => {
+    const routineTab: QueryTab = { ...tab("r1", "c1"), routineTarget: { schema: "loja", name: "calcula", kind: "function", identifier: "16402", signature: "(integer)" } };
+
+    expect([isRoutineTab(routineTab), isTableTab(routineTab), isSchemaTab(routineTab), isDatabaseTab(routineTab)]).toEqual([true, false, false, false]);
+    expect([queryTab, tableTab, schemaTab, databaseTab].some(isRoutineTab)).toBe(false);
+    expect(isRoutineTab({ ...routineTab, connectionId: null })).toBe(false);
+  });
+});
+
+describe("isSameRoutine: a aba que já mostra a rotina (RN-ROTINA-005)", () => {
+  const routine: RoutineTarget = { schema: "loja", name: "calcula", kind: "function", identifier: "16402", signature: "(integer)" };
+
+  it("vale o esquema, o nome e o tipo: uma procedure e uma função podem ter o mesmo nome", () => {
+    expect(isSameRoutine(routine, { ...routine })).toBe(true);
+    for (const other of [{ schema: "rh" }, { name: "Calcula" }, { kind: "procedure" as const }]) expect(isSameRoutine(routine, { ...routine, ...other })).toBe(false);
+  });
+
+  it("entre sobrecargas vale a assinatura, e a rotina recriada, com outro identificador, continua a mesma", () => {
+    expect(isSameRoutine(routine, { ...routine, identifier: "16999" })).toBe(true);
+    expect(isSameRoutine(routine, { ...routine, identifier: "16403", signature: "(text)" })).toBe(false);
+  });
+
+  it("sem a assinatura dos dois lados, vale o identificador", () => {
+    expect(isSameRoutine({ ...routine, signature: null }, { ...routine, signature: null })).toBe(true);
+    expect(isSameRoutine({ ...routine, signature: null }, { ...routine, signature: null, identifier: "16403" })).toBe(false);
+    expect(isSameRoutine({ ...routine, identifier: null, signature: null }, { ...routine, identifier: null, signature: null })).toBe(true);
+  });
 });
 
 describe("purgeDisconnectedCaches e famílias de plugins ligadas à conexão", () => {
@@ -238,5 +266,28 @@ describe("purgeDisconnectedCaches e famílias de plugins ligadas à conexão", (
     expect(queryClient.getQueryData(inactiveEnrichKey)).toBeUndefined();
     expect(queryClient.getQueryData(inactiveInternalDescKey)).toBeUndefined();
     expect(queryClient.getQueryData(otherConnKey)).toEqual([{ name: "id" }]);
+  });
+
+  it("os replicates voltam ao começo, mesmo com o grupo da árvore ainda os observando, e nada é buscado antes de conectar de novo (RN-REPL-006)", () => {
+    const queryClient = new QueryClient();
+    const queryFn = vi.fn(() => Promise.resolve("novo"));
+    queryClient.setQueryData(replicatesKey("c1"), "velho");
+    queryClient.setQueryData(replicatesKey("c1", "filial"), "velho");
+    queryClient.setQueryData(replicatesKey("c2"), "de outra conexão");
+    const observed = { queryKey: replicatesKey("c1"), queryFn, staleTime: Infinity };
+    const observer = new QueryObserver(queryClient, observed);
+    const stop = observer.subscribe(() => {});
+
+    purgeDisconnectedCaches(queryClient, "c1");
+    observer.setOptions(observed);
+
+    expect([replicatesKey("c1"), replicatesKey("c1", "filial"), replicatesKey("c2")].map((queryKey) => queryClient.getQueryData(queryKey))).toEqual([undefined, undefined, "de outra conexão"]);
+    expect(queryFn).not.toHaveBeenCalled();
+    stop();
+
+    // Reaberto o grupo com a conexão de pé, a lista vem de novo.
+    const again = new QueryObserver(queryClient, observed).subscribe(() => {});
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    again();
   });
 });

@@ -62,7 +62,7 @@ export type SqlFlowDeps = {
   /** O alvo do resultado: o que a edição já pediu, quando ele serve (`sqlTargetOf`), ou o `edit-target` com `purpose: "sql"`. */
   target: (signal: AbortSignal) => Promise<TargetAnswer>;
   fullValues: (cells: readonly { row: SqlRow; column: number }[], signal: AbortSignal) => Promise<FullValuesAnswer>;
-  catalog: (table: SqlTable, signal: AbortSignal) => Promise<CatalogAnswer>;
+  catalog: (table: SqlTable, signal: AbortSignal, database?: string) => Promise<CatalogAnswer>;
   /** O resultado da grade ainda é o de quando o diálogo abriu (a execução que já rodava não trocou as linhas). */
   stillCurrent: () => boolean;
   /**
@@ -120,7 +120,7 @@ export async function runSqlFlow(request: SqlDialogRequest, deps: SqlFlowDeps, s
   if (item === "create") {
     show({ kind: "catalog" });
     const table = plan.table as SqlTable;
-    const catalog = await deps.catalog(table, signal);
+    const catalog = await deps.catalog(table, signal, plan.database);
     if (signal.aborted) return;
     if (catalog.kind === "failed") return show({ kind: "failed", title: dialogCopy.catalogFailed, message: catalog.message });
     const text = approximateDdl({ engine, schema: table.schema, name: table.name, kind: plan.kind === "table" ? "table" : "unknown", columns: catalog.columns, foreignKeys: catalog.foreignKeys, indexes: catalog.indexes });
@@ -161,8 +161,8 @@ export const sqlTextLimit = 1_048_576;
 /** Os bytes do texto em UTF-8 (o par substituto solto vale o U+FFFD que ele vira, três bytes). */
 export const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
 
-/** O nome da tabela como o cabeçalho do diálogo o escreve, sem aspas: `estoque.pedido`. */
-const shownTable = (table: SqlTable) => (table.schema === "" ? table.name : `${table.schema}.${table.name}`);
+/** O nome da tabela como o cabeçalho do diálogo o escreve, sem aspas: `estoque.pedido`, com o banco na frente quando ela é de outro (RN-EDIT-024). */
+const shownTable = (table: SqlTable) => `${table.database === undefined ? "" : `${table.database}:`}${table.schema === "" ? table.name : `${table.schema}.${table.name}`}`;
 
 /** As caixas de "Opções" que o item tem (RN-GRADE-018): o CREATE não tem nenhuma; "Excluir as colunas que o banco gera" é só do INSERT de uma tabela conhecida. */
 export type SqlOptionsShown = { qualified: boolean; compact: boolean; excludeGenerated: boolean };
@@ -196,7 +196,7 @@ const planOf = (phase: SqlDialogPhase): SqlPlan | null => (phase.kind === "rows"
 export function sqlDialogView(request: SqlDialogRequest, phase: SqlDialogPhase, options: SqlOptions): SqlDialogView {
   const { item } = request;
   const plan = planOf(phase);
-  const table = plan?.table ?? (request.records === null ? null : { schema: request.records.schema, name: request.records.name });
+  const table: SqlTable | null = plan?.table ?? (request.records === null ? null : { schema: request.records.schema, name: request.records.name });
   const unknownInsert = item === "insert" && plan !== null && plan.table === null;
   // As linhas do subtítulo: as do texto, quando as que faltavam chegaram (RN-GRADE-023); senão, as do pedido.
   const rowCount = phase.kind === "rows" ? phase.rows.length : request.rows.length;

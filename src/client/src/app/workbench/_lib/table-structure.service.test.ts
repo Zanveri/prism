@@ -12,7 +12,10 @@ import {
   invalidateStructure,
   referencedByQuery,
   refreshDatabase,
+  refreshRoutine,
   refreshSchema,
+  routineKey,
+  routineQuery,
   schemaDiagramKey,
   schemaDiagramQuery,
   schemaObjectsKey,
@@ -34,6 +37,7 @@ const fakes = vi.hoisted(() => ({
   getObjects: vi.fn(),
   getSchemas: vi.fn(),
   getDatabaseProperties: vi.fn(),
+  getRoutine: vi.fn(),
 }));
 
 vi.mock("./database-sessions.service", async (importOriginal) => {
@@ -56,6 +60,7 @@ vi.mock("./database-sessions.service", async (importOriginal) => {
     getObjects: fakes.getObjects,
     getSchemas: fakes.getSchemas,
     getDatabaseProperties: fakes.getDatabaseProperties,
+    getRoutine: fakes.getRoutine,
   };
 });
 
@@ -215,6 +220,41 @@ describe("as consultas de catálogo do Esquema e do Banco (RN-ESQUEMA-001..003 e
     expect(queryClient.getQueryState(databaseSchemasQuery(connection, queryClient, "alfa").queryKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(databasePropertiesQuery(connection, queryClient, "alfa").queryKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(databaseSchemasQuery(connection, queryClient).queryKey)?.isInvalidated).toBe(false);
+  });
+});
+
+describe("a consulta de uma rotina (RN-ROTINA-001 e 007)", () => {
+  const byInteger = { schema: "loja", name: "soma", kind: "function", identifier: "16402", signature: "(integer)" } as const;
+  const byText = { ...byInteger, identifier: "16403", signature: "(text)" } as const;
+
+  beforeEach(() => {
+    fakes.getRoutine.mockImplementation((_session: string, routine: { identifier: string }) => ok({ name: "soma", definition: `-- ${routine.identifier}` }));
+  });
+
+  it("vai pela sessão da árvore, no banco dela, e cada sobrecarga tem o seu cache", async () => {
+    const [first, second] = await Promise.all([
+      queryClient.fetchQuery(routineQuery(connection, byInteger, queryClient, true, "vendas")),
+      queryClient.fetchQuery(routineQuery(connection, byText, queryClient, true, "vendas")),
+    ]);
+
+    expect(fakes.openSession).toHaveBeenCalledExactlyOnceWith(connection, "vendas");
+    expect(fakes.getRoutine).toHaveBeenCalledWith("sessao-1", byInteger);
+    expect([first.definition, second.definition]).toEqual(["-- 16402", "-- 16403"]);
+  });
+
+  it("refreshRoutine refaz só ela; o Atualizar do esquema a refaz também", async () => {
+    await Promise.all([
+      queryClient.fetchQuery(routineQuery(connection, byInteger, queryClient)),
+      queryClient.fetchQuery(routineQuery(connection, byText, queryClient)),
+      queryClient.fetchQuery(schemaObjectsQuery(connection, "loja", "routines", queryClient)),
+    ]);
+    const stale = (key: readonly unknown[]) => queryClient.getQueryState(key)?.isInvalidated;
+
+    await refreshRoutine(queryClient, connection, byInteger);
+    expect([stale(routineKey(connection, byInteger)), stale(routineKey(connection, byText)), stale(schemaObjectsKey(connection, "loja", "routines"))]).toEqual([true, false, false]);
+
+    await refreshSchema(queryClient, connection, "loja");
+    expect(stale(routineKey(connection, byText))).toBe(true);
   });
 });
 

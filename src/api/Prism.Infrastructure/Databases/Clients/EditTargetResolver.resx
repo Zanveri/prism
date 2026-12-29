@@ -39,8 +39,20 @@
   <data name="ElsewhereReason" xml:space="preserve">
     <value>{0}, escrita sem esquema, leva agora a outra tabela na sessão</value>
   </data>
+  <data name="TemporaryReason" xml:space="preserve">
+    <value>{0} é uma tabela temporária da sessão</value>
+  </data>
+  <data name="NotInTheDatabaseReason" xml:space="preserve">
+    <value>{0} não foi achada no banco atual da sessão</value>
+  </data>
   <data name="NotATableReason" xml:space="preserve">
     <value>{0} não é uma tabela</value>
+  </data>
+  <data name="OtherDatabaseReason" xml:space="preserve">
+    <value>{0} foi escrita com o banco na frente: para editar, abra-a na conexão desse banco</value>
+  </data>
+  <data name="OnlyReason" xml:space="preserve">
+    <value>{0} foi lida com ONLY, sem as linhas das subtabelas: para editar, tire o ONLY</value>
   </data>
   <data name="AppearsManyTimesReason" xml:space="preserve">
     <value>{0} aparece mais de uma vez no comando</value>

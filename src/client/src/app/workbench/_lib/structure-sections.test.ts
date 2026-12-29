@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { breakableParts, entryMark, firstSection, orientationOf, structureSections } from "./structure-sections";
+import { breakableParts, entryMark, firstSection, orientationOf, structureSections, visibleStructureSections } from "./structure-sections";
 import type { LevelView } from "./table-structure";
 
 const failed: LevelView = { kind: "error", message: "permission denied", sessionLost: false };
@@ -70,5 +70,13 @@ describe("entryMark: o que a entrada da lista mostra à direita do nome", () => 
   it("a lista que falhou mostra a marca de aviso no lugar do número, mesmo com a lista de antes ainda na mão", () => {
     expect(entryMark(failed, 0)).toEqual({ kind: "failed" });
     expect(entryMark(failed, 16)).toEqual({ kind: "failed" });
+  });
+});
+
+describe("visibleStructureSections: as seções que só alguns bancos têm", () => {
+  it("Permissões (PostgreSQL) e Replicates (Informix, RN-REPL-008) entram antes do DDL, cada uma por si; sem elas, as quatro de sempre", () => {
+    expect(visibleStructureSections(false)).toEqual(structureSections);
+    expect(visibleStructureSections(true)).toEqual(["columns", "foreignKeys", "indexes", "permissions", "ddl"]);
+    expect(visibleStructureSections(false, true)).toEqual(["columns", "foreignKeys", "indexes", "replicates", "ddl"]);
   });
 });

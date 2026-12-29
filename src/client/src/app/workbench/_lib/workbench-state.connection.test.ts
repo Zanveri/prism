@@ -58,7 +58,7 @@ vi.mock("./use-query-runner", async (importOriginal) => ({ ...(await importOrigi
 
 import { liveEditors } from "./live-editors";
 import type { Script } from "./scripts.schema";
-import { forgetExcept } from "./tab-memory";
+import { forgetExcept, recall } from "./tab-memory";
 import { WorkbenchProvider, type useWorkbench } from "./workbench-state";
 
 type Value = ReturnType<typeof useWorkbench>;
@@ -107,6 +107,19 @@ describe("WorkbenchProvider.openQueryTab com nome: a aba de um arquivo .sql (RN-
 
     expect(value.tabs.map((tab) => tab.title)).toEqual(["a", "b"]);
     expect(value.activeTabId).toBe(value.tabs[1].id);
+  });
+});
+
+describe("WorkbenchProvider.openQueryTab com o código de uma rotina (RN-ROTINA-007)", () => {
+  it("nasce com o código todo selecionado, para o Ctrl+Enter não mandar só até o primeiro ';' do corpo; as outras abas nascem sem seleção", () => {
+    const code = "CREATE PROCEDURE baixa() BEGIN UPDATE pedido SET pago = 1; END;";
+    render().openQueryTab("c1", code, "vendas", undefined, true);
+    render().openQueryTab("c1", code);
+    const { tabs } = render();
+
+    expect(tabs[0]).toMatchObject({ connectionId: "c1", database: "vendas", sql: code });
+    // Começa pelo fim: o que fica à vista é o começo do código.
+    expect(tabs.map((tab) => recall(tab.id, "selection"))).toEqual([{ anchor: code.length, head: 0 }, undefined]);
   });
 });
 

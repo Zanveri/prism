@@ -35,6 +35,8 @@ describe("placeOf: o lugar que vale para a aba (RN-ABAS-011)", () => {
     expect(placeOf(query("a", "tab"))).toBe("tab");
     expect(placeOf(table("t"))).toBeNull();
     expect(placeOf({ ...table("t"), resultPlace: "tab" })).toBeNull();
+    // RN-ROTINA-005: a aba de uma rotina também não tem resultado.
+    expect(placeOf({ ...query("r", "tab"), routineTarget: { schema: "loja", name: "calcula", kind: "function", identifier: "16402", signature: "(integer)" } })).toBeNull();
   });
 
   it("'Numa janela' sem a janela do resultado vale o painel, sem deixar de ser o gravado; com ela, vale a janela", () => {

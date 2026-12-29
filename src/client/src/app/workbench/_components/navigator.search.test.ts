@@ -28,6 +28,7 @@ const rt = await vi.hoisted(async () => {
     setNodeOpen: vi.fn(),
     openQueryTab: vi.fn(),
     openTableTab: vi.fn(),
+    openRoutineTab: vi.fn(),
     disconnect: vi.fn(),
     checks: new Map<string, unknown>(),
     warnings: vi.fn(),
@@ -62,7 +63,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
 vi.mock("@/app/settings/_lib/use-preferences", () => ({ usePreferences: () => ({ preferences: { ui: { navigatorDensity: "comfortable" } } }) }));
 vi.mock("@/components/ui", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/components/ui")>()), useToast: () => ({ success() {}, warning: rt.warnings, error() {} }) }));
 vi.mock("../_lib/workbench-state", () => ({
-  useWorkbench: () => ({ tabs: rt.tabs, expanded: rt.expanded, setNodeOpen: rt.setNodeOpen, openQueryTab: rt.openQueryTab, openTableTab: rt.openTableTab, disconnect: rt.disconnect, disconnecting: null }),
+  useWorkbench: () => ({ tabs: rt.tabs, expanded: rt.expanded, setNodeOpen: rt.setNodeOpen, openQueryTab: rt.openQueryTab, openTableTab: rt.openTableTab, openRoutineTab: rt.openRoutineTab, disconnect: rt.disconnect, disconnecting: null }),
 }));
 vi.mock("../_lib/use-workbench-on-screen", () => ({ useWorkbenchOnScreen: () => true }));
 vi.mock("../_lib/use-connection-checks", () => ({ useConnectionChecksSnapshot: () => rt.checks }));
@@ -502,6 +503,15 @@ describe("o duplo clique, o Enter, o menu e o 'Gerar SELECT' numa tabela ou vis�
     const view = list().rows.find((row) => row.kind === "view" && row.key.includes('"c2"'))!;
     list().onKeyAction(view, { type: "openTable", view: "data" });
     expect(rt.openTableTab).toHaveBeenLastCalledWith("c2", { schema: "public", name: "v_cliente", view: "data" });
+  });
+
+  it("o Ver código, o Enter e o duplo clique numa rotina abrem a aba dela, na conexão e no banco da linha (RN-ROTINA-005)", () => {
+    const [routine] = objectNodes("c3", "public", "routines", [{ name: "soma", kind: "function", signature: "(integer)", identifier: "16402" }], "arquivo");
+
+    list().onKeyAction(routine, { type: "openRoutine" });
+
+    expect(rt.openRoutineTab).toHaveBeenCalledExactlyOnceWith("c3", { schema: "public", name: "soma", kind: "function", identifier: "16402", signature: "(integer)", database: "arquivo" });
+    expect(rt.openTableTab).not.toHaveBeenCalled();
   });
 
   it("abrir a tabela achada não muda os nós abertos: o foco da aba é com a regra das abas, e a árvore não se mexe", () => {

@@ -756,7 +756,7 @@ português; espanhol com "tú"):
   PostgreSQL o comentário de bloco aceita outro dentro dele e existe o bloco `$tag$`; no Db2 e no Informix o primeiro `*/`
   fecha o comentário e `$` é um caractere qualquer; no Informix `{ ... }` também é comentário. Sem o banco, vale o
   PostgreSQL.
-- **A linha em branco separa o comando do cursor** (RN-SQL-018, issue #7; `blankLineCuts` em `sql-statements.ts`, testes em
+- **A linha em branco separa o comando do cursor** (RN-SQL-018, issue #7; `itemCuts` em `sql-statements.ts`, testes em
   `sql-statements.blank-line.test.ts`). Com a preferência ligada (o padrão), sem seleção, a linha em branco (só espaços) também termina o
   comando, como o "Smart" do DBeaver. A regra é **"na dúvida, não separa"**: só a conexão que pede confirma o comando irreversível (RN-PROT-001), e
   separar onde não devia executa a metade de um comando (`DELETE FROM t`, a linha em branco e `WHERE id = 1`), enquanto não separar só faz o banco
@@ -775,7 +775,7 @@ português; espanhol com "tú"):
   branco depois de `purge: LOOP` mandaria sozinho o `DELETE` de dentro do laço. A coluna chamada `BEGIN` também para os cortes (na dúvida,
   não separa). **Palavra nova que começa comando**: só se nenhuma cláusula de outro comando pode começar com ela depois de um texto que
   parece completo (o `LOCK MODE ROW` do `CREATE TABLE` do Informix e o `DROP STORAGE` do `TRUNCATE` são os exemplos); na dúvida, peça a
-  palavra seguinte, como o `LOCK` faz. O corte é posicional: `blankLineCuts` devolve
+  palavra seguinte, como o `LOCK` faz. O corte é posicional: `itemCuts` devolve
   o começo da primeira linha em branco entre os dois comandos (e o da última, quando há comentário entre elas: o comentário separado do
   comando de baixo por uma linha em branco não vai com ele), e o `scan` fecha o comando de cima no `\n` antes dela, que é também o
   `boundary` do cursor; o `scan` marca esse comando com `cut`. **O cursor numa linha em branco** fora de um comando (`statementAt`) dá
@@ -924,7 +924,7 @@ português; espanhol com "tú"):
 - **A chave de um nó é o caminho dele em JSON** (`navKey`, `NavPath`): nome de esquema ou de tabela pode ter barra, aspas e
   espaço, e qualquer separador faria dois caminhos colidirem. Da chave sai o que buscar (`parseNavKey`), sem procurar o nó.
   As linhas de folha (coluna, índice, chave estrangeira, rotina, visão) usam o caminho do pai mais a posição, porque
-  sobrecarga de rotina repete o nome. `NavNode` tem, além do que o brief lista, `badge` (`PK`, `único`), `retryKey` (só na
+  sobrecarga de rotina repete o nome; o que a separa das outras, para a aba dela, vai em `NavNode.routine` (`routineTargetOf`). `NavNode` tem, além do que o brief lista, `badge` (`PK`, `único`), `retryKey` (só na
   linha de erro) e o tipo `loading` (a linha "Carregando…").
 - **A sessão da árvore é um `POST`**, então a consulta dela (`databaseSessionQuery`, chave `["database-session", id]`) nunca
   é invalidada nem refeita enquanto tem dado: refazer abriria uma segunda sessão e deixaria a primeira órfã na API. Ela tem
@@ -1971,6 +1971,25 @@ Seção 18 da especificação (RN-TABELA-001, RN-MENU-001 e RN-BUSCA-001). O que
   navegador vai ao campo (`handleShortcut`, no contêiner); Esc limpa o texto (com o campo vazio devolve o foco à lista); seta para
   baixo e Enter levam o foco à linha que o Tab alcança.
 
+## Os replicates do Informix (RN-REPL-001 a 008)
+
+Só para ver, e só no Informix: `supportsReplicates(engine)` (`_lib/replicates.ts`) é a única pergunta que as telas fazem, e nos outros bancos nenhuma delas muda.
+
+- **Uma consulta só, das três telas** (RN-REPL-006): `replicatesQuery` (`table-structure.service.ts`), na chave `replicatesKey(conexão, banco)`. A resposta é a do
+  servidor inteiro, e cada tela filtra o que mostra: `replicatesOfDatabase` (a árvore e "Deste banco") e `replicatesOfTable` (a Estrutura), as duas pelo nome do banco
+  como a sessão o diz (`databaseNameOf`). A chave é da família `table-structure`, e não de `tree`: "Desconectar" remove as consultas `tree`, e a vista aberta as refaria,
+  abrindo outra sessão. Por isso o `purgeDisconnectedCaches` leva a dos replicates de volta ao começo (`reset`), também com o grupo da árvore ainda a observá-la.
+- **Atualizar**: `refreshReplicates` (a árvore e a aba do banco) e `refreshStructure` (a Estrutura, só se alguém mostra os replicates) buscam de novo para as três e abrem outra
+  sessão se ela caiu; as duas devolvem `sessionReopened`, para o aviso.
+- **Na árvore** (`_lib/navigator-replicates.ts`): o grupo não é um nível de `treePrefixes`; os filhos saem da consulta acima (`replicateNodes`). O nó `notice` é a linha que diz por
+  que não há nada (`noticeOf`), e não se escolhe como um objeto. `attention` põe o sinal no replicate que não está ativo. A busca lê os já carregados por `cachedTree().replicates`.
+- **Na aba do banco** (`database-tab/replicates-view.tsx`): `databaseViewsOf(engine)` diz as vistas de cada banco, e `databaseViewOf` cai em Esquemas quando a aba pede uma que o banco
+  não tem. O escolhido mora no alvo da aba (`DatabaseTarget.replicate`), e por isso vai com ela para outra janela (`electron/window-messages.ts`).
+- **Na Estrutura** (`table-tab/replicates-section.tsx`): a seção entra por `visibleStructureSections(permissões, replicates)`, antes do DDL. O clique sobe por `onOpenReplicate` até
+  o `WorkbenchTabs`, que abre a aba do banco.
+- **Os códigos do banco** viram texto só em `_lib/replicates.ts`, com as frases de `_lib/replicates.copy.ts` (pt, en e es). O código que não está lá aparece como veio, e o nulo é
+  "O banco não informou": um campo novo segue a mesma regra. A semana do Informix começa na segunda-feira (1).
+
 ## Aba de uma tabela e área de resultado recolhível (`src/app/workbench`)
 
 Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
@@ -2045,11 +2064,12 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   (`kept ?? último comando`). A origem de cada coluna é o alvo `purpose: "sql"` (`edits.sqlTarget()`, o `sqlTarget(undefined, true)` do gancho: **sem** `notice`, sem a faixa "Conferindo…" e **sem aviso** se
   falha ou é recusado, também o erro fora das recusas, como o cofre fechado ou a API sem resposta, pelo `silent` do `throughMutationCache`; os valores seguem como texto), perguntado quando o resultado chega com linhas, à vista (`resultShown`, a janela do resultado vale sem
   `onScreen`) e com a aba conectada (`tab.sessionId`; sem sessão, nenhum valor é link: `shownResultLinks`). **Um pedido por comando**: `sqlTargetKey`
-  (`_lib/sql-target-key.ts`: conexão, banco, texto do comando com o filtro do resultado e as colunas, nome e tipo, na ordem) é a segunda chave da resposta em
+  (`_lib/sql-target-key.ts`: conexão, banco, texto do comando com o filtro do resultado, as colunas, nome e tipo, na ordem, e o `tablesRead` da página) é a segunda chave da resposta em
   `useRecordEdits` (a primeira é o `resultId`), e `knownSqlTarget()` cai nela; assim a atualização automática (1 s), o F5 e o "Carregar mais" não acrescentam pedido
   nenhum, a pergunta em andamento vale para o resultado novo do mesmo comando, e o "Gerar SQL" e o "Copiar como" reaproveitam o mesmo alvo (e ele a eles). A
   resposta que falhou não fica guardada. O mapeamento é puro (`resultLinks`, `sourceTables`, em `foreign-key-links.ts`): cada coluna do alvo (`table`, índice
-  em `tables`, e `baseColumn`) vale se a tabela é `kind: "table"` (a visão, o sinônimo, a `elsewhere` e a coluna calculada ou sem `baseColumn` não são link) e
+  em `tables`, e `baseColumn`) vale se a tabela é `kind: "table"` (a visão, o sinônimo, a `elsewhere` e a coluna calculada ou sem `baseColumn` não são link) do
+  banco da sessão (a que traz `database`, RN-EDIT-024, fica de fora: o catálogo das chaves responderia pela de mesmo nome da sessão) e
   se a coluna base está numa chave estrangeira DELA, pela regra de sempre (`linkOfColumn`); compara-se a coluna base, e não o nome que o resultado mostra,
   então o apelido e a junção funcionam. As chaves de cada tabela de origem vêm de `foreignKeysQuery` por `useQueries` (o cache dos Registros, da Estrutura e do
   Diagrama), só com o resultado à vista, e com `meta: { silent: true }` posto no gancho (e não em `foreignKeysQuery`, que a Estrutura e os Registros mostram no
@@ -2079,7 +2099,8 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   Diagrama.
 - **A lista lateral da Estrutura** (RN-TABELA-009; o dono reprovou os cartões lado a lado, cada um com barra horizontal própria, que cortavam "Referência" e
   "Colunas", e pediu a lista do DBeaver): uma lista de seções à esquerda e **só a escolhida** à direita. `StructureSections` (só de propriedades) monta a lista
-  (`structure-nav.tsx`) e o painel. As seções são o array `structureSections` (`_lib/structure-sections.ts`: Colunas, Chaves estrangeiras, Índices e DDL), e
+  (`structure-nav.tsx`) e o painel. As seções são o array `structureSections` (`_lib/structure-sections.ts`: Colunas, Chaves estrangeiras, Índices e DDL; Permissões e, no
+  Informix, Replicates só entram por `visibleStructureSections`), e
   **seção nova (a "Referenciada por" e as restrições de conferência, RN-CAT-004 e 005) entra aí**, com o nome e o título em `workbench.copy.ts` e o corpo no `switch` de
   `StructureSections` (os `Record<StructureSection, …>` fazem o TypeScript cobrar), sem redesenhar a lista.
   - **A lista** é um `tablist` com `tab`, foco itinerante (só a escolhida entra no Tab) e a seta que escolhe também leva o foco; o painel é o `tabpanel` rotulado pela
@@ -2125,6 +2146,9 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   Informix o nome da restrição vem depois da definição.
   A coluna que o banco numera ou calcula sai na forma dele (`generatedPart`, RN-CAT-007), nunca como `DEFAULT`; a que não se sabe escrever
   sai só com o tipo e entra na linha de comentário `generatedLine`. O nome no comentário perde a quebra de linha, que acabaria o comentário.
+  No Informix, o índice de uma coluna que não está na lista (as ocultas da replicação, RN-EDIT-025) não vira comando; no modo Construir, o
+  `tableFromCatalog` (`build/_lib/catalog-import.ts`) o deixa fora do modelo e do `origin`. A coluna com `hidden` (Db2, MySQL, MariaDB, Oracle, SQL Server
+  e ClickHouse) é uma coluna comum na Estrutura, com "Oculta: o SELECT * não a traz" embaixo do tipo.
   Uma visão não tem DDL aproximado: a seção mostra o código do banco (RN-CAT-011, `viewDefinitionQuery`, nível `definition` da família da
   Estrutura), no `SqlViewer`. A consulta só liga com a seção DDL à vista e o tipo diferente de `table`. Por estar desligada fora da seção, o
   `refetchQueries` não a alcança: o `refreshStructure` a marca como velha antes (`refetchType: "none"`), e a seção a pede ao aparecer. O
@@ -2341,6 +2365,25 @@ Seção 18 (RN-TABELA-001 a 004 e RN-PAINEL-001).
   --noSandbox -- --user-data-dir=<descartável>` (o `--` leva o argumento ao Electron, e a pasta de dados fica fora da sua); a conexão de teste
   pode ser criada pela própria página, com `window.prism.getApiConfig()` e um `POST api/user/connections`, e um `location.reload()` a mostra no navegador.
 
+## Aba de uma rotina (RN-ROTINA-005 a 007)
+
+O código e os parâmetros de uma procedure, função ou package. É uma aba da faixa com `routineTarget` (`isRoutineTab`), no molde das do esquema e do banco: tem conexão, mas
+nem editor, nem resultado, nem troca de conexão ou de banco, e não vai ao cofre (`isPersistableTab`). Vai para outra janela com o alvo dela (`tab-transfer.ts`).
+
+- **Abre** (`openRoutineTab`) pelo duplo clique e pelo Enter na linha da árvore, por "Ver código" no menu dela e pelo nome na lista de Rotinas da aba do esquema. **A mesma
+  rotina é a mesma aba** (`isSameRoutine`): vale a assinatura entre sobrecargas, e o identificador só sem ela. A rotina criada de novo muda de identificador: abrir de novo traz a
+  aba à frente e troca o identificador dela.
+- **A consulta** é a `routineQuery` (`table-structure.service.ts`), com a chave dentro da do esquema: o "Atualizar" do esquema a alcança, e o da aba (`refreshRoutine`, também o F5) refaz
+  só ela. A sessão caída é reaberta como na Estrutura.
+- **A tela** (`_components/routine-tab/`): `routine-tab.tsx` tem o cabeçalho, a tabela de parâmetros (a coluna "Padrão" só aparece quando algum o tem) e a frase no lugar do código
+  (`definitionMissing`) ou acima dele (`definitionNote`); `routine-code.tsx` é o editor. A assinatura de agora diferente da do alvo da aba vira o aviso `signatureChanged`.
+- **O editor do código** é um CodeMirror só de leitura com o `viewerExtensions` (`_lib/sql-viewer-extensions.ts`), o mesmo do `SqlViewer`, mais o número das linhas e a busca do editor de
+  consulta: a `SqlEditorFindBar` com `readOnly`, que tira a parte de substituir. O Ctrl+F e o F3 valem no painel inteiro, e não só com o foco no texto (`RoutineCodeHandle`). O texto novo troca
+  só o documento, sem recriar o editor.
+- **O realce** é o do banco (`routineDialectOf`). No PostgreSQL, com o corpo em SQL ou PL/pgSQL, o dialeto perde o texto entre `$$`: com ele, o corpo inteiro sairia pintado de uma cor só.
+- **Conferido no app** (Electron sob Xvfb, PostgreSQL 18): abrir pelos três caminhos, sobrecargas em abas separadas, a busca, o texto que não muda ao digitar nem ao colar, "Abrir numa aba de
+  consulta" sem executar, reconectar, a rotina apagada, o aviso da assinatura que mudou e a janela estreita.
+
 ## A seleção da grade, o copiar e o menu (seção 37: RN-GRADE-001 a 004, 014 e 015, RN-EDIT-004 e 013 a 016)
 
 A seção 37 da especificação manda; o que segue diz onde ficam as peças e **o contrato que as frentes do "Copiar avançado" e do "Gerar SQL" usam**. Vale nas
@@ -2423,7 +2466,7 @@ desenha e avisa.
     `moved()` (o resultado já não é o da seleção), `copying(controller)` (a faixa "Copiando…" passado meio segundo, com o "Cancelar" dela abortando a cópia;
     devolve quem a tira), `ensureTarget()` (o `edit-target` da edição) e o alvo do "Gerar SQL" e do "Copiar como" (abaixo).
   - **O alvo do "Gerar SQL" e do "Copiar como"** (RN-GRADE-020 e RN-EDIT-010): `sqlTarget(notice?)` é o `edit-target` com `purpose: "sql"`, o MESMO para os
-    dois, perguntado uma vez por resultado e uma vez por comando e colunas (`sqlTargetKey`; os 32 mais recentes de cada ficam, um por aba de resultado do script) e na sessão em que o resultado foi lido; `notice` vai à
+    dois, perguntado uma vez por resultado e uma vez por comando e colunas (`sqlTargetKey`, com o `tablesRead` da página: depois de um `USE` ou de um `SET SCHEMA` o mesmo comando, que lê outra tabela, pergunta de novo; os 32 mais recentes de cada ficam, um por aba de resultado do script) e na sessão em que o resultado foi lido; `notice` vai à
     faixa enquanto a API responde ("Conferindo a tabela deste resultado…", do "Copiar como"; o diálogo do "Gerar SQL" diz a dele). `knownSqlTarget()` é o que
     já se sabe sem perguntar (habilitar não custa consulta): o alvo da edição, quando ele traz o `kind` e o `keyColumns` (`sqlTargetOf`); o motivo da página,
     quando ela já disse que o resultado inteiro é só leitura (a união, o `DISTINCT`, o filtro embrulhado), como `notEditable`, menos na conexão somente leitura
@@ -2788,9 +2831,10 @@ guardadas se editam").
   o menu de desenvolvimento não tem mnemônico X, e o app empacotado do Windows e do Linux não tem menu. O botão escreve o atalho da plataforma
   (`aria-keyshortcuts`). Segurar as teclas repete o evento (`event.repeat`): a repetição só é consumida, e o script começa uma vez, no primeiro (com a
   pergunta de erro à espera o executor não está ocupado, e a repetição a responderia e começaria outro).
-- **A divisão é o leitor do Ctrl+Enter** (`scan`), com uma peça a mais: os `;` que estão no corpo de um bloco não separam (`innerSemicolons`, com o
-  mesmo `dialect.body()` do `statementCount`, recomeçado no `;` que fecha e em cada corte da linha em branco; o corpo que chega aberto ao fim prende os
-  `;`, menos com o `extra` do Informix, a rotina sem `END PROCEDURE`, em que todo `;` separa). O `splitStatements` e o `statementAt` seguem separando
+- **A divisão é o leitor do Ctrl+Enter** (`scan`), com uma peça a mais: os `;` que estão no corpo de um bloco não separam (`blockSemicolons`, com o
+  mesmo `dialect.body()` do `statementCount`, recomeçado no `;` que fecha e em cada corte da linha em branco; o corpo que chega ao fim sem se fechar,
+  `unfinished`, devolve os `;` dele, e todos separam: nada do que vem depois passa por corpo). Os corpos de cada banco estão em `sql-routine-body.ts`, o par de
+  `SqlRoutineBody.cs` da API, e os dois leem `src/test-fixtures/statements/routines.json`. O `splitStatements` e o `statementAt` seguem separando
   em todo `;`, como antes. A garantia que o teste confere em textos dos três bancos: cada pedaço conta 1 no `statementCount` (a conta da API, que
   repete a conferência e recusaria o pedaço com `MULTIPLE_STATEMENTS_NOT_SUPPORTED`), e o número de pedaços é a conta do texto inteiro. No script a
   linha em branco divide também a seleção (no Ctrl+Enter a seleção vai inteira). No Db2 o bloco vai até o fim do texto, como na conta.
@@ -3456,7 +3500,9 @@ avisos) é `use-copy-as.ts` (ver "A ligação", no fim desta seção), nos Regis
     grade com os valores que ela mostra, o número da grade (nulo na linha nova ainda não salva), as cortadas e as "gerado pelo banco". O que a origem diz
     além das linhas é `copyOriginOf`: o nome da tabela nos Registros, sem o esquema, e `resultado` no resultado (RN-EXPORT-006); a tabela de destino, a dos
     Registros ou a do alvo de uma tabela só (`singleTableOf`: o `tables` com um item que não é `elsewhere`, qualquer que seja o `kind`, e não o
-    `rowOperations`, RN-GRADE-020); e as colunas que o banco calcula, as que esse alvo diz da tabela.
+    `rowOperations`, RN-GRADE-020); e as colunas que o banco calcula, as que esse alvo diz da tabela. O banco da tabela de outro (`table.database`,
+    RN-EDIT-024) vai ao `to-sql.ts` pelo `DocumentContext.database`, só enquanto o destino das opções for a tabela da origem (`databaseOf`, em `copy-as.ts`):
+    a que a pessoa escreveu no lugar é outra. O DbUnit não o leva.
   - **O alvo**: o "Copiar como SQL", o "Copiar como DbUnit" do resultado e o "Copiar avançado…" usam o que a tela já sabe (`knownSqlTarget`), e, sem ele e
     com a aba livre, perguntam o alvo do "Gerar SQL" (`sqlTarget`, o mesmo, uma vez) com "Conferindo a tabela deste resultado…" na faixa; com a aba ocupada,
     não perguntam, e a tabela fica como não conhecida. Sem tabela, o SQL e o DbUnit abrem o "Copiar avançado…" no formato, com o foco no campo da tabela, e a
@@ -3622,7 +3668,10 @@ não o `CREATE` das colunas do resultado, que a especificação deixou para depo
     colunas da tabela que estão no resultado; a condição é a chave LIDA (`read`), e os valores, os da grade (`values`); a chave com pendência entra no `SET`
     do UPDATE. O `IN` da chave composta é a lista de linhas no PostgreSQL e o `OR` de `AND`s no Db2 e no Informix (e sem chave nos três). Sem chave, a
     condição deixa de fora os tipos que o banco não compara com `=` (`comparable`: o tipo sem o tamanho e sem o `[]`). A linha que fica de fora vai para o
-    comentário do motivo, no fim (`rowList` faz as faixas). `valueLiteral` é o literal da exportação em SQL: `scriptLiteral` e `binaryLiteral`.
+    comentário do motivo, no fim (`rowList` faz as faixas). A tabela de outro banco do Informix traz `database` (`SqlTable`, RN-EDIT-024), já escrito pela
+    API, e `tableName` o põe na frente com e sem "Nomes completos"; o CREATE dela não vale (`reasons.otherDatabase`), porque a Estrutura é a do banco da
+    sessão. O sinônimo (`kind: "other"`) vem com o `baseColumn` e o `keyColumns` da tabela por trás dele, e gera os cinco comandos com o nome dele (RN-EDIT-026).
+    `valueLiteral` é o literal da exportação em SQL: `scriptLiteral` e `binaryLiteral`.
   - `sql-plan.ts`: o plano a partir do alvo pedido com `purpose: "sql"` (`sqlPlanOf`: "de uma tabela só" é o `tables` com um item que não é `elsewhere`, e a
     chave está inteira quando cada nome do `keyColumns` é o `baseColumn` de uma coluna do resultado daquela tabela; o `key` e o `rowOperations` não decidem),
     `planRefusal` (o motivo do item que o plano não permite, já como frase), `sqlMenuStates` (o motivo de cada um dos seis itens no submenu, também antes do
@@ -3649,7 +3698,7 @@ não o `CREATE` das colunas do resultado, que a especificação deixou para depo
   gera embaixo do título e a linha da conexão (`connection`: quem liga passa o `ExportConnection` do assistente da exportação, com o ambiente e o cadeado), as
   "Opções" pelo `CheckboxRow` da exportação, os campos "Esquema" e "Tabela" com o motivo de recusa no campo, os avisos no tom de atenção e o lugar do SQL; no
   rodapé, "Fechar" à esquerda, e "Abrir numa aba de consulta" e "Copiar" (o principal), desabilitados até o texto ficar pronto. O texto fica no
-  `SqlViewer` (`sql-viewer.tsx`): um CodeMirror só de leitura (`EditorState.readOnly`, focável, com seleção e Ctrl+C), com o realce do banco, a fonte do
+  `SqlViewer` (`sql-viewer.tsx`): um CodeMirror só de leitura (`viewerExtensions`, o mesmo da aba de uma rotina; focável, com seleção e Ctrl+C), com o realce do banco, a fonte do
   editor e as linhas quebradas na largura (`EditorView.lineWrapping`); o foco começa nele, menos no INSERT da tabela não conhecida, em que ele apareceria no
   meio da digitação do nome. O documento troca a cada opção sem recriar o editor. O bloqueio por inatividade fecha o diálogo pelo Esc (`closeOpenPortals`).
 - **O alvo na tela** (`record-edits.schema.ts` e `record-edits.service.ts`, RN-GRADE-020): `sqlTargetSchema` (cada tabela com `kind`, o que a tela não conhece

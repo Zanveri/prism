@@ -18,7 +18,7 @@ export type RecordsMemory = { draft: string; query: RecordsQuery };
 /** RN-EDIT-004: as pendências dos Registros e o resultado a que elas pertencem; trocar de vista e voltar não as perde. */
 export type EditsMemory = { resultId: string; edits: PendingEdits; history?: EditHistory };
 
-/** RN-ABAS-002: a seleção do editor com que a aba chegou de outra janela; o editor a lê uma vez, ao nascer. */
+/** RN-ABAS-002 e RN-ROTINA-007: a seleção do editor com que a aba chegou de outra janela, ou nasceu com o código de uma rotina; o editor a lê ao nascer. */
 export type SelectionMemory = { anchor: number; head: number };
 
 type Slots = { layout: PaneLayout; diagram: DiagramMemory; records: RecordsMemory; structure: StructureSection; grid: ColumnSizing; gridOrder: ColumnOrdering; edits: EditsMemory; selection: SelectionMemory };

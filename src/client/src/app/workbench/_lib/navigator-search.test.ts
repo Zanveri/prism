@@ -422,7 +422,7 @@ describe("cachedTree (o que a busca lê do cache, com identidade estável para o
   const session = { id: "s1", database: "mes" };
 
   it("sem nada no cache, nada a buscar", () => {
-    expect(cachedTree(new QueryClient())).toEqual({ cached: [], indexes: [] });
+    expect(cachedTree(new QueryClient())).toEqual({ cached: [], indexes: [], replicates: [] });
   });
 
   it("devolve os níveis respondidos, e mais nada do cache (nem as sessões: o banco vem da lista dos bancos)", () => {
@@ -431,7 +431,7 @@ describe("cachedTree (o que a busca lê do cache, com identidade estável para o
     client.setQueryData(["tree", "c1", "schemas"], schemas);
     client.setQueryData(["connections"], [{ id: "c1" }]);
 
-    expect(cachedTree(client)).toEqual({ cached: [{ key: ["tree", "c1", "schemas"], nodes: schemas }], indexes: [] });
+    expect(cachedTree(client)).toEqual({ cached: [{ key: ["tree", "c1", "schemas"], nodes: schemas }], indexes: [], replicates: [] });
   });
 
   it("a consulta sem dado (ainda a caminho, ou que falhou) não entra", () => {
@@ -440,7 +440,7 @@ describe("cachedTree (o que a busca lê do cache, com identidade estável para o
     client.getQueryCache().build(client, { queryKey: ["database-session", "c1"] });
     client.getQueryCache().build(client, { queryKey: objectNamesKey("c1") });
 
-    expect(cachedTree(client)).toEqual({ cached: [], indexes: [] });
+    expect(cachedTree(client)).toEqual({ cached: [], indexes: [], replicates: [] });
   });
 
   it("é o MESMO objeto enquanto nada do que a busca lê mudou: é isso que deixa o useMemo do navegador valer", () => {
@@ -470,7 +470,7 @@ describe("cachedTree (o que a busca lê do cache, com identidade estável para o
     expect(added).not.toBe(updated);
 
     client.removeQueries({ queryKey: ["tree", "c1"] });
-    expect(cachedTree(client)).toEqual({ cached: [], indexes: [] });
+    expect(cachedTree(client)).toEqual({ cached: [], indexes: [], replicates: [] });
   });
 
   it("cada cliente tem o seu: dois cofres, ou o mesmo depois de a API reiniciar, não se misturam", () => {
@@ -478,7 +478,7 @@ describe("cachedTree (o que a busca lê do cache, com identidade estável para o
     const other = new QueryClient();
     one.setQueryData(["tree", "c1", "schemas"], schemas);
 
-    expect(cachedTree(other)).toEqual({ cached: [], indexes: [] });
+    expect(cachedTree(other)).toEqual({ cached: [], indexes: [], replicates: [] });
     expect(cachedTree(one).cached).toHaveLength(1);
   });
 });

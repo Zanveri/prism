@@ -98,6 +98,9 @@ internal static class DatabaseSessionErrors
             EDatabaseFailure.ValuesInvalid => ApiErrorDto.CreateUnprocessableEntityOnField(Texts.Get("ValuesInvalidTitle"), "VALUES_INVALID", failure.Field ?? "column", failure.Message),
             EDatabaseFailure.ValuesTableNotFound => ApiErrorDto.CreateNotFound(Texts.Get("ValuesTableNotFoundTitle"), "VALUES_TABLE_NOT_FOUND", failure.Message),
 
+            // RN-ROTINA-002: a rotina que não está mais no catálogo, ou a de nome repetido sem o identificador que escolhe uma.
+            EDatabaseFailure.RoutineNotFound => ApiErrorDto.CreateNotFound(Texts.Get("RoutineNotFoundTitle"), "ROUTINE_NOT_FOUND", failure.Message),
+
             // RN-PROT-002: nada foi ao banco, e o resultado anterior continua (sem `executed`).
             EDatabaseFailure.ConnectionReadOnly => ApiErrorDto.CreateUnprocessableEntity(Texts.Get("ConnectionReadOnlyTitle"), "CONNECTION_READ_ONLY", failure.Message),
 

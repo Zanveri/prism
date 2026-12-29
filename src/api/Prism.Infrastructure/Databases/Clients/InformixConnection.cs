@@ -1,5 +1,6 @@
 #if PRISM_IBM_DRIVER
 using IBM.Data.Db2;
+using Prism.Infrastructure.Databases.Clients.Routines;
 using Prism.Infrastructure.Databases.Models;
 using System.Data.Common;
 using System.Text;
@@ -80,7 +81,21 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     private const string TableTypes = "'T', 'E'";
     private const string ViewTypes = "'V'";
     private const string SequenceTypes = "'Q'";
-    private const string RoutineModes = "'D', 'O', 'P', 'R', 'T'";
+    internal const string RoutineModes = "'D', 'O', 'P', 'R', 'T'";
+
+    /// <summary>
+    /// RN-REPL-001: os replicates que o Informix cria para si começam por `_ifx_`. Com `SUBSTR` porque, num banco em outra localidade que não a do
+    /// `sysmaster` (UTF-8), ele recusa `LIKE` e `MATCHES` sobre o `LVARCHAR` dessas visões.
+    /// </summary>
+    private static string IsNotInternal(string name)
+        => $"SUBSTR({name}, 1, 5) <> '_ifx_'";
+
+    /// <summary>
+    /// RN-REPL-003: o `SELECT` de um participante, em pedaços. O catálogo o guarda em até 30.000 bytes, no dobro do tamanho dele: trinta pedaços
+    /// de mil caracteres o cobrem com folga.
+    /// </summary>
+    private const int SelectPieceCharacters = 1_000;
+    private const int SelectPieces = 30;
 
     protected override ESqlDialect Dialect => ESqlDialect.Informix;
 
@@ -135,19 +150,38 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     /// RN-CAT-001. O Informix não tem identidade nem coluna calculada: o que ele preenche sozinho é o `SERIAL`, o `SERIAL8` e o
     /// `BIGSERIAL`, "por padrão". O padrão é o de `sysdefaults` (<see cref="DefaultValue"/>).
     /// </summary>
-    protected override string ColumnsSql => $@"SELECT syscolumns.colname AS column_name,
-                                                      {ColumnType} AS column_type,
-                                                      CASE WHEN BITAND(syscolumns.coltype, 256) = 256 THEN 0 ELSE 1 END AS is_nullable,
-                                                      {IsPrimaryKey} AS is_primary_key,
-                                                      syscolumns.colno AS column_position,
-                                                      {DefaultValue} AS default_value,
-                                                      CASE WHEN MOD(syscolumns.coltype, 256) IN (6, 18, 53) THEN '{ColumnGeneration.ByDefault}' END AS generated
-                                                 FROM systables
-                                                 JOIN syscolumns ON syscolumns.tabid = systables.tabid
-                                                 LEFT JOIN sysdefaults ON sysdefaults.tabid = syscolumns.tabid AND sysdefaults.colno = syscolumns.colno AND sysdefaults.class = 'T'
-                                                WHERE systables.owner = ?
-                                                  AND systables.tabname = ?
-                                                ORDER BY syscolumns.colno";
+    protected override string ColumnsSql => ColumnsSqlIn(database: null);
+
+    private static string ColumnsSqlIn(EditDatabaseName? database)
+        => $@"SELECT syscolumns.colname AS column_name,
+                     {ColumnType(database)} AS column_type,
+                     CASE WHEN BITAND(syscolumns.coltype, 256) = 256 THEN 0 ELSE 1 END AS is_nullable,
+                     {IsPrimaryKey(database)} AS is_primary_key,
+                     syscolumns.colno AS column_position,
+                     {DefaultValue} AS default_value,
+                     CASE WHEN MOD(syscolumns.coltype, 256) IN (6, 18, 53) THEN '{ColumnGeneration.ByDefault}' END AS generated
+                FROM {In(database, "systables")}
+                JOIN {In(database, "syscolumns")} ON syscolumns.tabid = systables.tabid
+                LEFT JOIN {In(database, "sysdefaults")} ON sysdefaults.tabid = syscolumns.tabid AND sysdefaults.colno = syscolumns.colno AND sysdefaults.class = 'T'
+               WHERE systables.owner = ?
+                 AND systables.tabname = ?
+                 AND {IsShown("syscolumns")}
+               ORDER BY syscolumns.colno";
+
+    /// <summary>
+    /// RN-EDIT-024: uma tabela do catálogo do banco da sessão (nulo) ou do que veio escrito na frente da tabela do usuário. O nome do banco não pode ser
+    /// parâmetro: ele entra só como <see cref="EditDatabaseName.Written"/> o escreve. Com o banco na frente, o Informix só reconhece a tabela pelo nome dela
+    /// nas junções quando ela tem o apelido, e o dono vai entre aspas porque um banco ANSI passaria o nome sem aspas às maiúsculas.
+    /// </summary>
+    private static string In(EditDatabaseName? database, string table, string? alias = null)
+        => database is null ? alias is null ? table : $"{table} AS {alias}" : $@"{database.Written}:""informix"".{table} AS {alias ?? table}";
+
+    /// <summary>
+    /// RN-EDIT-025: a coluna sai no `SELECT *`. O bit 1 de `colattr` é a oculta que o próprio Informix acrescenta (`WITH REPLCHECK`, `WITH ERKEY`, `WITH
+    /// VERCOLS`), que também não se escreve num `CREATE TABLE`: nenhuma leitura de colunas a traz. Num banco migrado de uma versão antiga `colattr` é nulo.
+    /// </summary>
+    private static string IsShown(string columns)
+        => $"BITAND(NVL({columns}.colattr, 0), 1) = 0";
 
     /// <summary>
     /// O índice que o Informix cria para uma chave tem nome gerado, que começa por um espaço (` 101_4`): sai como o banco o guarda.
@@ -168,9 +202,11 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                                                   AND systables.tabname = ?
                                                 ORDER BY sysindexes.idxname, slots.slot";
 
+    protected override string PlaceSql => "SELECT DBINFO('dbname'), USER FROM systables WHERE tabid = 1";
+
     /// <summary>
     /// RN-EDIT-003 e 012: a tabela sem dono é a que o banco resolveria, a do usuário da sessão antes das outras (num banco que não é ANSI
-    /// o nome é único no banco inteiro). `T` é tabela e `V` visão; o sinônimo (`S`, `P`) não é uma tabela. O banco sem log de transação
+    /// o nome é único no banco inteiro, menos o do sinônimo privado, <see cref="OwnerCondition"/>). `T` é tabela e `V` visão; o sinônimo (`S`, `P`) não é uma tabela. O banco sem log de transação
     /// (`is_logging` zero no `sysmaster`) grava uma alteração por vez.
     /// </summary>
     protected override (string Sql, IReadOnlyList<object> Parameters) EditRelationQuery(EditTableName table)
@@ -179,28 +215,95 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                       CASE systables.tabtype WHEN 'T' THEN 'table' WHEN 'V' THEN 'view' ELSE 'other' END,
                       systables.tabid,
                       (SELECT CASE WHEN is_logging = 0 THEN 1 ELSE 0 END FROM sysmaster:sysdatabases WHERE name = DBINFO('dbname')),
-                      CASE WHEN systables.owner = USER THEN 0 ELSE 1 END AS preference
-                 FROM systables
-                WHERE systables.tabname = ?{(table.Schema is null ? string.Empty : " AND systables.owner = ?")}
-                ORDER BY 6", table.Schema is null ? [table.Name] : [table.Name, table.Schema]);
+                      CASE WHEN systables.owner = {UserOf(table)} THEN 0 ELSE 1 END AS preference
+                 FROM {In(table.Database, "systables")}
+                WHERE systables.tabname = ?{OwnerCondition(table)}
+                ORDER BY 6", ParametersOf(table));
 
-    /// <summary>RN-EDIT-002: os índices únicos (`U`), que são também os da chave primária (a restrição `P`) e das restrições únicas, com as colunas na ordem do índice.</summary>
-    protected override string EditKeysSql => $@"SELECT sysindexes.idxname,
-                                                      CASE WHEN EXISTS (SELECT 1
-                                                                          FROM sysconstraints
-                                                                         WHERE sysconstraints.tabid = sysindexes.tabid
-                                                                           AND sysconstraints.idxname = sysindexes.idxname
-                                                                           AND sysconstraints.constrtype = 'P') THEN 1 ELSE 0 END AS is_primary,
-                                                      syscolumns.colname,
-                                                      slots.slot
-                                                 FROM systables
-                                                 JOIN sysindexes ON sysindexes.tabid = systables.tabid
-                                                 JOIN ({Positions}) AS slots ON slots.slot <= 16
-                                                 JOIN syscolumns ON syscolumns.tabid = sysindexes.tabid AND syscolumns.colno = ABS({Part("sysindexes")})
-                                                WHERE systables.owner = ?
-                                                  AND systables.tabname = ?
-                                                  AND sysindexes.idxtype = 'U'
-                                                ORDER BY 2 DESC, 1, 4";
+    /// <summary>
+    /// RN-EDIT-026: `syssyntable` guarda o número da tabela (`btabid`) quando ela é do mesmo banco, e o servidor, o banco, o dono e o nome quando é de fora;
+    /// o servidor fica vazio quando é o mesmo.
+    /// </summary>
+    protected override (string Sql, IReadOnlyList<object> Parameters)? SynonymQuery(EditTableName table)
+        => ($@"SELECT FIRST 1 TRIM(systables.owner),
+                      TRIM(systables.tabname),
+                      TRIM(NVL(base_table.owner, syssyntable.owner)),
+                      TRIM(NVL(base_table.tabname, syssyntable.tabname)),
+                      TRIM(syssyntable.dbname),
+                      TRIM(syssyntable.servername),
+                      CASE WHEN systables.owner = {UserOf(table)} THEN 0 ELSE 1 END AS preference
+                 FROM {In(table.Database, "systables")}
+                 JOIN {In(table.Database, "syssyntable")} ON syssyntable.tabid = systables.tabid
+                 LEFT JOIN {In(table.Database, "systables", "base_table")} ON base_table.tabid = syssyntable.btabid
+                WHERE systables.tabname = ?{OwnerCondition(table)}
+                ORDER BY 7", ParametersOf(table));
+
+    /// <summary>
+    /// De quem é a tabela ou o sinônimo que o nome escrito leva. Sem o dono, o sinônimo privado (`P`) de outra pessoa nunca é: o banco só o usa para o dono
+    /// dele, e o mesmo nome pode ser de um público ou de uma tabela. Com o dono sem aspas, num banco `MODE ANSI` ele vale em maiúsculas. O Informix só lê, de
+    /// uma sessão, os bancos do mesmo modo que o dela: o modo do banco da sessão é também o do que veio escrito na frente.
+    /// </summary>
+    private static string OwnerCondition(EditTableName table)
+        => table switch
+        {
+            { Schema: null } => $" AND NOT (systables.tabtype = 'P' AND systables.owner <> {UserOf(table)})",
+            { OwnerInCapitalsInAnsi: true } => $" AND ((systables.owner = ? AND NOT {IsAnsi}) OR (systables.owner = ? AND {IsAnsi}))",
+            _ => " AND systables.owner = ?"
+        };
+
+    private const string IsAnsi = "EXISTS (SELECT 1 FROM sysmaster:sysdatabases WHERE name = DBINFO('dbname') AND is_ansi = 1)";
+
+    /// <summary>O usuário por quem o nome sem dono se resolve: o da sessão que leu o resultado, quando a consulta vai em outra conexão, ou o desta.</summary>
+    private static string UserOf(EditTableName table)
+        => table.CurrentSchema is null ? "USER" : "?";
+
+    private static IReadOnlyList<object> ParametersOf(EditTableName table)
+    {
+        object[] user = table.CurrentSchema is { } current ? [current] : [];
+
+        return table switch
+        {
+            { Schema: null } => [.. user, table.Name, .. user],
+            { OwnerInCapitalsInAnsi: true } => [.. user, table.Name, table.Schema, table.Schema.ToUpperInvariant()],
+            _ => [.. user, table.Name, table.Schema]
+        };
+    }
+
+    protected override (string Columns, string Keys) CatalogSql(EditDatabaseName? database)
+        => (ColumnsSqlIn(database), EditKeysSqlIn(database));
+
+    /// <summary>
+    /// RN-EDIT-002: os índices únicos (`U`), que são também os da chave primária (a restrição `P`) e das restrições únicas, com as colunas na ordem do índice.
+    /// RN-EDIT-025: o que tem uma coluna oculta (o do `WITH ERKEY`, ou o que junta o `ifx_replcheck` à chave para a replicação) não serve: o resultado não a
+    /// traz, e sem ela o índice não diz que a linha é uma só.
+    /// </summary>
+    protected override string EditKeysSql => EditKeysSqlIn(database: null);
+
+    private static string EditKeysSqlIn(EditDatabaseName? database)
+        => $@"SELECT sysindexes.idxname,
+                     CASE WHEN EXISTS (SELECT 1
+                                         FROM {In(database, "sysconstraints")}
+                                        WHERE sysconstraints.tabid = sysindexes.tabid
+                                          AND sysconstraints.idxname = sysindexes.idxname
+                                          AND sysconstraints.constrtype = 'P') THEN 1 ELSE 0 END AS is_primary,
+                     syscolumns.colname,
+                     slots.slot
+                FROM {In(database, "systables")}
+                JOIN {In(database, "sysindexes")} ON sysindexes.tabid = systables.tabid
+                JOIN ({Positions}) AS slots ON slots.slot <= 16
+                JOIN {In(database, "syscolumns")} ON syscolumns.tabid = sysindexes.tabid AND syscolumns.colno = ABS({Part("sysindexes")})
+               WHERE systables.owner = ?
+                 AND systables.tabname = ?
+                 AND sysindexes.idxtype = 'U'
+                 AND NOT EXISTS (SELECT 1
+                                   FROM {In(database, "syscolumns", "hidden_column")}
+                                  WHERE hidden_column.tabid = sysindexes.tabid
+                                    AND NOT ({IsShown("hidden_column")})
+                                    AND hidden_column.colno IN ({IndexColumns}))
+               ORDER BY 2 DESC, 1, 4";
+
+    /// <summary>As dezesseis colunas de um índice de `sysindexes`, pelo número; negativo é a ordem decrescente.</summary>
+    private static string IndexColumns => string.Join(", ", IndexParts.Select(part => $"ABS(sysindexes.part{part})"));
 
     protected override string LockTimeoutSql => "SET LOCK MODE TO WAIT 5";
 
@@ -255,11 +358,11 @@ internal sealed class InformixConnection : IbmDatabaseConnection
 
     protected override string DiagramColumnsSql => $@"SELECT systables.tabname AS table_name,
                                                              syscolumns.colname AS column_name,
-                                                             {ColumnType} AS column_type,
+                                                             {ColumnType(null)} AS column_type,
                                                              CASE WHEN BITAND(syscolumns.coltype, 256) = 256 THEN 0 ELSE 1 END AS is_nullable,
-                                                             {IsPrimaryKey} AS is_primary_key
+                                                             {IsPrimaryKey(null)} AS is_primary_key
                                                         FROM systables
-                                                        JOIN syscolumns ON syscolumns.tabid = systables.tabid
+                                                        JOIN syscolumns ON syscolumns.tabid = systables.tabid AND {IsShown("syscolumns")}
                                                        WHERE systables.owner = ?
                                                          AND systables.tabtype IN ({TableTypes})
                                                        ORDER BY systables.tabname, syscolumns.colno";
@@ -298,28 +401,90 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                                                                           WHERE name = DBINFO('dbname')) AS properties
                                                                   ORDER BY properties.position"];
 
+    /// <summary>O grupo do participante, pela lista de servidores da definição; sem ele nela, o número do servidor.</summary>
+    private const string ParticipantServer = "TRIM(NVL(hosts.groupname, participants.servid || ''))";
+
+    /// <summary>
+    /// RN-REPL-001 a 004: os replicates da replicação (Enterprise Replication), das visões de `sysmaster` que toda conta lê. Elas só existem depois
+    /// que o servidor entra numa replicação, e num banco sem log a leitura delas é recusada (erro -569): por isso a primeira pergunta, que lê só
+    /// `sysdatabases` e `systables`, diz as duas coisas antes. Os nomes vêm completados com espaços (`TRIM`), e os replicates `_ifx_` são os que
+    /// o Informix cria para si. Os participantes vêm da definição, em `syscdr`: a visão `syscdrpart` só mostra os dos
+    /// servidores no ar, e com a replicação parada ela vem vazia. As datas e o `SELECT` também só existem em `syscdr`; o `SELECT` pode ter milhares de caracteres e vem em
+    /// pedaços, porque o driver corta um `LVARCHAR` comprido.
+    /// </summary>
+    protected override ReplicationSql? ReplicationSql { get; } = new(
+        Status: @"SELECT CASE WHEN current_database.is_logging = 1 THEN 1 ELSE 0 END AS database_logged,
+                         CASE WHEN EXISTS (SELECT 1 FROM sysmaster:sysdatabases AS replication WHERE replication.name = 'syscdr')
+                               AND EXISTS (SELECT 1 FROM sysmaster:systables AS replication_views WHERE replication_views.tabname = 'syscdrrepl') THEN 1 ELSE 0 END AS configured
+                    FROM sysmaster:sysdatabases AS current_database
+                   WHERE current_database.name = DBINFO('dbname')",
+        Replicates: $@"SELECT replicates.replid, TRIM(replicates.replname) AS replicate_name, TRIM(replicates.replstate) AS replicate_state,
+                              CASE WHEN replicates.ismasterrepl = 'Y' THEN 1 ELSE 0 END AS is_master, TRIM(replicates.shadowparentrepl) AS shadow_of,
+                              TRIM(replicates.primresolution) AS conflict_rule, TRIM(replicates.secresolution) AS second_rule, TRIM(replicates.storedprocname) AS stored_procedure,
+                              TRIM(replicates.freqtype) AS frequency_type, replicates.freqday, replicates.freqhour, replicates.freqmin, TRIM(replicates.scope) AS replicate_scope,
+                              CASE WHEN replicates.invoketranspool = 'Y' THEN 1 ELSE 0 END AS spools_transactions,
+                              CASE WHEN replicates.invokerowspool = 'Y' THEN 1 ELSE 0 END AS spools_rows,
+                              CASE WHEN replicates.istriggerfire = 'Y' THEN 1 ELSE 0 END AS fires_triggers,
+                              CASE WHEN replicates.isfullrow = 'Y' THEN 1 ELSE 0 END AS sends_full_row
+                         FROM sysmaster:syscdrrepl AS replicates
+                        WHERE {IsNotInternal("replicates.replname")}
+                        ORDER BY 2",
+        Participants: $@"SELECT TRIM(definitions.repname) AS replicate_name, {ParticipantServer} AS server_name, TRIM(states.txt) AS participant_state,
+                                TRIM(participants.partmode) AS participant_mode, CASE WHEN BITAND(participants.flags, 4) = 4 THEN 1 ELSE 0 END AS as_table_owner,
+                                TRIM(participants.db) AS database_name, TRIM(participants.owner) AS owner_name, TRIM(participants.table) AS table_name
+                           FROM syscdr:partdef AS participants
+                           JOIN syscdr:repdef AS definitions ON definitions.repid = participants.repid
+                           LEFT JOIN syscdr:hostdef AS hosts ON hosts.servid = participants.servid
+                           LEFT JOIN sysmaster:flags_text AS states ON states.tabname = 'cdrstate' AND states.flags = participants.partstate
+                          WHERE {IsNotInternal("definitions.repname")}
+                          ORDER BY 1, 2",
+        Servers: @"SELECT TRIM(servers.servername) AS server_name, CASE WHEN servers.connstate = 'L' THEN 1 ELSE 0 END AS is_local, 1 AS is_running
+                     FROM sysmaster:syscdrserver AS servers
+                    UNION ALL
+                   SELECT TRIM(hosts.groupname), 1, 0
+                     FROM syscdr:hostdef AS hosts
+                    WHERE hosts.name = DBSERVERNAME",
+        Dates: $@"SELECT definitions.repid, TO_CHAR(definitions.create_time, '%Y-%m-%d %H:%M:%S') AS created_at, TO_CHAR(definitions.modify_time, '%Y-%m-%d %H:%M:%S') AS modified_at
+                    FROM syscdr:repdef AS definitions
+                   WHERE {IsNotInternal("definitions.repname")}",
+        Selects: $@"SELECT participants.repid, {ParticipantServer} AS server_name, SUBSTR(participants.selecstmt, pieces.piece * {SelectPieceCharacters} + 1, {SelectPieceCharacters}) AS select_piece, pieces.piece
+                      FROM syscdr:partdef AS participants
+                      JOIN syscdr:repdef AS definitions ON definitions.repid = participants.repid
+                      LEFT JOIN syscdr:hostdef AS hosts ON hosts.servid = participants.servid
+                      JOIN TABLE(SET{{{string.Join(", ", Enumerable.Range(0, SelectPieces))}}}) AS pieces(piece) ON pieces.piece * {SelectPieceCharacters} < LENGTH(participants.selecstmt)
+                     WHERE {IsNotInternal("definitions.repname")}
+                     ORDER BY 1, 2, 4",
+        Sets: $@"SELECT TRIM(replicate_sets.replname) AS replicate_name, TRIM(replicate_sets.replsetname) AS set_name
+                   FROM sysmaster:syscdrreplset AS replicate_sets
+                  WHERE {IsNotInternal("replicate_sets.replname")}
+                  ORDER BY 1, 2");
+
     /// <summary>
     /// O tipo da coluna, como se escreve num `CREATE TABLE`. O catálogo guarda um número em `coltype` e o tamanho codificado em
     /// `collength`: precisão e escala de `DECIMAL` e `MONEY` (escala 255 é ponto flutuante), o máximo de `VARCHAR` e as pontas do
     /// qualificador de `DATETIME` e `INTERVAL`. Os tipos estendidos (`LVARCHAR`, `BOOLEAN`, `BLOB`, `CLOB`) têm o nome em `sysxtdtypes`.
     /// </summary>
-    private static string ColumnType => $@"CASE MOD(syscolumns.coltype, 256)
-                                               WHEN 0 THEN 'CHAR(' || syscolumns.collength || ')'
+    private static string ColumnType(EditDatabaseName? database) => TypeSql("syscolumns.coltype", "syscolumns.collength", "syscolumns.extended_id", database);
+
+    /// <summary>O mesmo número de tipo e o mesmo tamanho codificado estão em `syscolumns` e, para os parâmetros das rotinas, em `sysproccolumns`.</summary>
+    internal static string TypeSql(string type, string length, string extendedID, EditDatabaseName? database = null)
+        => $@"CASE MOD({type}, 256)
+                                               WHEN 0 THEN 'CHAR(' || {length} || ')'
                                                WHEN 1 THEN 'SMALLINT'
                                                WHEN 2 THEN 'INTEGER'
                                                WHEN 3 THEN 'FLOAT'
                                                WHEN 4 THEN 'SMALLFLOAT'
-                                               WHEN 5 THEN 'DECIMAL' || {PrecisionAndScale}
+                                               WHEN 5 THEN 'DECIMAL' || {PrecisionAndScale(length)}
                                                WHEN 6 THEN 'SERIAL'
                                                WHEN 7 THEN 'DATE'
-                                               WHEN 8 THEN 'MONEY' || {PrecisionAndScale}
-                                               WHEN 10 THEN 'DATETIME ' || {Qualifier}
+                                               WHEN 8 THEN 'MONEY' || {PrecisionAndScale(length)}
+                                               WHEN 10 THEN 'DATETIME ' || {Qualifier(length)}
                                                WHEN 11 THEN 'BYTE'
                                                WHEN 12 THEN 'TEXT'
-                                               WHEN 13 THEN 'VARCHAR(' || MOD(syscolumns.collength, 256) || ')'
-                                               WHEN 14 THEN 'INTERVAL ' || {Qualifier}
-                                               WHEN 15 THEN 'NCHAR(' || syscolumns.collength || ')'
-                                               WHEN 16 THEN 'NVARCHAR(' || MOD(syscolumns.collength, 256) || ')'
+                                               WHEN 13 THEN 'VARCHAR(' || MOD({length}, 256) || ')'
+                                               WHEN 14 THEN 'INTERVAL ' || {Qualifier(length)}
+                                               WHEN 15 THEN 'NCHAR(' || {length} || ')'
+                                               WHEN 16 THEN 'NVARCHAR(' || MOD({length}, 256) || ')'
                                                WHEN 17 THEN 'INT8'
                                                WHEN 18 THEN 'SERIAL8'
                                                WHEN 19 THEN 'SET'
@@ -327,22 +492,22 @@ internal sealed class InformixConnection : IbmDatabaseConnection
                                                WHEN 21 THEN 'LIST'
                                                WHEN 22 THEN 'ROW'
                                                WHEN 23 THEN 'COLLECTION'
-                                               WHEN 43 THEN 'LVARCHAR(' || syscolumns.collength || ')'
+                                               WHEN 43 THEN 'LVARCHAR(' || {length} || ')'
                                                WHEN 45 THEN 'BOOLEAN'
                                                WHEN 52 THEN 'BIGINT'
                                                WHEN 53 THEN 'BIGSERIAL'
-                                               ELSE NVL((SELECT CASE WHEN sysxtdtypes.name = 'lvarchar' THEN 'LVARCHAR(' || syscolumns.collength || ')' ELSE UPPER(TRIM(sysxtdtypes.name)) END
-                                                           FROM sysxtdtypes
-                                                          WHERE sysxtdtypes.extended_id = syscolumns.extended_id), 'TYPE ' || MOD(syscolumns.coltype, 256))
+                                               ELSE NVL((SELECT CASE WHEN sysxtdtypes.name = 'lvarchar' THEN 'LVARCHAR(' || {length} || ')' ELSE UPPER(TRIM(sysxtdtypes.name)) END
+                                                           FROM {In(database, "sysxtdtypes")}
+                                                          WHERE sysxtdtypes.extended_id = {extendedID}), 'TYPE ' || MOD({type}, 256))
                                            END";
 
     /// <summary>Se a coluna de `syscolumns` faz parte da chave primária: está entre as dezesseis do índice da restrição `P` da tabela.</summary>
-    private static string IsPrimaryKey => $@"CASE WHEN EXISTS (SELECT 1
-                                                                 FROM sysconstraints
-                                                                 JOIN sysindexes ON sysindexes.tabid = sysconstraints.tabid AND sysindexes.idxname = sysconstraints.idxname
+    private static string IsPrimaryKey(EditDatabaseName? database) => $@"CASE WHEN EXISTS (SELECT 1
+                                                                 FROM {In(database, "sysconstraints")}
+                                                                 JOIN {In(database, "sysindexes")} ON sysindexes.tabid = sysconstraints.tabid AND sysindexes.idxname = sysconstraints.idxname
                                                                 WHERE sysconstraints.tabid = syscolumns.tabid
                                                                   AND sysconstraints.constrtype = 'P'
-                                                                  AND syscolumns.colno IN ({string.Join(", ", IndexParts.Select(part => $"ABS(sysindexes.part{part})"))})) THEN 1 ELSE 0 END";
+                                                                  AND syscolumns.colno IN ({IndexColumns})) THEN 1 ELSE 0 END";
 
     /// <summary>
     /// RN-CAT-001: o padrão de `sysdefaults`, escrito como se escreve num `CREATE TABLE`. O tipo do padrão diz o que ele é: `L` é um
@@ -356,11 +521,11 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     private static string DefaultValue => $@"TRIM(CASE sysdefaults.type
                                                     WHEN 'L' THEN CASE WHEN MOD(syscolumns.coltype, 256) IN (1, 2, 3, 4, 5, 6, 8, 17, 18, 52, 53) THEN {DefaultDisplay}
                                                                        WHEN MOD(syscolumns.coltype, 256) = 7 THEN '''' || {DefaultDisplay} || ''''
-                                                                       WHEN MOD(syscolumns.coltype, 256) = 10 THEN 'DATETIME (' || {DefaultDisplay} || ') ' || {Qualifier}
-                                                                       WHEN MOD(syscolumns.coltype, 256) = 14 THEN 'INTERVAL (' || {DefaultDisplay} || ') ' || {Qualifier}
+                                                                       WHEN MOD(syscolumns.coltype, 256) = 10 THEN 'DATETIME (' || {DefaultDisplay} || ') ' || {Qualifier("syscolumns.collength")}
+                                                                       WHEN MOD(syscolumns.coltype, 256) = 14 THEN 'INTERVAL (' || {DefaultDisplay} || ') ' || {Qualifier("syscolumns.collength")}
                                                                        ELSE '''' || REPLACE(TRIM(TRAILING FROM sysdefaults.default), '''', '''''') || ''''
                                                                    END
-                                                    WHEN 'C' THEN 'CURRENT ' || {Qualifier}
+                                                    WHEN 'C' THEN 'CURRENT ' || {Qualifier("syscolumns.collength")}
                                                     WHEN 'U' THEN 'USER'
                                                     WHEN 'T' THEN 'TODAY'
                                                     WHEN 'S' THEN 'DBSERVERNAME'
@@ -372,12 +537,14 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     /// <summary>O valor legível de um padrão de número, data, hora ou intervalo: o que vem depois do primeiro espaço.</summary>
     private static string DefaultDisplay => "TRIM(SUBSTR(sysdefaults.default, INSTR(sysdefaults.default, ' ') + 1))";
 
-    private static string PrecisionAndScale => @"CASE MOD(syscolumns.collength, 256)
-                                                     WHEN 255 THEN '(' || TRUNC(syscolumns.collength / 256)::INTEGER || ')'
-                                                     ELSE '(' || TRUNC(syscolumns.collength / 256)::INTEGER || ',' || MOD(syscolumns.collength, 256) || ')'
+    private static string PrecisionAndScale(string length)
+        => $@"CASE MOD({length}, 256)
+                                                     WHEN 255 THEN '(' || TRUNC({length} / 256)::INTEGER || ')'
+                                                     ELSE '(' || TRUNC({length} / 256)::INTEGER || ',' || MOD({length}, 256) || ')'
                                                  END";
 
-    private static string Qualifier => $"{QualifierField("TRUNC(MOD(syscolumns.collength, 256) / 16)::INTEGER")} || ' TO ' || {QualifierField("MOD(syscolumns.collength, 16)")}";
+    private static string Qualifier(string length)
+        => $"{QualifierField($"TRUNC(MOD({length}, 256) / 16)::INTEGER")} || ' TO ' || {QualifierField($"MOD({length}, 16)")}";
 
     /// <summary>
     /// RN-SESSAO-005: a sonda roda depois de todo comando executado até o fim, venha ele com linhas, com contagem de linhas ou sem
@@ -469,6 +636,10 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     /// do texto, e ficam.
     /// </summary>
     protected override string JoinChunks(IReadOnlyList<string> chunks)
+        => Joined(chunks);
+
+    /// <summary>Os pedaços de uma coluna `CHAR` do catálogo num texto só, como o <see cref="JoinChunks"/> explica; o código das rotinas vem no mesmo formato.</summary>
+    internal static string Joined(IEnumerable<string> chunks)
         => string.Concat(chunks.Select(chunk => chunk.TrimEnd('\0'))).TrimEnd(' ');
 
     /// <summary>
@@ -498,6 +669,9 @@ internal sealed class InformixConnection : IbmDatabaseConnection
     protected override bool IsInterruption(Exception exception, DatabaseFailure failure)
         => CameWithoutErrorInformation(exception) || exception is DB2Exception { Errors.Count: > 0 } refusal && refusal.Errors[0].NativeError == StatementInterrupted;
 
+    /// <summary>RN-ROTINA-002.</summary>
+    protected override RoutineCatalog Routines { get; } = new InformixRoutines();
+
     /// <summary>
     /// As tabelas que alguém criou (`tabid` a partir de 100) vêm antes das do catálogo, que só o `informix` tem. Tabela externa
     /// aparece como tabela. As rotinas internas do servidor (`mode` em minúsculas) ficam de fora. O `TRIM` no tipo da rotina tira o
@@ -514,7 +688,9 @@ internal sealed class InformixConnection : IbmDatabaseConnection
             "routines" => $@"SELECT procname AS object_name,
                                     TRIM(CASE WHEN isproc = 't' THEN 'procedure' ELSE 'function' END) AS object_kind,
                                     CAST(NULL AS INT8) AS estimated_rows,
-                                    CAST(NULL AS VARCHAR(1)) AS object_comment
+                                    CAST(NULL AS VARCHAR(1)) AS object_comment,
+                                    {InformixRoutines.Signature} AS signature,
+                                    procid::VARCHAR(20) AS identifier
                                FROM sysprocedures
                               WHERE owner = ?
                                 AND mode IN ({RoutineModes})

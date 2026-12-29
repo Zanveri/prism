@@ -22,13 +22,14 @@ export const workbenchCopyEs: WorkbenchCopy = {
     primaryKey: "PK",
     unique: "único",
     defaultDatabase: "predeterminada",
-    routineKinds: { procedure: "procedimiento", function: "función" },
+    routineKinds: { procedure: "procedimiento", function: "función", package: "paquete" },
 
     openHint: {
       table: "Doble clic abre la pestaña de la tabla",
       view: "Doble clic abre la pestaña de la vista",
       schema: "Doble clic abre la pestaña del esquema",
       database: "Doble clic abre la pestaña de la base de datos",
+      routine: "Doble clic abre la pestaña de la rutina",
     },
 
     search: {
@@ -65,6 +66,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
       openSchemaDiagram: "Ver diagrama del esquema",
       openDatabase: "Abrir base de datos",
       openDatabaseDiagram: "Ver diagrama de la base de datos",
+      openRoutine: "Ver código",
       generateSelect: "Generar SELECT",
       copyName: "Copiar nombre",
       copyQualifiedName: "Copiar nombre calificado",
@@ -319,6 +321,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
       description: "Descripción",
       columns: { title: "Columnas", empty: "La API no encontró columnas para esta tabla.", number: "#", name: "Nombre", type: "Tipo", nullable: "Acepta nulo", defaultValue: "Valor por defecto", key: "Clave", description: "Descripción", yes: "sí", no: "no",
         collation: (name: string) => `Collation: ${name}`,
+        hidden: "Oculta: el SELECT * no la trae",
         fill: {
           identityAlways: "Identidad (siempre)",
           identityAlwaysHint: "La base de datos numera la fila y no acepta otro valor.",
@@ -434,6 +437,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
     },
     openTable: "Abrir tabla",
     openView: "Abrir vista",
+    openRoutine: "Abrir la pestaña de la rutina",
     openDiagram: "Ver diagrama",
     largeDiagramNotice: (count: number) => `Este esquema tiene ${formatCount(count, "tabla", "tablas")}. Recomendamos “Mostrar solo claves” para facilitar la lectura.`,
     renderAnyway: "Dibujar diagrama",
@@ -441,7 +445,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
   },
 
   databaseTab: {
-    views: { schemas: "Esquemas", diagram: "Diagrama", properties: "Propiedades" },
+    views: { schemas: "Esquemas", diagram: "Diagrama", properties: "Propiedades", replicates: "Replicates" },
     viewsLabel: "Vistas de la base de datos",
     location: (connection: string) => connection,
     refresh: "Actualizar",

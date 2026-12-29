@@ -1,6 +1,7 @@
 using FluentValidation.TestHelper;
 using Moq;
 using Prism.Application.DatabaseSessions.Features.ExecuteQuery;
+using Prism.Application.DatabaseSessions.Features.GetRoutine;
 using Prism.Application.DatabaseSessions.Features.GetSchemaObjects;
 using Prism.Application.DatabaseSessions.Features.OpenDatabaseSession;
 using Prism.Infrastructure.Databases.Services;
@@ -12,6 +13,7 @@ namespace Prism.UnitTesting.DatabaseSessions;
 public sealed class DatabaseSessionValidatorsTests
 {
     private static readonly ExecuteQueryValidator ExecuteQueryValidator = new(new Mock<IDatabaseSessionService>().Object);
+    private static readonly GetRoutineValidator GetRoutineValidator = new();
     private static readonly GetSchemaObjectsValidator GetSchemaObjectsValidator = new();
     private static readonly OpenDatabaseSessionValidator OpenDatabaseSessionValidator = new();
 
@@ -192,6 +194,28 @@ public sealed class DatabaseSessionValidatorsTests
 
         //Assert
         Assert.All(results, result => result.ShouldHaveValidationErrorFor(command => command.Kind).WithErrorCode("OBJECT_KIND_INVALID"));
+    }
+
+    [Trait("GetRoutineValidator", "GetRoutineCommand")]
+    [Fact(DisplayName = "OK procedure, function e package, com ou sem identificador")]
+    public void GetRoutine_ShouldBeOK()
+    {
+        //Act
+        var results = new[] { "procedure", "function", "package" }.SelectMany(kind => new[] { null, "16389" }.Select(identifier => GetRoutineValidator.TestValidate(new GetRoutineCommand(Guid.CreateVersion7(), "loja", "soma", kind, identifier))));
+
+        //Assert
+        Assert.All(results, result => result.ShouldNotHaveAnyValidationErrors());
+    }
+
+    [Trait("GetRoutineValidator", "GetRoutineCommand")]
+    [Fact(DisplayName = "Erro tipo de rotina fora de procedure, function e package")]
+    public void GetRoutine_ShouldBeError_KindInvalid()
+    {
+        //Act
+        var results = new[] { "routines", "Procedure", "table", " function", string.Empty }.Select(kind => GetRoutineValidator.TestValidate(new GetRoutineCommand(Guid.CreateVersion7(), "loja", "soma", kind, null)));
+
+        //Assert
+        Assert.All(results, result => result.ShouldHaveValidationErrorFor(command => command.Kind).WithErrorCode("ROUTINE_KIND_INVALID").WithErrorMessage("O tipo da rotina deve ser procedure, function ou package."));
     }
 
     /// <summary>RN-ARVORE-006: sem o campo (ou nulo) vale o banco da conexão; com ele, qualquer nome que o banco aceite, inclusive com espaço, aspas, `@` e acento, até 128 caracteres.</summary>

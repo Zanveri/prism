@@ -8,11 +8,14 @@ import { cn } from "@/lib/utils/cn";
 import { breakableParts, entryMark, visibleStructureSections, type EntryMark, type StructureSection } from "../../_lib/structure-sections";
 import type { TablePermissionChange, TablePermissions } from "../../_lib/database-sessions.schema";
 import { countRolesWithPermissions } from "../../_lib/table-permissions";
+import { replicatesCopy } from "../../_lib/replicates.copy";
+import type { Replicate } from "../../_lib/replicates.schema";
 import type { DdlState } from "../../_lib/table-ddl";
 import type { ColumnFill, LevelView, StructureColumn, StructureForeignKey, StructureIndex } from "../../_lib/table-structure";
 import { workbenchCopy } from "../../_lib/workbench.copy";
 import { SqlViewer } from "../generate-sql/sql-viewer";
 import { PermissionsSection } from "./permissions-section";
+import { ReplicatesSection } from "./replicates-section";
 import { StructureNav, structurePanelId, structureTabId, type NavEntry } from "./structure-nav";
 import { useNavOrientation } from "./use-nav-orientation";
 
@@ -219,6 +222,8 @@ type StructureSectionsProps = {
     onPreviewSql: (changes: readonly TablePermissionChange[]) => Promise<string[] | null>;
     onApply: (changes: readonly TablePermissionChange[]) => Promise<boolean>;
   };
+  /** RN-REPL-008: os replicates da tabela, só no Informix: quando fornecidos, a seção "Replicates" entra na lista lateral logo antes de DDL. `empty`: o que dizer sem nenhum; `stopped`: a replicação está parada. */
+  replicates?: Level<Replicate> & { empty: string; stopped: boolean; onOpen: (name: string) => void };
   /** O DDL aproximado (RN-TABELA-008), montado de tudo o que a Estrutura já carregou, e o botão de copiá-lo. */
   ddl: DdlState;
   onCopyDdl: (ddl: string) => void;
@@ -241,8 +246,8 @@ type StructureSectionsProps = {
 };
 
 /** O nome de cada seção na lista lateral e o título dela no painel: um para cada seção, ou o tipo reclama. */
-const entryLabels: Record<StructureSection, string> = { columns: text.columns.title, foreignKeys: text.foreignKeys.title, indexes: text.indexes.title, permissions: text.permissions.title, ddl: text.ddl.entry };
-const sectionTitles: Record<StructureSection, string> = { columns: text.columns.title, foreignKeys: text.foreignKeys.title, indexes: text.indexes.title, permissions: text.permissions.title, ddl: text.ddl.title };
+const entryLabels: Record<StructureSection, string> = { columns: text.columns.title, foreignKeys: text.foreignKeys.title, indexes: text.indexes.title, permissions: text.permissions.title, replicates: replicatesCopy.title, ddl: text.ddl.entry };
+const sectionTitles: Record<StructureSection, string> = { columns: text.columns.title, foreignKeys: text.foreignKeys.title, indexes: text.indexes.title, permissions: text.permissions.title, replicates: replicatesCopy.title, ddl: text.ddl.title };
 
 /**
  * O que a Estrutura desenha (RN-TABELA-003 e 009), só de propriedades: à esquerda a lista de seções (Colunas, Chaves estrangeiras, Índices e DDL, cada uma com a
@@ -257,6 +262,7 @@ export function StructureSections({
   foreignKeys,
   indexes,
   permissions,
+  replicates,
   ddl,
   onCopyDdl,
   onOpenInEditor,
@@ -281,11 +287,12 @@ export function StructureSections({
     foreignKeys: entryMark(foreignKeys.view, foreignKeys.rows.length),
     indexes: entryMark(indexes.view, indexes.rows.length),
     permissions: permissions === undefined ? { kind: "none" } : entryMark(permissions.view, countRolesWithPermissions(permissions.data)),
+    replicates: replicates === undefined ? { kind: "none" } : entryMark(replicates.view, replicates.rows.length),
     ddl: { kind: "none" },
   };
   const hasEnrichment = Boolean(enrichment);
   const columnsLabel = hasEnrichment ? copy.structure.infoAndColumns : entryLabels.columns;
-  const sections = visibleStructureSections(permissions !== undefined);
+  const sections = visibleStructureSections(permissions !== undefined, replicates !== undefined);
   const activeSection: StructureSection = sections.includes(section) ? section : "columns";
   const entries: NavEntry[] = sections.map((id) => ({ id, label: id === "columns" ? columnsLabel : entryLabels[id], mark: marks[id] }));
   const copyText = ddl.kind === "ready" || ddl.kind === "viewCode" ? ddl.text : null;
@@ -453,6 +460,7 @@ export function StructureSections({
                     <td className={cn(textCell, mono, "text-body", keepsWords && wordCell)} style={keepsWords ? wordWidth(row.type.split(" "), 14) : undefined}>
                       {row.type}
                       {row.collation === null ? null : <span className="block font-sans text-xs text-muted">{text.columns.collation(row.collation)}</span>}
+                      {row.hidden ? <span className="block font-sans text-xs text-muted">{text.columns.hidden}</span> : null}
                     </td>
                     <td className={cn(cell, "whitespace-nowrap text-body")}>{row.nullable ? text.columns.yes : text.columns.no}</td>
                     <td className={cn(textCell, "max-w-80 text-body")}>
@@ -557,6 +565,13 @@ export function StructureSections({
                 onApply={permissions.onApply}
               />
             )}
+          </LevelBody>
+        );
+      case "replicates":
+        if (replicates === undefined) return null;
+        return (
+          <LevelBody view={replicates.view} empty={replicates.empty} onRetry={onRetry}>
+            <ReplicatesSection rows={replicates.rows} stopped={replicates.stopped} onOpen={replicates.onOpen} classes={{ table: tableClass, header: headerCell, cell: textCell }} />
           </LevelBody>
         );
       case "ddl":

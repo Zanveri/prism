@@ -8,7 +8,7 @@ import { transactionSchema } from "./transaction";
  * e por quê; "Adicionar linha", "Duplicar linha" e "Excluir linha" (`rowOperations`); e o banco sem log de transação (`oneAtATime`, RN-EDIT-012).
  */
 /**
- * RN-GRADE-020: o tipo de cada tabela do `FROM` no alvo: `other` é o que o catálogo não acha como tabela nem visão (um sinônimo), e `elsewhere` a tabela de uma
+ * RN-GRADE-020: o tipo de cada tabela do `FROM` no alvo: `other` é o que não é tabela nem visão (o sinônimo, RN-EDIT-026), e `elsewhere` a tabela de uma
  * aba guardada do script que, escrita sem esquema, leva agora a outra na sessão (RN-SQL-024). O tipo que a tela não conhece vale `other`.
  */
 export const editTableKinds = ["table", "view", "materializedView", "foreign", "other", "elsewhere"] as const;
@@ -23,6 +23,8 @@ const editTableSchema = z.object({
   reason: z.string().nullable(),
   virtualKey: z.boolean().optional(),
   virtualKeyCandidates: z.array(z.number().int()).optional(),
+  // RN-EDIT-024: só no Informix, o banco escrito na frente da tabela, já como se escreve num comando (`outro` ou `outro@servidor`). A do banco da sessão não o tem.
+  database: z.string().min(1).optional(),
 });
 
 export type VirtualTableKey = { table: number; columns: number[] };
@@ -41,6 +43,8 @@ export const editTargetSchema = z.object({
   columns: z.array(editColumnSchema),
   rowOperations: z.boolean(),
   oneAtATime: z.boolean(),
+  // RN-GRADE-020: o banco em que o comando leu, quando não é o da aba (um `USE` ou um `DATABASE` antes dele); ausente no da aba.
+  database: z.string().min(1).optional(),
 });
 
 export type EditTarget = z.infer<typeof editTargetSchema>;
@@ -51,6 +55,8 @@ export const sqlTargetSchema = z.object({
   columns: z.array(editColumnSchema),
   rowOperations: z.boolean(),
   oneAtATime: z.boolean(),
+  // RN-GRADE-020: o banco em que o comando leu, quando não é o da aba (um `USE` ou um `DATABASE` antes dele); ausente no da aba.
+  database: z.string().min(1).optional(),
 });
 
 export type SqlTarget = z.infer<typeof sqlTargetSchema>;

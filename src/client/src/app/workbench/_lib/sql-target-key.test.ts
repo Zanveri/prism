@@ -23,6 +23,15 @@ describe("sqlTargetKey: a identidade do resultado para o alvo do SQL (RN-GRADE-0
     expect(sqlTargetKey("c1", undefined, { sql: "select id, status from pedido" }, [columns[1], columns[0]])).not.toBe(same);
   });
 
+  it("o mesmo comando que leu outra tabela dá outra chave, e o que leu a mesma dá a mesma", () => {
+    const sql = "select id, status from pedido";
+    const there = sqlTargetKey("c1", undefined, { sql }, columns, "outro.dbo");
+
+    expect(there).not.toBe(same);
+    expect(sqlTargetKey("c1", undefined, { sql }, columns, "outro.dbo")).toBe(there);
+    expect(sqlTargetKey("c1", undefined, { sql }, columns, "terceiro.dbo")).not.toBe(there);
+  });
+
   it("o banco da conexão e a conexão sem banco escolhido não se confundem com nome nenhum", () => {
     expect(sqlTargetKey("c1", "", { sql: "x" }, [])).not.toBe(sqlTargetKey("c1", undefined, { sql: "x" }, []));
   });

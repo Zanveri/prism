@@ -40,6 +40,26 @@ public sealed class ImportMappingTests
         Assert.Equal([new ImportMappingEntry(1, "data_de_criacao"), new ImportMappingEntry(2, "Nome"), new ImportMappingEntry(3, "nome"), new ImportMappingEntry(4, "total")], mapping);
     }
 
+    /// <summary>O arquivo sem cabeçalho costuma ser a saída de um `SELECT *`, que não traz a coluna oculta: contá-la gravaria o nome no segredo.</summary>
+    [Trait("ImportMapping", "Suggest")]
+    [Fact(DisplayName = "OK pela posição, a coluna oculta não conta; pelo nome e na escolha à mão, ela vale")]
+    public void Suggest_ShouldSkipTheHiddenColumnsByPosition()
+    {
+        //Arrange
+        IReadOnlyList<ImportTargetColumn> table = [Column("id"), ImportColumns.Of(EDatabaseEngine.Db2, new ColumnInfo("segredo", "VARCHAR(20)", true, false, 2, null, null, Hidden: true)), Column("nome")];
+
+        //Act
+        var byPosition = ImportMapping.Suggest(["Coluna 1", "Coluna 2", "Coluna 3"], byName: false, table);
+        var byName = ImportMapping.Suggest(["nome", "segredo"], byName: true, table);
+        var refusal = ImportMapping.Refusal([new ImportMappingEntry(0, "segredo")], 1, table);
+
+        //Assert
+        Assert.Equal([new ImportMappingEntry(0, "id"), new ImportMappingEntry(1, "nome")], byPosition);
+        Assert.Equal([new ImportMappingEntry(0, "nome"), new ImportMappingEntry(1, "segredo")], byName);
+        Assert.Null(refusal);
+        Assert.Equal([false, true, false], table.Select(column => column.Hidden));
+    }
+
     [Trait("ImportMapping", "Refusal")]
     [Fact(DisplayName = "ERRO a posição além das colunas do arquivo, a coluna que a tabela não tem e a calculada pelo banco, no campo")]
     public void Refusal_ShouldPointTheField()

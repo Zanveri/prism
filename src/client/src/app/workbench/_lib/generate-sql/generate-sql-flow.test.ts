@@ -57,6 +57,15 @@ describe("o caminho do diálogo Gerar SQL (RN-GRADE-018)", () => {
     expect(view.canOutput).toBe(true);
   });
 
+  it("RN-EDIT-024: a tabela de outro banco aparece com ele no cabeçalho e no texto, também sem Nomes completos", async () => {
+    const other: SqlTarget = { ...target, tables: target.tables.map((table) => ({ ...table, database: "outro" })) };
+    const shown = await phasesOf(request(), deps({ target: async () => ({ kind: "target", target: other }) }));
+
+    const view = sqlDialogView(request(), shown[1], { ...defaultSqlOptions, qualified: false });
+    expect(view.subtitle).toBe("UPDATE · outro:estoque.pedido · 2 linhas");
+    expect(view.body.kind === "text" ? view.body.text : "").toContain('UPDATE outro:"pedido"\nSET');
+  });
+
   it("busca antes os valores completos das células cortadas que o item usa, e só delas", async () => {
     const fullValues = vi.fn<SqlFlowDeps["fullValues"]>(async () => ({ kind: "values", valueOf: (found: SqlRow, column: number) => (found.number === 1 && column === 1 ? "Ana Maria" : undefined) }));
     const dialog = request({ item: "insert", rows: [row(1, ["1", "Ana…"], { cut: [1] })] });
@@ -125,7 +134,7 @@ describe("o caminho do diálogo Gerar SQL (RN-GRADE-018)", () => {
 
     expect(shown.map((phase) => phase.kind)).toEqual(["catalog", "ddl"]);
     expect(flowTarget).not.toHaveBeenCalled();
-    expect(catalog).toHaveBeenCalledWith({ schema: "estoque", name: "pedido" }, expect.anything());
+    expect(catalog).toHaveBeenCalledWith({ schema: "estoque", name: "pedido" }, expect.anything(), undefined);
     const view = sqlDialogView(dialog, shown[1], defaultSqlOptions);
     expect(view.subtitle).toBe("CREATE · estoque.pedido");
     expect(view.shown).toEqual({ qualified: false, compact: false, excludeGenerated: false });

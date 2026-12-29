@@ -33,6 +33,12 @@
   <data name="UnknownObjectKindMessage" xml:space="preserve">
     <value>The requested object type does not exist: use tables, views, routines or sequences.</value>
   </data>
+  <data name="RoutineNotFoundMessage" xml:space="preserve">
+    <value>The routine no longer exists in this schema, or this account cannot see it.</value>
+  </data>
+  <data name="RoutineAmbiguousMessage" xml:space="preserve">
+    <value>There is more than one routine with this name: refresh the list and choose one of them.</value>
+  </data>
   <data name="TransactionControlMessage" xml:space="preserve">
     <value>Transaction control statements (BEGIN, COMMIT, ROLLBACK, SAVEPOINT) are not accepted in Auto-commit, where each statement is committed when it finishes. To control the transaction, choose "Manual commit" in the editor bar: the first statement opens the transaction, and "Commit" and "Rollback" (or COMMIT and ROLLBACK typed) end it.</value>
   </data>

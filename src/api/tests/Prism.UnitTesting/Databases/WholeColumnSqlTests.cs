@@ -59,6 +59,18 @@ public sealed class WholeColumnSqlTests
         Assert.Equal("SELECT * FROM t", Cleaned("SELECT * FROM t /* a /* b */ c */", ESqlDialect.Db2));
     }
 
+    /// <summary>RN-TABELA-002: o Firebird não tem esquemas: a contagem e o `UPDATE` da coluna inteira levam só o nome da tabela.</summary>
+    [Trait("WholeColumnSql", "Plan")]
+    [Fact(DisplayName = "OK no Firebird a coluna inteira vai sem o esquema")]
+    public void Plan_ShouldNotWriteTheSchemaInFirebird()
+    {
+        //Act
+        var plan = Planned(ESqlDialect.Firebird, "SELECT * FROM pedido");
+
+        //Assert
+        Assert.Equal(("SELECT COUNT(*) FROM \"pedido\"", "UPDATE \"pedido\" SET \"status\" = ?"), (plan.CountSql, plan.Update!.Sql));
+    }
+
     [Trait("WholeColumnSql", "Plan")]
     [Fact(DisplayName = "OK nos Registros com filtro a forma é a direta, com a condição como foi escrita seguida de uma quebra de linha, e o valor em parâmetro")]
     public void Plan_OfTheRecordsWithAFilter_ShouldUseTheDirectForm()

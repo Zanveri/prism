@@ -33,6 +33,12 @@
   <data name="UnknownObjectKindMessage" xml:space="preserve">
     <value>El tipo de objeto pedido no existe: usa tables, views, routines o sequences.</value>
   </data>
+  <data name="RoutineNotFoundMessage" xml:space="preserve">
+    <value>La rutina ya no existe en este esquema, o esta cuenta no puede verla.</value>
+  </data>
+  <data name="RoutineAmbiguousMessage" xml:space="preserve">
+    <value>Hay más de una rutina con este nombre: actualiza la lista y elige una de ellas.</value>
+  </data>
   <data name="TransactionControlMessage" xml:space="preserve">
     <value>Las sentencias de control de transacción (BEGIN, COMMIT, ROLLBACK, SAVEPOINT) no se aceptan en Auto-commit, donde cada sentencia se confirma al terminar. Para controlar la transacción, elige "Commit manual" en la barra del editor: la primera sentencia abre la transacción, y "Commit" y "Rollback" (o COMMIT y ROLLBACK escritos) la terminan.</value>
   </data>

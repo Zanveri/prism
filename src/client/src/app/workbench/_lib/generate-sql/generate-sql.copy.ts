@@ -48,6 +48,7 @@ const pt = {
     nothingToInsert: "todas as colunas da tabela no resultado são geradas pelo banco",
     view: (table: string) => `${table} é uma visão: o Prism não monta o DDL de visões`,
     notATable: (table: string) => `${table} não é uma tabela: o Prism só monta o DDL de tabelas`,
+    otherDatabase: (table: string) => `${table} é de outro banco: abra-a nele para ver o CREATE`,
   },
 
   /** O diálogo (RN-GRADE-018). */
