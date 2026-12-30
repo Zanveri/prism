@@ -11,7 +11,7 @@ import {
   deleteKeyRows,
   collapse,
   columnChoice,
-  columnSpan,
+  chosenColumnSet,
   contextCell,
   contextColumn,
   contextRow,
@@ -24,11 +24,14 @@ import {
   extendColumns,
   extendRows,
   hasSeveralCells,
-  headerChosen,
+  indexOfRow,
   isSelected,
+  nearestShownRow,
+  layoutWith,
   positionOf,
   refAt,
-  rowSpan,
+  rowAtIndex,
+  rowChosen,
   rowsBetween,
   select,
   selectAll,
@@ -36,13 +39,15 @@ import {
   selectedCells,
   selectedColumns,
   selectedRows,
+  selectionInView,
   selectionSize,
   selectNewRows,
   selectRow,
+  shownColumns,
+  shownColumnOr,
   sliceOf,
   toggleColumn,
   toggleRow,
-  wholeColumnSet,
   wholeColumns,
   wholeRows,
   type GridLayout,
@@ -58,6 +63,9 @@ const loadedMore: GridLayout = { read: 8, added: [7, 9], columns: 4 };
 
 const at = (row: number, column: number) => ({ row, column });
 const clicked = (row: number, column: number, base: GridSelection = emptySelection, grid = layout) => select(base, at(row, column), grid);
+
+/** As colunas escolhidas de uma linha, em ordem; nulo sem nenhuma. */
+const chosenAt = (selection: GridSelection, layout: GridLayout, row: number) => (rowChosen(selection, layout, row) ? [...chosenColumnSet(selection, layout)].sort((left, right) => left - right) : null);
 
 describe("a seleção guarda as linhas pela identidade (RN-GRADE-001)", () => {
   it("a lida é a posição no resultado, a nova é o id; a posição volta pela grade de agora", () => {
@@ -276,11 +284,11 @@ describe("o que a grade desenha e o que as ações recebem", () => {
   it("as colunas escolhidas de cada linha à vista e as do cabeçalho", () => {
     const rectangle = extend(clicked(1, 1), at(2, 2), layout);
 
-    expect(rowSpan(rectangle, layout, 0)).toBeNull();
-    expect(rowSpan(rectangle, layout, 2)).toEqual([1, 2]);
-    expect(columnSpan(rectangle, layout)).toEqual([1, 2]);
-    expect(rowSpan(selectRow(emptySelection, 6, layout), layout, 6)).toEqual([0, 3]);
-    expect(columnSpan(emptySelection, layout)).toBeNull();
+    expect(chosenAt(rectangle, layout, 0)).toBeNull();
+    expect(chosenAt(rectangle, layout, 2)).toEqual([1, 2]);
+    expect(chosenColumnSet(rectangle, layout)).toEqual(new Set([1, 2]));
+    expect(chosenAt(selectRow(emptySelection, 6, layout), layout, 6)).toEqual([0, 1, 2, 3]);
+    expect(chosenColumnSet(emptySelection, layout).size).toBe(0);
   });
 
   it("as células escolhidas, linha a linha, na ordem da grade", () => {
@@ -343,14 +351,14 @@ describe("desempenho: a seleção grande custa o mesmo que uma célula (RN-GRADE
     const all = selectAll(emptySelection, big);
     expect(all.shape).toEqual({ kind: "rows", rows: { read: [[0, 99_999]], added: [1, 2, 3] } });
     expect(selectionSize(all, big)).toEqual({ rows: 100_003, cells: 2_000_060, whole: true, columns: 0 });
-    for (let row = 50_000; row < 50_040; row += 1) expect(rowSpan(all, big, row)).toEqual([0, 19]);
+    for (let row = 50_000; row < 50_040; row += 1) expect(chosenAt(all, big, row)).toHaveLength(20);
 
     // Linhas tiradas uma a uma pelo Ctrl+clique viram faixas, e a pergunta continua sendo uma busca nelas.
     let holes = all;
     for (let row = 0; row < 2_000; row += 2) holes = toggleRow(holes, row, big);
     expect(holes.shape.kind === "rows" ? holes.shape.rows.read.length : 0).toBe(1_000);
-    expect(rowSpan(holes, big, 1_000)).toBeNull();
-    expect(rowSpan(holes, big, 1_001)).toEqual([0, 19]);
+    expect(chosenAt(holes, big, 1_000)).toBeNull();
+    expect(chosenAt(holes, big, 1_001)).toHaveLength(20);
 
     expect(performance.now() - started).toBeLessThan(1_000);
   });
@@ -467,13 +475,10 @@ describe("as colunas inteiras (RN-GRADE-022)", () => {
   it("o desenho: as colunas como um conjunto, o cabeçalho delas destacado, e nenhuma faixa por linha (o número da linha não destaca)", () => {
     const chosen = toggleColumn(column(0), 3, layout);
 
-    expect(wholeColumnSet(chosen, layout)).toEqual(new Set([0, 3]));
-    expect(wholeColumnSet(clicked(0, 0), layout)).toBeNull();
-    expect(headerChosen(chosen, layout, 3)).toBe(true);
-    expect(headerChosen(chosen, layout, 1)).toBe(false);
-    expect(headerChosen(extend(clicked(0, 1), at(1, 2), layout), layout, 2)).toBe(true);
-    expect(rowSpan(chosen, layout, 2)).toBeNull();
-    expect(columnSpan(chosen, layout)).toBeNull();
+    expect(chosenColumnSet(chosen, layout)).toEqual(new Set([0, 3]));
+    expect(chosenColumnSet(extend(clicked(0, 1), at(1, 2), layout), layout)).toEqual(new Set([1, 2]));
+    // Com colunas inteiras, nenhuma linha está escolhida por ela: o número dela não fica destacado.
+    expect(rowChosen(chosen, layout, 2)).toBe(false);
     expect([...selectedCells(chosen, { read: 2, added: [], columns: 4 })]).toEqual([at(0, 0), at(0, 3), at(1, 0), at(1, 3)]);
   });
 
@@ -542,5 +547,108 @@ describe("as colunas inteiras (RN-GRADE-022)", () => {
     expect(hasSeveralCells(chosen, huge)).toBe(true);
 
     expect(performance.now() - started).toBeLessThan(200);
+  });
+});
+
+describe("o que a grade oculta fica fora da seleção (RN-GRADE-024)", () => {
+  /** Seis lidas e uma nova; à vista, as linhas 1, 4 e a nova (6), e as colunas 3, 0 e 2, nesta ordem (a 1 está oculta). */
+  const hidden: GridLayout = { read: 6, added: [7], columns: 4, order: [3, 0, 2], shown: [1, 4, 6] };
+  const pick = (row: number, column: number) => select(emptySelection, at(row, column), hidden);
+
+  it("a linha tem um lugar entre as que estão à vista, e a oculta não tem", () => {
+    expect([0, 1, 2].map((place) => rowAtIndex(hidden, place))).toEqual([1, 4, 6]);
+    expect(rowAtIndex(hidden, 3)).toBeNull();
+    expect(indexOfRow(hidden, 4)).toBe(1);
+    expect(indexOfRow(hidden, 2)).toBeNull();
+    expect(nearestShownRow(hidden, 2)).toBe(4);
+    expect(nearestShownRow({ ...hidden, shown: [] }, 2)).toBeNull();
+  });
+
+  it("o retângulo é o das linhas e das colunas como a grade as mostra: as ocultas do meio não entram", () => {
+    const rectangle = extend(pick(1, 3), at(6, 0), hidden);
+
+    expect(selectedRows(rectangle, hidden)).toEqual([1, 4, 6]);
+    expect(selectedColumns(rectangle, hidden)).toEqual([3, 0]);
+    expect([...selectedCells(rectangle, hidden)]).toHaveLength(6);
+    expect(isSelected(rectangle, hidden, at(2, 3))).toBe(false);
+    expect(selectionSize(rectangle, hidden)).toMatchObject({ rows: 3, cells: 6 });
+  });
+
+  it("o Ctrl+A escolhe só o que se vê, e as colunas saem na ordem da grade", () => {
+    const all = selectAll(emptySelection, hidden);
+
+    expect(selectedRows(all, hidden)).toEqual([1, 4, 6]);
+    expect(selectedColumns(all, hidden)).toEqual([3, 0, 2]);
+  });
+
+  it("a linha escolhida que é ocultada sai da seleção, e volta a ela quando é mostrada", () => {
+    const whole: GridLayout = { ...hidden, shown: undefined };
+    const three = extendRows(selectRow(emptySelection, 1, whole), 3, whole);
+
+    expect(selectedRows(three, whole)).toEqual([1, 2, 3]);
+    expect(selectedRows(three, hidden)).toEqual([1]);
+    expect(selectedRows(three, whole)).toEqual([1, 2, 3]);
+  });
+
+  it("a célula ativa ocultada, pela linha ou pela coluna, deixa de ser a ativa, e volta com ela", () => {
+    const whole: GridLayout = { read: 6, added: [7], columns: 4 };
+    expect(activeCell(select(emptySelection, at(2, 0), whole), hidden)).toBeNull();
+    expect(activeCell(select(emptySelection, at(1, 1), whole), hidden)).toBeNull();
+    expect(activeCell(select(emptySelection, at(1, 1), whole), whole)).toEqual(at(1, 1));
+  });
+
+  it("com linhas ocultas a coluna inteira é a das células à vista dela; com todas, volta a ser a coluna inteira", () => {
+    const column = selectColumn(emptySelection, 0, hidden);
+    const seen = selectionInView(column, hidden);
+
+    expect(choseWholeColumns(seen)).toBe(false);
+    expect(selectedRows(seen, hidden)).toEqual([1, 4, 6]);
+    expect(selectedColumns(seen, hidden)).toEqual([0]);
+    expect(selectionSize(seen, hidden)).toMatchObject({ cells: 3 });
+    const whole = { ...hidden, shown: undefined };
+    expect(selectionInView(column, whole)).toBe(column);
+  });
+
+  it("Shift no nome da coluna estende na ordem da grade, sem a oculta", () => {
+    expect(selectedColumns(extendColumns(selectColumn(emptySelection, 3, hidden), 2, hidden), hidden)).toEqual([3, 0, 2]);
+  });
+
+  it("a grade com outras linhas novas, ou com mais lidas, mantém as ocultas, e as novas ficam à vista no fim", () => {
+    expect(layoutWith(hidden, { added: [7, 8] }).shown).toEqual([1, 4, 6, 7]);
+    expect(layoutWith(hidden, { read: 9 })).toMatchObject({ read: 9, shown: [1, 4, 9] });
+    expect(layoutWith({ read: 2, added: [], columns: 1 }, { added: [5] })).toEqual({ read: 2, added: [5], columns: 1 });
+  });
+
+  it("a coluna que se vê, ou a primeira à vista no lugar da oculta", () => {
+    expect(shownColumnOr(hidden, 2)).toBe(2);
+    expect(shownColumnOr(hidden, 1)).toBe(3);
+    expect(shownColumns({ read: 0, added: [], columns: 2 })).toEqual([0, 1]);
+  });
+
+  it("Ctrl+clique que tira a última linha à vista não deixa as ocultas escolhidas para depois", () => {
+    const whole: GridLayout = { ...hidden, shown: undefined };
+    const three = extendRows(selectRow(emptySelection, 1, whole), 3, whole);
+    const left = toggleRow(three, 1, hidden);
+
+    expect(left.shape).toEqual({ kind: "cell" });
+    expect(selectedRows(left, whole)).toEqual([1]);
+  });
+
+  it("o que se acrescenta com Ctrl parte do que está à vista: as linhas e as colunas ocultas saem da escolha", () => {
+    const whole: GridLayout = { read: 6, added: [7], columns: 4 };
+    const three = extendRows(selectRow(emptySelection, 1, whole), 3, whole);
+    expect(selectedRows(toggleRow(three, 4, hidden), whole)).toEqual([1, 4]);
+    expect(selectedRows(dragRows(three, 4, 6, hidden, true), whole)).toEqual([1, 4, 6]);
+
+    const columns = extendColumns(selectColumn(emptySelection, 0, whole), 1, whole);
+    expect(toggleColumn(columns, 2, hidden).shape).toEqual({ kind: "columns", columns: [0, 2] });
+    expect(dragColumns(columns, 2, 2, hidden, true).shape).toEqual({ kind: "columns", columns: [0, 2] });
+  });
+
+  it("a coluna inteira ocultada não conta como escolha de várias células", () => {
+    const whole: GridLayout = { read: 6, added: [], columns: 4 };
+    const column = selectColumn(emptySelection, 1, whole);
+    expect(hasSeveralCells(column, whole)).toBe(true);
+    expect(hasSeveralCells(column, { ...whole, order: [3, 0, 2] })).toBe(false);
   });
 });

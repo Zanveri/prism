@@ -206,9 +206,9 @@ describe("as ações de linha com colunas inteiras (RN-GRADE-022, RN-EDIT-014 a 
 
   it("as entradas da exportação leem as colunas escolhidas na hora (RN-EXPORT-005)", () => {
     const view = mount(fakeRunner(rowsState()));
-    expect(view.show().chosenColumns()).toBeNull();
+    expect(view.show().checkedColumns()).toEqual({});
     chooseColumn(view, 1);
-    expect(view.show().chosenColumns()).toEqual([1]);
+    expect(view.show().checkedColumns()).toEqual({ checkedColumns: [1], checkedBy: "chosen" });
   });
 });
 

@@ -257,6 +257,16 @@ describe("csvExportOf: o que 'Exportar CSV' entrega das linhas carregadas (RN-TA
     expect(notice.text).toContain("As linhas que ainda não foram carregadas não entram no arquivo.");
   });
 
+  it("RN-GRADE-024: com linhas ou colunas ocultas, só o que está à vista, na ordem da grade, e o aviso conta só isso", () => {
+    const cut = new Map([[1, new Set([1])], [2, new Set([0, 1])]]);
+    const { text, notice } = csvExportOf({ ...result, truncated: cut }, "producao", "apontamento", { rows: [0, 2], columns: [1] });
+
+    expect(text).toBe(`${csvBom}descrição\r\nExtrusão A\r\n'=1+1\r\n`);
+    expect(notice.text).toContain("Exportando 2 linhas…");
+    expect(notice.text).toContain("1 valor não pôde vir inteiro");
+    expect(csvExportOf(result, "producao", "apontamento", { rows: null, columns: [1, 0] }).text).toBe(`${csvBom}descrição;id\r\nExtrusão A;1\r\n;2\r\n'=1+1;3\r\n`);
+  });
+
   it("o valor que continua cortado (a API não tinha o completo) sai cortado, e o aviso diz quantos", () => {
     const { notice } = csvExportOf({ ...result, truncated: new Map([[2, new Set([1])]]) }, "producao", "apontamento");
 

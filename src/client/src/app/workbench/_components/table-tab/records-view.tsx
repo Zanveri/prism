@@ -231,7 +231,7 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
     openQueryTab: (id, sql, db) => onOpenQuery?.(id, sql, db),
   });
 
-  const edits = useRecordEdits({ tabId, runner, state, connectionId, database, onSaved: reloadAfterSave, filter: filterSource, refresh: menuRefresh, autoRefresh: auto.source, confirmSave, confirmWholeColumn, exportData: menuExport, engine, sort: sortSource, follow: followSource, copyAs: copyAs.source, generateSql: generateSql.source });
+  const edits = useRecordEdits({ tabId, runner, state, connectionId, database, displayColumns: detectedColumns, dataFormat: preferences.dataFormat, onSaved: reloadAfterSave, filter: filterSource, refresh: menuRefresh, autoRefresh: auto.source, confirmSave, confirmWholeColumn, exportData: menuExport, engine, sort: sortSource, follow: followSource, copyAs: copyAs.source, generateSql: generateSql.source });
   const { guard } = edits;
   const refresh = useCallback(() => guard(reload), [guard, reload]);
   useEffect(() => {
@@ -251,25 +251,31 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
    * Com a execução da atualização automática em andamento, espera por ela e exporta o resultado novo (RN-GRADE-014): o de antes já não está na API, e o
    * valor completo das células cortadas dele não viria.
    */
-  const { completeValues } = edits;
+  const { completeValues, inView, viewSettled } = edits;
   const exportNow = useCallback(() => {
     const current = runner.getState();
     if (current.status !== "rows") return;
 
     const write = (full: FullValues) => {
-      const { fileName, text, notice } = csvExportOf(withFullValues(current, full), schema, name);
+      const { fileName, text, notice } = csvExportOf(withFullValues(current, full), schema, name, shown);
       saveText(fileName, text, "text/csv;charset=utf-8");
       toast[notice.tone](notice.text);
     };
-    if (current.truncated.size === 0) return write(noFullValues);
-    void completeValues(allCutCells(current.truncated), current).then((full) => {
+    // RN-GRADE-024: só o que está à vista na hora do clique, na ordem da grade; os valores cortados do que está oculto não são pedidos.
+    const shown = inView(current);
+    const rowsShown = shown.rows === null ? null : new Set(shown.rows);
+    const columnsShown = shown.columns === null ? null : new Set(shown.columns);
+    const cut = allCutCells(current.truncated).filter(({ row, column }) => rowsShown?.has(row) !== false && columnsShown?.has(column) !== false);
+    if (cut.length === 0) return write(noFullValues);
+    void completeValues(cut, current).then((full) => {
       if (full !== null) write(full);
     });
-  }, [runner, schema, name, toast, completeValues]);
+  }, [runner, schema, name, toast, completeValues, inView]);
   const exportCsv = useCallback(() => {
-    if (isAutoRun(runner.getState())) void runner.autoRunSettled().then(exportNow);
+    // Com "Só as linhas que casam", as linhas à vista do resultado novo só se sabem depois de a busca passar por ele.
+    if (isAutoRun(runner.getState())) void runner.autoRunSettled().then(viewSettled).then(exportNow);
     else exportNow();
-  }, [runner, exportNow]);
+  }, [runner, exportNow, viewSettled]);
 
   /**
    * "Exportar…" (RN-EXPORT-001): todas as linhas pelo assistente, com a origem do comando que a grade mostra (o filtro e a ordem aplicados, e não o texto só
@@ -277,12 +283,12 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
    * não desabilita, e a origem é a grade que está na tela.
    */
   const exportBlocker = runnerExportBlocker(state, { busy: isPersonBusy(state) || edits.banner.saving });
-  const { pending, chosenColumns } = edits;
+  const { pending, checkedColumns } = edits;
   const openExport = useCallback(() => {
     const rows = exportRows(runner.getState());
-    // RN-EXPORT-005: com colunas inteiras escolhidas na grade, só elas vêm marcadas na Extração.
-    if (rows !== null) openExportWizard(recordsSource(rows, { connectionId, ...inDatabase(database), schema, name, filter, unsavedEdits: pending, checkedColumns: chosenColumns() }));
-  }, [runner, connectionId, database, schema, name, filter, pending, chosenColumns]);
+    // RN-EXPORT-005: com colunas inteiras escolhidas na grade, só elas vêm marcadas na Extração; com colunas ocultas, as que estão à vista.
+    if (rows !== null) openExportWizard(recordsSource(rows, { connectionId, ...inDatabase(database), schema, name, filter, unsavedEdits: pending, checked: checkedColumns() }));
+  }, [runner, connectionId, database, schema, name, filter, pending, checkedColumns]);
   useEffect(() => {
     exportRef.current = { blocker: exportBlocker, open: openExport };
   });

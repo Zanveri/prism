@@ -2,7 +2,7 @@ import { boundOf, parametersOf, sentTextOf } from "../command-wire";
 import type { QueryColumn } from "../query.schema";
 import type { RowsState, RunnerState } from "../use-query-runner";
 import { dataExportCopy } from "./data-export.copy";
-import type { ExportOrigin, ExportSource } from "./export-source";
+import type { CheckedColumns, ExportOrigin, ExportSource } from "./export-source";
 
 /**
  * As entradas do assistente "Exportar dados" (RN-EXPORT-001): o "Exportar…" dos Registros e da barra do resultado e o "Exportar dados…" do menu da grade,
@@ -50,13 +50,10 @@ const boundIn = (target: RowsState["target"]) => {
 const sourceColumns = (columns: readonly QueryColumn[]) => columns.map(({ name, type }) => ({ name, type }));
 
 /** A origem dos Registros: o comando que a grade mostra (com o filtro e a ordem aplicados) e o texto deles, a tabela e as colunas do resultado. */
-export function recordsSource(rows: RowsState, place: { connectionId: string; database?: string; schema: string; name: string; filter: string; unsavedEdits: number; checkedColumns?: readonly number[] | null }): ExportSource {
+export function recordsSource(rows: RowsState, place: { connectionId: string; database?: string; schema: string; name: string; filter: string; unsavedEdits: number; checked?: CheckedColumns }): ExportSource {
   const origin: ExportOrigin = { kind: "records", schema: place.schema, name: place.name, sql: sentTextOf(rows.target), filter: place.filter, ...paramsOf(rows.target) };
-  return { connectionId: place.connectionId, ...(place.database === undefined ? {} : { database: place.database }), origin, columns: sourceColumns(rows.columns), unsavedEdits: place.unsavedEdits, ...checkedOf(place.checkedColumns) };
+  return { connectionId: place.connectionId, ...(place.database === undefined ? {} : { database: place.database }), origin, columns: sourceColumns(rows.columns), unsavedEdits: place.unsavedEdits, ...place.checked };
 }
-
-/** RN-EXPORT-001 e 005: as colunas inteiras escolhidas na grade (RN-GRADE-022), que a Extração abre marcadas; sem elas, nada (todas marcadas). */
-const checkedOf = (columns: readonly number[] | null | undefined) => (columns === null || columns === undefined || columns.length === 0 ? {} : { checkedColumns: columns });
 
 /**
  * A origem do resultado da aba de consulta (ou de uma aba do script): o comando daquele resultado, como foi executado, com o filtro dele (RN-GRADE-011), e
@@ -64,8 +61,8 @@ const checkedOf = (columns: readonly number[] | null | undefined) => (columns ==
  */
 export function resultSource(
   rows: RowsState,
-  place: { connectionId: string; database?: string; tabTitle: string; scriptNumber: number | null; unsavedEdits: number; table: { schema: string; name: string } | null; checkedColumns?: readonly number[] | null },
+  place: { connectionId: string; database?: string; tabTitle: string; scriptNumber: number | null; unsavedEdits: number; table: { schema: string; name: string } | null; checked?: CheckedColumns },
 ): ExportSource {
   const origin: ExportOrigin = { kind: "result", tabTitle: place.tabTitle, scriptNumber: place.scriptNumber, sql: sentTextOf(rows.target), filter: rows.target.filter ?? null, table: place.table, ...paramsOf(rows.target), ...boundIn(rows.target) };
-  return { connectionId: place.connectionId, ...(place.database === undefined ? {} : { database: place.database }), origin, columns: sourceColumns(rows.columns), unsavedEdits: place.unsavedEdits, ...checkedOf(place.checkedColumns) };
+  return { connectionId: place.connectionId, ...(place.database === undefined ? {} : { database: place.database }), origin, columns: sourceColumns(rows.columns), unsavedEdits: place.unsavedEdits, ...place.checked };
 }

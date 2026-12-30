@@ -79,6 +79,7 @@ export const dataExportCopyEn: DataExportCopy = {
     retry: "Try again",
     noneChecked: "Check at least one column.",
     fromGrid: "The columns chosen in the grid are checked.",
+    fromGridShown: "The columns shown in the grid are checked.",
     checked: (checked: number, total: number) => `${formatCount(checked)} of ${formatCount(total)} ${plural(total, "column checked", "columns checked")}`,
     count: "Count the rows first, to show progress",
     countHint: "The source is read twice: once to count, once to export.",

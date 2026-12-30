@@ -73,6 +73,17 @@ export const gridSelectionCopyEs: GridSelectionCopy = {
     failed: "No se pudieron leer las filas que faltan.",
   },
 
+  loadAll: {
+    button: "Cargar todas",
+    hint: (mac: boolean) => `Carga las filas que faltan (${mac ? "Option+End" : "Alt+End"})`,
+    title: "¿Cargar todas las filas?",
+    known: (total: number) => `El resultado tiene ${formatCount(total, "fila", "filas")}. Cargarlas todas tarda y ocupa memoria.`,
+    unknown: (loaded: number) => `Ya son ${formatCount(loaded, "fila", "filas")}, y el resultado tiene más. Continuar tarda y ocupa memoria.`,
+    start: "Cargar todas",
+    goOn: "Continuar",
+    stop: "Parar aquí",
+  },
+
   rows: {
     chooseRows: "Elige las filas por el número de fila.",
     duplicate: "Duplicar filas",

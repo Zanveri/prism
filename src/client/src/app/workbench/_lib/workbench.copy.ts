@@ -323,6 +323,7 @@ const pt = {
     // RN-TABELA-006: "Exportar CSV" grava as linhas carregadas; a dica diz quantas são e que as outras não entram.
     exportCsv: "Exportar CSV",
     exportHint: (count: number, hasMore: boolean) => (hasMore ? `Exporta as ${count.toLocaleString("pt-BR")} linhas carregadas. As que ainda não foram carregadas não entram no arquivo.` : `Exporta as ${count.toLocaleString("pt-BR")} linhas.`),
+    exportHintShown: (rows: number, columns: number) => `Exporta só o que está à vista na grade: ${formatCount(rows, "linha", "linhas")} e ${formatCount(columns, "coluna", "colunas")}.`,
     recordsEmpty: "Nenhum registro carregado.",
     recordsEmptyHint: "Use Atualizar para carregar os registros.",
     recordsCursorClosed: "A leitura paginada foi encerrada. Atualize para carregar mais linhas.",

@@ -73,6 +73,17 @@ export const gridSelectionCopyEn: GridSelectionCopy = {
     failed: "Could not read the missing rows.",
   },
 
+  loadAll: {
+    button: "Load all",
+    hint: (mac: boolean) => `Loads the remaining rows (${mac ? "Option+End" : "Alt+End"})`,
+    title: "Load all rows?",
+    known: (total: number) => `The result has ${formatCount(total, "row", "rows")}. Loading all of them takes time and memory.`,
+    unknown: (loaded: number) => `${formatCount(loaded, "row", "rows")} loaded so far, and the result has more. Going on takes time and memory.`,
+    start: "Load all",
+    goOn: "Continue",
+    stop: "Stop here",
+  },
+
   rows: {
     chooseRows: "Choose the rows by their row number.",
     duplicate: "Duplicate rows",

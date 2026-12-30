@@ -144,7 +144,7 @@ const grid = gridSelectionCopy.menu;
 const submenuOf = (groups: ReturnType<typeof cellMenu>, id: string) => groups.flat().find((item) => item.id === id)?.submenu?.groups.map((group) => (Array.isArray(group) ? group : group.items).map((item: CellMenuItem) => [item.label, item.disabled === true, item.hint ?? null]));
 
 describe("o menu de contexto da célula", () => {
-  it("numa célula que se edita, os grupos do DBeaver: o copiar e o colar; a edição; as linhas (RN-GRADE-004)", () => {
+  it("numa célula que se edita, os grupos, na ordem: o copiar e o colar; a edição; as linhas (RN-GRADE-004)", () => {
     expect(shown(cellMenu(state()))).toEqual([
       [
         [grid.copy, false, null],
@@ -187,6 +187,45 @@ describe("o menu de contexto da célula", () => {
       ["refresh", "autoRefresh"],
     ]);
     expect(groups.flat().find((item) => item.id === "follow")?.label).toBe("Ir para o registro referenciado");
+  });
+
+  it("o submenu \"Colunas\" vem depois do \"Ordenar\", e o grupo de leitura antes do \"Exportar dados…\" (RN-GRADE-025 a 032)", () => {
+    const groups = cellMenu(
+      state({
+        sort: { direction: null, access: { editable: true } },
+        columns: { hiding: 3, hide: { editable: true }, hideEmpty: { editable: false, reason: "sem vazias" }, showAll: { editable: false, reason: "sem ocultas" } },
+        follow: { editable: true },
+        reading: { asRecord: false },
+        exportData: { editable: true },
+      }),
+    );
+    expect(groups.map((group) => group.map((item) => item.id))).toEqual([
+      ["copy", "copyWithHeader", "advancedCopy", "paste"],
+      ["sort", "columns", "follow"],
+      ["edit", "setNull", "undo"],
+      ["newRow", "duplicateRow", "deleteRow"],
+      ["find", "recordView", "calc"],
+      ["exportData"],
+    ]);
+    const submenu = groups.flat().find((item) => item.id === "columns")!.submenu!.groups.flatMap((group) => (Array.isArray(group) ? group : group.items));
+    expect(submenu.map(({ id, label, disabled, hint }) => [id, label, disabled ?? false, hint ?? null])).toEqual([
+      ["columns:hide", "Ocultar as 3 colunas", false, null],
+      ["columns:hideEmpty", "Ocultar as colunas vazias", true, "sem vazias"],
+      ["columns:showAll", "Mostrar todas as colunas", true, "sem ocultas"],
+      ["columns:choose", "Escolher colunas…", false, null],
+      ["columns:goTo", "Ir para a coluna…", false, null],
+    ]);
+    expect(groups.flat().filter((item) => item.id === "find" || item.id === "recordView").map((item) => [item.label, item.shortcut])).toEqual([
+      ["Localizar…", "Ctrl+F"],
+      ["Ver como registro", "F8"],
+    ]);
+  });
+
+  it("na visão de registro o item volta à grade; sem célula ativa, \"Calcular a seleção\" pede uma; no macOS os atalhos são os do Cmd", () => {
+    const items = cellMenu(state({ reading: { asRecord: true }, hasActive: false, mac: true })).flat();
+    expect(items.find((item) => item.id === "recordView")?.label).toBe("Voltar à grade");
+    expect(items.find((item) => item.id === "calc")).toMatchObject({ disabled: true, hint: gridSelectionCopy.copy.chooseCell });
+    expect(items.find((item) => item.id === "find")?.shortcut).toBe("Cmd+F");
   });
 
   it("o \"Copiar avançado\" sem a outra frente tem os nomes e os números; com ela, o diálogo (Ctrl+Shift+C), os nove \"Copiar como\" e a configuração", () => {

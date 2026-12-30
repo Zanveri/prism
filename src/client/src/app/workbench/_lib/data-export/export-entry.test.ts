@@ -86,12 +86,12 @@ describe("a origem que cada entrada entrega ao assistente (RN-EXPORT-002)", () =
   });
 });
 
-describe("as colunas inteiras escolhidas na grade abrem marcadas na Extração (RN-EXPORT-001 e 005)", () => {
-  it("as duas origens da grade levam as posições delas; sem elas (ou vazias), nada vai, e todas vêm marcadas", () => {
-    expect(recordsSource(rows, { connectionId: "c1", schema: "estoque", name: "pedido", filter: "", unsavedEdits: 0, checkedColumns: [1] }).checkedColumns).toEqual([1]);
-    expect(resultSource(rows, { connectionId: "c1", tabTitle: "x", scriptNumber: null, unsavedEdits: 0, table: null, checkedColumns: [0] }).checkedColumns).toEqual([0]);
-    expect("checkedColumns" in recordsSource(rows, { connectionId: "c1", schema: "estoque", name: "pedido", filter: "", unsavedEdits: 0, checkedColumns: null })).toBe(false);
-    expect("checkedColumns" in resultSource(rows, { connectionId: "c1", tabTitle: "x", scriptNumber: null, unsavedEdits: 0, table: null, checkedColumns: [] })).toBe(false);
+describe("as colunas que a grade manda abrir marcadas na Extração (RN-EXPORT-001 e 005, RN-GRADE-024)", () => {
+  it("as duas origens da grade levam as posições delas e de onde vieram; sem elas, nada vai, e todas vêm marcadas", () => {
+    expect(recordsSource(rows, { connectionId: "c1", schema: "estoque", name: "pedido", filter: "", unsavedEdits: 0, checked: { checkedColumns: [1], checkedBy: "chosen" } })).toMatchObject({ checkedColumns: [1], checkedBy: "chosen" });
+    expect(resultSource(rows, { connectionId: "c1", tabTitle: "x", scriptNumber: null, unsavedEdits: 0, table: null, checked: { checkedColumns: [0], checkedBy: "shown" } })).toMatchObject({ checkedColumns: [0], checkedBy: "shown" });
+    expect("checkedColumns" in recordsSource(rows, { connectionId: "c1", schema: "estoque", name: "pedido", filter: "", unsavedEdits: 0, checked: {} })).toBe(false);
+    expect("checkedColumns" in resultSource(rows, { connectionId: "c1", tabTitle: "x", scriptNumber: null, unsavedEdits: 0, table: null })).toBe(false);
   });
 
   it("as caixas ao abrir: só as escolhidas; as posições fora das colunas não contam, e sem nenhuma que valha, todas", () => {

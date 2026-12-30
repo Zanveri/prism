@@ -424,7 +424,7 @@ export function ExportWizard({ request }: { request: ExportWizardRequest }) {
             count={choices.count}
             onCount={(count) => change({ count })}
             countLocked={database ? copy.countForced : null}
-            fromGrid={source.checkedColumns !== undefined && source.checkedColumns.length > 0}
+            fromGrid={source.checkedColumns !== undefined && source.checkedColumns.length > 0 ? (source.checkedBy ?? "chosen") : null}
             problem={extractionProblem(choices, context, apiProblems.columns ?? null)}
           />
         );
