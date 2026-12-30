@@ -11,12 +11,12 @@ vi.mock("@tanstack/react-virtual", async (importOriginal) => ({
   useVirtualizer: ({ count, rangeExtractor, getItemKey }: { count: number; rangeExtractor: (range: object) => number[]; getItemKey: (index: number) => number }) =>
     // O mesmo objeto a cada desenho, como o de verdade: os efeitos que dependem dele não rodam por ele.
     Object.assign(rt.virtualizer, {
-    getVirtualItems: () => (count === 0 ? [] : rangeExtractor({ startIndex: 0, endIndex: Math.min(count, rt.fits) - 1, overscan: 0, count }).map((index) => ({ index, key: getItemKey(index), start: index * 33, size: 33, end: (index + 1) * 33, lane: 0 }))),
-    getTotalSize: () => count * 33,
-    itemSizeCache: rt.sizes,
-    measureElement: () => {},
-    scrollToIndex: (index: number) => void rt.scrolled.push(index),
-  }),
+      getVirtualItems: () => (count === 0 ? [] : rangeExtractor({ startIndex: 0, endIndex: Math.min(count, rt.fits) - 1, overscan: 0, count }).map((index) => ({ index, key: getItemKey(index), start: index * 33, size: 33, end: (index + 1) * 33, lane: 0 }))),
+      getTotalSize: () => count * 33,
+      itemSizeCache: rt.sizes,
+      measureElement: () => {},
+      scrollToIndex: (index: number) => void rt.scrolled.push(index),
+    }),
 }));
 
 import { elementsOf, type Found } from "@/lib/testing/react-tree";
@@ -47,7 +47,8 @@ const whole: GridLayout = { read: 4, added: [], columns: 4 };
 type Options = { selection?: GridSelection; grid?: Partial<GridLayout>; read?: QueryRow[]; added?: QueryRow[]; edits?: Partial<GridEditing>; props?: Partial<RecordViewProps> };
 type KeyInit = Partial<{ key: string; altKey: boolean; ctrlKey: boolean; shiftKey: boolean; metaKey: boolean }>;
 
-const text = (markup: string) => markup.replace(/<[^>]*>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+/** O que se lê num trecho desenhado: os pedaços de fora das marcas, e nunca as marcas tiradas do texto. */
+const text = (markup: string) => [...markup.matchAll(/(?:^|>)([^<]*)/g)].map((piece) => piece[1]).join("").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
 function mount({ selection: initial = emptySelection, grid = {}, read = people, added = [], edits = {}, props = {} }: Options = {}) {
   rt.unmount();
