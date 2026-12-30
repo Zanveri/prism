@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { draggedColumnsForHeader, dropSlotAtX, formatDraggedColumnName, formatDraggedColumns, identityOrder, isReordered, isValidOrder, moveColumns, noOrdering, orderingFor, visualIndexOf } from "./grid-column-order";
+import { draggedColumnsForHeader, dropSlotAtX, formatDraggedColumnName, formatDraggedColumns, identityOrder, isReordered, isValidOrder, moveColumns, visualIndexOf } from "./grid-column-order";
 import { emptySelection, selectAll, selectColumn, selectRow } from "./grid-selection";
 import type { QueryColumn } from "./query.schema";
 
@@ -42,6 +42,11 @@ describe("reordenação visual de colunas na grade", () => {
     expect(moveColumns([3, 0, 1, 2], [0, 3], 4)).toEqual([1, 2, 3, 0]);
   });
 
+  it("RN-GRADE-025: move só entre as que estão à vista, com a ordem delas", () => {
+    expect(moveColumns([3, 0, 2], [2], 0)).toEqual([2, 3, 0]);
+    expect(moveColumns([3, 0, 2], [3], 3)).toEqual([0, 2, 3]);
+  });
+
   it("calcula o slot de destino pelo ponto médio de cada coluna", () => {
     const starts = [0, 100, 200, 300];
     const widths = [100, 100, 100, 100];
@@ -50,17 +55,6 @@ describe("reordenação visual de colunas na grade", () => {
     expect(dropSlotAtX(51, starts, widths)).toBe(1);
     expect(dropSlotAtX(150, starts, widths)).toBe(2);
     expect(dropSlotAtX(360, starts, widths)).toBe(4);
-  });
-
-  it("preserva a ordem enquanto as colunas forem as mesmas e volta ao padrão quando mudam", () => {
-    const initial = orderingFor(noOrdering, sampleColumns);
-    expect(initial.order).toEqual([0, 1, 2, 3]);
-
-    const moved = { ...initial, order: [3, 0, 1, 2] };
-    expect(orderingFor(moved, sampleColumns)).toBe(moved);
-
-    const otherColumns: QueryColumn[] = [{ name: "codigo", type: "int4", kind: "number" }];
-    expect(orderingFor(moved, otherColumns).order).toEqual([0]);
   });
 });
 

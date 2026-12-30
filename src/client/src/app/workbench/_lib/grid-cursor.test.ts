@@ -31,8 +31,17 @@ describe("a célula ativa da grade, pelo teclado (RN-EDIT-001)", () => {
   it("Tab e Shift+Tab passam à próxima célula editável da linha, pulando as que não se editam", () => {
     const editable = (_row: number, column: number) => column !== 2;
 
-    expect(nextEditable({ row: 0, column: 1 }, 1, 4, editable)).toEqual({ row: 0, column: 3 });
-    expect(nextEditable({ row: 0, column: 3 }, -1, 4, editable)).toEqual({ row: 0, column: 1 });
-    expect(nextEditable({ row: 0, column: 3 }, 1, 4, editable)).toBeNull();
+    expect(nextEditable({ row: 0, column: 1 }, 1, [0, 1, 2, 3], editable)).toEqual({ row: 0, column: 3 });
+    expect(nextEditable({ row: 0, column: 3 }, -1, [0, 1, 2, 3], editable)).toEqual({ row: 0, column: 1 });
+    expect(nextEditable({ row: 0, column: 3 }, 1, [0, 1, 2, 3], editable)).toBeNull();
+  });
+
+  it("RN-GRADE-024: o Tab segue a ordem da grade e pula as colunas ocultas", () => {
+    const order = [3, 0, 2];
+
+    expect(nextEditable({ row: 0, column: 3 }, 1, order, () => true)).toEqual({ row: 0, column: 0 });
+    expect(nextEditable({ row: 0, column: 0 }, 1, order, () => true)).toEqual({ row: 0, column: 2 });
+    expect(nextEditable({ row: 0, column: 0 }, -1, order, () => true)).toEqual({ row: 0, column: 3 });
+    expect(nextEditable({ row: 0, column: 2 }, 1, order, () => true)).toBeNull();
   });
 });

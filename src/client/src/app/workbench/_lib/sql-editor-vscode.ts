@@ -122,6 +122,29 @@ export function findMatches(
   return { matches, invalidRegex: false };
 }
 
+/**
+ * O texto tem uma ocorrência não vazia? Com as mesmas regras do `findMatches`, mas compilando a expressão uma vez, para procurar em muitos textos curtos (as
+ * células da grade, RN-GRADE-028). Nulo com a expressão regular inválida.
+ */
+export function textMatcher(query: string, options: FindOptions = defaultFindOptions): ((text: string) => boolean) | null {
+  if (query === "") return () => false;
+  if (!options.regex && !options.wholeWord && options.matchCase) return (text) => text.includes(query);
+  const expr = compileQuery(query, options, options.regex || options.wholeWord);
+  if (expr === null) return null;
+  if (!expr.global) return (text) => expr.test(text);
+  return (text) => {
+    expr.lastIndex = 0;
+    for (let found = expr.exec(text); found !== null; found = expr.exec(text)) {
+      const to = found.index + found[0].length;
+      if (to > found.index && (!options.wholeWord || matchesWholeWordBoundary(text, found.index, to))) return true;
+      if (to > found.index) continue;
+      if (found.index >= text.length) return false;
+      expr.lastIndex = nextIndex(text, found.index);
+    }
+    return false;
+  };
+}
+
 export function activeMatchIndex(matches: readonly FindMatch[], selection: { from: number; to: number }): number {
   if (selection.from === selection.to) return -1;
   let lo = 0;

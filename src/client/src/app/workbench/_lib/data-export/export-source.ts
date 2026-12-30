@@ -53,7 +53,12 @@ export type ExportSource = {
    * com a frase que diz isso. Ausente, todas vêm marcadas.
    */
   checkedColumns?: readonly number[];
+  /** De onde vieram as marcadas: as escolhidas na grade ou, com colunas ocultas, as que estão à vista (RN-GRADE-024). A frase da Extração é a de cada uma. */
+  checkedBy?: "chosen" | "shown";
 };
+
+/** As colunas que a grade manda abrir marcadas (RN-EXPORT-005); vazio, todas. */
+export type CheckedColumns = Pick<ExportSource, "checkedColumns" | "checkedBy">;
 
 /**
  * As caixas da Extração ao abrir (RN-EXPORT-005): todas marcadas, ou, com as colunas inteiras escolhidas na grade, só elas (as posições fora das colunas não

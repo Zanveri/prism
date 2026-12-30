@@ -1,7 +1,8 @@
-import type { ColumnOrdering } from "./grid-column-order";
 import type { ColumnSizing } from "./grid-columns";
+import type { ColumnsView } from "./grid-view";
 import type { EditHistory, PendingEdits } from "./record-edits";
 import type { PaneLayout } from "./result-layout";
+import type { FindOptions } from "./sql-editor-vscode";
 import type { StructureSection } from "./structure-sections";
 import type { RecordsQuery } from "./table-sql";
 
@@ -13,7 +14,7 @@ export type RecordsMemory = { draft: string; query: RecordsQuery };
 
 /**
  * A vista Estrutura de uma aba lembra a seção que a pessoa escolheu na lista lateral (RN-TABELA-009); a grade dos Registros, as larguras que a pessoa deu às
- * colunas (RN-GRADE-009).
+ * colunas (RN-GRADE-009), e a ordem delas e as ocultas nos últimos resultados da aba (RN-GRADE-025).
  */
 /** RN-EDIT-004: as pendências dos Registros e o resultado a que elas pertencem; trocar de vista e voltar não as perde. */
 export type EditsMemory = { resultId: string; edits: PendingEdits; history?: EditHistory };
@@ -21,12 +22,15 @@ export type EditsMemory = { resultId: string; edits: PendingEdits; history?: Edi
 /** RN-ABAS-002 e RN-ROTINA-007: a seleção do editor com que a aba chegou de outra janela, ou nasceu com o código de uma rotina; o editor a lê ao nascer. */
 export type SelectionMemory = { anchor: number; head: number };
 
-type Slots = { layout: PaneLayout; diagram: DiagramMemory; records: RecordsMemory; structure: StructureSection; grid: ColumnSizing; gridOrder: ColumnOrdering; edits: EditsMemory; selection: SelectionMemory };
+/** RN-GRADE-028: o último texto da barra de localizar da grade e as opções dela. É o que a pessoa digitou, só em memória, e não vai para outra janela. */
+export type FindMemory = { query: string; options: FindOptions };
+
+type Slots = { layout: PaneLayout; diagram: DiagramMemory; records: RecordsMemory; structure: StructureSection; grid: ColumnSizing; gridColumns: readonly ColumnsView[]; recordView: boolean; find: FindMemory; edits: EditsMemory; selection: SelectionMemory };
 
 /** O que passa com a aba para outra janela (RN-ABAS-002): tudo menos as alterações não salvas dos Registros, que não mudam de janela, e a seleção, que vem do editor. */
-export type TransferMemory = Partial<Pick<Slots, "layout" | "diagram" | "records" | "structure" | "grid" | "gridOrder">>;
+export type TransferMemory = Partial<Pick<Slots, "layout" | "diagram" | "records" | "structure" | "grid" | "gridColumns" | "recordView">>;
 
-const transferSlots = ["layout", "diagram", "records", "structure", "grid", "gridOrder"] as const satisfies readonly (keyof TransferMemory)[];
+const transferSlots = ["layout", "diagram", "records", "structure", "grid", "gridColumns", "recordView"] as const satisfies readonly (keyof TransferMemory)[];
 
 /**
  * O que a tela de cada aba lembra quando a vista que o guarda deixa de existir e volta: o tamanho da divisão e o recolhido ou maximizado da

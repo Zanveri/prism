@@ -521,6 +521,7 @@ describe("a regra que evita repetir o E2", () => {
       "app/settings/_components/audit-section.tsx",
       "app/workbench/_components/history-panel.tsx",
       "app/workbench/_components/navigator.tsx",
+      "app/workbench/_components/record-view.tsx",
       "app/workbench/_components/result-grid.tsx",
       "app/workbench/_components/result-grid.tsx",
       "app/workbench/_components/script-statistics.tsx",

@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type UIEvent } from "react";
 import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 
-import { cellColorStyle, defaultDataColors, resolveCellColor, type DataColorsPreferences } from "@/app/settings/_lib/data-colors";
-import { defaultDataFormat, formatCellValue, isCheckboxBooleanColumn, type DataFormatPreferences } from "@/app/settings/_lib/data-format";
+import { defaultDataColors, type DataColorsPreferences } from "@/app/settings/_lib/data-colors";
+import { defaultDataFormat, isCheckboxBooleanColumn, type DataFormatPreferences } from "@/app/settings/_lib/data-format";
 import { appFonts } from "@/app/settings/_lib/fonts";
 import type { GridZoom } from "@/app/settings/_lib/preferences";
 import type { ThemeId } from "@/app/settings/_lib/theme";
@@ -13,12 +13,12 @@ import { cn } from "@/lib/utils/cn";
 import { isMacPlatform } from "@/lib/utils/platform";
 
 import { environmentAccent } from "../_lib/environment-accent";
-import { draggedColumnsForHeader, dropSlotAtX, formatDraggedColumns, identityOrder, isReordered, moveColumns, visualIndexOf } from "../_lib/grid-column-order";
+import { draggedColumnsForHeader, dropSlotAtX, formatDraggedColumns, identityOrder, moveColumns, visualIndexOf } from "../_lib/grid-column-order";
 import { baseWidths, cellPadding, fitWidth } from "../_lib/grid-columns";
 import { movementOf, moveCell, type GridCell } from "../_lib/grid-cursor";
 import { copiesAdvanced, copiesCell, deletesRows, filterKey, rowMarkClasses, rowShortcut, savesEdits, selectsAll, selectsColumns, selectsRows, undoesEdits, valueViewerKey, type GridEditing, type RowMark } from "../_lib/grid-editing";
 import { cellAtPoint, columnStarts, edgeScroll, pageRows, type GridBox } from "../_lib/grid-pointer";
-import { activeCell, choseWholeColumns, collapse, deleteKeyRows, dragRows, escapeCollapses, extend, extendByKey, extendColumns, extendRows, headerChosen, rowSpan, select, selectAll, selectColumn, selectRow, toggleColumn, toggleRow, wholeColumns, wholeColumnSet, wholeRows } from "../_lib/grid-selection";
+import { choseWholeColumns, collapse, deleteKeyRows, dragRows, escapeCollapses, extend, extendByKey, extendColumns, extendRows, indexOfRow, rowAtIndex, rowChosen, select, selectAll, selectColumn, selectedColumns, selectRow, toggleColumn, toggleRow, wholeColumns, wholeRows } from "../_lib/grid-selection";
 import { gridSelectionCopy } from "../_lib/grid-selection.copy";
 import { monoGridText, type GridText } from "../_lib/grid-text";
 import { multiEditCopy } from "../_lib/multi-edit.copy";
@@ -36,6 +36,7 @@ import { fitsFilter, type SortDirection } from "../_lib/table-sql";
 import { workbenchCopy } from "../_lib/workbench.copy";
 import { CellEditor } from "./cell-editor";
 import { ColumnResizer } from "./column-resizer";
+import { foundCellClass, gridCellLook } from "./grid-cell";
 
 const copy = workbenchCopy.result;
 const editCopy = recordsCopy.edit;
@@ -88,14 +89,17 @@ type GridRowProps = {
   editor?: { column: number; element: ReactNode } | null;
   /** O id de cada célula, para `aria-activedescendant`: com ele a grade é editável (`gridcell`, a célula ativa marcada). Identidade estável. */
   cellIdOf?: (row: number, column: number) => string;
-  /** RN-GRADE-001: as colunas escolhidas nesta linha, de `selectedFrom` a `selectedTo` (-1 sem nenhuma). Números, para a linha memorizada comparar. */
-  selectedFrom?: number;
-  selectedTo?: number;
   /**
-   * RN-GRADE-022: as colunas inteiras escolhidas, o MESMO conjunto para todas as linhas enquanto a seleção não muda (a linha memorizada não é redesenhada por
-   * ele); nulo com outra forma. O número da linha não fica destacado por elas: nenhuma linha está escolhida inteira.
+   * RN-GRADE-001 e 022: as colunas escolhidas nesta linha, o MESMO conjunto para todas as escolhidas enquanto as colunas da seleção não mudam (a linha
+   * memorizada não é redesenhada por ele); nulo sem nenhuma.
    */
-  wholeColumns?: ReadonlySet<number> | null;
+  chosenColumns?: ReadonlySet<number> | null;
+  /** A linha tem célula escolhida, e o número dela fica destacado; não com colunas inteiras, porque nenhuma linha está escolhida inteira. */
+  rowChosen?: boolean;
+  /** RN-GRADE-028: as colunas desta linha que a busca achou. O mesmo objeto enquanto a busca não muda. */
+  found?: readonly number[];
+  /** O lugar da linha na grade (de cima para baixo), para o leitor de tela: com linhas ocultas (RN-GRADE-024) não é o `index`, que é a posição no resultado. */
+  place?: number;
   /**
    * RN-EDIT-018: as alterações da coluna inteira pendentes, o MESMO mapa para todas as linhas enquanto as pendências não mudam: na linha lida que não está
    * marcada para exclusão, a célula daquela coluna mostra o valor novo, com o lido riscado ao lado; a que tem pendência própria mostra o dela, com o da coluna
@@ -118,16 +122,15 @@ type GridRowProps = {
  * valores entram como texto dos filhos do React, nunca como HTML (RN-SHELL-002). A altura da linha
  * e a largura do número dela são as variáveis do zoom (`--grid-row` e `--grid-gutter`, na caixa da grade).
  */
-export const GridRow = memo(function GridRow({ index, start, row, columns, virtualColumns, truncated, generated, nullText, links, onFollow, linkable = fitsFilter, scale = 1, text = monoGridText, mark, activeColumn = null, editor = null, cellIdOf, selectedFrom = -1, selectedTo = -1, wholeColumns = null, columnPending = null, columnOrder, dataColors = defaultDataColors, dataFormat = defaultDataFormat, themeId = "dark" }: GridRowProps) {
+export const GridRow = memo(function GridRow({ index, start, row, columns, virtualColumns, truncated, generated, nullText, links, onFollow, linkable = fitsFilter, scale = 1, text = monoGridText, mark, activeColumn = null, editor = null, cellIdOf, chosenColumns = null, rowChosen = false, found, place = index, columnPending = null, columnOrder, dataColors = defaultDataColors, dataFormat = defaultDataFormat, themeId = "dark" }: GridRowProps) {
   const role = cellIdOf === undefined ? "cell" : "gridcell";
   const deleted = mark?.deleted === true;
-  const rowChosen = selectedFrom >= 0;
   const markClasses = rowMarkClasses(mark, rowChosen);
 
   return (
     // A linha com o campo de edição aberto fica por cima das outras (cada linha é um contexto de empilhamento, pelo `transform`): a dica do campo
     // (RN-EDIT-017) passa por cima da linha de baixo, e continua por baixo do cabeçalho preso.
-    <div role="row" aria-rowindex={index + 2} className={cn("group absolute top-0 left-0 h-(--grid-row) w-full border-b border-selected leading-(--grid-row)", markClasses.row, editor !== null && "z-[15]")} style={{ transform: `translateY(${start}px)` }}>
+    <div role="row" aria-rowindex={place + 2} className={cn("group absolute top-0 left-0 h-(--grid-row) w-full border-b border-selected leading-(--grid-row)", markClasses.row, editor !== null && "z-[15]")} style={{ transform: `translateY(${start}px)` }}>
       <div
         role="rowheader"
         // Só na grade editável: a posição que o clique, o arraste e o botão direito no número da linha leem (RN-GRADE-001).
@@ -149,20 +152,10 @@ export const GridRow = memo(function GridRow({ index, start, row, columns, virtu
       {virtualColumns.map((item) => {
         const dataIndex = columnOrder?.[item.index] ?? item.index;
         const column = columns[dataIndex];
-        const value = row[dataIndex];
-        const checkboxBool = isCheckboxBooleanColumn(column, dataFormat);
-        const formatVal = (raw: string | null) => (raw === null ? nullText : formatCellValue(raw, column, dataFormat));
-        const align = column.kind === "number" ? " text-right" : checkboxBool ? " text-center font-mono" : "";
         // Só na grade editável: o id que a célula ativa anuncia, a posição que o clique lê, se a célula está escolhida (RN-GRADE-001) e as marcas da
         // pendência, da exclusão e da célula ativa. A escolhida tem o fundo de escolha do tema, o do item escolhido do navegador.
-        const chosen = (rowChosen && dataIndex >= selectedFrom && dataIndex <= selectedTo) || wholeColumns?.has(dataIndex) === true;
+        const chosen = chosenColumns?.has(dataIndex) === true;
         const cell = cellIdOf === undefined ? {} : { id: cellIdOf(index, dataIndex), "data-row": index, "data-col": dataIndex, "aria-selected": chosen };
-        const marked = cn(chosen && "bg-selected", activeColumn === dataIndex && `outline-2 -outline-offset-2 ${environmentAccent.outline}`, markClasses.cell);
-        const styleFor = (rawForColor: string | null, displayForColor: string, suppressBg: boolean) => {
-          const resolved = resolveCellColor(dataColors, themeId, column, rawForColor, displayForColor);
-          const colorCss = cellColorStyle(resolved, { suppressBackground: suppressBg || chosen, suppressText: deleted });
-          return colorCss === undefined ? { left: item.start, width: item.size } : { left: item.start, width: item.size, ...colorCss };
-        };
 
         if (editor?.column === dataIndex) {
           return (
@@ -172,93 +165,48 @@ export const GridRow = memo(function GridRow({ index, start, row, columns, virtu
           );
         }
 
-        // RN-EDIT-018: a coluna inteira pendente vale na linha lida que não está marcada para exclusão; a referência da célula passa a ser o valor dela.
-        const whole = mark?.kind === "new" || deleted ? undefined : columnPending?.get(dataIndex);
-
-        // RN-EDIT-004: a célula alterada mostra o valor lido riscado ao lado do novo, como no canvas; na linha nova, só o que foi preenchido. Sob a coluna inteira,
-        // o riscado é o valor dela (RN-EDIT-018).
-        if (mark?.pending.has(dataIndex) === true) {
-          const next = mark.pending.get(dataIndex) ?? null;
-          const struck = whole === undefined ? value : whole.value;
-          const nextDisplay = formatVal(next);
-          const struckDisplay = formatVal(struck);
-          const title = mark.kind !== "read" ? undefined : whole === undefined ? editCopy.pendingTitle(value ?? nullText) : multiEditCopy.ownTitle(whole.value ?? nullText);
-          return (
-            <div key={dataIndex} role={role} aria-colindex={item.index + 2} {...cell} title={title} className={cn(cellClass, align, "bg-accent/20", marked, chosen && "bg-accent/35")} style={styleFor(next, nextDisplay, true)}>
-              {mark.kind === "read" ? <span className="mr-2 text-[length:calc(11px*var(--grid-zoom))] text-muted line-through">{struckDisplay}</span> : null}
-              {next === null ? <span className="text-subtle">{nullText}</span> : nextDisplay}
-            </div>
-          );
-        }
-
-        if (whole !== undefined) {
-          const wholeDisplay = formatVal(whole.value);
-          const title = whole.uncertain ? `${multiEditCopy.wholeTitle(value ?? nullText)}\n${multiEditCopy.uncertain}` : multiEditCopy.wholeTitle(value ?? nullText);
-          return (
-            <div key={dataIndex} role={role} aria-colindex={item.index + 2} {...cell} title={title} className={cn(cellClass, align, "bg-accent/20", marked, chosen && "bg-accent/35")} style={styleFor(whole.value, wholeDisplay, true)}>
-              <span className="mr-2 text-[length:calc(11px*var(--grid-zoom))] text-muted line-through">{formatVal(value)}</span>
-              {whole.value === null ? <span className="text-subtle">{nullText}</span> : wholeDisplay}
-            </div>
-          );
-        }
-
-        // A coluna da linha nova que ninguém preencheu fica vazia: o banco põe o padrão da tabela.
-        if (mark?.kind === "new") return <div key={dataIndex} role={role} aria-colindex={item.index + 2} {...cell} className={cn(cellClass, marked)} style={{ left: item.start, width: item.size }} />;
-
-        // RN-EDIT-009: o banco preencheu a coluna da linha nova salva, e o valor só vem executando de novo.
-        if (generated?.has(dataIndex) === true) {
-          return (
-            <div key={dataIndex} role={role} aria-colindex={item.index + 2} {...cell} title={editCopy.generated} className={cn(`${cellClass} text-subtle italic`, marked)} style={{ left: item.start, width: item.size }}>
-              {editCopy.generated}
-            </div>
-          );
-        }
-
-        if (value === null) {
-          return (
-            <div key={dataIndex} role={role} aria-colindex={item.index + 2} {...cell} className={cn(`${cellClass}${align} text-subtle`, marked)} style={styleFor(null, nullText, false)}>
-              {nullText}
-            </div>
-          );
-        }
-
-        const displayValue = formatCellValue(value, column, dataFormat);
-
-        if (truncated?.has(dataIndex)) {
-          return (
-            <div key={dataIndex} role={role} aria-colindex={item.index + 2} {...cell} title={copy.truncated} className={cn(`${cellClass} flex`, marked)} style={styleFor(value, displayValue, false)}>
-              {/* Sem as reticências do corte visual: a marca do valor cortado é a do fim, em cor de atenção. */}
-              <span className={`min-w-0 flex-1 overflow-hidden${align}`}>{displayValue}</span>
-              <span className="flex-none font-semibold text-accent">…</span>
-            </div>
-          );
-        }
-
-        // O valor de uma chave estrangeira é um link para a tabela referenciada, filtrada por ele (RN-TABELA-007); o cortado e o que não cabe no filtro, não.
-        const link = links?.get(dataIndex);
-        if (link !== undefined && onFollow !== undefined && linkable(value)) {
-          return (
-            <div key={dataIndex} role={role} aria-colindex={item.index + 2} {...cell} className={cn(`${cellClass}${align}`, marked)} style={styleFor(value, displayValue, false)}>
-              <button
-                type="button"
-                onClick={() => onFollow(dataIndex, value)}
-                title={copy.followTitle(link.table.name, link.column)}
-                aria-label={copy.followLabel(link.table.name, link.column, value)}
-                className={cn("max-w-full cursor-pointer truncate text-left text-postgres underline underline-offset-[3px] hover:brightness-125", markClasses.cell)}
-              >
-                {displayValue}
-              </button>
-            </div>
-          );
-        }
-
+        const look = gridCellLook({
+          column,
+          dataIndex,
+          value: row[dataIndex],
+          truncated: truncated?.has(dataIndex) === true,
+          generated: generated?.has(dataIndex) === true,
+          nullText,
+          link: links?.get(dataIndex),
+          onFollow,
+          linkable,
+          mark,
+          whole: columnPending?.get(dataIndex),
+          markCell: markClasses.cell,
+          chosen,
+          dataColors,
+          dataFormat,
+          themeId,
+        });
         // O valor que não cabe na coluna aparece inteiro na dica. A coluna e o texto estão no zoom: a conta é a de 100%, a mesma da largura de saída, medida na
         // fonte da grade, e para no que cabe.
         const room = item.size / scale - cellPadding;
-        const fits = text.cell(displayValue, room + 1) <= room;
+        const title = look.title ?? (look.fullText === null || text.cell(look.fullText, room + 1) <= room ? undefined : look.fullText);
+        const isFound = found?.includes(dataIndex) === true;
         return (
-          <div key={dataIndex} role={role} aria-colindex={item.index + 2} {...cell} title={fits ? undefined : displayValue} className={cn(`${cellClass}${align}`, marked)} style={styleFor(value, displayValue, false)}>
-            {displayValue}
+          <div
+            key={dataIndex}
+            role={role}
+            aria-colindex={item.index + 2}
+            {...cell}
+            {...(isFound ? { "data-found": true } : {})}
+            title={title}
+            className={cn(
+              cellClass,
+              look.className,
+              isFound && foundCellClass,
+              chosen && (look.pending ? "bg-accent/35" : !isFound && "bg-selected"),
+              activeColumn === dataIndex && `outline-2 -outline-offset-2 ${environmentAccent.outline}`,
+              markClasses.cell,
+            )}
+            style={{ left: item.start, width: item.size, ...(isFound ? { ...look.color, backgroundColor: undefined } : look.color) }}
+          >
+            {look.children}
           </div>
         );
       })}
@@ -466,7 +414,7 @@ type ResultGridProps = {
   widths?: Readonly<Record<number, number>>;
   /** Mudar a largura de uma coluna (a divisa do cabeçalho). Sem ele não há divisa. Identidade estável: a grade é memorizada. */
   onResize?: (index: number, width: number) => void;
-  /** Ordem visual das colunas (`order[visualIndex] = dataIndex`). */
+  /** As colunas à vista, na ordem da grade (`order[lugar] = posição no resultado`, RN-GRADE-024); sem ela, todas, na ordem do resultado. Nunca vazia. */
   columnOrder?: readonly number[];
   /** Callback disparado ao concluir o arraste de reordenação das colunas. */
   onReorderColumns?: (order: readonly number[]) => void;
@@ -527,8 +475,14 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
   const scroll = useRef<HTMLDivElement>(null);
   const [columnDrag, setColumnDrag] = useState<ColumnDragState | null>(null);
   const suppressCornerClick = useRef(false);
-  // As linhas que a grade desenha: com a edição, as lidas e, depois delas, as novas.
+  // As linhas que a grade desenha: com a edição, as lidas e, depois delas, as novas. Com linhas ocultas (RN-GRADE-024), só as que estão à vista ocupam lugar:
+  // `rowOf` diz a linha de cada lugar, e `placeOf`, o lugar de cada linha. A posição da linha (a do número dela) não muda.
   const rows = editing?.rows ?? read;
+  const layout = editing?.layout;
+  const shownRows = layout?.shown;
+  const rowCount = shownRows?.length ?? rows.length;
+  const rowOf = (place: number) => (layout === undefined ? place : (rowAtIndex(layout, place) ?? place));
+  const placeOf = (row: number) => (layout === undefined ? row : (indexOfRow(layout, row) ?? row));
   const gridId = useId();
   const cellIdOf = useCallback((row: number, column: number) => `${gridId}-${row}-${column}`, [gridId]);
   // A primeira página (até 200 linhas) é a que conta para a largura de saída: carregar mais não muda o que está na tela nem retém o array inteiro.
@@ -545,7 +499,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
   // As larguras guardadas são as de 100%; o que se desenha é a conta delas no zoom, em pixels inteiros.
   const metrics = useMemo(() => gridMetrics(zoom), [zoom]);
   const drawn = useMemo(() => widths.map(metrics.width), [widths, metrics]);
-  const order = useMemo(() => (columnOrder !== undefined && columnOrder.length === columns.length ? columnOrder : identityOrder(columns.length)), [columnOrder, columns.length]);
+  const order = useMemo(() => (columnOrder ?? identityOrder(columns.length)).filter((index) => index < columns.length), [columnOrder, columns.length]);
   const drawnOrder = useMemo(() => order.map((dataIndex) => drawn[dataIndex]), [order, drawn]);
 
   // A grade fica escondida por `display: none` com a aba inativa e com a área de trabalho por baixo de outra tela: a rolagem lida sem caixa não é posição
@@ -564,7 +518,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
     if (!observing) setObservedDocument(hostDocument);
   }, [observing, hostDocument]);
   // eslint-disable-next-line react-hooks/incompatible-library -- o virtualizador devolve funções que não se memorizam; nada aqui depende disso.
-  const rowVirtualizer = useVirtualizer({ enabled: observing, count: rows.length, getScrollElement: () => scroll.current, estimateSize: () => metrics.rowHeight, overscan: 6, paddingStart: metrics.rowHeight, scrollPaddingStart: metrics.rowHeight, observeElementOffset: observeRenderedOffset });
+  const rowVirtualizer = useVirtualizer({ enabled: observing, count: rowCount, getScrollElement: () => scroll.current, estimateSize: () => metrics.rowHeight, overscan: 6, paddingStart: metrics.rowHeight, scrollPaddingStart: metrics.rowHeight, observeElementOffset: observeRenderedOffset });
   const columnVirtualizer = useVirtualizer({ enabled: observing, horizontal: true, count: order.length, getScrollElement: () => scroll.current, estimateSize: (index) => drawnOrder[index], overscan: 2, paddingStart: metrics.gutterWidth, scrollPaddingStart: metrics.gutterWidth, observeElementOffset: observeRenderedOffset });
   const virtualColumns = columnVirtualizer.getVirtualItems();
 
@@ -638,6 +592,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
   // cabeçalho preso, rolada até onde lia. `heldRow` é a linha da ativa no gesto do cabeçalho; o teclado e o clique numa célula ou no número a soltam, e o
   // campo que abre traz a ativa à vista (`followsActiveRow`).
   const activeRow = editing?.active?.row ?? null;
+  const activePlace = activeRow === null ? null : placeOf(activeRow);
   const activeColumn = editing?.active?.column ?? null;
   const editorOpen = editing?.editor != null;
   const heldRow = useRef<number | null>(null);
@@ -646,10 +601,21 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
       heldRow.current = null;
       return;
     }
-    if (followsActiveRow(activeRow, heldRow.current, editorOpen)) rowVirtualizer.scrollToIndex(activeRow);
+    if (activePlace !== null && followsActiveRow(activeRow, heldRow.current, editorOpen)) rowVirtualizer.scrollToIndex(activePlace);
     const activeVisual = visualIndexOf(order, activeColumn);
     if (activeVisual >= 0) columnVirtualizer.scrollToIndex(activeVisual);
-  }, [activeRow, activeColumn, editorOpen, order, rowVirtualizer, columnVirtualizer]);
+  }, [activeRow, activePlace, activeColumn, editorOpen, order, rowVirtualizer, columnVirtualizer]);
+
+  // RN-GRADE-027: "Ir para a coluna…" rola até ela também num resultado sem linhas, onde não há célula ativa a seguir.
+  const asked = editing?.columnAsked ?? null;
+  const answered = useRef(asked?.seq);
+  useEffect(() => {
+    if (asked === null || asked.seq === answered.current) return;
+    const place = visualIndexOf(order, asked.column);
+    if (place < 0) return;
+    answered.current = asked.seq;
+    columnVirtualizer.scrollToIndex(place);
+  }, [asked, order, columnVirtualizer]);
 
   // Fechar o campo de edição devolve o foco à grade, para as setas e o F2 seguirem dali; não o rouba de quem o levou para outro lugar.
   const wasOpen = useRef(editorOpen);
@@ -679,9 +645,9 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
   // O que o arraste lê a cada passo, da renderização de agora, e não da do clique: com "buscar mais linhas ao rolar", a rolagem sozinha passa do fim e traz a
   // página seguinte no meio dele, e a célula sob o ponteiro entra nas linhas novas; o zoom, a ordem e as larguras também podem mudar.
   const starts = useMemo(() => columnStarts(drawnOrder), [drawnOrder]);
-  const geometry = useRef({ count: rows.length, drawn: drawnOrder, starts, metrics, order });
+  const geometry = useRef({ count: rowCount, drawn: drawnOrder, starts, metrics, order, rowOf });
   useLayoutEffect(() => {
-    geometry.current = { count: rows.length, drawn: drawnOrder, starts, metrics, order };
+    geometry.current = { count: rowCount, drawn: drawnOrder, starts, metrics, order, rowOf };
   });
 
   /** A caixa que rola, na janela, com a rolagem e as medidas do zoom: o arraste acha a célula sob o ponteiro por ela (`cellAtPoint`). */
@@ -708,7 +674,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
       const now = geometry.current;
       const hit = pointer === null ? null : cellAtPoint(pointer, boxOf(element), now.starts, now.drawn, mode === "columns" ? Math.max(now.count, 1) : now.count);
       if (hit === null) return;
-      const cell: GridCell = { row: hit.row, column: now.order[hit.column] ?? hit.column };
+      const cell: GridCell = { row: now.rowOf(hit.row), column: now.order[hit.column] ?? hit.column };
       if (keyOf(cell) === last) return;
       last = keyOf(cell);
       onCell(cell);
@@ -770,7 +736,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
     let dragging = false;
     let pointer = startPoint;
     let lastState: ColumnDragState | null = null;
-    const canReorder = !sqlOnly && onReorderColumns !== undefined && draggedColumns.length < columns.length;
+    const canReorder = !sqlOnly && onReorderColumns !== undefined && draggedColumns.length < order.length;
 
     const updateDrag = () => {
       const now = geometry.current;
@@ -911,19 +877,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
       scroll.current?.focus({ preventScroll: true });
       const toggles = mac ? event.metaKey : event.ctrlKey;
       if (event.shiftKey) {
-        editing.onSelection((held, grid) => {
-          if (!isReordered(order)) return extendColumns(held, column, grid);
-          const anchor = activeCell(held, grid);
-          if (anchor === null) return selectColumn(held, column, grid);
-          const fromVisual = visualIndexOf(order, anchor.column);
-          const toVisual = visualIndexOf(order, column);
-          if (fromVisual < 0 || toVisual < 0) return extendColumns(held, column, grid);
-          const startVisual = Math.min(fromVisual, toVisual);
-          const endVisual = Math.max(fromVisual, toVisual);
-          const picked = order.slice(startVisual, endVisual + 1).sort((a, b) => a - b);
-          const baseSelection = selectColumn(held, column, grid);
-          return { ...baseSelection, anchor: held.anchor ?? baseSelection.anchor, shape: { kind: "columns", columns: picked } };
-        });
+        editing.onSelection((held, grid) => extendColumns(held, column, grid));
         return;
       }
       if (toggles) {
@@ -1059,13 +1013,11 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
     if (movement !== null) {
       const element = scroll.current;
       const page = element === null ? 1 : pageRows({ height: element.clientHeight, rowHeight: metrics.rowHeight });
-      const activeVisual =
-        editing.active === null
-          ? null
-          : { row: editing.active.row, column: isReordered(order) ? Math.max(0, visualIndexOf(order, editing.active.column)) : editing.active.column };
-      const movedVisual = moveCell(activeVisual, movement.key, { rows: rows.length, columns: order.length, page }, movement.ctrl);
+      // Os passos são pelos lugares na grade: as linhas e as colunas ocultas são puladas, e as colunas andam na ordem em que aparecem.
+      const activeVisual = editing.active === null ? null : { row: placeOf(editing.active.row), column: Math.max(0, visualIndexOf(order, editing.active.column)) };
+      const movedVisual = moveCell(activeVisual, movement.key, { rows: rowCount, columns: order.length, page }, movement.ctrl);
       if (movedVisual === null) return;
-      const moved: GridCell = { row: movedVisual.row, column: order[movedVisual.column] ?? movedVisual.column };
+      const moved: GridCell = { row: rowOf(movedVisual.row), column: order[movedVisual.column] ?? movedVisual.column };
       event.preventDefault();
       if (movement.extend) {
         editing.onSelecting(true);
@@ -1121,7 +1073,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
       event.preventDefault();
       editing.onFilter(active, pointOf(active), filterKey(event)!);
     } else if (event.key === " " && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isCheckboxBooleanColumn(columns[active.column], dataFormat) && editing.onToggleBoolean !== undefined) {
-      // Caixinha booleana ([x] / [ ]): Espaço alterna entre true e false imediatamente, como no DBeaver.
+      // Caixinha booleana ([x] / [ ]): Espaço alterna entre true e false imediatamente.
       event.preventDefault();
       editing.onToggleBoolean(active);
     } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -1147,10 +1099,10 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
       />
     );
   const activeId = editing?.active == null ? undefined : cellIdOf(editing.active.row, editing.active.column);
-  // RN-GRADE-022: as colunas inteiras escolhidas, um conjunto só para todas as linhas à vista enquanto a seleção não muda.
+  // As colunas da seleção, um conjunto só para todas as linhas escolhidas: ele só muda de objeto quando as colunas mudam (o arraste para baixo não o troca).
   const selection = editing?.selection;
-  const layout = editing?.layout;
-  const whole = useMemo(() => (selection === undefined || layout === undefined ? null : wholeColumnSet(selection, layout)), [selection, layout]);
+  const chosenKey = selection === undefined || layout === undefined ? "" : selectedColumns(selection, layout).join(",");
+  const chosenSet = useMemo<ReadonlySet<number>>(() => new Set(chosenKey === "" ? [] : chosenKey.split(",").map(Number)), [chosenKey]);
   const wholeChosen = selection !== undefined && choseWholeColumns(selection);
   // RN-GRADE-021: o botão de ordenar de cada coluna, pela ordem aplicada e pelo motivo de agora; o clique segue o ciclo dela (quem decide é a edição).
   const sorting = editing?.sort;
@@ -1161,15 +1113,15 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
   useEffect(() => {
     const element = scroll.current;
     if (element !== null && onReachEnd !== undefined && nearEnd(element)) onReachEnd();
-  }, [rows.length, onReachEnd]);
+  }, [rowCount, onReachEnd]);
 
   return (
     <div
       ref={scroll}
       role={editing === undefined ? "table" : "grid"}
       aria-label={copy.grid}
-      aria-rowcount={rows.length + 1}
-      aria-colcount={columns.length + 1}
+      aria-rowcount={rowCount + 1}
+      aria-colcount={order.length + 1}
       aria-activedescendant={activeId}
       aria-multiselectable={editing === undefined ? undefined : true}
       tabIndex={0}
@@ -1227,8 +1179,8 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
                 description={columnDescriptions?.[dataIndex] ?? editing?.columnDescriptions?.[dataIndex] ?? null}
                 hint={editing?.columnHints?.[dataIndex] ?? null}
                 readOnlyMark={editing?.columnReadOnly?.[dataIndex] === true}
-                selected={editing !== undefined && headerChosen(editing.selection, editing.layout, dataIndex)}
-                whole={wholeChosen && whole?.has(dataIndex) === true}
+                selected={chosenSet.has(dataIndex)}
+                whole={wholeChosen && chosenSet.has(dataIndex)}
                 mac={mac}
                 pendingHint={editing?.columnPending?.get(dataIndex)?.hint ?? null}
                 virtualKeyHint={editing?.columnVirtualKeys?.[dataIndex] ?? null}
@@ -1250,30 +1202,32 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
         ) : null}
 
         {rowVirtualizer.getVirtualItems().map((item) => {
-          const span = editing === undefined ? null : rowSpan(editing.selection, editing.layout, item.index);
+          const row = rowOf(item.index);
+          const inSelection = selection !== undefined && layout !== undefined && rowChosen(selection, layout, row);
           return (
             <GridRow
-              key={item.index}
-              index={item.index}
+              key={row}
+              index={row}
+              place={item.index}
               start={item.start}
-              row={rows[item.index]}
+              row={rows[row]}
               columns={columns}
               virtualColumns={virtualColumns}
-              truncated={truncated.get(item.index)}
-              generated={generated?.get(item.index)}
+              truncated={truncated.get(row)}
+              generated={generated?.get(row)}
               nullText={nullText}
               links={links}
               onFollow={onFollow}
               linkable={linkable}
               scale={metrics.factor}
               text={text}
-              mark={editing?.marks.get(item.index)}
-              activeColumn={editing?.active?.row === item.index ? editing.active.column : null}
-              editor={editor?.row === item.index ? { column: editor.column, element: editorElement } : null}
+              mark={editing?.marks.get(row)}
+              activeColumn={editing?.active?.row === row ? editing.active.column : null}
+              editor={editor?.row === row ? { column: editor.column, element: editorElement } : null}
               cellIdOf={editing === undefined ? undefined : cellIdOf}
-              selectedFrom={span?.[0] ?? -1}
-              selectedTo={span?.[1] ?? -1}
-              wholeColumns={whole}
+              rowChosen={inSelection}
+              chosenColumns={inSelection || wholeChosen ? chosenSet : null}
+              found={editing?.found?.get(row)}
               columnPending={editing?.columnPending ?? null}
               columnOrder={order}
               dataColors={dataColors}

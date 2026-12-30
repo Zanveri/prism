@@ -79,6 +79,7 @@ export const dataExportCopyEs: DataExportCopy = {
     retry: "Intentar de nuevo",
     noneChecked: "Marca al menos una columna.",
     fromGrid: "Están marcadas las columnas elegidas en la cuadrícula.",
+    fromGridShown: "Están marcadas las columnas visibles en la cuadrícula.",
     checked: (checked: number, total: number) => `${formatCount(checked)} de ${formatCount(total)} ${plural(total, "columna marcada", "columnas marcadas")}`,
     count: "Contar las filas antes, para mostrar el progreso",
     countHint: "El origen se lee dos veces: una para contar y otra para exportar.",

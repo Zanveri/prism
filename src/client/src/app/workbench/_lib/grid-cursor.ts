@@ -45,12 +45,17 @@ export function movementOf(event: { key: string; ctrlKey: boolean; metaKey: bool
   if (!movementKeys.includes(event.key)) return null;
   const ctrl = event.ctrlKey || event.metaKey;
   if ((event.key === "PageUp" || event.key === "PageDown") && (ctrl || event.altKey)) return null;
+  // RN-GRADE-030: o Alt+End é o "Carregar todas", e não um movimento.
+  if (event.key === "End" && event.altKey) return null;
   const vertical = event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "PageUp" || event.key === "PageDown" || ((event.key === "Home" || event.key === "End") && ctrl);
   return { key: event.key, extend: event.shiftKey, vertical, ctrl };
 }
 
-/** RN-EDIT-001: Tab (`1`) e Shift+Tab (`-1`) confirmam e passam à próxima célula editável da mesma linha; `null` quando não há. */
-export function nextEditable(from: GridCell, direction: 1 | -1, columns: number, editable: (row: number, column: number) => boolean): GridCell | null {
-  for (let column = from.column + direction; column >= 0 && column < columns; column += direction) if (editable(from.row, column)) return { row: from.row, column };
+/**
+ * RN-EDIT-001: Tab (`1`) e Shift+Tab (`-1`) confirmam e passam à próxima célula editável da mesma linha, na ordem em que a grade mostra as colunas e só pelas
+ * que estão à vista (`order`, RN-GRADE-024); `null` quando não há.
+ */
+export function nextEditable(from: GridCell, direction: 1 | -1, order: readonly number[], editable: (row: number, column: number) => boolean): GridCell | null {
+  for (let at = order.indexOf(from.column) + direction; at >= 0 && at < order.length; at += direction) if (editable(from.row, order[at])) return { row: from.row, column: order[at] };
   return null;
 }

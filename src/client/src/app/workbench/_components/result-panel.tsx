@@ -8,12 +8,15 @@ import { Button, DownloadIcon, RefreshIcon, StopIcon, UndoIcon, UploadIcon } fro
 import type { Engine } from "@/components/ui/engine-tag";
 import { isElement } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
+import { isMacPlatform } from "@/lib/utils/platform";
 
 import type { GridZoom } from "@/app/settings/_lib/preferences";
 
 import type { ColumnLink } from "../_lib/foreign-key-links";
-import { identityOrder, isReordered, noOrdering, orderingFor, type ColumnOrdering } from "../_lib/grid-column-order";
 import { undoesEdits, type GridEditing } from "../_lib/grid-editing";
+import { gridCalcCopy } from "../_lib/grid-calc.copy";
+import { gridSelectionCopy } from "../_lib/grid-selection.copy";
+import { gridViewCopy } from "../_lib/grid-view.copy";
 import { noSizing, sizingFor, withWidth, type ColumnSizing } from "../_lib/grid-columns";
 import { dataExportCopy } from "../_lib/data-export/data-export.copy";
 import { dataImportCopy } from "../_lib/data-import/data-import.copy";
@@ -22,23 +25,37 @@ import type { QueryColumn } from "../_lib/query.schema";
 import { controlHeight, iconControlSize, type ControlSize } from "../_lib/result-bar";
 import { autoLoadArmed } from "../_lib/result-paging";
 import { platformScriptShortcut } from "../_lib/script-run";
+import { recordViewCopy } from "../_lib/record-view.copy";
 import { recall, remember } from "../_lib/tab-memory";
 import { isPersonBusy, type RowsState, type RunnerState, type VariableErrorsState } from "../_lib/use-query-runner";
 import { variableRunCopy } from "../_lib/variable-run.copy";
 import { workbenchCopy } from "../_lib/workbench.copy";
 import { CellValueViewerPanel } from "./cell-value-viewer-panel";
 import { EditBar } from "./edit-bar";
+import { GridCalcPanel } from "./grid-calc-panel";
+import { GridFindBar } from "./grid-find-bar";
 import { GridZoomControls } from "./grid-zoom-controls";
+import { RecordView } from "./record-view";
 import { ResultGrid } from "./result-grid";
 import { KeptResultNote } from "./script-tabs";
 import { SentSqlButton } from "./sent-sql-button";
 
 const copy = workbenchCopy.result;
+const mac = isMacPlatform(typeof navigator === "undefined" ? "" : navigator.platform);
 
 /** Os botões da área de resultado, na medida do canvas: 28 px de altura e texto de 12 px. */
 function PanelButton({ children, ...props }: { children: ReactNode; onClick: () => void; disabled?: boolean; title?: string; "aria-describedby"?: string }) {
   return (
     <Button type="button" variant="secondary" size="compact" className="h-7 px-2.5 text-xs" {...props}>
+      {children}
+    </Button>
+  );
+}
+
+/** Um botão da barra que fica apertado enquanto o que ele abre está à vista: a visão de registro (RN-GRADE-031) e o painel de cálculo (RN-GRADE-032). */
+function PanelToggle({ children, pressed, title, size, onClick }: { children: ReactNode; pressed: boolean; title: string; size: ControlSize; onClick: () => void }) {
+  return (
+    <Button type="button" variant="secondary" size="compact" aria-pressed={pressed} title={title} onClick={onClick} className={cn("px-2 text-xs", controlHeight[size], pressed && "bg-selected")}>
       {children}
     </Button>
   );
@@ -351,20 +368,15 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   // Identidade estável: a grade é memorizada.
   const resize = useCallback((index: number, width: number) => setSizing((held) => withWidth(held, index, width)), []);
 
-  // Ordem visual das colunas arrastadas pelo usuário: preservada enquanto as colunas forem as mesmas.
-  const [ordering, setOrdering] = useState<ColumnOrdering>(() => (tabId === undefined ? undefined : recall(tabId, "gridOrder")) ?? noOrdering);
-  const currentOrder = rows === null ? ordering : orderingFor(ordering, rows.columns);
-  if (currentOrder !== ordering) setOrdering(currentOrder);
-  useEffect(() => {
-    if (tabId !== undefined) remember(tabId, "gridOrder", ordering);
-  }, [tabId, ordering]);
-  const reorderColumns = useCallback((nextOrder: readonly number[]) => {
-    setOrdering((held) => ({ key: held.key, order: nextOrder }));
-  }, []);
-  const resetColumnOrder = useCallback(() => {
-    setOrdering((held) => ({ key: held.key, order: identityOrder(held.order.length) }));
-  }, []);
-  const columnsReordered = rows !== null && isReordered(currentOrder.order);
+  // A ordem das colunas arrastadas e as ocultas (RN-GRADE-025) são da edição da grade: a seleção, o copiar e a busca leem o mesmo que ela desenha.
+  const columnsView = editing?.columnsView;
+  const columnsReordered = rows !== null && columnsView?.reordered === true;
+  const hiddenColumns = rows === null ? 0 : (columnsView?.hidden.size ?? 0);
+  // RN-GRADE-029: há linhas ocultas pelo "Só as linhas que casam".
+  const find = editing?.find;
+  const rowsHidden = find !== undefined && find.rows !== null;
+  // RN-GRADE-031: a visão de registro no lugar da grade.
+  const asRecord = rows !== null && editing?.recordView?.open === true;
   // "Carregar mais" e a contagem também ocupam a sessão (RN-SESSAO-002) e se cancelam (RN-SQL-010). A execução da atualização automática (RN-GRADE-014) não
   // ocupa a área para a pessoa: "Atualizar" não vira "Cancelar" e "Exportar CSV" segue valendo (o comando dela toma o lugar). O botão de ordenar do cabeçalho
   // é da edição (`editing.sort`, RN-GRADE-021), que diz quando ele não vale.
@@ -372,8 +384,9 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   const cancelling = (state.status === "running" || state.status === "rows") && state.cancelling;
   // RN-CONFIG-005: a grade só avisa que chegou ao fim; quem decide se a página seguinte pode vir é esta conta.
   const isPinned = pinnedNote !== undefined;
-  const autoLoad = kept === undefined && !isPinned && autoLoadArmed(state, { enabled: autoLoadMore, connected });
-  const loadedHint = autoLoadMore ? copy.loadedHintAuto : copy.loadedHint;
+  const autoLoad = kept === undefined && !isPinned && !rowsHidden && !asRecord && autoLoadArmed(state, { enabled: autoLoadMore, connected });
+  // Com linhas ocultas e na visão de registro a página seguinte não vem ao rolar, e o rodapé não o promete.
+  const loadedHint = autoLoadMore && !rowsHidden && !asRecord ? copy.loadedHintAuto : copy.loadedHint;
   const exportHintId = useId();
   // RN-ABAS-009: a barra da área de resultado da aba de consulta tem os botões de 24 px e o título (ou as abas do script) de 28 px; a dos Registros, a
   // medida de antes.
@@ -408,18 +421,75 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   const focusGrid = useCallback(() => section.current?.querySelector<HTMLElement>('[role="grid"]')?.focus({ preventScroll: true }), []);
   const editBar = rows === null || editing === undefined || isPinned ? null : <EditBar buttons={editing.bar.buttons} onAction={editing.bar.onAction} onDone={focusGrid} />;
 
+  // RN-GRADE-030: "Carregar todas", ao lado do "Carregar mais", nos dois rodapés.
+  // O botão some (ou se desabilita) ao ser clicado: o foco fica na grade, e não solto na página.
+  const loadAll = () => {
+    focusGrid();
+    editing?.loadAll?.onLoad();
+  };
+  const loadAllButton =
+    editing?.loadAll == null ? null : (
+      <PanelButton onClick={loadAll} disabled={editing.loadAll.busy} title={gridSelectionCopy.loadAll.hint(mac)}>
+        {gridSelectionCopy.loadAll.button}
+      </PanelButton>
+    );
+  // RN-TABELA-006 e RN-GRADE-024: o "Exportar CSV" grava o que está à vista, e a dica diz quantas linhas e colunas são.
+  const layoutRows = rowsHidden ? editing?.layout.shown?.filter((row) => row < editing.layout.read).length : undefined;
+  const exportHint =
+    rows === null ? undefined : hiddenColumns > 0 || rowsHidden ? copy.exportHintShown(layoutRows ?? rows.rows.length, columnsView?.shown.length ?? rows.columns.length) : copy.exportHint(rows.rows.length, rows.hasMore);
+
   // RN-AMB-002: a cor do ambiente, para os destaques de dentro (o sublinhado, o contorno da célula ativa, o foco e a rolagem da grade). Sem cor, o `style` de
   // quem chama como veio.
   const environment = environmentColorStyle(environmentColor);
   const sectionStyle = environment === undefined ? style : { ...style, ...environment };
 
+  // RN-GRADE-028: fechada, a barra devolve o foco à grade, na célula achada; quem o levou para outro lugar fica com ele.
+  const finding = find?.open === true;
+  const wasFinding = useRef(finding);
+  useEffect(() => {
+    const page = section.current?.ownerDocument;
+    if (wasFinding.current && !finding && page !== undefined && (page.activeElement === null || page.activeElement === page.body)) focusGrid();
+    wasFinding.current = finding;
+  }, [finding, focusGrid]);
+
+  /** As teclas da área do resultado (RN-GRADE-027, 028, 030 e 031), com o foco na grade, na visão de registro ou nos botões dela. */
+  function areaAction(event: KeyboardEvent<HTMLElement>): (() => void) | null {
+    if (rows === null || collapsed || statistics !== undefined) return null;
+    const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (mod && !event.altKey && !event.shiftKey && event.code === "KeyF") return editing?.find?.onOpen ?? null;
+    if (mod && !event.altKey && event.shiftKey && event.code === "KeyG") return editing?.onGoToColumn ?? null;
+    if (plain && event.key === "F3" && find?.open === true) return event.shiftKey ? find.onPrevious : find.onNext;
+    if (plain && !event.shiftKey && event.key === "Escape" && find?.open === true) return find.onClose;
+    if (plain && !event.shiftKey && event.key === "F8") return toggleRecordView;
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === "End") return editing?.onLoadAll ?? null;
+    return null;
+  }
+
+  // Trocar a grade pela visão de registro (e de volta) tira da página quem tinha o foco: ele volta para a que entrou no lugar.
+  const toggleRecordView =
+    editing?.recordView === undefined
+      ? null
+      : () => {
+          const area = section.current;
+          const held = area?.ownerDocument.activeElement ?? null;
+          if (held !== null && area?.querySelector('[role="grid"]')?.contains(held) === true) focusLost.current = true;
+          editing.recordView?.onToggle();
+        };
+
   function handleSectionKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.defaultPrevented || editing === undefined || editing.editor !== null || editing.onUndo === undefined) return;
+    if (event.defaultPrevented || editing === undefined || editing.editor !== null) return;
     if (isElement(event.target)) {
       const tag = event.target.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (event.target as HTMLElement).isContentEditable || event.target.closest('[contenteditable="true"], .cm-editor') !== null) return;
     }
-    if (undoesEdits(event, editing.pending)) {
+    const action = areaAction(event);
+    if (action !== null) {
+      event.preventDefault();
+      action();
+      return;
+    }
+    if (editing.onUndo !== undefined && undoesEdits(event, editing.pending)) {
       event.preventDefault();
       editing.onUndo();
     }
@@ -499,10 +569,35 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
         {records || kept !== undefined || isPinned || statistics !== undefined ? null : (autoRefresh ?? null)}
         {/* Os controles do zoom só existem com a grade no corpo da área (as linhas, inclusive esmaecidas enquanto outro comando roda) e a área aberta. */}
         {columnsReordered && !collapsed ? (
-          <Button type="button" variant="secondary" size="compact" title={copy.resetColumnOrder} aria-label={copy.resetColumnOrder} onClick={resetColumnOrder} className={cn("px-2 text-xs", controlHeight[barSize])}>
+          <Button type="button" variant="secondary" size="compact" title={copy.resetColumnOrder} aria-label={copy.resetColumnOrder} onClick={columnsView?.resetOrder} className={cn("px-2 text-xs", controlHeight[barSize])}>
             <UndoIcon className="size-3.5" />
           </Button>
         ) : null}
+        {/* RN-GRADE-025: o que está oculto fica dito na barra, e o botão abre a escolha. O foco vai antes à grade, para o diálogo o devolver a ela. */}
+        {hiddenColumns > 0 && !collapsed ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="compact"
+            onClick={() => {
+              focusGrid();
+              editing?.onChooseColumns?.();
+            }}
+            className={cn("px-2 text-xs", controlHeight[barSize])}
+          >
+            {gridViewCopy.hiddenColumns(hiddenColumns)}
+          </Button>
+        ) : null}
+        {rows === null || collapsed || editing?.recordView === undefined ? null : (
+          <PanelToggle pressed={asRecord} title={recordViewCopy.buttonTitle} size={barSize} onClick={() => toggleRecordView?.()}>
+            {recordViewCopy.button}
+          </PanelToggle>
+        )}
+        {rows === null || collapsed || editing?.calc === undefined ? null : (
+          <PanelToggle pressed={editing.calc.open} title={gridCalcCopy.buttonTitle} size={barSize} onClick={editing.calc.onToggle}>
+            {gridCalcCopy.button}
+          </PanelToggle>
+        )}
         {rows !== null && !collapsed ? <GridZoomControls zoom={zoom} onZoom={zoomTo} size={barSize} /> : null}
         {records || collapsed || pinControl === undefined ? null : pinControl}
         {/* RN-VAR-018: o resultado de um comando que levou variáveis mostra o SQL enviado, com os valores. */}
@@ -533,9 +628,32 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
         ) : rows !== null ? (
           <>
             {banner ?? null}
+            {find?.open === true ? <GridFindBar find={find} mac={mac} /> : null}
             {/* O mesmo lugar na árvore com o comando rodando ou não: a grade não é refeita enquanto roda, e ao trocar de `rows.id` o foco volta à grade nova. */}
             <div className={cn("flex min-h-0 flex-1 flex-row", running && "opacity-50")}>
               <div key={rows.id} ref={watchGridFocus} className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {asRecord && editing !== undefined ? (
+                  <RecordView
+                    columns={columnsOverride ?? rows.columns}
+                    rows={rows.rows}
+                    truncated={rows.truncated}
+                    generated={rows.generated}
+                    nullText={nullText}
+                    links={(records ?? follow)?.links}
+                    onFollow={(records ?? follow)?.onFollow}
+                    linkable={(records ?? follow)?.linkable}
+                    showTypes={preferences.results.showColumnTypes}
+                    zoom={zoom}
+                    dataColors={preferences.dataColors}
+                    dataFormat={preferences.dataFormat}
+                    themeId={activeTheme}
+                    editing={editing}
+                    onBack={() => {
+                      focusLost.current = true;
+                      editing.recordView?.onToggle();
+                    }}
+                  />
+                ) : (
                 <ResultGrid
                   columns={columnsOverride ?? rows.columns}
                   engine={engine}
@@ -551,8 +669,8 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 linkable={(records ?? follow)?.linkable}
                 widths={current.widths}
                 onResize={resize}
-                columnOrder={currentOrder.order}
-                onReorderColumns={reorderColumns}
+                columnOrder={columnsView?.shown}
+                onReorderColumns={columnsView?.reorder}
                 showTypes={preferences.results.showColumnTypes}
                 zoom={zoom}
                 font={preferences.ui.fontFamily}
@@ -562,9 +680,24 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                 themeId={activeTheme}
                 editing={editing}
               />
+                )}
             </div>
 
               {editing?.valueViewer?.open ? <CellValueViewerPanel state={editing.valueViewer} nullText={nullText} /> : null}
+              {editing?.calc?.open === true ? (
+                <GridCalcPanel
+                  columns={columnsOverride ?? rows.columns}
+                  editing={editing}
+                  truncated={rows.truncated}
+                  hasMore={rows.hasMore}
+                  onLoadAll={editing.loadAll == null ? undefined : editing.loadAll.onLoad}
+                  dataFormat={preferences.dataFormat}
+                  onClose={() => {
+                    editing.calc?.onToggle();
+                    focusGrid();
+                  }}
+                />
+              ) : null}
             </div>
 
             {/* RN-EDIT-013: no resultado de um comando, a barra de edição numa linha própria, alinhada à esquerda, entre a grade e os rodapés dela. */}
@@ -590,10 +723,11 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
             ) : rows.hasMore ? (
               <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-3 py-1.5 text-xs text-muted">
                 <span>{loadedHint(rows.rows.length)}</span>
-                <span className="ml-auto">
-                  <PanelButton onClick={onLoadMore} disabled={rows.loadingMore || rows.counting}>
+                <span className="ml-auto flex items-center gap-2">
+                  <PanelButton onClick={onLoadMore} disabled={rows.loadingMore || rows.counting || editing?.loadAll?.busy === true}>
                     {rows.loadingMore ? copy.loadingMore : copy.loadMoreOf(preferences.results.rowsPerPage)}
                   </PanelButton>
+                  {loadAllButton}
                 </span>
               </div>
             ) : null}
@@ -674,12 +808,12 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
             {/* RN-TABELA-006: exporta as linhas carregadas; a dica diz quantas são e que as outras não entram. */}
             {rows === null ? null : (
               <>
-                <PanelButton onClick={records.onExport} disabled={busy} title={copy.exportHint(rows.rows.length, rows.hasMore)} aria-describedby={exportHintId}>
+                <PanelButton onClick={records.onExport} disabled={busy} title={exportHint} aria-describedby={exportHintId}>
                   <DownloadIcon />
                   {copy.exportCsv}
                 </PanelButton>
                 <span id={exportHintId} className="sr-only">
-                  {copy.exportHint(rows.rows.length, rows.hasMore)}
+                  {exportHint}
                 </span>
               </>
             )}
@@ -698,10 +832,11 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
             ) : rows.hasMore ? (
               <>
                 <span className="text-muted">{loadedHint(rows.rows.length)}</span>
-                <span className="ml-auto">
-                  <PanelButton onClick={onLoadMore} disabled={rows.loadingMore || rows.counting}>
+                <span className="ml-auto flex items-center gap-2">
+                  <PanelButton onClick={onLoadMore} disabled={rows.loadingMore || rows.counting || editing?.loadAll?.busy === true}>
                     {rows.loadingMore ? copy.loadingMore : copy.loadMoreOf(preferences.results.rowsPerPage)}
                   </PanelButton>
+                  {loadAllButton}
                 </span>
               </>
             ) : null}

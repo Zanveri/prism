@@ -442,7 +442,7 @@ describe("a linha da grade editável (seção 22, RN-EDIT-001 e 004)", () => {
   const cell = (markup: string, column: number) => markup.match(new RegExp(`<div[^>]*id="g-0-${column}"[^>]*>.*?</div>`, "s"))?.[0] ?? "";
 
   it("com a edição, as células são `gridcell`, com o id e a posição que o clique e o teclado leem, e a ativa é marcada", () => {
-    const markup = renderEditable({ activeColumn: 1, selectedFrom: 1, selectedTo: 1 });
+    const markup = renderEditable({ activeColumn: 1, chosenColumns: new Set([1]), rowChosen: true });
 
     expect(markup.match(/role="gridcell"/g)).toHaveLength(2);
     expect(cell(markup, 1)).toMatch(/data-row="0"[^>]*data-col="1"[^>]*aria-selected="true"/);
@@ -451,7 +451,7 @@ describe("a linha da grade editável (seção 22, RN-EDIT-001 e 004)", () => {
   });
 
   it("RN-GRADE-001: as células escolhidas dizem que estão (`aria-selected`) e têm o fundo de escolha; o número da linha escolhida fica destacado", () => {
-    const markup = renderEditable({ activeColumn: 0, selectedFrom: 0, selectedTo: 1 });
+    const markup = renderEditable({ activeColumn: 0, chosenColumns: new Set([0, 1]), rowChosen: true });
 
     expect(cell(markup, 0)).toContain('aria-selected="true"');
     expect(cell(markup, 1)).toContain('aria-selected="true"');
@@ -464,7 +464,7 @@ describe("a linha da grade editável (seção 22, RN-EDIT-001 e 004)", () => {
   });
 
   it("RN-GRADE-022: com colunas inteiras, as células delas ficam escolhidas em toda linha desenhada, e o número da linha não fica destacado", () => {
-    const markup = renderEditable({ wholeColumns: new Set([1]) });
+    const markup = renderEditable({ chosenColumns: new Set([1]), rowChosen: false });
 
     expect(cell(markup, 1)).toContain('aria-selected="true"');
     expect(cell(markup, 1)).toContain("bg-selected");
@@ -473,7 +473,7 @@ describe("a linha da grade editável (seção 22, RN-EDIT-001 e 004)", () => {
   });
 
   it("RN-GRADE-001: a célula com alteração pendente escolhida continua marcada como pendente, num tom mais forte", () => {
-    const pending = cell(renderEditable({ selectedFrom: 1, selectedTo: 1, mark: { kind: "read", deleted: false, pending: new Map([[1, "paga"]]), failed: false } }), 1);
+    const pending = cell(renderEditable({ chosenColumns: new Set([1]), rowChosen: true, mark: { kind: "read", deleted: false, pending: new Map([[1, "paga"]]), failed: false } }), 1);
 
     expect(pending).toContain("bg-accent/35");
     expect(pending).toContain('aria-selected="true"');
@@ -537,7 +537,7 @@ describe("a linha da grade editável (seção 22, RN-EDIT-001 e 004)", () => {
   });
 
   it("a célula escolhida da linha excluída continua escolhida (bg-selected) e vermelha, e a ativa mantém o contorno", () => {
-    const markup = renderEditable({ mark: { kind: "read", deleted: true, pending: new Map(), failed: false }, activeColumn: 1, selectedFrom: 1, selectedTo: 1 });
+    const markup = renderEditable({ mark: { kind: "read", deleted: true, pending: new Map(), failed: false }, activeColumn: 1, chosenColumns: new Set([1]), rowChosen: true });
 
     expect(cell(markup, 1)).toContain("bg-selected");
     expect(cell(markup, 1)).toContain(activeOutline);
@@ -615,14 +615,14 @@ describe("a cor do ambiente na grade (RN-AMB-002)", () => {
   const grid = (extra: Partial<Parameters<typeof ResultGrid>[0]> = {}) => renderToStaticMarkup(createElement(ResultGrid, { columns, rows: [["1", "a"]], truncated: new Map(), ...extra }));
 
   it("só a célula ativa tem o contorno: de 2 px, por dentro, na cor lida da variável, e nunca o acento direto", () => {
-    const markup = renderEditable({ activeColumn: 1, selectedFrom: 1, selectedTo: 1 });
+    const markup = renderEditable({ activeColumn: 1, chosenColumns: new Set([1]), rowChosen: true });
     const active = classesOf(cell(markup, 1));
 
     expect(active).toEqual(expect.arrayContaining(["outline-2", "-outline-offset-2", activeOutline]));
     expect(active).not.toContain("outline-accent");
     // A outra célula da mesma linha, a linha sem célula ativa e a linha de leitura (sem edição) não têm contorno nenhum.
     expect(classesOf(cell(markup, 0)).some((name) => name.includes("outline"))).toBe(false);
-    expect(renderEditable({ selectedFrom: 0, selectedTo: 1 })).not.toContain("outline");
+    expect(renderEditable({ chosenColumns: new Set([0, 1]), rowChosen: true })).not.toContain("outline");
     expect(renderToStaticMarkup(createElement(GridRow, { index: 0, start: 0, row: ["1", "a"], columns, virtualColumns, truncated: undefined, nullText: "NULL" }))).not.toContain("outline");
   });
 
@@ -633,11 +633,11 @@ describe("a cor do ambiente na grade (RN-AMB-002)", () => {
       { mark: { kind: "read" as const, deleted: true, pending: new Map(), failed: false } },
       { mark: { kind: "read" as const, deleted: false, pending: new Map(), failed: true } },
       { mark: { kind: "new" as const, deleted: false, pending: new Map(), failed: false } },
-      { wholeColumns: new Set([1]) },
+      { chosenColumns: new Set([1]), rowChosen: false },
       { columnPending: new Map([[1, { value: "fechada", hint: "h", uncertain: false }]]) },
     ];
 
-    for (const extra of cases) expect(classesOf(cell(renderEditable({ activeColumn: 1, selectedFrom: 1, selectedTo: 1, ...extra }), 1)), JSON.stringify(extra)).toContain(activeOutline);
+    for (const extra of cases) expect(classesOf(cell(renderEditable({ activeColumn: 1, chosenColumns: new Set([1]), rowChosen: true, ...extra }), 1)), JSON.stringify(extra)).toContain(activeOutline);
   });
 
   it("a cor NÃO é propriedade da linha: a linha é memorizada, e a cor chega por herança da variável, sem redesenhar linha nenhuma", () => {

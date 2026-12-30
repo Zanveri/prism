@@ -478,6 +478,17 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   // alvo que `useRecordEdits` guarda): a fonte tem identidade fixa e lê o que o gancho entregou na última renderização.
   const followRef = useRef<GridFollowSource | null>(null);
   const followSource = useMemo<GridFollowSource>(() => ({ links: (column) => followRef.current?.links(column) === true, linkable: (value) => followRef.current?.linkable(value) === true, follow: (column, value) => followRef.current?.follow(column, value) }), []);
+  // As colunas como a grade as mostra, com o tipo que um plugin reconheceu: a edição as recebe para o "Localizar" (RN-GRADE-028).
+  const activeRows = activePinned !== null ? activePinned.rows : kept !== null ? kept.rows : shown?.status === "rows" ? shown : null;
+  const detectedColumns = useBooleanColumnDetection({
+    connectionId: tab.connectionId,
+    database: tab.database,
+    engine,
+    sql: activeRows?.target.sql,
+    columns: activeRows?.columns,
+    rows: activeRows?.rows,
+    enabled: resultShown && (onScreen || place === "window"),
+  });
   const edits = useRecordEdits({
     tabId: tab.id,
     runner,
@@ -492,6 +503,8 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     confirmSave,
     confirmWholeColumn,
     kept: activePinned?.rows ?? kept?.rows ?? null,
+    displayColumns: detectedColumns,
+    dataFormat: preferences.dataFormat,
     scriptBusy,
     exportData: menuExport,
     engine,
@@ -732,12 +745,12 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
   const exportShown = activePinned !== null ? activePinned.rows : kept === null ? exportRows(state) : kept.rows;
   const exportReason = exportBlocker(exportShown, { busy: busy || scriptBusy || edits.banner.saving, statistics: activePinned === null && (script !== null ? shownTab === "statistics" || shownTab === "variables" : plainShown === "variables") });
   const exportNumber = script !== null && typeof shownTab === "number" ? shownTab + 1 : null;
-  const { singleTable, chosenColumns } = edits;
+  const { singleTable, checkedColumns } = edits;
   const openExport = useCallback(() => {
     if (tab.connectionId === null || exportShown === null) return;
-    // RN-EXPORT-005: com colunas inteiras escolhidas na grade, só elas vêm marcadas na Extração.
-    openExportWizard(resultSource(exportShown, { connectionId: tab.connectionId, ...inDatabase(tab.database), tabTitle: tab.title, scriptNumber: exportNumber, unsavedEdits: pending, table: singleTable, checkedColumns: chosenColumns() }));
-  }, [tab.connectionId, tab.database, tab.title, exportShown, exportNumber, pending, singleTable, chosenColumns]);
+    // RN-EXPORT-005: com colunas inteiras escolhidas na grade, só elas vêm marcadas na Extração; com colunas ocultas, as que estão à vista.
+    openExportWizard(resultSource(exportShown, { connectionId: tab.connectionId, ...inDatabase(tab.database), tabTitle: tab.title, scriptNumber: exportNumber, unsavedEdits: pending, table: singleTable, checked: checkedColumns() }));
+  }, [tab.connectionId, tab.database, tab.title, exportShown, exportNumber, pending, singleTable, checkedColumns]);
   useEffect(() => {
     exportRef.current = { blocker: exportReason, open: openExport };
   });
@@ -758,16 +771,6 @@ export const QueryTabPanel = memo(function QueryTabPanel({ tab, runner, engine, 
     },
     [tab.id, tab.connectionId, tab.database, place, onOpenTable, onFocusWindow],
   );
-  const activeRows = activePinned !== null ? activePinned.rows : kept !== null ? kept.rows : shownRows;
-  const detectedColumns = useBooleanColumnDetection({
-    connectionId: tab.connectionId,
-    database: tab.database,
-    engine,
-    sql: activeRows?.target.sql,
-    columns: activeRows?.columns,
-    rows: activeRows?.rows,
-    enabled: resultShown && (onScreen || place === "window"),
-  });
   const resultLinks = useResultLinks({
     shown: activePinned !== null ? activePinned.rows : kept !== null ? kept.rows : shownRows,
     connectionId: tab.connectionId,

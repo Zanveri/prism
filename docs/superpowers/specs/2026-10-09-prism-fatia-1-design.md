@@ -1596,6 +1596,8 @@ Só da tela:
   "Buscar mais linhas" vem ligado, e a primeira versão com esta regra o liga uma vez para todos os
   usuários que já existem, tenham ou não escolhido antes; quem o desligar depois disso fica com ele
   desligado. *Alterada a pedido do dono em 2026-12-23: antes vinha desligado.*
+  Com linhas ocultas pela barra de localizar, a página seguinte não vem sozinha (RN-GRADE-029).
+  *Alterada a pedido do dono em 2026-12-30 (seção 48).*
   "Linhas por busca" depende da API (RN-SQL-016). Resultados tem também "Avisar quando um comando demorado
   terminar" (RN-NOTIF-004). *Alterada a pedido do dono em 2026-12-25 (seção 46).*
 - **RN-SEG-001.** Bloqueio por inatividade, ligado por padrão em 10 minutos (de 1 a 240, e pode ser desligado). Sem
@@ -1636,7 +1638,8 @@ Só da tela:
   2026-10-19 (seção 38): a ordem saiu do clique no cabeçalho, que passou a escolher a coluna,
   e foi para o botão de ordenar dele.*
 - **RN-TABELA-006.** Registros: "Exportar CSV" grava as linhas carregadas na grade (com o aviso
-  de quantas são e de que as não carregadas não entram), em UTF-8 com BOM, separador `;`,
+  de quantas são e de que as não carregadas não entram; com linhas ou colunas ocultas, só o que está à
+  vista, na ordem da grade, RN-GRADE-024. *Alterada a pedido do dono em 2026-12-30 (seção 48).*), em UTF-8 com BOM, separador `;`,
   aspas dobradas, e valor cujo primeiro caractere depois de espaços, tabulação ou retorno de
   carro é `=`, `+`, `-` ou `@` precedido de apóstrofo (para uma planilha não o executar); um
   número simples, inclusive negativo, sai como está. Exportar todas as linhas, em CSV ou em outro
@@ -1856,6 +1859,8 @@ Grade de resultado (da aba de consulta e dos Registros da tabela):
 
 - **RN-GRADE-001.** Seleção, como no DBeaver, nas grades dos Registros, do resultado da aba de consulta e de cada
   aba de resultado do script.
+  - As linhas e as colunas ocultas ficam fora da seleção, e tudo o que esta regra diz das colunas segue a ordem em que
+    a grade as mostra (RN-GRADE-024). *Alterada a pedido do dono em 2026-12-30 (seção 48).*
   - A grade tem uma célula ativa (a do foco, com o contorno, RN-AMB-002) e uma seleção, que tem uma de três formas: um
     retângulo de células, da âncora até a célula ativa; linhas inteiras, uma ou várias, seguidas ou não; ou colunas
     inteiras, uma ou várias, seguidas ou não, com todas as linhas do resultado, também as que ainda não foram
@@ -1970,6 +1975,8 @@ Grade de resultado (da aba de consulta e dos Registros da tabela):
     no cabeçalho, que deixou de ordenar, e pelo Ctrl+Espaço, com a contagem e a pausa delas; e a edição e o "Definir
     como nulo" passaram a valer para as células escolhidas da coluna da célula ativa.*
 - **RN-GRADE-002.** Copiar e Copiar com cabeçalho.
+  - As colunas saem na ordem em que a grade as mostra, sem as ocultas; as linhas ocultas também não vão (RN-GRADE-024).
+    *Alterada a pedido do dono em 2026-12-30 (seção 48).*
   - "Copiar" (Ctrl+C; Cmd+C no macOS), no menu e com o foco na grade, copia a seleção (RN-GRADE-001; com colunas
     inteiras, todas as linhas do resultado, que a tela carrega antes, RN-GRADE-023) como o texto
     que uma planilha cola: as células de uma linha separadas por tabulação e as linhas por quebra de linha (LF,
@@ -2070,6 +2077,8 @@ Grade de resultado (da aba de consulta e dos Registros da tabela):
     exportação (seção 35) e a configuração deles. Antes era um diálogo só, com o texto delimitado (com o número da
     linha), o JSON, o Markdown, o HTML e os INSERT.*
   - *Alterada a pedido do dono em 2026-10-19 (seção 38): o tamanho das escolhas e a prévia com colunas inteiras.*
+  - O que a grade oculta não vai em nenhuma das opções do diálogo, e as colunas seguem a ordem dela (RN-GRADE-024).
+    *Alterada a pedido do dono em 2026-12-30 (seção 48).*
 - **RN-GRADE-004.** Menu de contexto da grade (o botão direito numa célula, no número da linha ou no nome da coluna,
   RN-GRADE-021, Shift+F10 e a tecla de menu), nas mesmas regras do menu do navegador (RN-MENU-001), com os grupos do menu do DBeaver que o Prism
   tem, nesta ordem:
@@ -2079,7 +2088,8 @@ Grade de resultado (da aba de consulta e dos Registros da tabela):
      células;
   2. o submenu "Filtrar" (F11, RN-GRADE-013); o submenu "Ordenar", com "Crescente", "Decrescente" e "Sem ordem" para
      a coluna da célula ativa, a ordem em uso marcada, pelo mesmo caminho do botão de ordenar do cabeçalho
-     (RN-GRADE-021, RN-TABELA-010 e RN-GRADE-011); e, numa coluna de chave estrangeira dos Registros e do resultado, "Ir para o registro referenciado"
+     (RN-GRADE-021, RN-TABELA-010 e RN-GRADE-011); o submenu "Colunas" (RN-GRADE-025 a 027; *acrescentado a pedido do dono em
+     2026-12-30, seção 48*); e, numa coluna de chave estrangeira dos Registros e do resultado, "Ir para o registro referenciado"
      (RN-TABELA-007; *alterada a pedido do dono em 2026-10-20: o valor da chave estrangeira leva ao registro referenciado também no
      resultado da consulta e do script*);
   3. "Editar célula" (F2), "Definir como nulo" e "Desfazer alteração" (RN-EDIT-001 e 004); com várias células
@@ -2088,9 +2098,11 @@ Grade de resultado (da aba de consulta e dos Registros da tabela):
   4. "Adicionar linha" (Alt+Insert), "Duplicar linha" (Ctrl+Alt+Insert) e "Excluir linha" (Alt+Delete), que passam a
      "Duplicar linhas" e "Excluir linhas" com mais de uma linha na seleção (RN-EDIT-014 a 016); esses dois ficam
      desabilitados com colunas inteiras escolhidas, com "Escolha as linhas pelo número da linha." (RN-GRADE-022);
-  5. "Exportar dados…", o assistente da seção 35 com a origem da grade (RN-EXPORT-001), e o submenu "Gerar SQL"
+  5. "Localizar…" (Ctrl+F, RN-GRADE-028), "Ver como registro" (F8, RN-GRADE-031) e "Calcular a seleção" (RN-GRADE-032);
+     *acrescentados a pedido do dono em 2026-12-30 (seção 48)*;
+  6. "Exportar dados…", o assistente da seção 35 com a origem da grade (RN-EXPORT-001), e o submenu "Gerar SQL"
      (RN-GRADE-006);
-  6. "Atualizar" (F5, RN-GRADE-012) e o submenu "Atualizar automaticamente" (RN-GRADE-014).
+  7. "Atualizar" (F5, RN-GRADE-012) e o submenu "Atualizar automaticamente" (RN-GRADE-014).
 
   - Os atalhos vêm escritos como a plataforma os escreve (no macOS, o Cmd no lugar do Ctrl e o Option no lugar do
     Alt, RN-EDIT-015). Os submenus abrem com a seta para a direita, com Enter e com o ponteiro, e fecham com a seta
@@ -5938,7 +5950,8 @@ e 13. O canvas não desenha nada disto (seção 9).
     tipo (como o cabeçalho da grade os mostra), todas marcadas ao abrir, com "Marcar todas" e "Desmarcar
     todas". Aberto pela grade com colunas inteiras escolhidas (RN-EXPORT-001), só elas vêm marcadas, e a lista
     diz, acima delas, "Marcadas as colunas escolhidas na grade.". *Alterada a pedido do dono em 2026-10-19
-    (seção 38).*
+    (seção 38).* Aberto pela grade com colunas ocultas, e sem colunas inteiras escolhidas, vêm marcadas as que estão
+    à vista, com "Marcadas as colunas à vista na grade." (RN-GRADE-024). *Alterada a pedido do dono em 2026-12-30 (seção 48).*
     - Nos Registros e no resultado, as colunas são as do resultado na tela. Na tabela pelo navegador, são as do
       catálogo (`GET …/columns` na sessão da árvore, RN-CAT-001), lidas ao abrir a etapa ("Lendo as
       colunas…"); a falha aparece na etapa, com a mensagem do banco e "Tentar de novo".
@@ -8415,6 +8428,7 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
 ### Copiar avançado
 
 - **RN-GRADE-015.** "Copiar nome da(s) coluna(s)" e "Copiar número de linha(s)".
+  - As colunas e as linhas ocultas não entram, e os nomes saem na ordem da grade (RN-GRADE-024). *Alterada a pedido do dono em 2026-12-30 (seção 48).*
   - "Copiar nome da(s) coluna(s)" copia o nome das colunas da seleção (todas, com linhas inteiras; as escolhidas,
     com colunas inteiras, RN-GRADE-001 e 022), na
     ordem da grade, como o banco pede que ele seja escrito: sem aspas o nome simples, e entre aspas duplas o que
@@ -8436,6 +8450,7 @@ e a chave dela pelo nome (RN-GRADE-020). Nenhum canal novo entre a tela e o proc
     leitura.
   - *Alterada a pedido do dono em 2026-10-19 (seção 38): entraram as colunas inteiras.*
 - **RN-GRADE-016.** "Copiar como <formato>".
+  - Leva só o que está à vista, com as colunas na ordem da grade (RN-GRADE-024). *Alterada a pedido do dono em 2026-12-30 (seção 48).*
   - Copia na hora as células escolhidas (as linhas e as colunas da seleção, RN-GRADE-001; com colunas inteiras,
     depois de carregar as linhas que faltam, RN-GRADE-023), no formato, com as opções
     guardadas para ele (RN-GRADE-017), sem diálogo. Com uma célula só, sai um documento de uma linha e uma coluna,
@@ -8953,6 +8968,8 @@ da edição, e passa a guardar o texto do comando de cada resultado. O canvas n�
     Depois do clique no nome, digitar, F2, Enter, Ctrl+C, Ctrl+Espaço, Shift+setas e Esc agem logo.
 
 - **RN-GRADE-022.** A forma "colunas inteiras".
+  - Com linhas ocultas, o nome da coluna e o Ctrl+Espaço escolhem as células à vista dela, e não a coluna inteira do
+    resultado (RN-GRADE-024). *Alterada a pedido do dono em 2026-12-30 (seção 48).*
   - É a terceira forma da seleção (RN-GRADE-001), ao lado do retângulo e das linhas inteiras: uma ou várias colunas,
     seguidas ou não, com todas as linhas do resultado: as lidas, as que o cursor ainda não leu e as novas ainda não
     salvas, como no DBeaver. As linhas que chegam depois, pelo "Carregar mais" ou pela busca sozinha ao rolar
@@ -9030,6 +9047,8 @@ da edição, e passa a guardar o texto do comando de cada resultado. O canvas n�
     - "Filtrar", "Ordenar" e "Ir para o registro referenciado" agem na célula ativa, como sempre.
 
 - **RN-GRADE-023.** As ações que precisam das linhas que faltam.
+  - A pessoa também pode pedir as linhas que faltam por "Carregar todas" (RN-GRADE-030), que segue este mesmo caminho e
+    pergunta no lugar de recusar no limite. *Alterada a pedido do dono em 2026-12-30 (seção 48).*
   - O copiar, o "Copiar número de linha(s)" e o "Gerar SQL" com colunas inteiras (RN-GRADE-022) precisam de todas as
     linhas do resultado, e a tela carrega antes as que faltam, pelo caminho do "Carregar mais" (RN-SQL-005: as
     páginas seguintes do mesmo cursor, do tamanho dele, RN-SQL-016, sem executar de novo). As linhas que chegam ficam
@@ -13988,3 +14007,178 @@ As regras abaixo foram alteradas no lugar:
   replicação; e os replicates no modo Construir.
 - O nome de três partes do SQL Server (`banco.esquema.tabela`) no "Gerar SQL".
 - As colunas de `outro:pedido p` no autocompletar.
+
+## 48. Complemento de 2026-12-30, versão 0.11.0: a leva 2, "Ler o resultado"
+
+**Pedido do dono em 2026-12-30:** seguir com a lista de `docs/proximas-funcionalidades.md`. Esta é a Leva 2: localizar na
+grade, mostrar só as linhas que casam, ir para uma coluna pelo nome, ocultar e mostrar colunas, carregar todas as linhas, ver
+uma linha na vertical e resumir as células escolhidas. Tudo é da tela: nenhuma rota nova, e a API não muda.
+
+Vale nas três grades da RN-GRADE-001: a dos Registros, a do resultado da aba de consulta e a de cada aba de resultado do
+script, também nas guardadas e nas fixadas.
+
+### 48.1. O que está à vista
+
+- **RN-GRADE-024.** O que a grade oculta. A pessoa pode ocultar colunas (RN-GRADE-025 e 026) e linhas (RN-GRADE-029). O
+  oculto continua no resultado, com as larguras, as marcas e as alterações dele, e volta como estava.
+  - **Nada age no que não se vê.** A seleção, as setas, o Shift, o arraste, o Ctrl+A, o Tab do campo de edição, "Duplicar
+    linhas", "Excluir linhas", o Delete e a edição de várias células contam só as linhas e as colunas à vista. A linha
+    escolhida que é ocultada sai da seleção, e volta a ela se for mostrada antes de a pessoa escolher outra coisa. A célula
+    ativa ocultada deixa de ser a ativa.
+  - O copiar, o "Copiar como", o "Copiar avançado…" (também com "As linhas inteiras da seleção" e com "Todas as linhas
+    carregadas"), os nomes das colunas, os números das linhas e o "Exportar CSV" dos Registros levam só o que está à vista,
+    com as colunas **na ordem em que a grade as mostra**, também quando a pessoa as arrastou.
+  - Três ações continuam com todas as colunas, porque sem elas o resultado sairia errado: o "Gerar SQL" (RN-GRADE-006),
+    "Duplicar linhas" (RN-EDIT-016) e o "Salvar", que grava também as alterações do que está oculto.
+  - "Exportar dados…" lê o resultado inteiro do banco (RN-EXPORT-002): as linhas ocultas entram. As colunas ocultas abrem
+    desmarcadas na Extração, com "Marcadas as colunas à vista na grade.", e a pessoa pode marcá-las.
+  - O número da linha é o de sempre, o da posição dela no resultado: com linhas ocultas ele pula.
+  - Com linhas ocultas, o clique no nome da coluna e o Ctrl+Espaço escolhem as células à vista da coluna, e não a coluna
+    inteira do resultado (RN-GRADE-022): a contagem diz "37 células escolhidas", e a edição vale só para elas
+    (RN-EDIT-017). Mostradas todas as linhas, a escolha volta a ser a coluna inteira.
+  - Um retângulo é o das colunas seguidas **como a grade as mostra**: as ocultas do meio não entram, e as arrastadas contam no
+    lugar em que estão.
+
+### 48.2. As colunas
+
+- **RN-GRADE-025.** Ocultar e mostrar colunas. O menu da grade (RN-GRADE-004) ganha o submenu "Colunas", depois do "Ordenar":
+  - "Ocultar coluna", ou "Ocultar as 3 colunas", com mais de uma coluna na seleção: oculta as colunas da seleção. Com linhas
+    inteiras escolhidas, oculta a da célula ativa. Sempre fica ao menos uma coluna à vista: com todas escolhidas, o item
+    fica desabilitado com "Ao menos uma coluna fica à vista.". Depois de ocultar, a célula ativa passa à coluna à vista
+    seguinte, ou à anterior, na mesma linha.
+  - "Ocultar as colunas vazias" (RN-GRADE-026); "Mostrar todas as colunas", desabilitado sem nenhuma oculta; "Escolher
+    colunas…"; e "Ir para a coluna…" (RN-GRADE-027).
+  - "Escolher colunas…" abre um diálogo com todas as colunas do resultado, na ordem da grade, cada uma com a caixa de marcar,
+    o nome e o tipo, e um campo que filtra a lista pelo nome, sem diferenciar maiúsculas nem acentos. "Marcar todas" e
+    "Desmarcar todas" agem nas que a lista mostra. "Aplicar" mostra as marcadas e oculta as outras, e fica desabilitado sem
+    nenhuma marcada.
+  - Com colunas ocultas, a barra do resultado tem o botão "3 colunas ocultas", que abre o diálogo.
+  - Arrastar o nome de uma coluna (a ordem das colunas) muda só o lugar das que estão à vista: a oculta volta para perto de
+    onde estava. "Restaurar ordem das colunas" não mostra as ocultas.
+  - Vale enquanto as colunas do resultado forem as mesmas, como a largura (RN-GRADE-009): executar de novo, filtrar, ordenar
+    e carregar mais mantêm; outras colunas começam todas à vista. A aba lembra as escolhas dos últimos resultados dela, para
+    que trocar de aba de resultado do script e voltar não as perca, e as leva para outra janela. Não volta na próxima
+    abertura do Prism: lembrar por tabela é um item à parte da lista.
+- **RN-GRADE-026.** "Ocultar as colunas vazias" oculta as colunas em que todas as linhas carregadas são nulas. O texto vazio
+  é um valor, e não um nulo; a alteração não salva e a linha nova com um valor contam como valor.
+  - A coluna ocultada assim volta sozinha quando chega uma linha com valor nela (o "Carregar mais", uma nova execução): o
+    Prism não esconde dado que a pessoa não viu.
+  - Sem linhas carregadas, ou sem nenhuma coluna vazia à vista, o item fica desabilitado, com o motivo. Se todas são vazias, a
+    primeira fica.
+- **RN-GRADE-027.** Ir para uma coluna. Ctrl+Shift+G (Cmd+Shift+G no macOS), com o foco na área do resultado, ou "Ir para a
+  coluna…" no menu, abre um campo com a lista das colunas do resultado, na ordem da grade. Digitar filtra pelo nome, sem
+  diferenciar maiúsculas nem acentos, com as que começam pelo texto antes das que só o têm no meio. As setas escolhem, o Enter
+  e o clique vão, e o Esc fecha.
+  - Ir leva a célula ativa à coluna, na linha em que estava (na primeira à vista, sem célula ativa), rola a grade até ela e
+    devolve o foco à grade. Num resultado sem linhas, só rola.
+  - A coluna oculta aparece na lista com "oculta", e ir até ela a mostra.
+
+### 48.3. Localizar
+
+- **RN-GRADE-028.** Localizar na grade. Ctrl+F (Cmd+F no macOS), com o foco na área do resultado, abre a barra de localizar
+  sobre a grade, com o foco no campo. Com o foco no editor de SQL, o Ctrl+F continua sendo a busca dele. O menu da grade tem
+  "Localizar…".
+  - A busca é nas linhas carregadas e nas colunas à vista, no **texto que a célula mostra**: com a formatação de dados
+    escolhida e com as alterações não salvas. O nulo não casa. A célula que chegou cortada (RN-SQL-011) é procurada no que a
+    grade tem dela.
+  - As opções são as da busca do editor, com as mesmas teclas: diferenciar maiúsculas (Alt+C), palavra inteira (Alt+W) e
+    expressão regular (Alt+R). A expressão inválida diz isso e não acha nada. Sem "diferenciar maiúsculas", os acentos
+    continuam contando.
+  - "Só na seleção" procura só nas células escolhidas na hora em que foi ligada, e fica desabilitada com uma célula só. A
+    escolha continua à mostra enquanto se anda pelas achadas. Uma nova execução a desliga.
+  - Digitar já procura: as células achadas ficam marcadas na grade, a primeira a partir da célula ativa passa a ser a ativa,
+    e a barra diz "3 de 27". Enter e F3 vão à próxima, Shift+Enter e Shift+F3 à anterior, linha a linha, da esquerda para a
+    direita como a grade mostra, e a volta do fim ao começo é direta. Com a barra aberta, F3 e Shift+F3 valem também com o
+    foco na grade.
+  - As linhas que chegam depois entram na busca, sem mudar a célula ativa. Com mais linhas a carregar, a barra diz "nas 200
+    linhas carregadas", para a pessoa saber que não é o resultado inteiro.
+  - A busca não trava a tela: procura em partes, e uma tecla nova recomeça.
+  - Esc fecha a barra, tira as marcas e devolve o foco à grade, na célula achada. Reaberta, ela traz o último texto, escolhido
+    inteiro. O texto fica só na aba, enquanto ela está aberta, e nunca vai ao log.
+- **RN-GRADE-029.** Mostrar só as linhas que casam. Na barra de localizar, o botão "Só as linhas que casam", ou Ctrl+Enter
+  no campo, oculta as linhas que não têm nenhuma célula achada (RN-GRADE-024). A barra diz "12 de 200 linhas".
+  - As linhas novas ainda não salvas e a linha que o último "Salvar" recusou ficam sempre à vista.
+  - Mudar o texto ou uma opção refaz as linhas à vista. Editar uma célula **não** tira a linha dela da vista: ela só é
+    conferida de novo quando a busca muda, quando a pessoa liga o botão de novo ou quando o resultado é outro.
+  - As linhas que chegam pelo "Carregar mais" são conferidas: só entram as que casam. Enquanto há linhas ocultas, a página
+    seguinte não vem sozinha ao rolar (RN-CONFIG-005): com poucas linhas à vista, a grade buscaria o resultado inteiro sem a
+    pessoa pedir.
+  - Com o campo vazio, com a expressão inválida ou enquanto procura pela primeira vez, todas as linhas ficam à vista. Sem
+    nenhuma que case, a grade fica sem linhas, com o cabeçalho, e a barra diz "Nenhum resultado".
+  - Desligar o botão ou fechar a barra mostra todas de novo, com a célula ativa na mesma linha.
+  - É da tela e só das linhas carregadas. Para filtrar no banco existe o campo de filtro (RN-TABELA-005 e RN-GRADE-011).
+
+### 48.4. Carregar todas as linhas
+
+- **RN-GRADE-030.** "Carregar todas", ao lado do "Carregar mais", ou Alt+End (Option+End no macOS) com o foco na grade,
+  carrega as linhas que faltam até o fim do resultado, pelo mesmo caminho da RN-GRADE-023: as páginas seguintes do mesmo
+  cursor, sem executar de novo, com a faixa "Carregando as linhas que faltam… 1.400 linhas" e o "Cancelar" dela. Cancelada, as
+  linhas que já chegaram ficam.
+  - O aviso do resultado grande: com o total já contado e acima de 100.000 linhas, o Prism pergunta antes de começar: "O
+    resultado tem 2.345.678 linhas. Carregar todas demora e ocupa memória.". Sem o total, pergunta ao chegar a 100.000 e, dali
+    em diante, a cada 100.000: "Já são 100.000 linhas, e o resultado tem mais.". "Carregar todas" ou "Continuar" segue, e
+    "Parar aqui" fica com o que chegou.
+  - As recusas são as da RN-GRADE-023, menos o limite de 100.000: o cursor fechado, a aba ocupada, a atualização automática
+    lendo e a leitura que falha, com a mensagem do banco.
+  - Sem linhas a carregar, o botão não aparece, e o atalho não faz nada. Nas abas guardadas e nas fixadas também não.
+  - O atalho não é o Ctrl+Shift+=, que já é o do zoom do programa (RN-ZOOM-001).
+
+### 48.5. A visão de registro
+
+- **RN-GRADE-031.** F8, com o foco na área do resultado, o botão "Registro" da barra ou "Ver como registro" no menu trocam a
+  grade pela visão de registro, e de volta: uma linha do resultado na vertical, com o nome, o tipo e o valor de cada coluna à
+  vista, na ordem da grade.
+  - Em cima, "Linha 3 de 200", com "Linha anterior" e "Próxima linha", e "Voltar à grade". O número é o da linha no
+    resultado; as setas andam pelas linhas à vista.
+  - Com mais de uma linha na seleção ao abrir, elas aparecem lado a lado, uma coluna para cada, até 20, com "Mostrando as 20
+    primeiras de 300 linhas escolhidas." acima disso. Os botões de anterior e próxima andam entre elas.
+  - A célula ativa é a mesma da grade: a barra de localizar, o painel "Valor" (F7) e o de cálculo seguem valendo, e voltar à
+    grade a encontra no mesmo lugar.
+  - Teclado: as setas para cima e para baixo andam entre os campos; para os lados, entre as linhas; Home e End vão ao primeiro
+    e ao último campo, e PageUp e PageDown andam uma altura. Shift com as verticais escolhe vários campos da mesma linha. F2,
+    Enter, começar a digitar, o duplo clique, Ctrl+C, Ctrl+Shift+C, Ctrl+Z, Ctrl+S, F11 e o menu do botão direito são os da
+    grade, com as mesmas regras (RN-EDIT-001 a 004). O valor alterado aparece com o lido riscado ao lado, a linha marcada
+    para exclusão fica riscada, e o valor de chave estrangeira é link (RN-TABELA-007).
+  - O valor de várias linhas aparece em até cinco linhas, com as reticências no fim; o inteiro está no painel "Valor".
+  - A visão fica como a pessoa deixou enquanto a aba está aberta. Uma execução nova mostra a primeira linha. Num resultado sem
+    linhas, a visão diz "Nenhuma linha." e a volta à grade continua lá.
+  - *Diferença da lista:* o atalho é o F8, e não o Tab. O Tab é como quem usa só o teclado sai da grade (RN-GRADE-001), e
+    prendê-lo nela a deixaria sem saída.
+
+### 48.6. O painel de cálculo
+
+- **RN-GRADE-032.** O botão "Cálculo" da barra do resultado, ou "Calcular a seleção" no menu, abre um painel ao lado da grade,
+  no lugar do painel "Valor" quando ele está aberto, com o resumo das células escolhidas. Escolher outras células refaz a conta.
+  - Mostra a contagem de células, os nulos, os valores distintos e a moda (o valor que mais se repete, com quantas vezes; sem
+    repetição, um traço). Nas colunas numéricas, também a soma, a média, a mediana, o mínimo e o máximo; nas de data e hora, o
+    mínimo e o máximo. O nulo não entra em nenhuma conta além da dele.
+  - A soma, o mínimo, o máximo e a mediana são exatos, com todas as casas dos valores: 0,1 + 0,2 dá 0,3. A média e a mediana de
+    um número par de valores vão até dez casas além das dos valores, arredondadas, sem zeros sobrando. O valor que não é um
+    número (`NaN`, infinito) fica fora da conta, e o painel diz quantos ficaram.
+  - Com mais de uma coluna na seleção, "Por coluna", ligado ao abrir, mostra um grupo para cada uma, com o nome dela. Desligado,
+    a conta é uma só, das células todas: a soma e as outras contas de número usam só as colunas numéricas, e o mínimo e o
+    máximo de data só aparecem quando todas são de data.
+  - Os valores aparecem como a grade os mostra, com a formatação de dados. O clique num deles copia o valor como veio, sem a
+    formatação.
+  - Conta com as alterações não salvas. As linhas marcadas para exclusão entram, porque ainda estão no banco. Com colunas inteiras
+    e linhas a carregar, a conta é das carregadas, e o painel diz "Conta das 200 linhas carregadas." com "Carregar todas"
+    (RN-GRADE-030). A célula cortada conta pelo que a grade tem dela, e o painel diz quantas são.
+  - A conta grande não trava a tela: é feita em partes, com "Calculando…", e uma escolha nova recomeça.
+
+### 48.7. O que muda nas regras existentes
+
+- **RN-GRADE-001 e 022**: o que está oculto fica fora da seleção, e o retângulo é o das colunas como a grade as mostra
+  (RN-GRADE-024).
+- **RN-GRADE-002, 003, 015 e 016**: as colunas saem na ordem da grade, sem as ocultas.
+- **RN-GRADE-004**: os itens novos do menu: o submenu "Colunas" no segundo grupo, depois do "Ordenar"; e um grupo com
+  "Localizar…", "Ver como registro" e "Calcular a seleção", antes do "Exportar dados…".
+- **RN-GRADE-023**: o carregar das linhas que faltam ganhou o "Carregar todas", com os avisos dele no lugar do limite.
+- **RN-CONFIG-005**: a página seguinte não vem sozinha com linhas ocultas.
+- **RN-EXPORT-005**: as colunas ocultas abrem desmarcadas.
+- **RN-TABELA-006**: o "Exportar CSV" grava o que está à vista.
+
+### 48.8. Fica para depois
+
+- Substituir na grade; passar sozinho para a visão de registro com uma linha só; lembrar a largura, a ordem e as colunas
+  ocultas por tabela; fixar colunas; e o diálogo com o filtro e a ordem de todas as colunas.
+- Localizar nas linhas que o cursor ainda não leu, e pôr o resultado do cálculo na área de transferência de uma vez.
