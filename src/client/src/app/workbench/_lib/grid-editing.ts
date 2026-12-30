@@ -190,6 +190,12 @@ export type GridEditing = {
   onGoToColumn?: () => void;
   /** RN-GRADE-027: a coluna que o "Ir para a coluna…" pediu; a cada pedido (`seq`) a grade rola até ela, também sem linhas. */
   columnAsked?: { column: number; seq: number } | null;
+  /** RN-GRADE-028: a busca foi à célula ativa: a cada vez a grade rola até ela, também quando ela já era a ativa. */
+  revealSeq?: number;
+  /** RN-GRADE-022: a escolha é de colunas inteiras, também com linhas ocultas, quando `selection` é a das células à vista delas. */
+  columnsChosen?: boolean;
+  /** Muda quando uma linha lida pode ter mudado de lugar: o "Salvar" que tirou linhas. */
+  rowsPlace?: number;
   /** RN-GRADE-030: Alt+End. Sem linhas a carregar não faz nada; o que impede de carregar vai à faixa. */
   onLoadAll?: () => void;
   /** Alterna a exibição do painel "Valor" (F7) ao lado da grade de resultados. */

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { GridCell } from "./grid-cursor";
 import { activeCell, contextCell, contextColumn, emptySelection, extend, extendRows, select, selectAll, selectedColumns, selectedRows, selectRow, toggleRow, type GridLayout, type GridSelection } from "./grid-selection";
-import { chosenRecords, currentRecord, extendInRecords, moveInRecords, neighborRecord, pageField, recordMovement, recordPositions, recordsShown, recordsSideBySide, stepInRecords, type Records } from "./record-view";
+import { chosenRecords, currentRecord, extendInRecords, moveInRecords, neighborRecord, pageField, recordMovement, recordPositions, recordsShown, recordsSideBySide, type Records } from "./record-view";
 
 const layout: GridLayout = { read: 6, added: [], columns: 4 };
 const at = (row: number, column: number, grid = layout) => select(emptySelection, { row, column }, grid);
@@ -69,6 +69,21 @@ describe("as linhas lado a lado continuam enquanto se anda por elas (RN-GRADE-03
   it("a célula ativa que vai a outra linha leva a visão a ela, e uma escolha de fora troca as mostradas", () => {
     expect(show(at(5, 0), layout, opened).rows).toEqual([5]);
     expect(show(rect({ row: 3, column: 0 }, { row: 5, column: 0 }), layout, opened).rows).toEqual([3, 4, 5]);
+  });
+
+  it("o campo de edição que abre numa linha que não está ali a traz, e ela fica depois de ele fechar", () => {
+    const layout: GridLayout = { read: 300, added: [], columns: 4 };
+    const many = extendRows(selectRow(emptySelection, 0, layout), 299, layout);
+    const chosen = chosenRecords(many.shape, layout);
+    const first = recordsShown(null, chosen, many, layout);
+    expect(recordPositions(first, layout)).toHaveLength(20);
+
+    const editing = recordsShown(first, chosen, many, layout, 299);
+    expect(recordPositions(editing, layout)).toEqual([299]);
+    expect(recordsShown(editing, chosen, many, layout, 299)).toBe(editing);
+    expect(recordPositions(recordsShown(editing, chosen, many, layout), layout)).toEqual([299]);
+    // Numa linha que está à mostra, nada muda.
+    expect(recordsShown(first, chosen, many, layout, 3)).toBe(first);
   });
 
   it("uma execução nova, sem célula ativa, mostra a primeira linha", () => {
@@ -210,21 +225,6 @@ describe("uma altura de campos (RN-GRADE-031)", () => {
 });
 
 describe("a seleção ao andar e com o Shift (RN-GRADE-031)", () => {
-  it("com uma linha à mostra, andar escolhe só a célula, também saindo de vários campos escolhidos", () => {
-    const next = stepInRecords(rect({ row: 1, column: 0 }, { row: 1, column: 2 }), { row: 2, column: 2 }, layout, false);
-
-    expect(next.shape.kind).toBe("cell");
-    expect(activeCell(next, layout)).toEqual({ row: 2, column: 2 });
-  });
-
-  it("com várias lado a lado, a célula ativa anda sem desfazer a seleção", () => {
-    const rows = extendRows(selectRow(emptySelection, 1, layout), 3, layout);
-    const next = stepInRecords(rows, { row: 2, column: 3 }, layout, true);
-
-    expect(selectedRows(next, layout)).toEqual([1, 2, 3]);
-    expect(activeCell(next, layout)).toEqual({ row: 2, column: 3 });
-  });
-
   it("o Shift escolhe os campos do começo até este, na mesma linha, e encolhe quando volta", () => {
     const two = extendInRecords(at(1, 1), { row: 1, column: 2 }, layout);
     const three = extendInRecords(two, { row: 1, column: 3 }, layout);

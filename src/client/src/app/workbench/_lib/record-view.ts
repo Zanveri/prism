@@ -1,5 +1,5 @@
 import { movementOf, type GridCell } from "./grid-cursor";
-import { activeCell, contextCell, extend, indexOfRow, positionOf, refAt, rowAtIndex, select, selectedRows, selectionSize, shownColumns, type GridLayout, type GridSelection, type RowRef, type SelectionShape } from "./grid-selection";
+import { activeCell, extend, indexOfRow, positionOf, refAt, rowAtIndex, select, selectedRows, selectionSize, shownColumns, type GridLayout, type GridSelection, type RowRef, type SelectionShape } from "./grid-selection";
 
 /*
  * A visão de registro (RN-GRADE-031), sem React e sem DOM: quais linhas ela mostra e para onde vai cada tecla. Quem a desenha é `record-view.tsx`; a célula ativa
@@ -19,7 +19,8 @@ export type ChosenRecords = { rows: readonly RowRef[]; total: number };
  */
 export type Records = ChosenRecords & { away: RowRef | null; from: SelectionShape | null };
 
-const nothingChosen: ChosenRecords = { rows: [], total: 0 };
+/** Nenhuma linha escolhida: a visão fica na da célula ativa. */
+export const nothingChosen: ChosenRecords = { rows: [], total: 0 };
 
 /**
  * As linhas de um retângulo ou das linhas inteiras escolhidas. As colunas inteiras não escolhem linha nenhuma: a visão continua na da célula ativa. Custa o
@@ -52,8 +53,15 @@ export function recordPositions(records: ChosenRecords, layout: GridLayout): num
  * - As que estão lado a lado continuam enquanto a célula ativa e a escolha são de linhas delas: clicar num valor, ou andar para um campo de fora do retângulo,
  *   muda a seleção e não desfaz a comparação.
  * - A célula ativa que vai a uma linha que não está ali (a próxima achada da busca) leva a visão a ela; uma escolha nova volta a mostrar as escolhidas.
+ * - O campo de edição (`editorRow`, a linha dele) que abre numa linha que não está ali também a traz: aberto sem aparecer, ele prenderia o teclado.
  */
-export function recordsShown(held: Records | null, chosen: ChosenRecords, selection: GridSelection, layout: GridLayout): Records {
+export function recordsShown(held: Records | null, chosen: ChosenRecords, selection: GridSelection, layout: GridLayout, editorRow: number | null = null): Records {
+  const shown = recordsOf(held, chosen, selection, layout);
+  const edited = editorRow === null ? null : refAt(layout, editorRow);
+  return edited === null || includesRow(shown.rows, edited) ? shown : keep(held, { rows: [edited], total: 1, away: null, from: selection.shape });
+}
+
+function recordsOf(held: Records | null, chosen: ChosenRecords, selection: GridSelection, layout: GridLayout): Records {
   const active = activeCell(selection, layout) === null ? null : selection.active!.row;
 
   if (held !== null && active !== null && includesRow(held.rows, active) && recordPositions(held, layout).length > 1 && chosen.total <= held.rows.length && chosen.rows.every((row) => includesRow(held.rows, row))) return held;
@@ -145,14 +153,6 @@ export function moveInRecords(active: GridCell | null, key: string, { rows, layo
     default:
       return field(fields.length - 1);
   }
-}
-
-/**
- * Ir à célula sem Shift (as setas, os botões da faixa): com uma linha à mostra, a seleção passa a ser ela, como na grade; com várias lado a lado, a célula ativa
- * anda entre as escolhidas sem desfazer a seleção.
- */
-export function stepInRecords(selection: GridSelection, cell: GridCell, layout: GridLayout, several: boolean): GridSelection {
-  return several ? contextCell(selection, cell, layout) : select(selection, cell, layout);
 }
 
 /**

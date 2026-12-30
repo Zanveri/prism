@@ -13,11 +13,11 @@ import { environmentAccent } from "../_lib/environment-accent";
 import type { ColumnLink } from "../_lib/foreign-key-links";
 import type { GridCell } from "../_lib/grid-cursor";
 import { copiesAdvanced, copiesCell, deletesRows, filterKey, rowMarkClasses, rowShortcut, savesEdits, selectsAll, selectsRows, undoesEdits, valueViewerKey, type GridEditing } from "../_lib/grid-editing";
-import { collapse, deleteKeyRows, escapeCollapses, extend, isSelected, shownColumns, wholeRows } from "../_lib/grid-selection";
+import { collapse, deleteKeyRows, escapeCollapses, extend, isSelected, select, shownColumns, wholeRows } from "../_lib/grid-selection";
 import { gridMetrics } from "../_lib/grid-zoom";
 import { multiEditCopy } from "../_lib/multi-edit.copy";
 import type { QueryColumn, QueryRow } from "../_lib/query.schema";
-import { chosenRecords, currentRecord, extendInRecords, moveInRecords, neighborRecord, pageField, recordMovement, recordPositions, recordsShown, stepInRecords, type Records } from "../_lib/record-view";
+import { chosenRecords, currentRecord, extendInRecords, moveInRecords, neighborRecord, nothingChosen, pageField, recordMovement, recordPositions, recordsShown, type Records } from "../_lib/record-view";
 import { recordViewCopy as copy } from "../_lib/record-view.copy";
 import { recordsCopy } from "../_lib/records.copy";
 import { measureRendered, observeRenderedOffset, remeasureRendered } from "../_lib/row-measure";
@@ -26,6 +26,7 @@ import { virtualKeyCopy } from "../_lib/virtual-key.copy";
 import { workbenchCopy } from "../_lib/workbench.copy";
 import { CellEditor } from "./cell-editor";
 import { foundCellClass, gridCellLook } from "./grid-cell";
+import { useEditorFocus } from "./use-editor-focus";
 
 const editCopy = recordsCopy.edit;
 
@@ -218,11 +219,13 @@ export const RecordView = memo(function RecordView({ columns, rows: read, trunca
   const { selection, layout, active, editor } = editing;
   const fields = useMemo(() => shownColumns(layout).filter((column) => column < columns.length), [layout, columns.length]);
 
-  // As linhas mostradas são lembradas: as que estão lado a lado continuam enquanto a célula ativa é de uma delas (`recordsShown`).
-  const chosen = useMemo(() => chosenRecords(selection.shape, layout), [selection.shape, layout]);
-  const [held, setHeld] = useState<Records | null>(null);
-  const shown = recordsShown(held, chosen, selection, layout);
-  if (shown !== held) setHeld(shown);
+  // As linhas mostradas são lembradas: as que estão lado a lado continuam enquanto a célula ativa é de uma delas (`recordsShown`). O "Salvar" que tira linhas
+  // muda as posições (`rowsPlace`), e as lembradas passariam a ser outras.
+  const { columnsChosen = false, rowsPlace = 0 } = editing;
+  const chosen = useMemo(() => (columnsChosen ? nothingChosen : chosenRecords(selection.shape, layout)), [columnsChosen, selection.shape, layout]);
+  const [held, setHeld] = useState<{ records: Records | null; place: number }>({ records: null, place: rowsPlace });
+  const shown = recordsShown(held.place === rowsPlace ? held.records : null, chosen, selection, layout, editor?.row ?? null);
+  if (shown !== held.records || held.place !== rowsPlace) setHeld({ records: shown, place: rowsPlace });
   const records = useMemo(() => recordPositions(shown, layout), [shown, layout]);
   const several = records.length > 1;
   const current = currentRecord(records, active);
@@ -257,25 +260,19 @@ export const RecordView = memo(function RecordView({ columns, rows: read, trunca
     remeasureRendered(virtualizer);
   }, [zoom, virtualizer]);
 
-  // A célula ativa fica à vista quando muda: o virtualizador rola até o campo dela (medindo os do caminho), e o elemento, até a coluna da linha dela.
+  // A célula ativa fica à vista quando muda, e quando a busca vai a ela, também sem ela mudar (`revealSeq`): o virtualizador rola até o campo dela (medindo os do caminho), e o elemento, até a coluna da linha dela.
   const hereRow = here?.row ?? null;
   const hereColumn = here?.column ?? null;
   const editorOpen = editor !== null;
+  const { revealSeq } = editing;
   useEffect(() => {
     if (hereRow === null || hereColumn === null || herePlace < 0) return;
     virtualizer.scrollToIndex(herePlace);
     const element = scroll.current?.ownerDocument.getElementById(cellIdOf(hereRow, hereColumn));
     element?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [hereRow, hereColumn, herePlace, editorOpen, virtualizer, cellIdOf]);
+  }, [hereRow, hereColumn, herePlace, editorOpen, revealSeq, virtualizer, cellIdOf]);
 
-  // Fechar o campo de edição devolve o foco à visão, para as setas e o F2 seguirem dali; não o rouba de quem o levou para outro lugar.
-  const wasOpen = useRef(editorOpen);
-  useEffect(() => {
-    const element = scroll.current;
-    const page = element?.ownerDocument;
-    if (wasOpen.current && !editorOpen && element != null && page != null && (page.activeElement === page.body || element.contains(page.activeElement))) element.focus({ preventScroll: true });
-    wasOpen.current = editorOpen;
-  }, [editorOpen]);
+  const editorFocus = useEditorFocus(scroll, editorOpen);
 
   /** O número que o evento leva num destes atributos (`data-rowheader`, `data-colheader`), ou nulo fora deles. */
   function headerOf(target: EventTarget, kind: "rowheader" | "colheader"): number | null {
@@ -340,7 +337,7 @@ export const RecordView = memo(function RecordView({ columns, rows: read, trunca
   function step(direction: 1 | -1) {
     const row = current === null ? null : neighborRecord(records, current, direction, layout);
     const column = active?.column ?? fields[0];
-    if (row !== null && column !== undefined) editing.onSelection((now, grid) => stepInRecords(now, { row, column }, grid, several));
+    if (row !== null && column !== undefined) editing.onSelection((now, grid) => select(now, { row, column }, grid));
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -381,7 +378,7 @@ export const RecordView = memo(function RecordView({ columns, rows: read, trunca
       if (movement.extend) {
         editing.onSelecting(true);
         editing.onSelection((now, grid) => extendInRecords(now, moved, grid));
-      } else editing.onSelection((now, grid) => stepInRecords(now, moved, grid, several));
+      } else editing.onSelection((now, grid) => select(now, moved, grid));
       return;
     }
     // Todos os campos da linha: aqui, é o que o Ctrl+A e o Shift+Espaço escolhem (e o espaço não abre o campo de edição).
@@ -393,7 +390,7 @@ export const RecordView = memo(function RecordView({ columns, rows: read, trunca
     // O Esc deixa só a célula ativa, como na grade; com linhas lado a lado, fica a dela. Sem nada a desfazer, a tecla sobe.
     if (event.key === "Escape" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && (several || escapeCollapses(selection))) {
       event.preventDefault();
-      setHeld(null);
+      setHeld({ records: null, place: rowsPlace });
       editing.onSelection((now) => collapse(now));
       return;
     }
@@ -487,6 +484,7 @@ export const RecordView = memo(function RecordView({ columns, rows: read, trunca
         aria-activedescendant={here === null ? undefined : cellIdOf(here.row, here.column)}
         aria-multiselectable
         tabIndex={0}
+        {...editorFocus}
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
         onContextMenu={handleContextMenu}

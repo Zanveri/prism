@@ -649,6 +649,8 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   const whole = useMemo<GridLayout>(() => ({ read: readCount, added: addedIds, columns: columnCount, order: columnsView.shown }), [readCount, columnCount, addedIds, columnsView.shown]);
   const jumpRef = useRef<(pick: (from: GridCell | null) => GridCell | null, within: GridSelection | null) => void>(() => {});
   const jump = useCallback((pick: (from: GridCell | null) => GridCell | null, within: GridSelection | null) => jumpRef.current(pick, within), []);
+  const [revealSeq, setRevealSeq] = useState(0);
+  const reveal = useCallback(() => setRevealSeq((held) => held + 1), []);
   const finder = useGridFind({
     tabId,
     scope,
@@ -666,6 +668,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     jumped: selectionState.jumped === true,
     dataFormat,
     jump,
+    reveal,
   });
   const findRef = useRef(finder.openBar);
   const shownRows = finder.shownRows;
@@ -2595,9 +2598,11 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
       // A célula ativa que o filtro ocultou ainda diz de onde a busca parte.
       const { active: at, chosenSelection: chosen, layout: grid } = latest.current;
       const cell = pick(at ?? activeCell(chosen, { ...grid, shown: undefined }));
-      if (cell !== null) updateSelection((held, now) => (within === null ? select(held, cell, now) : contextCell(within, cell, now)), true);
+      if (cell === null) return;
+      updateSelection((held, now) => (within === null ? select(held, cell, now) : contextCell(within, cell, now)), true);
+      reveal();
     };
-  }, [updateSelection]);
+  }, [updateSelection, reveal]);
   // Depois dos efeitos de cima, com as linhas à vista do resultado novo já em `latest`: antes disso a achada podia estar oculta pelo texto anterior.
   const { landing } = finder;
   useEffect(() => {
@@ -2784,6 +2789,9 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
           onDeleteRow: () => rowAction("deleteRow"),
           columnsView,
           columnAsked,
+          revealSeq,
+          columnsChosen: choseWholeColumns(chosenSelection),
+          rowsPlace: finder.place,
           valueAt: gridValueAt,
           find: finder.barFor(active),
           found: finder.found,

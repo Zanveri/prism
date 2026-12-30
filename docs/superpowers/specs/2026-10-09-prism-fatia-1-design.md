@@ -14139,7 +14139,8 @@ script, também nas guardadas e nas fixadas.
   - A célula ativa é a mesma da grade: a barra de localizar, o painel "Valor" (F7) e o de cálculo seguem valendo, e voltar à
     grade a encontra no mesmo lugar.
   - Teclado: as setas para cima e para baixo andam entre os campos; para os lados, entre as linhas; Home e End vão ao primeiro
-    e ao último campo, e PageUp e PageDown andam uma altura. Shift com as verticais escolhe vários campos da mesma linha. F2,
+    e ao último campo, e PageUp e PageDown andam uma altura. Shift com as verticais escolhe vários campos da mesma linha. Como
+    na grade, a seta deixa escolhida só a célula em que chega: as linhas continuam lado a lado, e a edição vale só para ela. F2,
     Enter, começar a digitar, o duplo clique, Ctrl+C, Ctrl+Shift+C, Ctrl+Z, Ctrl+S, F11 e o menu do botão direito são os da
     grade, com as mesmas regras (RN-EDIT-001 a 004). O valor alterado aparece com o lido riscado ao lado, a linha marcada
     para exclusão fica riscada, e o valor de chave estrangeira é link (RN-TABELA-007).

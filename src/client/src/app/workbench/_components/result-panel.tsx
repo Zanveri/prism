@@ -455,15 +455,6 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
   const environment = environmentColorStyle(environmentColor);
   const sectionStyle = environment === undefined ? style : { ...style, ...environment };
 
-  // RN-GRADE-028: fechada, a barra devolve o foco à grade, na célula achada; quem o levou para outro lugar fica com ele.
-  const finding = find?.open === true;
-  const wasFinding = useRef(finding);
-  useEffect(() => {
-    const page = section.current?.ownerDocument;
-    if (wasFinding.current && !finding && page !== undefined && (page.activeElement === null || page.activeElement === page.body)) focusGrid();
-    wasFinding.current = finding;
-  }, [finding, focusGrid]);
-
   /** As teclas da área do resultado (RN-GRADE-027, 028, 030 e 031), com o foco na grade, na visão de registro ou nos botões dela. */
   function areaAction(event: KeyboardEvent<HTMLElement>): (() => void) | null {
     if (rows === null || collapsed || statistics !== undefined) return null;
@@ -478,22 +469,16 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
     return null;
   }
 
-  // Trocar a grade pela visão de registro (e de volta) tira da página quem tinha o foco: ele volta para a que entrou no lugar.
-  const toggleRecordView =
-    editing?.recordView === undefined
-      ? null
-      : () => {
-          const area = section.current;
-          const held = area?.ownerDocument.activeElement ?? null;
-          if (held !== null && area?.querySelector('[role="grid"]')?.contains(held) === true) focusLost.current = true;
-          editing.recordView?.onToggle();
-        };
+  // Trocar a grade pela visão de registro (e de volta) refaz a caixa vigiada: o foco de quem saiu vai para a que entrou no lugar.
+  const toggleRecordView = editing?.recordView?.onToggle ?? null;
 
   function handleSectionKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented || editing === undefined || editing.editor !== null) return;
     if (isElement(event.target)) {
       const tag = event.target.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (event.target as HTMLElement).isContentEditable || event.target.closest('[contenteditable="true"], .cm-editor') !== null) return;
+      const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (event.target as HTMLElement).isContentEditable || event.target.closest('[contenteditable="true"], .cm-editor') !== null;
+      // Do campo de localizar só sobem as teclas que não são dele (`GridFindBar`): o F8 e o Ctrl+Shift+G valem ali também.
+      if (inField && event.target.closest('[role="search"]') === null) return;
     }
     const action = areaAction(event);
     if (action !== null) {
@@ -645,10 +630,15 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
         ) : rows !== null ? (
           <>
             {banner ?? null}
-            {find?.open === true ? <GridFindBar find={find} mac={mac} /> : null}
+            {/* RN-GRADE-028: fechada, ou tirada da tela por um erro, a barra devolve o foco à grade ou à área; quem o levou para outro lugar fica com ele. */}
+            {find?.open === true ? (
+              <div ref={watchGridFocus} className="flex-none">
+                <GridFindBar find={find} mac={mac} />
+              </div>
+            ) : null}
             {/* O mesmo lugar na árvore com o comando rodando ou não: a grade não é refeita enquanto roda, e ao trocar de `rows.id` o foco volta à grade nova. */}
             <div className={cn("flex min-h-0 flex-1 flex-row", running && "opacity-50")}>
-              <div key={rows.id} ref={watchGridFocus} className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div key={asRecord ? `registro-${rows.id}` : rows.id} ref={watchGridFocus} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 {asRecord && editing !== undefined ? (
                   <RecordView
                     columns={columnsOverride ?? rows.columns}
@@ -665,10 +655,7 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
                     dataFormat={preferences.dataFormat}
                     themeId={activeTheme}
                     editing={editing}
-                    onBack={() => {
-                      focusLost.current = true;
-                      editing.recordView?.onToggle();
-                    }}
+                    onBack={() => editing.recordView?.onToggle()}
                   />
                 ) : (
                 <ResultGrid

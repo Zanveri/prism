@@ -9,6 +9,8 @@ import type { GridFind } from "../_lib/grid-find";
 import { defaultFindOptions } from "../_lib/sql-editor-vscode";
 import { GridFindBar } from "./grid-find-bar";
 
+/** Todo pedido de foco é novo, salvo quando a prova diz que não. */
+const takeFocus = () => true;
 function makeFind(over: Partial<GridFind> = {}): GridFind {
   return {
     open: true,
@@ -32,6 +34,7 @@ function makeFind(over: Partial<GridFind> = {}): GridFind {
     onPrevious: vi.fn(),
     onOpen: vi.fn(),
     onClose: vi.fn(),
+    takeFocus,
     ...over,
   };
 }
@@ -168,6 +171,13 @@ describe("GridFindBar (RN-GRADE-028 e 029)", () => {
       draw({ focusSeq: 2 });
       expect(input.focus).toHaveBeenCalledTimes(2);
       expect(input.select).toHaveBeenCalledTimes(2);
+    });
+
+    it("de volta à tela com um pedido já atendido, não tira o foco de onde ele está", () => {
+      const { input, draw } = focusing();
+      draw({ focusSeq: 1, takeFocus: () => false });
+      expect(input.focus).not.toHaveBeenCalled();
+      expect(input.select).not.toHaveBeenCalled();
     });
 
     it("montada fechada, só o recebe ao abrir", () => {

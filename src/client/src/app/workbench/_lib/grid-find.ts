@@ -12,6 +12,8 @@ export type GridFind = {
   open: boolean;
   /** Muda a cada pedido de foco (abrir, ou o Ctrl+F com ela aberta): o campo o recebe, com o texto escolhido. */
   focusSeq: number;
+  /** O pedido de foco `seq` ainda não foi atendido? A barra que volta à tela com as linhas não o atende de novo, e o foco fica com quem o tem. */
+  takeFocus: (seq: number) => boolean;
   query: string;
   options: FindOptions;
   invalidRegex: boolean;

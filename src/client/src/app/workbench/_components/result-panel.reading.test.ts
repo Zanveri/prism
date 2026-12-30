@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GridEditing } from "../_lib/grid-editing";
@@ -101,6 +102,16 @@ describe("as teclas da área do resultado (seção 48)", () => {
     expect([find.onNext, find.onPrevious, find.onClose].map((call) => call.mock.calls.length)).toEqual([1, 1, 1]);
   });
 
+  it("no campo de localizar, F8 e Ctrl+Shift+G valem; nos outros campos da área, não", () => {
+    const field = (search: boolean) => ({ nodeType: 1, tagName: "INPUT", closest: (selector: string) => (search && selector === '[role="search"]' ? {} : null) });
+    const { section } = panel({ find: { open: true } });
+    expect(press(section, "F8", { target: field(true) })).toBe(true);
+    expect(calls.onToggleRecord).toHaveBeenCalledTimes(1);
+    expect(press(section, "G", { code: "KeyG", ctrlKey: true, shiftKey: true, target: field(true) })).toBe(true);
+    expect(calls.onGoToColumn).toHaveBeenCalledTimes(1);
+    expect(press(section, "F8", { target: field(false) })).toBe(false);
+  });
+
   it("com o campo de edição aberto, ou com a tecla já tratada pela grade, nada acontece", () => {
     expect(press(panel({ editor: { row: 0, column: 0, draft: "x" } }).section, "F8")).toBe(false);
     expect(press(panel().section, "F8", { defaultPrevented: true })).toBe(false);
@@ -120,6 +131,15 @@ describe("as peças da leitura na área do resultado (seção 48)", () => {
     expect(shown.of(ResultGrid)).toBeUndefined();
     expect(shown.of(RecordView)!.props.rows).toBe(rows.rows);
     expect(shown.toggle(recordViewCopy.button)!.props).toMatchObject({ pressed: true, compact: false });
+  });
+
+  it("trocar a grade pela visão, e sair a barra de localizar, passa pela caixa que devolve o foco", () => {
+    // A caixa vigiada é outra a cada troca (`key`): a que sai da página com o foco o entrega à que entra.
+    const watchedOver = (over: Over, type: unknown) => panel(over).all.find((element) => typeof element.props.ref === "function" && elementsOf(element.props.children as ReactNode).some((inner) => inner.type === type))!;
+    const grid = watchedOver({}, ResultGrid);
+    const record = watchedOver({ record: true }, RecordView);
+    expect(grid.key).not.toBe(record.key);
+    expect(watchedOver({ find: { open: true } }, GridFindBar).props.ref).toBe(watchedOver({ find: { open: true } }, ResultGrid).props.ref);
   });
 
   it("a barra de localizar só com ela aberta; o cálculo ao lado da grade, com o \"Carregar todas\"", () => {

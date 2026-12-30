@@ -402,6 +402,50 @@ describe("localizar e as linhas que casam (RN-GRADE-028 e 029)", () => {
     expect(view.show().editing!.active).toEqual({ row: 1, column: 1 });
   });
 
+  it("ir à achada que já é a célula ativa, e o Esc nela, pedem à grade que a traga à vista", async () => {
+    const view = mount(fakeRunner(people()));
+    const editing = await find(view, "bruno");
+    expect(editing.find).toMatchObject({ total: 1, current: 1 });
+    const seq = editing.revealSeq!;
+    expect(seq).toBeGreaterThan(0);
+
+    editing.find!.onNext();
+    expect(view.show().editing!.revealSeq).toBe(seq + 1);
+    view.show().editing!.find!.onClose();
+    expect(view.show().editing!.revealSeq).toBe(seq + 2);
+    // Sem nenhuma achada, não há aonde ir.
+    const none = await find(view, "zzz");
+    const still = none.revealSeq;
+    none.find!.onClose();
+    expect(view.show().editing!.revealSeq).toBe(still);
+  });
+
+  it("o pedido de foco da barra vale uma vez: a que volta à tela com as linhas não o atende de novo", () => {
+    const view = mount(fakeRunner(people()));
+    view.show().editing!.find!.onOpen();
+    const { focusSeq, takeFocus } = view.show().editing!.find!;
+    expect(takeFocus(focusSeq)).toBe(true);
+    expect(view.show().editing!.find!.takeFocus(focusSeq)).toBe(false);
+    view.show().editing!.find!.onOpen();
+    const again = view.show().editing!.find!;
+    expect(again.takeFocus(again.focusSeq)).toBe(true);
+  });
+
+  it("com linhas ocultas, a coluna inteira continua sendo a escolha de uma coluna, e o Salvar que tira linhas muda o lugar delas", async () => {
+    const runner = fakeRunner(people());
+    const view = mount(runner);
+    await find(view, "ana");
+    view.show().editing!.find!.onOnlyMatching(true);
+    expect(view.show().editing!.columnsChosen).toBe(false);
+    chooseColumn(view, 1);
+    expect(view.show().editing!).toMatchObject({ columnsChosen: true, selection: { shape: { kind: "cells" } } });
+
+    const before = view.show().editing!.rowsPlace!;
+    const now = runner.state as RowsState;
+    runner.state = { ...now, rows: now.rows.slice(1), sourceRows: [1, 2, 3] };
+    expect(view.show().editing!.rowsPlace).toBeGreaterThan(before);
+  });
+
   it("salvar uma alteração na primeira ou na última linha não mostra as outras nem por um instante", async () => {
     const runner = fakeRunner(people());
     const view = mount(runner);

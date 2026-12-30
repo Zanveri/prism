@@ -38,6 +38,8 @@ type Params = {
   dataFormat: DataFormatPreferences;
   /** Leva a célula ativa à que `pick` devolve, a partir da de agora; com `within`, a escolha dele continua à mostra. Identidade estável. */
   jump: (pick: (from: GridCell | null) => GridCell | null, within: GridSelection | null) => void;
+  /** A grade rola até a célula ativa. Identidade estável. */
+  reveal: () => void;
 };
 
 /** Aonde a célula ativa vai quando o que se procura muda: quem chama anda depois que as linhas à vista do resultado novo estão na tela. */
@@ -77,7 +79,7 @@ function samePlaces(before: SourceRows, now: SourceRows, count: number): boolean
  * partes (`findCells`); a de antes fica à mostra até a nova terminar. As linhas à vista (`shownRows`) são postas quando a busca muda, e não a cada edição:
  * `kept` só ganha as linhas que chegaram depois.
  */
-export function useGridFind({ tabId, scope, rows, sourceRows, hasMore, columns, valueAt, changes, order, added, failedRow, selection, several, jumped, dataFormat, jump }: Params) {
+export function useGridFind({ tabId, scope, rows, sourceRows, hasMore, columns, valueAt, changes, order, added, failedRow, selection, several, jumped, dataFormat, jump, reveal }: Params) {
   const [bar, setBar] = useState(() => ({ open: false, focusSeq: 0, onlyMatching: false, ...(recall(tabId, "find") ?? { query: "", options: defaultFindOptions }) }));
   const { open, query, options } = bar;
   useEffect(() => remember(tabId, "find", { query, options }), [tabId, query, options]);
@@ -184,13 +186,22 @@ export function useGridFind({ tabId, scope, rows, sourceRows, hasMore, columns, 
     [],
   );
 
+  const focusTaken = useRef(0);
+  const takeFocus = useCallback((seq: number) => {
+    const asked = seq !== focusTaken.current;
+    focusTaken.current = seq;
+    return asked;
+  }, []);
+
   const close = useCallback(() => {
+    // O Esc deixa a pessoa na célula achada, também quando a grade tinha rolado para longe dela.
+    if (last.current !== null && last.current.found.total > 0) reveal();
     setBar((held) => ({ ...held, open: false, onlyMatching: false }));
     setWithin(null);
     setSeveral(null);
     last.current = null;
     setResult(null);
-  }, []);
+  }, [reveal]);
   const actions = useMemo(
     () => ({
       onQuery: (text: string) => setBar((held) => ({ ...held, query: text })),
@@ -214,6 +225,7 @@ export function useGridFind({ tabId, scope, rows, sourceRows, hasMore, columns, 
   const barFor = (active: GridCell | null): GridFind => ({
     open,
     focusSeq: bar.focusSeq,
+    takeFocus,
     query,
     options,
     invalidRegex,
@@ -231,7 +243,7 @@ export function useGridFind({ tabId, scope, rows, sourceRows, hasMore, columns, 
     onPrevious: () => jump((from) => stepInFound(found, from, -1, order), scoped),
   });
 
-  return { barFor, openBar: actions.onOpen, open, shownRows, found: found.total === 0 ? undefined : found.rows, landing: current?.landing ?? null, settled };
+  return { barFor, openBar: actions.onOpen, open, shownRows, found: found.total === 0 ? undefined : found.rows, landing: current?.landing ?? null, place, settled };
 }
 
 /** Das linhas que chegaram (de `from` até antes de `to`), as que ficam à vista: as que casam e a linha nova que acabou de ser salva, que já estava à vista. */

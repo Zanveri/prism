@@ -4,11 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 
 // A visão de registro montada (RN-GRADE-031), com os ganchos do React simulados e uma lista virtual que não mede: ela desenha os primeiros `rt.fits` campos e os
 // que a visão manda ficar. A edição é de mentira, mas a seleção é a de verdade (`grid-selection.ts`): cada tecla muda a seleção, e a visão é desenhada de novo.
-const rt = await vi.hoisted(async () => ({ ...(await import("@/lib/testing/react-hooks")).createHookRuntime(), fits: 50, scrolled: [] as number[], sizes: new Map<number, number>() }));
+const rt = await vi.hoisted(async () => ({ ...(await import("@/lib/testing/react-hooks")).createHookRuntime(), fits: 50, scrolled: [] as number[], sizes: new Map<number, number>(), virtualizer: {} }));
 vi.mock("react", async (importOriginal) => ({ ...(await importOriginal<typeof import("react")>()), ...rt.hooks }));
 vi.mock("@tanstack/react-virtual", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-virtual")>()),
-  useVirtualizer: ({ count, rangeExtractor, getItemKey }: { count: number; rangeExtractor: (range: object) => number[]; getItemKey: (index: number) => number }) => ({
+  useVirtualizer: ({ count, rangeExtractor, getItemKey }: { count: number; rangeExtractor: (range: object) => number[]; getItemKey: (index: number) => number }) =>
+    // O mesmo objeto a cada desenho, como o de verdade: os efeitos que dependem dele não rodam por ele.
+    Object.assign(rt.virtualizer, {
     getVirtualItems: () => (count === 0 ? [] : rangeExtractor({ startIndex: 0, endIndex: Math.min(count, rt.fits) - 1, overscan: 0, count }).map((index) => ({ index, key: getItemKey(index), start: index * 33, size: 33, end: (index + 1) * 33, lane: 0 }))),
     getTotalSize: () => count * 33,
     itemSizeCache: rt.sizes,
@@ -21,7 +23,7 @@ import { elementsOf, type Found } from "@/lib/testing/react-tree";
 
 import type { GridCell } from "../_lib/grid-cursor";
 import type { GridEditing, RowMark } from "../_lib/grid-editing";
-import { activeCell, contextCell, contextColumn, contextRow, emptySelection, extend, extendRows, select, selectedColumns, selectedRows, selectRow, type GridLayout, type GridSelection } from "../_lib/grid-selection";
+import { activeCell, contextCell, contextColumn, contextRow, emptySelection, extend, extendRows, select, selectedColumns, selectedRows, selectionInView, selectRow, type GridLayout, type GridSelection } from "../_lib/grid-selection";
 import type { QueryColumn, QueryRow } from "../_lib/query.schema";
 import { RecordView, type RecordViewProps } from "./record-view";
 
@@ -109,6 +111,7 @@ function mount({ selection: initial = emptySelection, grid = {}, read = people, 
   return {
     actions,
     onBack,
+    fire,
     box,
     page,
     into,
@@ -340,7 +343,7 @@ describe("várias linhas lado a lado (RN-GRADE-031)", () => {
     expect(view.markup()).toContain('aria-rowcount="5"');
   });
 
-  it("os botões e as setas andam entre elas sem desfazer a seleção, e param nas pontas", () => {
+  it("os botões e as setas andam entre elas, que continuam lado a lado, e a seleção passa a ser a célula, como na grade", () => {
     const view = mount({ selection: chosenRows(1, 2) });
 
     // O Shift deixou a célula ativa na última.
@@ -353,8 +356,29 @@ describe("várias linhas lado a lado (RN-GRADE-031)", () => {
     view.key({ key: "ArrowDown" });
     view.key({ key: "ArrowRight" });
     expect(view.active()).toEqual({ row: 2, column: 1 });
-    expect(selectedRows(view.selection(), whole)).toEqual([1, 2]);
+    // Só ela: a edição que vem a seguir vale para a linha em que a pessoa está, e não para as que estão lado a lado.
+    expect(view.selection().shape.kind).toBe("cell");
     expect(view.rows()).toEqual([1, 2]);
+  });
+
+  it("depois de um Salvar que tirou linhas, as posições de antes não são mais as escolhidas: fica a da célula ativa", () => {
+    const edits = { rowsPlace: 0 };
+    const view = mount({ selection: chosenRows(1, 3), edits });
+    view.press({ row: 2, column: 1 });
+    expect(view.rows()).toEqual([1, 2, 3]);
+
+    edits.rowsPlace = 1;
+    view.draw();
+    expect(view.rows()).toEqual([2]);
+  });
+
+  it("o nome de um campo, com linhas ocultas, escolhe as células à vista da coluna e não põe as linhas lado a lado", () => {
+    const grid = { shown: [0, 2, 3] };
+    const layout = { ...whole, ...grid };
+    const column = selectionInView(contextColumn(activeAt(2, 1, layout), 0, layout), layout);
+    expect(selectedRows(column, layout)).toEqual([0, 2, 3]);
+
+    expect(mount({ selection: column, grid, edits: { columnsChosen: true } }).rows()).toEqual([2]);
   });
 
   it("clicar num valor e andar para um campo fora do retângulo mudam a seleção, e as linhas continuam ali; o Esc deixa só a da célula ativa", () => {
@@ -416,6 +440,38 @@ describe("editar, copiar e o menu na visão de registro (RN-EDIT-001 a 004, RN-G
     view.actions.onCancel();
     view.draw();
     expect(view.box.focus).toHaveBeenCalledOnce();
+  });
+
+  it("clicar noutro campo da tela com o de edição aberto não devolve o foco à visão", () => {
+    const view = mount({ selection: activeAt(1, 1) });
+    view.key({ key: "F2" });
+    // O campo fecha ainda no meio do `blur`, com o foco no corpo da página.
+    const outside = {};
+    const box = { contains: (node: unknown) => node !== outside };
+    view.fire("onBlurCapture", { currentTarget: box, relatedTarget: outside });
+    view.actions.onCommit();
+    view.page.activeElement = view.page.body;
+    view.draw();
+    expect(view.box.focus).not.toHaveBeenCalled();
+
+    // De volta à visão, o Enter que fecha o campo devolve o foco como sempre.
+    view.fire("onFocusCapture", {});
+    view.key({ key: "F2" });
+    view.actions.onCommit();
+    view.draw();
+    expect(view.box.focus).toHaveBeenCalledOnce();
+  });
+
+  it("a busca que vai à célula que já é a ativa a traz à vista de novo", () => {
+    const edits = { revealSeq: 0 };
+    const view = mount({ selection: activeAt(1, 1), edits });
+    view.into.length = 0;
+    view.draw();
+    expect(view.into).toEqual([]);
+
+    edits.revealSeq = 1;
+    view.draw();
+    expect(view.into).toHaveLength(1);
   });
 
   it("o duplo clique abre o campo, e na caixinha booleana alterna o valor, como o Espaço", () => {

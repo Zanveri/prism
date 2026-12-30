@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { QueryColumn } from "../_lib/query.schema";
 import { recordsCopy } from "../_lib/records.copy";
 import { measuredGridText } from "../_lib/grid-text";
-import { followsActiveRow, GridHeaderCell, GridRow, ResultGrid } from "./result-grid";
+import { followsActiveRow, GridHeaderCell, headerGestureRow, GridRow, ResultGrid } from "./result-grid";
 
 const columns: QueryColumn[] = [
   { name: "id", type: "int4", kind: "number" },
@@ -176,6 +176,14 @@ describe("o cabeçalho escolhe a coluna, e a ordem vai para o botão de ordenar 
     expect(followsActiveRow(3, null, false)).toBe(true);
     // Digitar depois do clique no nome abre o campo na ativa, que vem à vista.
     expect(followsActiveRow(0, 0, true)).toBe(true);
+  });
+
+  it("sem célula ativa, o gesto no nome a deixa na primeira linha à vista, também com linhas ocultas", () => {
+    const layout = { read: 9, added: [], columns: 2 };
+    expect(headerGestureRow({ active: { row: 4, column: 0 }, layout })).toBe(4);
+    expect(headerGestureRow({ active: null, layout })).toBe(0);
+    expect(headerGestureRow({ active: null, layout: { ...layout, shown: [2, 5] } })).toBe(2);
+    expect(headerGestureRow({ active: null, layout: { ...layout, shown: [] } })).toBeNull();
   });
 });
 

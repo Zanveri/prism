@@ -30,14 +30,15 @@ function belongsToField({ key, ctrlKey, metaKey, altKey }: KeyboardEvent, mac: b
 export function GridFindBar({ find, mac }: { find: GridFind; mac: boolean }) {
   const field = useRef<HTMLInputElement>(null);
   const selectionHintId = useId();
-  const { focusSeq, options } = find;
+  const { open, focusSeq, takeFocus, options } = find;
 
   useEffect(() => {
+    if (!open || !takeFocus(focusSeq)) return;
     field.current?.focus({ preventScroll: true });
     field.current?.select();
-  }, [focusSeq]);
+  }, [open, focusSeq, takeFocus]);
 
-  if (!find.open) return null;
+  if (!open) return null;
 
   const toggle = (option: keyof FindOptions) => find.onOptions({ ...options, [option]: !options[option] });
 

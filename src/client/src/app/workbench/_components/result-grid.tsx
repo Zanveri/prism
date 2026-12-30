@@ -37,6 +37,7 @@ import { workbenchCopy } from "../_lib/workbench.copy";
 import { CellEditor } from "./cell-editor";
 import { ColumnResizer } from "./column-resizer";
 import { foundCellClass, gridCellLook } from "./grid-cell";
+import { useEditorFocus } from "./use-editor-focus";
 
 const copy = workbenchCopy.result;
 const editCopy = recordsCopy.edit;
@@ -451,6 +452,11 @@ const hasBox = (element: HTMLElement) => element.clientHeight > 0 || element.cli
  * medidas uma vez, da primeira página, e "carregar mais" só aumenta a altura rolável. As escolhidas
  * pela pessoa (`widths`) passam por cima delas.
  */
+/** A linha em que o gesto no nome da coluna deixa a célula ativa (RN-GRADE-022): a dela, ou a primeira à vista, sem ativa. */
+export function headerGestureRow({ active, layout }: Pick<GridEditing, "active" | "layout">): number | null {
+  return active?.row ?? rowAtIndex(layout, 0);
+}
+
 /**
  * A grade rola na vertical até a célula ativa que mudou (RN-GRADE-001), menos quando ela ficou na linha em que o gesto no nome da coluna a deixou
  * (RN-GRADE-021 e 022: o nome escolhe a coluna sem levar a grade de volta à linha da ativa); o campo de edição aberto a traz à vista sempre.
@@ -590,13 +596,17 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
   // A célula ativa fica à vista quando muda: a linha nova entra depois das lidas, e "Adicionar linha" a ativa lá no fim. RN-GRADE-021 e 022: o gesto no nome
   // da coluna leva a ativa para ela, na linha em que estava (na primeira, sem ativa), e a grade não rola na vertical por isso: a pessoa escolhe a coluna pelo
   // cabeçalho preso, rolada até onde lia. `heldRow` é a linha da ativa no gesto do cabeçalho; o teclado e o clique numa célula ou no número a soltam, e o
-  // campo que abre traz a ativa à vista (`followsActiveRow`).
+  // campo que abre traz a ativa à vista (`followsActiveRow`). A busca que vai à célula ativa (`revealSeq`) também a traz, mesmo quando ela não mudou.
   const activeRow = editing?.active?.row ?? null;
   const activePlace = activeRow === null ? null : placeOf(activeRow);
   const activeColumn = editing?.active?.column ?? null;
   const editorOpen = editing?.editor != null;
   const heldRow = useRef<number | null>(null);
+  const revealSeq = editing?.revealSeq ?? 0;
+  const revealed = useRef(revealSeq);
   useEffect(() => {
+    if (revealed.current !== revealSeq) heldRow.current = null;
+    revealed.current = revealSeq;
     if (activeRow === null || activeColumn === null) {
       heldRow.current = null;
       return;
@@ -604,7 +614,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
     if (activePlace !== null && followsActiveRow(activeRow, heldRow.current, editorOpen)) rowVirtualizer.scrollToIndex(activePlace);
     const activeVisual = visualIndexOf(order, activeColumn);
     if (activeVisual >= 0) columnVirtualizer.scrollToIndex(activeVisual);
-  }, [activeRow, activePlace, activeColumn, editorOpen, order, rowVirtualizer, columnVirtualizer]);
+  }, [activeRow, activePlace, activeColumn, editorOpen, revealSeq, order, rowVirtualizer, columnVirtualizer]);
 
   // RN-GRADE-027: "Ir para a coluna…" rola até ela também num resultado sem linhas, onde não há célula ativa a seguir.
   const asked = editing?.columnAsked ?? null;
@@ -617,14 +627,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
     columnVirtualizer.scrollToIndex(place);
   }, [asked, order, columnVirtualizer]);
 
-  // Fechar o campo de edição devolve o foco à grade, para as setas e o F2 seguirem dali; não o rouba de quem o levou para outro lugar.
-  const wasOpen = useRef(editorOpen);
-  useEffect(() => {
-    const element = scroll.current;
-    const page = element?.ownerDocument;
-    if (wasOpen.current && !editorOpen && element != null && page != null && (page.activeElement === page.body || element.contains(page.activeElement))) element.focus({ preventScroll: true });
-    wasOpen.current = editorOpen;
-  }, [editorOpen]);
+  const editorFocus = useEditorFocus(scroll, editorOpen);
 
   /** A célula do evento, pela posição que ela leva (`data-row`, `data-col`), ou nula fora de uma. */
   function cellOf(target: EventTarget): GridCell | null {
@@ -868,7 +871,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
     if (event.button !== 0) return;
     // RN-GRADE-021: o botão de ordenar age no clique dele; o `mousedown` só é cancelado, e o foco fica na grade.
     if (isElement(event.target) && event.target.closest("[data-sort]") !== null) return void event.preventDefault();
-    heldRow.current = column === null ? null : (editing.active?.row ?? 0);
+    heldRow.current = column === null ? null : headerGestureRow(editing);
     if (column !== null) {
       // RN-GRADE-022 + arraste de colunas (reordenação horizontal e soltura no editor SQL):
       // - Clique seleciona a coluna; Ctrl/Cmd+clique alterna colunas; Shift+clique estende na ordem visual.
@@ -951,7 +954,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
     const point = { x: event.clientX, y: event.clientY };
     const header = rowHeaderOf(event.target);
     const column = header === null ? columnHeaderOf(event.target) : null;
-    heldRow.current = column === null ? null : (editing.active?.row ?? 0);
+    heldRow.current = column === null ? null : headerGestureRow(editing);
     if (header !== null) return editing.onRowMenu(header, point);
     // RN-GRADE-021: o botão direito no nome da coluna (e no espaço do botão de ordenar) escolhe antes a coluna inteira, quando ela não está entre as escolhidas.
     if (column !== null) return editing.onColumnMenu(column, point);
@@ -1125,6 +1128,7 @@ export const ResultGrid = memo(function ResultGrid({ columns, engine, columnDesc
       aria-activedescendant={activeId}
       aria-multiselectable={editing === undefined ? undefined : true}
       tabIndex={0}
+      {...editorFocus}
       onScroll={handleScroll}
       onMouseDown={handleMouseDown}
       onDoubleClick={handleDoubleClick}
