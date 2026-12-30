@@ -1,3 +1,5 @@
+import type { GridFind } from "./grid-find";
+import type { GridColumnsView } from "./use-grid-view";
 import { cn } from "@/lib/utils/cn";
 import { isMacPlatform } from "@/lib/utils/platform";
 
@@ -84,8 +86,8 @@ export type GridEditing = {
   /** As linhas da grade: as lidas e, depois delas, as novas. */
   rows: readonly QueryRow[];
   /**
-   * RN-GRADE-001: a seleção e a grade de agora (`grid-selection.ts`). A grade desenha as células escolhidas por elas (`rowSpan`, `columnSpan`), e cada gesto
-   * do ponteiro e do teclado muda a seleção pela função pura que recebe a de agora (`onSelection`).
+   * RN-GRADE-001: a seleção e a grade de agora (`grid-selection.ts`). A grade desenha as células escolhidas por elas (`rowChosen`, `selectedColumns`), e cada
+   * gesto do ponteiro e do teclado muda a seleção pela função pura que recebe a de agora (`onSelection`).
    */
   selection: GridSelection;
   layout: GridLayout;
@@ -166,6 +168,36 @@ export type GridEditing = {
    * grade tem a edição: no rodapé dos Registros e numa linha própria sob a grade do resultado da aba de consulta e das abas do script.
    */
   bar: { buttons: readonly EditBarButton[]; onAction: (id: EditBarAction) => void };
+  /** As colunas à vista, a ordem delas e as ocultas, e o que a pessoa faz com elas (RN-GRADE-024 a 027). */
+  columnsView?: GridColumnsView;
+  /**
+   * O valor que a grade mostra numa célula, pela posição dela no resultado: a pendência, quando há (a da coluna inteira também), o preenchido na linha nova e o
+   * lido no resto. Identidade estável enquanto as linhas e as pendências não mudam (a lista das linhas lidas cresce no lugar: `layout.read` diz quantas são).
+   */
+  valueAt?: (row: number, column: number) => EditValue;
+  /** RN-GRADE-028 e 029: a barra de localizar, quando a grade a tem. */
+  find?: GridFind;
+  /** RN-GRADE-028: as células achadas, por linha (as colunas de cada uma, na ordem da grade). O mesmo mapa enquanto a busca não muda. */
+  found?: ReadonlyMap<number, readonly number[]>;
+  /** RN-GRADE-030: "Carregar todas"; nulo sem linhas a carregar, na aba guardada e na fixada. `busy`: as linhas já estão vindo. */
+  loadAll?: { busy: boolean; onLoad: () => void } | null;
+  /** RN-GRADE-031: a visão de registro no lugar da grade. */
+  recordView?: { open: boolean; onToggle: () => void };
+  /** RN-GRADE-032: o painel de cálculo ao lado da grade, no lugar do painel "Valor". */
+  calc?: { open: boolean; onToggle: () => void };
+  /** RN-GRADE-025 e 027: abrir o "Escolher colunas…" e o "Ir para a coluna…". */
+  onChooseColumns?: () => void;
+  onGoToColumn?: () => void;
+  /** RN-GRADE-027: a coluna que o "Ir para a coluna…" pediu; a cada pedido (`seq`) a grade rola até ela, também sem linhas. */
+  columnAsked?: { column: number; seq: number } | null;
+  /** RN-GRADE-028: a busca foi à célula ativa: a cada vez a grade rola até ela, também quando ela já era a ativa. */
+  revealSeq?: number;
+  /** RN-GRADE-022: a escolha é de colunas inteiras, também com linhas ocultas, quando `selection` é a das células à vista delas. */
+  columnsChosen?: boolean;
+  /** Muda quando uma linha lida pode ter mudado de lugar: o "Salvar" que tirou linhas. */
+  rowsPlace?: number;
+  /** RN-GRADE-030: Alt+End. Sem linhas a carregar não faz nada; o que impede de carregar vai à faixa. */
+  onLoadAll?: () => void;
   /** Alterna a exibição do painel "Valor" (F7) ao lado da grade de resultados. */
   onToggleValueViewer?: () => void;
   /** Estado do painel "Valor" (F7), exibido ao lado da grade quando `open === true`. */

@@ -90,6 +90,18 @@ const pt = {
     failed: "Não foi possível ler as linhas que faltam.",
   },
 
+  // RN-GRADE-030: "Carregar todas": o botão, e a pergunta do resultado grande, antes de começar (com o total) ou a cada 100.000 linhas (sem ele).
+  loadAll: {
+    button: "Carregar todas",
+    hint: (mac: boolean) => `Carrega as linhas que faltam (${mac ? "Option+End" : "Alt+End"})`,
+    title: "Carregar todas as linhas?",
+    known: (total: number) => `O resultado tem ${formatCount(total, "linha", "linhas")}. Carregar todas demora e ocupa memória.`,
+    unknown: (loaded: number) => `Já são ${formatCount(loaded, "linha", "linhas")}, e o resultado tem mais. Continuar demora e ocupa memória.`,
+    start: "Carregar todas",
+    goOn: "Continuar",
+    stop: "Parar aqui",
+  },
+
   // RN-EDIT-013 a 016: as ações de linha com mais de uma linha na seleção.
   rows: {
     // RN-GRADE-022: com colunas inteiras, "Duplicar linha" e "Excluir linha" não valem; o motivo não é de só leitura e vem sozinho.

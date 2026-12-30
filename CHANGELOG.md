@@ -6,6 +6,25 @@ Todas as mudanças relevantes do Prism são registradas aqui. O formato segue o
 
 ## Não lançado
 
+## [0.11.0] - 2026-12-30
+
+A 0.11.0 ajuda a ler o resultado: dá para procurar nele, ocultar o que não interessa, ver uma linha na vertical e somar o que está escolhido.
+
+### Adicionado
+
+- **Localizar na grade (Ctrl+F):** procura nas linhas carregadas, no texto que a grade mostra, com maiúsculas, palavra inteira, expressão regular e "Só na seleção". Enter e F3 vão à próxima, e Shift+Enter e Shift+F3 à anterior.
+- **Só as linhas que casam (Ctrl+Enter na busca):** oculta as linhas em que o texto não aparece, sem consultar o banco.
+- **Ocultar e mostrar colunas:** o menu da grade ganhou "Colunas", com ocultar, "Ocultar as colunas vazias", mostrar todas e "Escolher colunas…". A barra do resultado diz quantas estão ocultas.
+- **Ir para a coluna (Ctrl+Shift+G):** digite parte do nome e a grade vai até ela.
+- **Carregar todas (Alt+End):** traz o resto do resultado sem executar de novo, com "Cancelar" e um aviso a cada 100.000 linhas.
+- **Visão de registro (F8):** uma linha na vertical, com o nome, o tipo e o valor de cada coluna, que se edita como na grade. Com várias linhas escolhidas, até 20 aparecem lado a lado.
+- **Painel de cálculo:** contagem, nulos, distintos, moda, soma, média, mediana, mínimo e máximo das células escolhidas, com contas exatas.
+
+### Alterado
+
+- **Copiar e exportar o que está à vista:** o copiar e o "Exportar CSV" levam as colunas na ordem em que a grade as mostra, sem as ocultas. Em "Exportar dados…", as colunas ocultas vêm desmarcadas.
+- **Página seguinte ao rolar:** com linhas ocultas ou na visão de registro, ela só vem pelo "Carregar mais" ou pelo "Carregar todas".
+
 ## [0.10.1] - 2026-12-29
 
 A 0.10.1 tem as mesmas funcionalidades da 0.10.0, que saiu só para Windows e Linux. Nesses dois sistemas, nada muda no uso.

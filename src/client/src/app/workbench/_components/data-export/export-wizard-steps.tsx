@@ -165,7 +165,7 @@ export function ExtractionStep({
   count,
   onCount,
   countLocked = null,
-  fromGrid = false,
+  fromGrid = null,
   problem,
 }: {
   origin: ExportOrigin;
@@ -182,7 +182,7 @@ export function ExtractionStep({
   /** RN-IMPORT-023: na cópia de Db2 ou de Informix no mesmo banco, a contagem fica ligada e travada, com o motivo (nulo quando a escolha é livre). */
   countLocked?: string | null;
   /** RN-EXPORT-005: aberto pela grade com colunas inteiras escolhidas: só elas vieram marcadas, e a lista diz isso, acima delas. */
-  fromGrid?: boolean;
+  fromGrid?: "chosen" | "shown" | null;
   problem: string | null;
 }) {
   const e = dataExportCopy.extraction;
@@ -223,9 +223,9 @@ export function ExtractionStep({
         ) : (
           // A lista rola, e o Tab anda pelas caixas. O nome repetido aparece repetido, cada um com a sua caixa.
           // O motivo (nenhuma marcada, a recusa da API) descreve cada caixa: é nelas que o foco anda, e o "Avançar" desabilitado não o recebe.
-          // Aberta pela grade com colunas inteiras escolhidas, a frase acima diz que só elas vieram marcadas (RN-EXPORT-005).
+          // Aberta pela grade com colunas inteiras escolhidas ou com colunas ocultas, a frase acima diz quais vieram marcadas (RN-EXPORT-005).
           <>
-            {fromGrid ? <p className="text-sm text-muted">{e.fromGrid}</p> : null}
+            {fromGrid === null ? null : <p className="text-sm text-muted">{fromGrid === "shown" ? e.fromGridShown : e.fromGrid}</p>}
             <ul aria-describedby={problem === null ? undefined : problemId} className="max-h-60 overflow-y-auto rounded-md border border-border-strong p-1 [content-visibility:auto]">
               {columns.map((column, index) => (
                 <li key={index}>

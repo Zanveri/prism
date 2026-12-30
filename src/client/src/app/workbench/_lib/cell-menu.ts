@@ -3,7 +3,11 @@ import type { EditAccess } from "./cell-editing";
 import type { FilterAction } from "./filter-menu";
 import { dataExportCopy } from "./data-export/data-export.copy";
 import { editShortcuts, type EditShortcut, type RowShortcut } from "./grid-editing";
+import { gridCalcCopy } from "./grid-calc.copy";
+import { gridFindCopy } from "./grid-find.copy";
 import { gridSelectionCopy } from "./grid-selection.copy";
+import { gridViewCopy } from "./grid-view.copy";
+import { recordViewCopy } from "./record-view.copy";
 import { recordsCopy } from "./records.copy";
 
 const copy = recordsCopy.edit.menu;
@@ -24,6 +28,9 @@ export type GenerateSqlAction = `sql:${GenerateSqlKind}`;
 /** O "Ordenar" (RN-GRADE-004): crescente, decrescente ou sem ordem, para a coluna da célula ativa. */
 export type SortAction = "sort:asc" | "sort:desc" | "sort:none";
 
+/** RN-GRADE-025 a 027: o submenu "Colunas". */
+export type ColumnsAction = "columns:hide" | "columns:hideEmpty" | "columns:showAll" | "columns:choose" | "columns:goTo";
+
 export type CellMenuAction =
   | "copy"
   | "copyWithHeader"
@@ -42,6 +49,11 @@ export type CellMenuAction =
   | "filter"
   | "sort"
   | SortAction
+  | "columns"
+  | ColumnsAction
+  | "find"
+  | "recordView"
+  | "calc"
   | "follow"
   | "refresh"
   | FilterAction
@@ -113,6 +125,10 @@ export type CellMenuState = {
   filter?: CellMenuItem;
   /** RN-GRADE-004: o "Ordenar" da coluna da célula ativa, com a ordem em uso marcada; sem ele, o menu não o tem (as abas guardadas do script). */
   sort?: { direction: "asc" | "desc" | null; access: EditAccess };
+  /** RN-GRADE-025 e 026: o submenu "Colunas": quantas o "Ocultar" oculta, e o que vale agora. Sem ele, o menu não o tem. */
+  columns?: { hiding: number; hide: EditAccess; hideEmpty: EditAccess; showAll: EditAccess };
+  /** RN-GRADE-028, 031 e 032: "Localizar…", "Ver como registro" (ou "Voltar à grade", já nela) e "Calcular a seleção"; sem ele, o menu não os tem. */
+  reading?: { asRecord: boolean };
   /** RN-TABELA-007: "Ir para o registro referenciado", numa coluna de chave estrangeira dos Registros; sem ele, o menu não o tem. */
   follow?: EditAccess;
   /** RN-GRADE-012: "Atualizar" (F5); desabilitado com o motivo enquanto algo roda. */
@@ -137,14 +153,15 @@ const hintOf = (access: EditAccess) => (access.editable ? {} : { disabled: true,
 const allowed: EditAccess = { editable: true };
 
 /**
- * O menu da grade (RN-GRADE-004), nos grupos do menu do DBeaver que o Prism tem, nesta ordem:
+ * O menu da grade (RN-GRADE-004), nos grupos dele, nesta ordem:
  *
  * 1. "Copiar" (Ctrl+C), "Copiar com cabeçalho", o submenu "Copiar avançado" e "Colar" (sem atalho);
- * 2. o submenu "Filtrar" (F11), o submenu "Ordenar" e "Ir para o registro referenciado", quando a grade os tem;
+ * 2. o submenu "Filtrar" (F11), o submenu "Ordenar", o submenu "Colunas" e "Ir para o registro referenciado", quando a grade os tem;
  * 3. "Editar célula" (F2), "Definir como nulo" e "Desfazer alteração";
  * 4. "Adicionar linha", "Duplicar linha(s)" e "Excluir linha(s)";
- * 5. "Exportar dados…" e o submenu "Gerar SQL", quando a grade os tem;
- * 6. "Atualizar" (F5) e o submenu "Atualizar automaticamente", quando a grade os tem.
+ * 5. "Localizar…" (Ctrl+F), "Ver como registro" (F8) e "Calcular a seleção", quando a grade os tem;
+ * 6. "Exportar dados…" e o submenu "Gerar SQL", quando a grade os tem;
+ * 7. "Atualizar" (F5) e o submenu "Atualizar automaticamente", quando a grade os tem.
  *
  * O que não se aplica vem desabilitado, sem sumir, com o motivo; o item que não existe naquele lugar não aparece. Copiar vale sempre, também na célula só
  * leitura; o nulo copia vazio. Os atalhos são os que a grade trata, como a plataforma os escreve.
@@ -172,7 +189,7 @@ export function cellMenu(state: CellMenuState): CellMenuItem[][] {
         ]),
   ];
 
-  const sort = state.sort;
+  const { sort, columns, reading } = state;
   const view: CellMenuItem[] = [
     ...(state.filter === undefined ? [] : [state.filter]),
     ...(sort === undefined
@@ -193,8 +210,39 @@ export function cellMenu(state: CellMenuState): CellMenuItem[][] {
             },
           },
         ]),
+    ...(columns === undefined
+      ? []
+      : [
+          {
+            id: "columns" as const,
+            label: gridViewCopy.menu.title,
+            submenu: {
+              label: gridViewCopy.menu.title,
+              groups: [
+                [
+                  { id: "columns:hide" as const, label: gridViewCopy.menu.hide(columns.hiding), ...hintOf(columns.hide) },
+                  { id: "columns:hideEmpty" as const, label: gridViewCopy.menu.hideEmpty, ...hintOf(columns.hideEmpty) },
+                  { id: "columns:showAll" as const, label: gridViewCopy.menu.showAll, ...hintOf(columns.showAll) },
+                ],
+                [
+                  { id: "columns:choose" as const, label: gridViewCopy.menu.choose },
+                  { id: "columns:goTo" as const, label: gridViewCopy.menu.goTo, shortcut: state.mac === true ? gridViewCopy.menu.goToShortcutMac : gridViewCopy.menu.goToShortcut },
+                ],
+              ],
+            },
+          },
+        ]),
     ...(state.follow === undefined ? [] : [{ id: "follow" as const, label: grid.follow, ...hintOf(state.follow) }]),
   ];
+
+  const read: CellMenuItem[] =
+    reading === undefined
+      ? []
+      : [
+          { id: "find", label: gridFindCopy.menu, shortcut: state.mac === true ? gridFindCopy.menuShortcutMac : gridFindCopy.menuShortcut },
+          { id: "recordView", label: reading.asRecord ? recordViewCopy.menuBack : recordViewCopy.menu, shortcut: recordViewCopy.shortcut },
+          { id: "calc", label: gridCalcCopy.menu, ...chooseCell },
+        ];
 
   const output: CellMenuItem[] = [
     ...(state.exportData === undefined ? [] : [{ id: "exportData" as const, label: dataExportCopy.entry.menu, disabled: false, ...hintOf(state.exportData) }]),
@@ -227,6 +275,7 @@ export function cellMenu(state: CellMenuState): CellMenuItem[][] {
       { id: "duplicateRow", label: many ? gridSelectionCopy.rows.duplicate : copy.duplicateRow, shortcut: shortcuts.duplicateRow.label, ...hintOf(state.duplicateRow) },
       { id: "deleteRow", label: many ? gridSelectionCopy.rows.remove : copy.deleteRow, shortcut: shortcuts.deleteRow.label, ...hintOf(state.deleteRow) },
     ],
+    ...(read.length === 0 ? [] : [read]),
     ...(output.length === 0 ? [] : [output]),
     ...(refresh.length === 0 ? [] : [refresh]),
   ];

@@ -1,20 +1,14 @@
 import type { Engine } from "@/components/ui/engine-tag";
 
-import { columnsKey } from "./grid-columns";
-import { selectedRows, type GridLayout, type GridSelection } from "./grid-selection";
+import { selectedColumns, selectedRows, shownColumns, shownRowCount, type GridLayout, type GridSelection } from "./grid-selection";
 import type { QueryColumn } from "./query.schema";
 import { quoteIdentifier } from "./table-sql";
 
-/**
- * Ordem visual das colunas na grade de resultados (arrastar cabeçalhos para os lados).
- *
- * `order[visualIndex] = dataIndex`: mantém intactos os índices reais dos dados (`row[dataIndex]`,
- * seleções, pendências de edição, larguras por coluna e metadados da API) enquanto permite
- * reposicionar qualquer coluna (ou grupo de colunas selecionadas) na grade.
+/*
+ * A ordem das colunas na grade (arrastar o nome de uma coluna para os lados): `order[lugar na grade] = posição no resultado`. Os índices dos dados
+ * (`row[coluna]`, a seleção, as pendências, as larguras e o que vem da API) não mudam com ela. Com colunas ocultas (RN-GRADE-024), a ordem que a grade recebe é
+ * a das que estão à vista.
  */
-export type ColumnOrdering = { key: string; order: readonly number[] };
-
-export const noOrdering: ColumnOrdering = Object.freeze({ key: "", order: Object.freeze([]) });
 
 /** Ordem padrão `[0, 1, ..., count - 1]`. */
 export function identityOrder(count: number): number[] {
@@ -40,13 +34,6 @@ export function isReordered(order: readonly number[]): boolean {
   return false;
 }
 
-/** Mantém a ordem escolhida enquanto as colunas forem as mesmas; com outras colunas, volta ao padrão. */
-export function orderingFor(ordering: ColumnOrdering, columns: readonly QueryColumn[]): ColumnOrdering {
-  const key = columnsKey(columns);
-  if (ordering.key === key && isValidOrder(ordering.order, columns.length)) return ordering;
-  return { key, order: identityOrder(columns.length) };
-}
-
 /** Posição visual atual de um índice de coluna de dados (`-1` se inexistente). */
 export function visualIndexOf(order: readonly number[], dataIndex: number): number {
   return order.indexOf(dataIndex);
@@ -59,7 +46,7 @@ export function visualIndexOf(order: readonly number[], dataIndex: number): numb
  */
 export function moveColumns(order: readonly number[], draggedDataIndexes: readonly number[], targetSlot: number): readonly number[] {
   if (order.length <= 1 || draggedDataIndexes.length === 0) return order;
-  const draggedSet = new Set(draggedDataIndexes.filter((index) => index >= 0 && index < order.length));
+  const draggedSet = new Set(draggedDataIndexes.filter((index) => order.includes(index)));
   if (draggedSet.size === 0 || draggedSet.size === order.length) return order;
 
   const clampedSlot = Math.max(0, Math.min(order.length, targetSlot));
@@ -106,16 +93,14 @@ export function formatDraggedColumnName(name: string, engine: Engine | undefined
 export function formatDraggedColumns(columns: readonly Pick<QueryColumn, "name">[], engine: Engine | undefined, dataIndexes: readonly number[], order?: readonly number[]): string {
   const unique = [...new Set(dataIndexes.filter((index) => index >= 0 && index < columns.length))];
   if (unique.length === 0) return "";
-  if (order !== undefined && order.length === columns.length) {
-    unique.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-  }
+  if (order !== undefined) unique.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   return unique.map((index) => formatDraggedColumnName(columns[index].name, engine)).join(", ");
 }
 
 /**
  * Decide quais colunas são arrastadas ao pressionar o cabeçalho `pressedColumn`:
  * - Se há múltiplas colunas inteiras selecionadas contendo `pressedColumn`, arrasta todas elas.
- * - Se a grade inteira está selecionada (clique em `#` ou Ctrl+A), arrasta TODAS as colunas da grade.
+ * - Se a grade inteira está selecionada (clique em `#` ou Ctrl+A), arrasta todas as colunas à vista.
  * - Caso contrário, arrasta apenas `pressedColumn`.
  */
 export function draggedColumnsForHeader(
@@ -124,12 +109,12 @@ export function draggedColumnsForHeader(
   pressedColumn: number,
 ): { dragged: readonly number[]; multi: boolean } {
   if (selection.shape.kind === "columns" && selection.shape.columns.length > 1 && selection.shape.columns.includes(pressedColumn)) {
-    return { dragged: selection.shape.columns, multi: true };
+    return { dragged: selectedColumns(selection, layout), multi: true };
   }
 
-  const totalRows = layout.read + layout.added.length;
-  if (selection.shape.kind === "rows" && totalRows > 0 && layout.columns > 1 && selectedRows(selection, layout).length === totalRows) {
-    return { dragged: identityOrder(layout.columns), multi: true };
+  const totalRows = shownRowCount(layout);
+  if (selection.shape.kind === "rows" && totalRows > 0 && shownColumns(layout).length > 1 && selectedRows(selection, layout).length === totalRows) {
+    return { dragged: shownColumns(layout), multi: true };
   }
 
   return { dragged: [pressedColumn], multi: false };

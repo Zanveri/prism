@@ -275,6 +275,7 @@ export const workbenchCopyEn: WorkbenchCopy = {
     recordsLoading: "Loading the records…",
     exportCsv: "Export CSV",
     exportHint: (count: number, hasMore: boolean) => (hasMore ? `Exports the ${count.toLocaleString("en")} loaded rows. Rows not yet loaded are not included in the file.` : `Exports the ${count.toLocaleString("en")} rows.`),
+    exportHintShown: (rows: number, columns: number) => `Exports only what the grid is showing: ${formatCount(rows, "row", "rows")} and ${formatCount(columns, "column", "columns")}.`,
     recordsEmpty: "No records loaded.",
     recordsEmptyHint: "Use Refresh to load the records.",
     recordsCursorClosed: "Paginated reading was closed. Refresh to load more rows.",

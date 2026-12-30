@@ -60,18 +60,26 @@ export function exportNotice(rows: { count: number; hasMore: boolean; cut: numbe
   return { tone: rows.hasMore || rows.cut > 0 ? "warning" : "success", text: rows.cut > 0 ? `${base} ${copy.exportedCut(rows.cut)}` : base };
 }
 
+/** RN-GRADE-024: as linhas lidas e as colunas que a grade mostra, na ordem dela; sem elas, todas. */
+export type ShownPart = { rows?: readonly number[] | null; columns?: readonly number[] | null };
+
 /**
  * O que "Exportar CSV" entrega (RN-TABELA-006): o nome do arquivo, o texto das linhas CARREGADAS (as que ainda não foram lidas não entram) e o
  * aviso que a pessoa lê depois. `hasMore` vale também com o cursor fechado: as linhas que faltam seguem de fora. Quem chama já pôs nas linhas o
- * valor completo das células cortadas (`withFullValues`, RN-SQL-017): as marcas de corte que sobram são as que não puderam vir inteiras.
+ * valor completo das células cortadas (`withFullValues`, RN-SQL-017): as marcas de corte que sobram são as que não puderam vir inteiras. Com linhas ou
+ * colunas ocultas, só sai o que está à vista (`shown`).
  */
-export function csvExportOf(result: Pick<RowsState, "columns" | "rows" | "hasMore" | "truncated">, schema: string, name: string): { fileName: string; text: string; notice: ReturnType<typeof exportNotice> } {
+export function csvExportOf(result: Pick<RowsState, "columns" | "rows" | "hasMore" | "truncated">, schema: string, name: string, shown: ShownPart = {}): { fileName: string; text: string; notice: ReturnType<typeof exportNotice> } {
+  const columns = shown.columns ?? result.columns.map((_, index) => index);
+  const rows = shown.rows ?? result.rows.map((_, index) => index);
+  const cut = rows.reduce((total, row) => total + columns.filter((column) => result.truncated.get(row)?.has(column) === true).length, 0);
+
   return {
     fileName: csvFileName(schema, name),
     text: toCsv(
-      result.columns.map((column) => column.name),
-      result.rows,
+      columns.map((column) => result.columns[column].name),
+      rows.map((row) => columns.map((column) => result.rows[row][column])),
     ),
-    notice: exportNotice({ count: result.rows.length, hasMore: result.hasMore, cut: [...result.truncated.values()].reduce((total, columns) => total + columns.size, 0) }),
+    notice: exportNotice({ count: rows.length, hasMore: result.hasMore, cut }),
   };
 }

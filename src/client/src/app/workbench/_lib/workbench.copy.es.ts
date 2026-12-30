@@ -275,6 +275,7 @@ export const workbenchCopyEs: WorkbenchCopy = {
     recordsLoading: "Cargando los registros…",
     exportCsv: "Exportar CSV",
     exportHint: (count: number, hasMore: boolean) => (hasMore ? `Exporta las ${count.toLocaleString("es")} filas cargadas. Las que aún no se han cargado no entran en el archivo.` : `Exporta las ${count.toLocaleString("es")} filas.`),
+    exportHintShown: (rows: number, columns: number) => `Exporta solo lo que se ve en la cuadrícula: ${formatCount(rows, "fila", "filas")} y ${formatCount(columns, "columna", "columnas")}.`,
     recordsEmpty: "Ningún registro cargado.",
     recordsEmptyHint: "Usa Actualizar para cargar los registros.",
     recordsCursorClosed: "La lectura paginada se cerró. Actualiza para cargar más filas.",

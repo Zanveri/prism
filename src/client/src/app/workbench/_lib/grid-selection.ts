@@ -33,13 +33,13 @@ export type RowRange = readonly [number, number];
 export type RowSet = { read: readonly RowRange[]; added: readonly number[] };
 
 /**
- * A forma da seleção: só a célula ativa (`cell`); um retângulo de células, nas linhas `rows` e nas colunas de `from` a `to` (`cells`); linhas inteiras
+ * A forma da seleção: só a célula ativa (`cell`); um retângulo de células, nas linhas `rows` e nas colunas `columns`, seguidas como a grade as mostra (`cells`); linhas inteiras
  * (`rows`); ou colunas inteiras (`columns`: as posições delas no resultado, em ordem e sem repetir, com todas as linhas do resultado, RN-GRADE-022). Um
  * retângulo é sempre um retângulo, também quando cobre todas as colunas ou todas as linhas: só o número da linha, o canto, o Shift+Espaço e o Ctrl+A escolhem
  * linhas inteiras (o Delete age nas linhas de qualquer célula escolhida, menos colunas inteiras, RN-EDIT-015); só o nome da coluna, no cabeçalho, e o
  * Ctrl+Espaço escolhem colunas inteiras.
  */
-export type SelectionShape = { kind: "cell" } | { kind: "cells"; rows: RowSet; from: number; to: number } | { kind: "rows"; rows: RowSet } | { kind: "columns"; columns: readonly number[] };
+export type SelectionShape = { kind: "cell" } | { kind: "cells"; rows: RowSet; columns: readonly number[] } | { kind: "rows"; rows: RowSet } | { kind: "columns"; columns: readonly number[] };
 
 /**
  * A seleção: a célula ativa (a do foco, que a grade anuncia), a âncora (a célula clicada ou, depois do clique no número da linha, a ativa que ele deixa: de
@@ -47,13 +47,79 @@ export type SelectionShape = { kind: "cell" } | { kind: "cells"; rows: RowSet; f
  */
 export type GridSelection = { active: CellRef | null; anchor: CellRef | null; shape: SelectionShape };
 
-/** A grade agora: quantas linhas lidas, os ids das linhas novas na ordem da grade (depois das lidas) e quantas colunas. */
-export type GridLayout = { read: number; added: readonly number[]; columns: number };
+/**
+ * A grade agora: quantas linhas lidas, os ids das linhas novas na ordem da grade (depois das lidas) e quantas colunas; e o que está à vista (RN-GRADE-024):
+ *
+ * - `order`: as colunas à vista, na ordem em que a grade as mostra (a posição no resultado de cada uma). Sem ele, todas, na ordem do resultado.
+ * - `shown`: as linhas à vista, pela posição na grade, em ordem. Sem ele, todas. Com linhas ocultas a posição de cada linha continua a mesma: só se pula.
+ *
+ * Nada do que está oculto é escolhido, copiado, editado nem excluído: os gestos só passam pelo que está à vista, e as perguntas deixam o oculto de fora.
+ */
+export type GridLayout = { read: number; added: readonly number[]; columns: number; order?: readonly number[]; shown?: readonly number[] };
 
 /** O resultado que acabou de chegar: sem célula ativa e sem seleção. */
 export const emptySelection: GridSelection = { active: null, anchor: null, shape: { kind: "cell" } };
 
 const noRows: RowSet = { read: [], added: [] };
+
+// ——— O que está à vista (RN-GRADE-024) ———————————————————————————————————————————————————————————————————————————————————————————————————————————————————
+
+/** O lugar de um número numa lista em ordem crescente, ou o de quem vem logo depois dele (o tamanho da lista, sem ninguém depois). */
+function lowerBound(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle] < value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** Quantas linhas a grade mostra. */
+export const shownRowCount = (layout: GridLayout): number => layout.shown?.length ?? layout.read + layout.added.length;
+
+/** A posição na grade da linha desenhada no lugar `index` (de cima para baixo), ou nula fora dela. */
+export function rowAtIndex(layout: GridLayout, index: number): number | null {
+  if (index < 0 || index >= shownRowCount(layout)) return null;
+  return layout.shown === undefined ? index : layout.shown[index];
+}
+
+/** O lugar em que a linha desta posição é desenhada, ou nulo quando ela está oculta (ou não existe). */
+export function indexOfRow(layout: GridLayout, row: number): number | null {
+  if (layout.shown === undefined) return row >= 0 && row < layout.read + layout.added.length ? row : null;
+  const index = lowerBound(layout.shown, row);
+  return layout.shown[index] === row ? index : null;
+}
+
+/** A linha à vista mais perto desta posição (ela mesma, a seguinte, ou a última): para onde a célula ativa vai quando a linha dela é ocultada. Nula sem linha nenhuma. */
+export function nearestShownRow(layout: GridLayout, row: number): number | null {
+  const count = shownRowCount(layout);
+  if (count === 0) return null;
+  if (layout.shown === undefined) return Math.min(Math.max(row, 0), count - 1);
+  return layout.shown[Math.min(lowerBound(layout.shown, row), count - 1)];
+}
+
+/** As colunas à vista, na ordem da grade. */
+export const shownColumns = (layout: GridLayout): readonly number[] => layout.order ?? Array.from({ length: layout.columns }, (_, index) => index);
+
+const columnShown = (layout: GridLayout, column: number): boolean => (layout.order === undefined ? column >= 0 && column < layout.columns : layout.order.includes(column));
+
+/** Esta coluna, quando está à vista; senão, a primeira que está (a célula ativa da linha nova, por exemplo, tem de aparecer). */
+export const shownColumnOr = (layout: GridLayout, column: number): number => (columnShown(layout, column) ? column : (shownColumns(layout)[0] ?? column));
+
+/** A grade com outras linhas novas (na ordem delas) e, opcionalmente, mais linhas lidas: as novas ficam sempre à vista, depois das lidas (RN-GRADE-029). */
+export function layoutWith(layout: GridLayout, { read = layout.read, added = layout.added }: { read?: number; added?: readonly number[] }): GridLayout {
+  if (layout.shown === undefined) return { ...layout, read, added };
+  return { ...layout, read, added, shown: [...layout.shown.filter((row) => row < layout.read), ...added.map((_, index) => read + index)] };
+}
+
+/** Estas colunas (as que estão à vista), na ordem da grade. */
+function inGridOrder(layout: GridLayout, columns: readonly number[]): number[] {
+  const chosen = new Set(columns);
+  if (layout.order !== undefined) return layout.order.filter((column) => chosen.has(column));
+  return [...chosen].filter((column) => column >= 0 && column < layout.columns).sort((left, right) => left - right);
+}
 
 /** A linha da posição `row` da grade, ou nula fora dela. */
 export function refAt(layout: GridLayout, row: number): RowRef | null {
@@ -70,17 +136,20 @@ export function positionOf(layout: GridLayout, ref: RowRef): number | null {
   return index < 0 ? null : layout.read + index;
 }
 
-/** A célula da grade agora, ou nula quando a linha dela saiu ou a coluna não existe. */
+/** A célula da grade agora, ou nula quando a linha dela saiu, a coluna não existe, ou uma das duas está oculta (RN-GRADE-024). */
 export function cellAt(layout: GridLayout, cell: CellRef | null): GridCell | null {
-  if (cell === null || cell.column < 0 || cell.column >= layout.columns) return null;
+  if (cell === null || !columnShown(layout, cell.column)) return null;
   const row = positionOf(layout, cell.row);
-  return row === null ? null : { row, column: cell.column };
+  return row === null || indexOfRow(layout, row) === null ? null : { row, column: cell.column };
 }
 
 function refOfCell(layout: GridLayout, cell: GridCell): CellRef | null {
-  const row = refAt(layout, cell.row);
-  return row === null || cell.column < 0 || cell.column >= layout.columns ? null : { row, column: cell.column };
+  const row = shownRefAt(layout, cell.row);
+  return row === null || !columnShown(layout, cell.column) ? null : { row, column: cell.column };
 }
+
+/** A linha da posição `row`, quando está à vista. */
+const shownRefAt = (layout: GridLayout, row: number): RowRef | null => (indexOfRow(layout, row) === null ? null : refAt(layout, row));
 
 /** As faixas em ordem, juntando as que se sobrepõem ou se tocam. */
 function merged(ranges: readonly RowRange[]): RowRange[] {
@@ -94,8 +163,26 @@ function merged(ranges: readonly RowRange[]): RowRange[] {
   return out;
 }
 
-/** As linhas da grade de uma posição a outra (em qualquer ordem), pela identidade. */
+/** Estas posições da grade (em ordem), pela identidade das linhas. */
+function rowSetOfPositions(layout: GridLayout, positions: readonly number[]): RowSet {
+  const read: [number, number][] = [];
+  const added: number[] = [];
+  for (const row of positions) {
+    if (row >= layout.read) {
+      const id = layout.added[row - layout.read];
+      if (id !== undefined) added.push(id);
+      continue;
+    }
+    const last = read[read.length - 1];
+    if (last !== undefined && last[1] === row - 1) last[1] = row;
+    else read.push([row, row]);
+  }
+  return { read, added };
+}
+
+/** As linhas à vista da grade de uma posição a outra (em qualquer ordem), pela identidade. */
 export function rowsBetween(layout: GridLayout, a: number, b: number): RowSet {
+  if (layout.shown !== undefined) return rowSetOfPositions(layout, layout.shown.slice(lowerBound(layout.shown, Math.min(a, b)), lowerBound(layout.shown, Math.max(a, b) + 1)));
   const from = Math.max(Math.min(a, b), 0);
   const to = Math.min(Math.max(a, b), layout.read + layout.added.length - 1);
   if (to < from) return noRows;
@@ -146,9 +233,25 @@ function rowSetOf(ref: RowRef): RowSet {
   return ref.kind === "read" ? { read: [[ref.row, ref.row]], added: [] } : { read: [], added: [ref.id] };
 }
 
-/** Todas as linhas da grade agora, as lidas e as novas: as das colunas inteiras, contadas na hora, e não guardadas. */
+/** Todas as linhas à vista da grade agora, as lidas e as novas: as das colunas inteiras, contadas na hora, e não guardadas. */
 function allRowsOf(layout: GridLayout): RowSet {
+  if (layout.shown !== undefined) return rowSetOfPositions(layout, layout.shown);
   return { read: layout.read > 0 ? [[0, layout.read - 1]] : [], added: [...layout.added] };
+}
+
+/**
+ * As linhas deste conjunto que estão à vista. Quem acrescenta ou tira uma linha da escolha parte delas: a oculta, que só voltaria à escolha se nada mais fosse
+ * escolhido, deixa de estar nela (RN-GRADE-024).
+ */
+function rowSetInView(layout: GridLayout, rows: RowSet): RowSet {
+  if (layout.shown === undefined) return rows;
+  return rowSetOfPositions(
+    layout,
+    layout.shown.filter((row) => {
+      const ref = refAt(layout, row);
+      return ref !== null && hasRow(rows, ref);
+    }),
+  );
 }
 
 /** As linhas da seleção pela identidade (as que têm uma célula escolhida); só a célula ativa, a linha dela; com colunas inteiras, todas as da grade agora. */
@@ -158,10 +261,12 @@ function rowSetOfSelection(selection: GridSelection, layout: GridLayout): RowSet
   return selection.active === null ? noRows : rowSetOf(selection.active.row);
 }
 
-/** As colunas de uma a outra (em qualquer ordem), como a lista em ordem das colunas inteiras. */
-function columnsBetween(a: number, b: number): number[] {
-  const from = Math.min(a, b);
-  return Array.from({ length: Math.abs(a - b) + 1 }, (_, index) => from + index);
+/** As colunas à vista de uma a outra, seguidas como a grade as mostra: as ocultas do meio não entram (RN-GRADE-024). */
+function columnsBetween(layout: GridLayout, a: number, b: number): number[] {
+  const order = shownColumns(layout);
+  const from = order.indexOf(a);
+  const to = order.indexOf(b);
+  return from < 0 || to < 0 ? [b] : order.slice(Math.min(from, to), Math.max(from, to) + 1);
 }
 
 /** A lista das colunas inteiras em ordem e sem repetir. */
@@ -169,17 +274,20 @@ const sortedColumns = (columns: Iterable<number>): number[] => [...new Set(colum
 
 /**
  * A célula ativa de um gesto nas colunas inteiras (RN-GRADE-022): na coluna dada, na linha em que a ativa estava (na primeira linha da grade, quando não havia
- * célula ativa, ou quando a linha dela saiu); sem linha nenhuma na grade, não há célula ativa.
+ * célula ativa, ou quando a linha dela saiu ou está oculta); sem linha nenhuma à vista, não há célula ativa.
  */
 function activeInColumn(selection: GridSelection, layout: GridLayout, column: number): CellRef | null {
-  if (layout.read + layout.added.length === 0) return null;
-  const row = selection.active !== null && positionOf(layout, selection.active.row) !== null ? selection.active.row : refAt(layout, 0)!;
+  const first = rowAtIndex(layout, 0);
+  if (first === null) return null;
+  const held = selection.active === null ? null : positionOf(layout, selection.active.row);
+  const row = held !== null && indexOfRow(layout, held) !== null ? selection.active!.row : refAt(layout, first)!;
   return { row, column };
 }
 
-const validColumn = (layout: GridLayout, column: number) => Number.isInteger(column) && column >= 0 && column < layout.columns;
+const validColumn = (layout: GridLayout, column: number) => Number.isInteger(column) && columnShown(layout, column);
 
-const columnOf = (selection: GridSelection) => selection.active?.column ?? 0;
+/** A coluna em que a célula ativa fica quando o gesto só muda a linha: a dela, ou a primeira à vista, sem célula ativa ou com a coluna dela oculta. */
+const columnOf = (selection: GridSelection, layout: GridLayout) => (selection.active !== null && columnShown(layout, selection.active.column) ? selection.active.column : shownColumns(layout)[0]);
 
 // ——— Os gestos ———————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————
 
@@ -200,7 +308,7 @@ export function extend(selection: GridSelection, cell: GridCell, layout: GridLay
   if (anchor === null) return select(selection, cell, layout);
   if (anchor.row === cell.row && anchor.column === cell.column) return { active: target, anchor: selection.anchor, shape: { kind: "cell" } };
 
-  return { active: target, anchor: selection.anchor, shape: { kind: "cells", rows: rowsBetween(layout, anchor.row, cell.row), from: Math.min(anchor.column, cell.column), to: Math.max(anchor.column, cell.column) } };
+  return { active: target, anchor: selection.anchor, shape: { kind: "cells", rows: rowsBetween(layout, anchor.row, cell.row), columns: columnsBetween(layout, anchor.column, cell.column) } };
 }
 
 /**
@@ -224,19 +332,19 @@ export function extendByKey(selection: GridSelection, cell: GridCell, layout: Gr
  * Ctrl+clique com um retângulo (ou só com a célula ativa) faz o mesmo.
  */
 export function selectRow(selection: GridSelection, row: number, layout: GridLayout): GridSelection {
-  const ref = refAt(layout, row);
-  if (ref === null || layout.columns === 0) return selection;
-  const active: CellRef = { row: ref, column: Math.min(columnOf(selection), layout.columns - 1) };
+  const ref = shownRefAt(layout, row);
+  if (ref === null || shownColumns(layout).length === 0) return selection;
+  const active: CellRef = { row: ref, column: columnOf(selection, layout) };
   return { active, anchor: active, shape: { kind: "rows", rows: rowSetOf(ref) } };
 }
 
 /** Shift+clique no número da linha: as linhas da linha da âncora até a clicada, e a célula ativa vai para ela; sem âncora, é o clique. */
 export function extendRows(selection: GridSelection, row: number, layout: GridLayout): GridSelection {
   const anchor = cellAt(layout, selection.anchor);
-  const ref = refAt(layout, row);
+  const ref = shownRefAt(layout, row);
   if (ref === null) return selection;
   if (anchor === null) return selectRow(selection, row, layout);
-  return { active: { row: ref, column: Math.min(columnOf(selection), layout.columns - 1) }, anchor: selection.anchor, shape: { kind: "rows", rows: rowsBetween(layout, anchor.row, row) } };
+  return { active: { row: ref, column: columnOf(selection, layout) }, anchor: selection.anchor, shape: { kind: "rows", rows: rowsBetween(layout, anchor.row, row) } };
 }
 
 /**
@@ -246,10 +354,10 @@ export function extendRows(selection: GridSelection, row: number, layout: GridLa
  */
 export function toggleRow(selection: GridSelection, row: number, layout: GridLayout): GridSelection {
   if (selection.shape.kind !== "rows") return selectRow(selection, row, layout);
-  const ref = refAt(layout, row);
+  const ref = shownRefAt(layout, row);
   if (ref === null) return selection;
-  const active: CellRef = { row: ref, column: Math.min(columnOf(selection), layout.columns - 1) };
-  const rows = toggled(selection.shape.rows, ref);
+  const active: CellRef = { row: ref, column: columnOf(selection, layout) };
+  const rows = toggled(rowSetInView(layout, selection.shape.rows), ref);
   return { active, anchor: active, shape: isEmpty(rows) ? { kind: "cell" } : { kind: "rows", rows } };
 }
 
@@ -258,12 +366,12 @@ export function toggleRow(selection: GridSelection, row: number, layout: GridLay
  * começo do arraste (`adding`), elas se juntam às linhas inteiras que já estavam em `base`, a seleção de antes do arraste.
  */
 export function dragRows(base: GridSelection, start: number, row: number, layout: GridLayout, adding: boolean): GridSelection {
-  const from = refAt(layout, start);
-  const to = refAt(layout, row);
-  if (from === null || to === null || layout.columns === 0) return base;
-  const column = Math.min(columnOf(base), layout.columns - 1);
+  const from = shownRefAt(layout, start);
+  const to = shownRefAt(layout, row);
+  if (from === null || to === null || shownColumns(layout).length === 0) return base;
+  const column = columnOf(base, layout);
   const range = rowsBetween(layout, start, row);
-  return { active: { row: to, column }, anchor: { row: from, column }, shape: { kind: "rows", rows: adding && base.shape.kind === "rows" ? union(base.shape.rows, range) : range } };
+  return { active: { row: to, column }, anchor: { row: from, column }, shape: { kind: "rows", rows: adding && base.shape.kind === "rows" ? union(rowSetInView(layout, base.shape.rows), range) : range } };
 }
 
 /**
@@ -271,12 +379,11 @@ export function dragRows(base: GridSelection, start: number, row: number, layout
  * ativa (e a âncora).
  */
 export function selectAll(selection: GridSelection, layout: GridLayout): GridSelection {
-  const total = layout.read + layout.added.length;
-  if (total === 0 || layout.columns === 0) return selection;
-  const first = refAt(layout, 0)!;
-  const active = cellAt(layout, selection.active) === null ? { row: first, column: 0 } : selection.active!;
+  const top = rowAtIndex(layout, 0);
+  if (top === null || shownColumns(layout).length === 0) return selection;
+  const active = cellAt(layout, selection.active) === null ? { row: refAt(layout, top)!, column: shownColumns(layout)[0] } : selection.active!;
   const anchor = cellAt(layout, selection.anchor) === null ? active : selection.anchor!;
-  return { active, anchor, shape: { kind: "rows", rows: { read: layout.read > 0 ? [[0, layout.read - 1]] : [], added: [...layout.added] } } };
+  return { active, anchor, shape: { kind: "rows", rows: allRowsOf(layout) } };
 }
 
 /**
@@ -288,7 +395,7 @@ export function collapse(selection: GridSelection): GridSelection {
 }
 
 /**
- * Shift+Espaço: as linhas inteiras das células escolhidas, como o "Selecionar linha(s)" do DBeaver; é o caminho do teclado até as linhas inteiras
+ * Shift+Espaço: as linhas inteiras das células escolhidas, é o caminho do teclado até as linhas inteiras
  * (RN-EDIT-014 e 015). Com colunas inteiras, a linha inteira da célula ativa (RN-GRADE-022): as colunas não viram todas as linhas.
  */
 export function wholeRows(selection: GridSelection): GridSelection {
@@ -313,7 +420,7 @@ export function contextCell(selection: GridSelection, cell: GridCell, layout: Gr
  * colunas inteiras, toda linha tem uma célula escolhida, e as colunas ficam (RN-GRADE-001 e 022), embora o número não esteja destacado.
  */
 export function contextRow(selection: GridSelection, row: number, layout: GridLayout): GridSelection {
-  const ref = refAt(layout, row);
+  const ref = shownRefAt(layout, row);
   if (ref === null) return selection;
   return hasRow(rowSetOfSelection(selection, layout), ref) ? selection : selectRow(selection, row, layout);
 }
@@ -374,7 +481,7 @@ export function extendColumns(selection: GridSelection, column: number, layout: 
   if (!validColumn(layout, column)) return selection;
   const anchor = cellAt(layout, selection.anchor);
   if (anchor === null) return selectColumn(selection, column, layout);
-  return { active: activeInColumn(selection, layout, column), anchor: selection.anchor, shape: { kind: "columns", columns: columnsBetween(anchor.column, column) } };
+  return { active: activeInColumn(selection, layout, column), anchor: selection.anchor, shape: { kind: "columns", columns: sortedColumns(columnsBetween(layout, anchor.column, column)) } };
 }
 
 /**
@@ -384,7 +491,7 @@ export function extendColumns(selection: GridSelection, column: number, layout: 
 export function toggleColumn(selection: GridSelection, column: number, layout: GridLayout): GridSelection {
   if (selection.shape.kind !== "columns") return selectColumn(selection, column, layout);
   if (!validColumn(layout, column)) return selection;
-  const chosen = selection.shape.columns;
+  const chosen = selection.shape.columns.filter((at) => columnShown(layout, at));
   const columns = chosen.includes(column) ? chosen.filter((at) => at !== column) : sortedColumns([...chosen, column]);
   const active = activeInColumn(selection, layout, column);
   return { active, anchor: active, shape: columns.length === 0 ? { kind: "cell" } : { kind: "columns", columns } };
@@ -396,8 +503,8 @@ export function toggleColumn(selection: GridSelection, column: number, layout: G
  */
 export function dragColumns(base: GridSelection, start: number, column: number, layout: GridLayout, adding: boolean): GridSelection {
   if (!validColumn(layout, start) || !validColumn(layout, column)) return base;
-  const range = columnsBetween(start, column);
-  const columns = adding && base.shape.kind === "columns" ? sortedColumns([...base.shape.columns, ...range]) : range;
+  const range = columnsBetween(layout, start, column);
+  const columns = sortedColumns(adding && base.shape.kind === "columns" ? [...base.shape.columns.filter((at) => columnShown(layout, at)), ...range] : range);
   return { active: activeInColumn(base, layout, column), anchor: activeInColumn(base, layout, start), shape: { kind: "columns", columns } };
 }
 
@@ -408,9 +515,8 @@ export function dragColumns(base: GridSelection, start: number, column: number, 
 export function wholeColumns(selection: GridSelection, layout: GridLayout): GridSelection {
   if (selection.shape.kind === "columns") return selection;
   if (selection.shape.kind === "cells") {
-    const from = Math.max(selection.shape.from, 0);
-    const to = Math.min(selection.shape.to, layout.columns - 1);
-    return to < from ? selection : { ...selection, shape: { kind: "columns", columns: columnsBetween(from, to) } };
+    const columns = sortedColumns(inGridOrder(layout, selection.shape.columns));
+    return columns.length === 0 ? selection : { ...selection, shape: { kind: "columns", columns } };
   }
   const active = activeCell(selection, layout);
   return active === null ? selection : { ...selection, shape: { kind: "columns", columns: [active.column] } };
@@ -443,7 +549,7 @@ function extendColumnsByKey(selection: GridSelection, cell: GridCell, layout: Gr
   if (target === null) return selection;
   if (vertical) return { ...selection, active: target };
   const anchor = cellAt(layout, selection.anchor);
-  return { active: target, anchor: anchor === null ? target : selection.anchor, shape: { kind: "columns", columns: columnsBetween(anchor?.column ?? cell.column, cell.column) } };
+  return { active: target, anchor: anchor === null ? target : selection.anchor, shape: { kind: "columns", columns: sortedColumns(columnsBetween(layout, anchor?.column ?? cell.column, cell.column)) } };
 }
 
 // ——— As perguntas ————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————
@@ -454,21 +560,17 @@ export function activeCell(selection: GridSelection, layout: GridLayout): GridCe
 }
 
 /**
- * As colunas da seleção, de uma a outra, quando são seguidas: as do retângulo, todas com linhas inteiras, a da célula ativa; nula sem nada escolhido. Com
- * colunas inteiras, que podem não ser seguidas, é nula: quem desenha pergunta `wholeColumnSet`, e quem age, `selectedColumns`.
+ * RN-GRADE-024: a seleção como ela vale com o que está à vista. Com linhas ocultas, as colunas inteiras são as células à vista delas, e não a coluna inteira do
+ * resultado: a edição, o copiar e a contagem valem só para o que a pessoa vê. As outras formas não mudam: as perguntas já deixam o oculto de fora.
  */
-export function columnSpan(selection: GridSelection, layout: GridLayout): RowRange | null {
-  if (layout.columns === 0) return null;
-  if (selection.shape.kind === "columns") return null;
-  if (selection.shape.kind === "rows") return [0, layout.columns - 1];
-  if (selection.shape.kind === "cells") return [Math.max(selection.shape.from, 0), Math.min(selection.shape.to, layout.columns - 1)];
-  const active = activeCell(selection, layout);
-  return active === null ? null : [active.column, active.column];
+export function selectionInView(selection: GridSelection, layout: GridLayout): GridSelection {
+  if (layout.shown === undefined || selection.shape.kind !== "columns") return selection;
+  return { ...selection, shape: { kind: "cells", rows: allRowsOf(layout), columns: inGridOrder(layout, selection.shape.columns) } };
 }
 
-/** As colunas inteiras escolhidas (RN-GRADE-022), na ordem da grade, só as que a grade tem; nula com outra forma. */
+/** As colunas inteiras escolhidas (RN-GRADE-022), na ordem da grade, só as que estão à vista; nula com outra forma. */
 export function chosenWholeColumns(selection: GridSelection, layout: GridLayout): readonly number[] | null {
-  return selection.shape.kind === "columns" ? selection.shape.columns.filter((column) => column < layout.columns) : null;
+  return selection.shape.kind === "columns" ? inGridOrder(layout, selection.shape.columns) : null;
 }
 
 /** RN-GRADE-022: a seleção é de colunas inteiras (o nome da coluna, o Ctrl+Espaço): vale para todas as linhas do resultado, também as não carregadas. */
@@ -477,42 +579,33 @@ export function choseWholeColumns(selection: GridSelection): boolean {
 }
 
 /**
- * As colunas inteiras escolhidas como um conjunto, que quem chama memoriza pela seleção: a grade passa o mesmo objeto a cada linha à vista, e a linha
- * memorizada não é redesenhada por ele. Nula com outra forma.
+ * As colunas da seleção como um conjunto, que quem chama memoriza pela seleção: a grade passa o mesmo objeto a cada linha escolhida à vista, e a linha
+ * memorizada não é redesenhada por ele. Vazio sem nada escolhido.
  */
-export function wholeColumnSet(selection: GridSelection, layout: GridLayout): ReadonlySet<number> | null {
-  const columns = chosenWholeColumns(selection, layout);
-  return columns === null ? null : new Set(columns);
-}
-
-/** O cabeçalho da coluna fica destacado (RN-GRADE-001 e 022): a coluna está na seleção (com colunas inteiras, entre as escolhidas). */
-export function headerChosen(selection: GridSelection, layout: GridLayout, column: number): boolean {
-  if (selection.shape.kind === "columns") return selection.shape.columns.includes(column);
-  const span = columnSpan(selection, layout);
-  return span !== null && column >= span[0] && column <= span[1];
+export function chosenColumnSet(selection: GridSelection, layout: GridLayout): ReadonlySet<number> {
+  return new Set(selectedColumns(selection, layout));
 }
 
 /**
- * As colunas escolhidas na linha da posição `row`, de uma a outra, ou nula quando a linha não tem célula escolhida. É o que a grade desenha em cada linha à
- * vista, a cada renderização: uma busca binária nas faixas, e nada célula por célula. Com colunas inteiras é nula (as colunas podem não ser seguidas, e o
- * número da linha não fica destacado): a grade desenha por `wholeColumnSet`.
+ * A linha da posição `row` tem célula escolhida, e o número dela fica destacado? É o que a grade pergunta de cada linha à vista, a cada renderização: uma busca
+ * binária nas faixas, e nada célula por célula. Com colunas inteiras é falso, porque nenhuma linha está escolhida inteira: a grade as desenha em todas as
+ * linhas pelo `chosenColumnSet`.
  */
-export function rowSpan(selection: GridSelection, layout: GridLayout, row: number): RowRange | null {
-  const ref = refAt(layout, row);
-  if (ref === null) return null;
-  if (selection.shape.kind === "columns") return null;
-  if (selection.shape.kind === "cell") {
-    const active = activeCell(selection, layout);
-    return active !== null && active.row === row ? [active.column, active.column] : null;
-  }
-  return hasRow(selection.shape.rows, ref) ? columnSpan(selection, layout) : null;
+export function rowChosen(selection: GridSelection, layout: GridLayout, row: number): boolean {
+  if (selection.shape.kind === "columns") return false;
+  const ref = shownRefAt(layout, row);
+  if (ref === null) return false;
+  if (selection.shape.kind === "cell") return activeCell(selection, layout)?.row === row;
+  return hasRow(selection.shape.rows, ref);
 }
 
 /** A célula está escolhida? */
 export function isSelected(selection: GridSelection, layout: GridLayout, cell: GridCell): boolean {
-  if (selection.shape.kind === "columns") return refAt(layout, cell.row) !== null && selection.shape.columns.includes(cell.column) && cell.column < layout.columns;
-  const span = rowSpan(selection, layout, cell.row);
-  return span !== null && cell.column >= span[0] && cell.column <= span[1];
+  if (indexOfRow(layout, cell.row) === null || !columnShown(layout, cell.column)) return false;
+  if (selection.shape.kind !== "columns" && !rowChosen(selection, layout, cell.row)) return false;
+  if (selection.shape.kind === "rows") return true;
+  if (selection.shape.kind === "cell") return selection.active?.column === cell.column;
+  return selection.shape.columns.includes(cell.column);
 }
 
 /**
@@ -522,6 +615,11 @@ export function isSelected(selection: GridSelection, layout: GridLayout, cell: G
  */
 export function selectedRows(selection: GridSelection, layout: GridLayout): number[] {
   const rows = rowSetOfSelection(selection, layout);
+  const { shown } = layout;
+  if (shown !== undefined) {
+    const added = new Set(rows.added);
+    return shown.filter((row) => (row < layout.read ? rangeIndexOf(rows.read, row) >= 0 : added.has(layout.added[row - layout.read])));
+  }
   const out: number[] = [];
   for (const [from, to] of rows.read) for (let row = from; row <= Math.min(to, layout.read - 1); row += 1) out.push(row);
   if (rows.added.length > 0) {
@@ -533,12 +631,17 @@ export function selectedRows(selection: GridSelection, layout: GridLayout): numb
   return out;
 }
 
-/** As colunas da seleção, em ordem: as do retângulo, todas com linhas inteiras, as colunas inteiras escolhidas, a da célula ativa. */
+/**
+ * As colunas da seleção, na ordem em que a grade as mostra: as do retângulo, todas as que estão à vista com linhas inteiras, as colunas inteiras escolhidas, a
+ * da célula ativa.
+ */
 export function selectedColumns(selection: GridSelection, layout: GridLayout): number[] {
-  const whole = chosenWholeColumns(selection, layout);
-  if (whole !== null) return [...whole];
-  const span = columnSpan(selection, layout);
-  return span === null ? [] : Array.from({ length: span[1] - span[0] + 1 }, (_, index) => span[0] + index);
+  if (selection.shape.kind === "rows") return [...shownColumns(layout)];
+  if (selection.shape.kind === "cell") {
+    const active = activeCell(selection, layout);
+    return active === null ? [] : [active.column];
+  }
+  return inGridOrder(layout, selection.shape.columns);
 }
 
 /** As células escolhidas, linha a linha, na ordem da grade; um gerador, para a seleção grande não virar uma lista de células. */
@@ -553,29 +656,30 @@ export function* selectedCells(selection: GridSelection, layout: GridLayout): Ge
  * (zero com outra forma): com elas, as linhas e as células são as que a grade tem agora, e a contagem da barra é outra (RN-GRADE-022).
  */
 export function selectionSize(selection: GridSelection, layout: GridLayout): { rows: number; cells: number; whole: boolean; columns: number } {
+  const width = selectedColumns(selection, layout).length;
   if (selection.shape.kind === "columns") {
-    const rows = layout.read + layout.added.length;
-    const columns = chosenWholeColumns(selection, layout)!.length;
-    return { rows, cells: rows * columns, whole: false, columns };
+    const rows = shownRowCount(layout);
+    return { rows, cells: rows * width, whole: false, columns: width };
   }
-  const rows = rowSetOfSelection(selection, layout);
   let count = 0;
-  for (const [from, to] of rows.read) count += Math.max(Math.min(to, layout.read - 1) - from + 1, 0);
-  if (rows.added.length > 0) {
-    const present = new Set(layout.added);
-    count += rows.added.filter((id) => present.has(id)).length;
+  if (layout.shown !== undefined) count = selectedRows(selection, layout).length;
+  else {
+    const rows = rowSetOfSelection(selection, layout);
+    for (const [from, to] of rows.read) count += Math.max(Math.min(to, layout.read - 1) - from + 1, 0);
+    if (rows.added.length > 0) {
+      const present = new Set(layout.added);
+      count += rows.added.filter((id) => present.has(id)).length;
+    }
   }
-  const span = columnSpan(selection, layout);
-  const width = span === null ? 0 : span[1] - span[0] + 1;
   return { rows: count, cells: count * width, whole: selection.shape.kind === "rows", columns: 0 };
 }
 
 /**
  * Mais de uma célula escolhida: a contagem aparece, a atualização automática espera (RN-GRADE-014), e "Colar" não vale. As colunas inteiras contam sempre como
- * várias, também num resultado de uma linha só (RN-GRADE-022): a escolha é de todas as linhas do resultado.
+ * várias, também num resultado de uma linha só (RN-GRADE-022): a escolha é de todas as linhas do resultado. Ocultas todas elas, não há nada escolhido.
  */
 export function hasSeveralCells(selection: GridSelection, layout: GridLayout): boolean {
-  return selection.shape.kind === "columns" || selectionSize(selection, layout).cells > 1;
+  return selection.shape.kind === "columns" ? selection.shape.columns.some((column) => columnShown(layout, column)) : selectionSize(selection, layout).cells > 1;
 }
 
 /**
@@ -604,7 +708,8 @@ export type ColumnChoice = { column: number; rows: readonly number[]; allRows: b
 
 export function columnChoice(selection: GridSelection, layout: GridLayout, column: number): ColumnChoice | null {
   if (!validColumn(layout, column)) return null;
-  if (selection.shape.kind === "columns") return selection.shape.columns.includes(column) ? { column, rows: selectedRows(selection, layout), allRows: true } : null;
+  // Com linhas ocultas, a escolha nunca é da coluna inteira do resultado (`selectionInView`).
+  if (selection.shape.kind === "columns" && layout.shown === undefined) return selection.shape.columns.includes(column) ? { column, rows: selectedRows(selection, layout), allRows: true } : null;
   if (!selectedColumns(selection, layout).includes(column)) return null;
   const rows = selectedRows(selection, layout);
   return rows.length === 0 ? null : { column, rows, allRows: false };
@@ -622,7 +727,10 @@ export function activeColumnChoice(selection: GridSelection, layout: GridLayout)
 
 // ——— O recorte ———————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————
 
-/** O que copiar (RN-GRADE-003): as células escolhidas; as linhas inteiras da seleção; ou todas as linhas carregadas, com todas as colunas. */
+/**
+ * O que copiar (RN-GRADE-003): as células escolhidas; as linhas inteiras da seleção; ou todas as linhas carregadas, as duas com todas as colunas à vista. O que
+ * está oculto não entra em nenhuma (RN-GRADE-024).
+ */
 export type SliceScope = "cells" | "rows" | "loaded";
 
 /** O que a grade mostra, pela posição na grade agora: quem monta é `use-record-edits.ts`, com as pendências. */
@@ -655,8 +763,8 @@ export type SelectionSlice = GridSlice & {
  * grade tem dela e a marca em `truncated`: quem copia passa antes pelo valor completo (`completeSlice`, com o que `completeValues` achou).
  */
 export function sliceOf(selection: GridSelection, layout: GridLayout, source: SliceSource, scope: SliceScope = "cells"): SelectionSlice {
-  const positions = scope === "loaded" ? Array.from({ length: layout.read + layout.added.length }, (_, index) => index) : selectedRows(selection, layout);
-  const columnIndexes = scope === "cells" ? selectedColumns(selection, layout) : Array.from({ length: layout.columns }, (_, index) => index);
+  const positions = scope === "loaded" ? (layout.shown ?? Array.from({ length: layout.read + layout.added.length }, (_, index) => index)) : selectedRows(selection, layout);
+  const columnIndexes = scope === "cells" ? selectedColumns(selection, layout) : shownColumns(layout);
   const rows: (string | null)[][] = [];
   const truncated: [number, number][] = [];
   const generated: [number, number][] = [];

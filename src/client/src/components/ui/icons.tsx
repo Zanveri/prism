@@ -41,6 +41,7 @@ import {
   Hammer,
   Hash,
   History,
+  IdCard,
   Info,
   Key,
   LayoutGrid,
@@ -64,12 +65,14 @@ import {
   Route,
   Search,
   ShieldCheck,
+  Sigma,
   SquarePen,
   Star,
   Terminal,
   Timer,
   Trash2,
   TriangleAlert,
+  type LucideIcon,
   Undo,
   Upload,
   User,
@@ -77,7 +80,6 @@ import {
   Wrench,
   X,
   Zap,
-  type LucideIcon,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils/cn";
@@ -290,6 +292,16 @@ export function RefreshIcon(props: IconProps) {
 /** O relógio: a atualização automática do resultado (RN-GRADE-014). */
 export function TimerIcon(props: IconProps) {
   return renderLucide(Timer, "timer", props);
+}
+
+/** A visão de registro (RN-GRADE-031): uma linha do resultado na vertical. */
+export function RecordIcon(props: IconProps) {
+  return renderLucide(IdCard, "id-card", props);
+}
+
+/** O painel de cálculo (RN-GRADE-032): o somatório. */
+export function SumIcon(props: IconProps) {
+  return renderLucide(Sigma, "sigma", props);
 }
 
 export function DownloadIcon(props: IconProps) {

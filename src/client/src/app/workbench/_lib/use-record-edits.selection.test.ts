@@ -135,7 +135,7 @@ describe("a seleção que a grade recebe (RN-GRADE-001)", () => {
     const editing = view.show().editing!;
 
     expect(editing.active).toEqual({ row: 1, column: 0 });
-    expect(editing.layout).toEqual({ read: 3, added: [], columns: 3 });
+    expect(editing.layout).toEqual({ read: 3, added: [], columns: 3, order: [0, 1, 2] });
     expect(editing.selection.shape).toMatchObject({ kind: "rows" });
   });
 
