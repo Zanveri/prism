@@ -466,7 +466,7 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 
 #### Visões da grade
 
-- [ ] **Visão de registro (uma linha na vertical)** (`data-001`, **valor alto**, esforço M, leva 2, conferido). Tab alterna entre grade e registro: a linha atual vira uma lista campo/valor, editável, com botões de linha anterior e próxima. Com várias linhas escolhidas, elas viram colunas lado a lado (transposta).
+- [x] **Visão de registro (uma linha na vertical)** (`data-001`, **valor alto**, esforço M, leva 2, conferido). Tab alterna entre grade e registro: a linha atual vira uma lista campo/valor, editável, com botões de linha anterior e próxima. Com várias linhas escolhidas, elas viram colunas lado a lado (transposta).
 - [ ] **Passar sozinho para a visão de registro com uma linha** (`data-002`, valor médio, esforço P). Preferência que troca para o modo registro quando o resultado traz uma única linha. Depende de `data-001`.
 - [ ] **Maximizar o painel** (`data-007`, valor médio, esforço P). Comando que faz o painel do valor (ou outro painel) ocupar toda a área do resultado e volta.
 - [ ] **Destacar a linha inteira da célula atual** (`data-015`, valor médio, esforço P). Preferência que pinta de leve a linha toda em que o cursor está.
@@ -479,8 +479,8 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 
 #### Navegação e leitura das linhas
 
-- [ ] **Ir para uma coluna pelo nome** (`data-018`, **valor alto**, esforço P, leva 2, conferido). Ctrl+Shift+G abre uma busca pelos nomes das colunas e leva a grade até a escolhida.
-- [ ] **Carregar todas as linhas** (`data-020`, **valor alto**, esforço P, leva 2, conferido). Ctrl+Shift+= busca o resultado inteiro, com aviso quando ele é grande. *Falta no Prism:* Botão e atalho Carregar tudo no resultado.
+- [x] **Ir para uma coluna pelo nome** (`data-018`, **valor alto**, esforço P, leva 2, conferido). Ctrl+Shift+G abre uma busca pelos nomes das colunas e leva a grade até a escolhida.
+- [x] **Carregar todas as linhas** (`data-020`, **valor alto**, esforço P, leva 2, conferido). Ctrl+Shift+= busca o resultado inteiro, com aviso quando ele é grande. *Falta no Prism:* Botão e atalho Carregar tudo no resultado.
 - [ ] **Ir às linhas que referenciam esta** (`data-028`, **valor alto**, esforço M, leva 7, conferido). Ctrl+Shift+1 lista as tabelas que apontam para a linha atual e abre a escolhida já filtrada.
 - [ ] **Ir para a linha de número N** (`data-017`, valor médio, esforço P). Ctrl+G pede o número e leva o cursor à linha, carregando o que falta.
 - [ ] **Seguir chave estrangeira composta** (`data-027`, valor médio, esforço P). O link da célula abre a tabela referenciada filtrada por todas as colunas da chave. *Falta no Prism:* Filtrar por todas as colunas da chave composta, e não só pela coluna da célula.
@@ -492,14 +492,14 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 
 #### Busca na grade
 
-- [ ] **Mostrar só as linhas que casam com a busca** (`data-032`, **valor alto**, esforço P, leva 2, conferido). Na busca da grade, Ctrl+Enter ou Show matching only esconde as linhas que não têm o texto. Depende de `data-031`.
-- [ ] **Localizar na grade** (`data-031`, **valor alto**, esforço M, leva 2, conferido). Ctrl+F busca nas células carregadas, com maiúsculas, palavra inteira, expressão regular, só na seleção, e próximo e anterior.
+- [x] **Mostrar só as linhas que casam com a busca** (`data-032`, **valor alto**, esforço P, leva 2, conferido). Na busca da grade, Ctrl+Enter ou Show matching only esconde as linhas que não têm o texto. Depende de `data-031`.
+- [x] **Localizar na grade** (`data-031`, **valor alto**, esforço M, leva 2, conferido). Ctrl+F busca nas células carregadas, com maiúsculas, palavra inteira, expressão regular, só na seleção, e próximo e anterior.
 - [ ] **Substituir na grade** (`data-033`, valor médio, esforço M). Ctrl+R troca o texto achado nas células, uma ou todas, como alterações pendentes. Depende de `data-031`.
 
 #### Colunas
 
-- [ ] **Ocultar as colunas vazias** (`data-039`, **valor alto**, esforço P, leva 2, conferido). Esconde de uma vez as colunas em que todas as linhas carregadas são nulas. Depende de `data-038`.
-- [ ] **Ocultar e mostrar colunas** (`data-038`, **valor alto**, esforço M, leva 2, conferido). O menu da coluna oculta as escolhidas e mostra de novo as ocultas; os Settings do filtro têm a lista inteira com caixas de marcar.
+- [x] **Ocultar as colunas vazias** (`data-039`, **valor alto**, esforço P, leva 2, conferido). Esconde de uma vez as colunas em que todas as linhas carregadas são nulas. Depende de `data-038`.
+- [x] **Ocultar e mostrar colunas** (`data-038`, **valor alto**, esforço M, leva 2, conferido). O menu da coluna oculta as escolhidas e mostra de novo as ocultas; os Settings do filtro têm a lista inteira com caixas de marcar.
 - [ ] **Fixar colunas à esquerda** (`data-040`, **valor alto**, esforço M, leva 7, conferido). Pin column prende as colunas escolhidas enquanto o resto rola de lado; há uma ação que solta todas.
 - [ ] **Lembrar largura, ordem e visibilidade das colunas por tabela** (`data-043`, **valor alto**, esforço M, leva 7, conferido). Save filters guarda por tabela a posição, a visibilidade e a largura das colunas; ao reabrir, a grade volta igual. Depende de `data-038`.
 - [ ] **Ajustar todas as colunas ao conteúdo** (`data-036`, valor médio, esforço P). Layout > Fit columns to values redimensiona todas as colunas pelo valor mais comprido. *Falta no Prism:* Um comando que ajusta todas as colunas de uma vez.
@@ -596,7 +596,7 @@ Dentro de cada grupo, do maior valor para o menor e do menor esforço para o mai
 
 #### Painéis
 
-- [ ] **Painel de cálculo** (`data-136`, **valor alto**, esforço P, leva 2, conferido). Mostra soma, média, mínimo, máximo, mediana, moda, contagem, distintos e nulos das células escolhidas, com agrupamento por coluna.
+- [x] **Painel de cálculo** (`data-136`, **valor alto**, esforço P, leva 2, conferido). Mostra soma, média, mínimo, máximo, mediana, moda, contagem, distintos e nulos das células escolhidas, com agrupamento por coluna.
 - [ ] **Painel de agrupamento** (`data-137`, **valor alto**, esforço M, leva 7, conferido). Arrastar colunas monta um GROUP BY com COUNT e outras funções, com ordem, totais e opção de esconder os únicos, sem mexer no SQL.
 - [ ] **Painel de referências** (`data-140`, **valor alto**, esforço M, leva 7, conferido). Ao lado da linha atual, mostra as linhas das tabelas que ela referencia e das que apontam para ela, com troca pela lista de chaves. Depende de `data-028`.
 - [ ] **Ver imagem na célula** (`data-132`, valor médio, esforço P). O painel do valor mostra imagem (PNG, JPEG, GIF, BMP) guardada em coluna binária.

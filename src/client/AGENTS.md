@@ -2391,12 +2391,13 @@ duas grades (os Registros e o resultado da aba de consulta, também nas abas gua
 desenha e avisa.
 
 - **O modelo é puro** (`_lib/grid-selection.ts`, com teste, sem React e sem DOM). `GridSelection = { active, anchor, shape }`: a célula ativa e a âncora
-  são `CellRef` (`{ row: RowRef, column }`), e a forma é `cell` (só a ativa), `cells` (um retângulo: `rows: RowSet` e as colunas `from` a `to`) ou `rows`
+  são `CellRef` (`{ row: RowRef, column }`), e a forma é `cell` (só a ativa), `cells` (um retângulo: `rows: RowSet` e `columns`, as posições das colunas, em ordem) ou `rows`
   (linhas inteiras: `rows: RowSet`). **As linhas são guardadas pela identidade**: `RowRef` é `{ kind: "read", row }` (a posição no resultado) ou
   `{ kind: "new", id }` (o `NewRow.id`), e `RowSet = { read: [de, até][], added: id[] }` são faixas e uma lista, **nunca célula por célula**: o Ctrl+A em 100
   mil linhas é uma faixa, e a pergunta "esta linha está escolhida?" é uma busca binária (o teste de desempenho confere). O "carregar mais" põe as lidas
   que chegam antes das novas: guardadas assim, a seleção fica nas mesmas linhas, e as lidas que chegam depois de um Ctrl+A não entram nele.
-  `GridLayout = { read, added, columns }` é a grade de agora (as lidas, os ids das novas na ordem, as colunas); toda posição que entra e sai (`GridCell`,
+  `GridLayout = { read, added, columns, order?, shown? }` é a grade de agora (as lidas, os ids das novas na ordem, as colunas; e, com algo oculto ou
+  arrastado, as colunas à vista na ordem da tela e as linhas à vista, ver "Ler o resultado"); toda posição que entra e sai (`GridCell`,
   `row`) é a da grade agora.
   - **Os gestos** (devolvem a seleção nova): `select` (o clique, as teclas sem Shift, o Tab do campo), `extend` (Shift+clique, o arraste), `extendByKey`
     (Shift com as teclas: com linhas inteiras, a vertical estende as linhas e a horizontal só move a ativa), `selectRow`, `extendRows` e `toggleRow` (o
@@ -2523,7 +2524,7 @@ grades, como a seção 37. A edição de várias células e o Salvar da coluna i
 - **As ações** (`openMenu`, `barOf`): "Duplicar linha(s)" e "Excluir linha(s)" (menu, barra e atalhos) vêm desabilitados com "Escolha as linhas pelo número
   da linha." (depois dos motivos de só leitura e ocupado); "Copiar número de linha(s)" e o copiar carregam antes; o "Desfazer alteração" desfaz as pendências
   das colunas escolhidas (as linhas excluídas não, porque nenhuma linha está inteira); o "Exportar dados…" abre o assistente com só as colunas escolhidas
-  marcadas (`chosenColumns()` do retorno → `checkedColumns` de `recordsSource`/`resultSource`, `initialChecked` em `export-source.ts`, e a frase
+  marcadas (`checkedColumns()` do retorno, com `checkedBy` `chosen` ou `shown` → `checkedColumns` de `recordsSource`/`resultSource`, `initialChecked` em `export-source.ts`, e a frase
   `fromGrid` no passo da extração), que exporta todas as linhas como sempre.
 - **Carregar as linhas que faltam** (RN-GRADE-023): `GridSelectionContext.loadRest(options?)` (com `wholeColumns`, `rowsToLoad` e `total` no contexto) pede
   as páginas seguintes pelo `runner.loadMore` (que agora devolve `LoadMoreOutcome`: `loaded`, `end`, `busy`, `closed`, `failed` com a mensagem do banco,
@@ -2544,6 +2545,35 @@ grades, como a seção 37. A edição de várias células e o Salvar da coluna i
   - Os pontos de entrada da edição são os de hoje em `use-record-edits.ts`: `openEditor(cell)` (o "Editar célula", o F2, o duplo clique, o começar a digitar
     e o botão "edit" da barra, `bar.onAction`), `commit(move?)` (o Enter e o Tab do campo), `applyValue(cell, valor)` (o confirmar e o "Colar", que continua
     com uma célula só: `several`) e `undoSelection`. O teste das colunas inteiras é `use-record-edits.columns.test.ts`.
+
+## Ler o resultado (seção 48: RN-GRADE-024 a 032)
+
+Localizar, ocultar linhas e colunas, ir para uma coluna, "Carregar todas", a visão de registro e o painel de cálculo. Tudo é da tela: a API não muda.
+
+- **O que está à vista é do `GridLayout`** (RN-GRADE-024). `order` são as colunas à vista na ordem da tela, e `shown`, as linhas à vista; sem nada oculto, os dois
+  ficam de fora e a conta é a de antes. **Toda pergunta sobre a seleção passa por ele**: `selectionInView` tira da escolha o que está oculto, e quem precisa da
+  escolha crua (para ela voltar quando a linha volta) é só o `useRecordEdits`, em `chosenSelection`. Uma ação nova sobre a seleção usa `selection` e `layout`,
+  nunca `chosenSelection`. As três que levam todas as colunas ("Gerar SQL", "Duplicar linhas" e "Salvar") partem da linha e leem as colunas do resultado, e não
+  as do layout.
+- **As posições continuam as do resultado.** `GridCell.row` e `.column` são a linha e a coluna do resultado, e não o lugar na tela; quem desenha converte com
+  `rowAtIndex` e `indexOfRow` (linhas) e com a ordem de `editing.columnsView.shown` (colunas). Somar 1 a uma linha para achar a de baixo está errado: use
+  `grid-cursor.ts`.
+- **As colunas** (RN-GRADE-025 a 027; `_lib/grid-view.ts`, puro, e `_lib/use-grid-view.ts`): a ordem arrastada, as ocultas pela pessoa e as ocultas por estarem
+  vazias são três coisas; as vazias voltam sozinhas quando chega um valor. A chave é a das larguras (`columnsKey`), e a aba guarda as dos últimos resultados no
+  espaço `gridColumns` da memória (`tab-memory.ts`), que vai junto para outra janela. Os diálogos são `choose-columns-dialog.tsx` e `go-to-column-dialog.tsx`,
+  com as listas virtualizadas e a busca de `column-search.ts`.
+- **Localizar** (RN-GRADE-028 e 029; `_lib/grid-find.ts`, puro, `_lib/use-grid-find.ts` e `_components/grid-find-bar.tsx`): procura no texto que a célula mostra,
+  em partes, com um `AbortController`; as linhas que chegam entram sem refazer a busca. O casar é o `textMatcher` do editor (`sql-editor-vscode.ts`), para as duas
+  buscas concordarem. "Só as linhas que casam" guarda as linhas à vista no momento em que filtra: editar não tira a linha dali. A barra segura as teclas do campo
+  dela e deixa subir os atalhos da aba. O texto procurado não vai para outra janela nem para o log.
+- **"Carregar todas"** (RN-GRADE-030): é o `loadRest` da coluna inteira (`use-record-edits.ts`), com `beyond`, que pergunta a cada 100.000 linhas em vez de parar.
+- **A visão de registro** (RN-GRADE-031; `_lib/record-view.ts` e `_components/record-view.tsx`) toma o lugar do `ResultGrid` com a mesma `GridEditing`: a célula
+  ativa, o campo de edição e o menu são os mesmos. O desenho do valor é o `grid-cell.tsx`, usado pelas duas: uma marca nova entra ali, e não em cada uma.
+- **O painel de cálculo** (RN-GRADE-032; `_lib/grid-calc.ts` e `_components/grid-calc-panel.tsx`) conta com inteiros grandes (`BigInt`), nunca com `number`, e em
+  partes de poucos milissegundos. `editing.valueAt`, `layout` e as marcas precisam manter a referência enquanto nada muda: uma nova refaz a conta.
+- **As teclas da área** (Ctrl+F, F3, Esc, Ctrl+Shift+G, F8, Alt+End) estão no `onKeyDown` de `result-panel.tsx`, que só as trata quando a grade ou a barra não as
+  trataram antes.
+- **Os testes**: `use-record-edits.view.test.ts` (o que cada ação leva com algo oculto) e `result-panel.reading.test.ts` (as peças, os botões e as teclas).
 
 ## Editar várias células e a coluna inteira (seção 38: RN-EDIT-017 a 022)
 

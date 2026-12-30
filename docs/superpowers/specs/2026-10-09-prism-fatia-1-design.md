@@ -14132,6 +14132,7 @@ script, também nas guardadas e nas fixadas.
     resultado; as setas andam pelas linhas à vista.
   - Com mais de uma linha na seleção ao abrir, elas aparecem lado a lado, uma coluna para cada, até 20, com "Mostrando as 20
     primeiras de 300 linhas escolhidas." acima disso. Os botões de anterior e próxima andam entre elas.
+    Uma coluna inteira escolhida não conta como várias linhas: a visão mostra a da célula ativa.
   - A célula ativa é a mesma da grade: a barra de localizar, o painel "Valor" (F7) e o de cálculo seguem valendo, e voltar à
     grade a encontra no mesmo lugar.
   - Teclado: as setas para cima e para baixo andam entre os campos; para os lados, entre as linhas; Home e End vão ao primeiro
