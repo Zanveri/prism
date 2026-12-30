@@ -14187,3 +14187,178 @@ script, também nas guardadas e nas fixadas.
 - Substituir na grade; passar sozinho para a visão de registro com uma linha só; lembrar a largura, a ordem e as colunas
   ocultas por tabela; fixar colunas; e o diálogo com o filtro e a ordem de todas as colunas.
 - Localizar nas linhas que o cursor ainda não leu, e pôr o resultado do cálculo na área de transferência de uma vez.
+
+## 49. Complemento de 2026-12-30, versão 0.12.0: a leva 3, "Rotinas e gatilhos"
+
+**Pedido do dono em 2026-12-30:** seguir com a lista de `docs/proximas-funcionalidades.md`. Esta é a Leva 3: gerar a chamada de
+uma rotina, executá-la com os valores dos parâmetros, ver os gatilhos de uma tabela e o código deles, ver o que o banco manda
+fora do resultado, e gerar INSERT, UPDATE, DELETE e MERGE pela árvore.
+
+### 49.1. Os valores no texto gerado
+
+- **RN-GERAR-001.** O comando que o Prism escreve para a pessoa preencher (a chamada da rotina, RN-ROTINA-008, e os comandos da
+  tabela, RN-GERAR-002) usa as variáveis do Prism (seção 42) no lugar dos valores: uma declaração sem valor por campo, no topo,
+  uma linha em branco e o comando com `@nome`.
+  - Assim o texto se executa como está. O Ctrl+Enter e o Alt+X perguntam os valores que faltam (RN-VAR-021), e o Shift+Alt+X abre
+    "Executar com valores…" (RN-VAR-027). Os valores vão como parâmetros, nunca colados no texto (RN-VAR-017).
+  - O nome da variável é o do parâmetro ou da coluna. O que está todo em maiúsculas, no Db2, no Oracle e no Firebird, vai em
+    minúsculas. O `@` da frente, no SQL Server, sai. O caractere que não cabe num nome vira `_`, e o que começaria por dígito
+    ganha `_` na frente. O nome vazio é `p1`, `p2`…, pela posição. O nome reservado (RN-VAR-003) e o repetido ganham `_2`, `_3`…
+  - O tipo da coluna é ela mesma (`let cliente_id: loja.pedido.cliente_id`, RN-VAR-004): o campo do diálogo é o do tipo dela, com
+    a escolha pela chave estrangeira. O nome vai sem aspas quando o banco o guardaria igual, e entre aspas duplas senão. O tipo do
+    parâmetro é o da tabela da RN-VAR-004, com `| null`, porque todo parâmetro aceita nulo; o que o banco não diz é `string | null`.
+  - A tabela da RN-VAR-004 passa a valer para os outros bancos: `tinyint`, `mediumint`, `year`, `number`, `money` do SQL Server,
+    `hugeint` e os sem sinal são `number`; `bit` do SQL Server é `boolean`; `datetime`, `datetime2`, `smalldatetime`,
+    `datetimeoffset` e o `DATE` do Oracle são `Date` de instante; `image`, `raw`, `long raw`, `rowversion`, `tinyblob`,
+    `mediumblob` e `longblob` são binários. O nome sem aspas é dobrado como cada banco o dobra: maiúsculas no Db2, no Oracle e no
+    Firebird, minúsculas no PostgreSQL e no Informix, e como está nos outros.
+
+### 49.2. Chamar e executar uma rotina
+
+- **RN-ROTINA-008.** A chamada, no jeito de cada banco, com os parâmetros na ordem da declaração:
+
+  | Banco | Procedure | Função |
+  | --- | --- | --- |
+  | PostgreSQL | `CALL s.p(@a, NULL)`, com `NULL` no lugar do `out` | `SELECT * FROM s.f(@a)` |
+  | Db2 | `CALL s.p(@a, ?)` | `VALUES s.f(@a)`; a de tabela, `SELECT * FROM TABLE(s.f(@a))` |
+  | Informix | `EXECUTE PROCEDURE s.p(@a)`; com `out`, `CALL s.p(@a, ?)` | `EXECUTE FUNCTION s.f(@a)` |
+  | MySQL e MariaDB | `CALL s.p(@a, @b_saida)` e depois `SELECT @b_saida AS b` | `SELECT s.f(@a)` |
+  | SQL Server | `EXEC s.p @a, ? OUTPUT` | `SELECT s.f(@a)`; a de tabela, `SELECT * FROM s.f(@a)` |
+  | Oracle | `CALL s.p(@a, ?)` | `SELECT s.f(@a) FROM DUAL`; a de tabela, `SELECT * FROM TABLE(s.f(@a))` |
+  | Firebird | `EXECUTE PROCEDURE p(@a)`; a que devolve linhas, `SELECT * FROM p(@a)` | `SELECT f(@a) FROM RDB$DATABASE` |
+  | ClickHouse | não tem | `SELECT f(@a)` |
+  | DuckDB | não tem | `SELECT s.f(@a)`; a de tabela, `SELECT * FROM s.f(@a)` |
+
+  - Os nomes vão sempre entre aspas, como no "Gerar SELECT" (RN-TABELA-002). Onde o banco precisa do tipo para achar a rotina
+    entre as de mesmo nome (o PostgreSQL e as funções do Db2), o valor vai com ele: `CAST(@a AS integer)`. O tipo que não se
+    escreve num `CAST` (`anyelement`, `internal` e os outros pseudotipos) vai sem.
+  - O valor padrão que é um literal vai na declaração (`let limite: number | null = 10;`). O que é uma expressão vai num
+    comentário ao lado dela (`-- padrão no banco: CURRENT_DATE`), que é a ajuda do campo no diálogo.
+  - O último parâmetro que recebe quantos valores vierem (`variadic`) vai como `VARIADIC` e uma lista do banco no texto.
+  - O `inout` vai com o valor. No PostgreSQL, no MySQL e no MariaDB o que ele devolve aparece no resultado; nos outros, o texto diz
+    num comentário que o Prism não mostra o valor de volta.
+  - Os casos ficam em `src/test-fixtures/routines/calls.json`, escritos à mão: a rotina como a rota a devolve, o banco e o texto.
+- **RN-ROTINA-009.** "Gerar chamada" e "Executar…" ficam no menu da rotina no navegador, depois de "Ver código", no menu e nos
+  botões da aba dela. Os dois leem a rotina no banco na hora (RN-ROTINA-001).
+  - "Gerar chamada" abre uma aba de consulta com o texto, e não executa nada.
+  - "Executar…" abre a mesma aba e, nela, o diálogo "Executar com valores…" com um campo por parâmetro. "Executar" roda a chamada
+    como o Alt+X, com as proteções da conexão (RN-PROT-001 e 002). "Cancelar" deixa a aba com o texto, sem executar.
+  - A rotina sem parâmetros de entrada não tem o que preencher: no lugar do diálogo vem "Executar loja.limpa_carrinho?", com a
+    chamada, "Executar" e "Cancelar".
+  - O package não se chama inteiro: os dois itens ficam desabilitados, com "Um package não se chama: abra o código e chame uma
+    rotina dele.". A função de agregação e a de gatilho avisam ao escolher: "Esta é uma função de agregação: ela só vale dentro de
+    uma consulta." e "Esta é uma função de gatilho: quem a chama é o banco.".
+- **RN-ROTINA-010.** O parâmetro de saída é o `?`.
+  - Num `CALL` do Db2, do Informix e do Oracle, e num `EXEC` do SQL Server, cada `?` do texto é um parâmetro de saída, também
+    digitado à mão e também com variáveis no comando. O comentário logo depois dele é o nome: `? /* total */`. Nos outros
+    comandos e nos outros bancos vale a RN-VAR-017: o marcador já escrito é recusado quando há variáveis.
+  - A tela manda uma entrada por marcador, na ordem do texto. A de saída é `{ "type": "out", "value": null, "name": "total" }`; o
+    `name` é opcional, até 128 caracteres, e vale só nela. A API liga o parâmetro como saída, e o tipo `out` em outro comando ou
+    em outro banco é 422 `QUERY_INVALID`, no campo `params[n].type`.
+  - Os valores que voltam aparecem na Saída (RN-SAIDA-001), um por linha: `total = 37`, com `NULL` para o nulo. Sem nome, "Saída
+    1", pela ordem entre os de saída. O que a rotina devolve de linhas aparece no resultado, como sempre.
+  - O que volta é texto, convertido pelo banco, até 4.000 caracteres. O que o banco não converte (um cursor, uma lista) dá o erro
+    dele.
+
+### 49.3. Os gatilhos
+
+- **RN-GATILHO-001.** `GET api/user/database-sessions/{id}/schemas/{schema}/tables/{table}/triggers` devolve os gatilhos de uma
+  tabela ou de uma visão, na ordem em que o banco os dispara, ou pelo nome onde ele não a diz. Vale no PostgreSQL, no Db2, no
+  Informix, no MySQL, no MariaDB, no SQLite, no SQL Server, no Oracle e no Firebird. Nos outros a lista vem vazia.
+  - Cada um: `name`; `schema` (o do gatilho, quando não é o da tabela); `timing` (`before`, `after`, `insteadOf`, `compound`);
+    `events` (`insert`, `update`, `delete`, `truncate`, `select`); `updateColumns` (o `UPDATE OF`); `level` (`row`, `statement`);
+    `enabled`; `condition` (o `WHEN`); `comment`; `definition`, `definitionMissing` e `definitionNote`, como nas rotinas
+    (RN-ROTINA-002 e 004); e `routine`. O que o banco não guarda vem nulo, e nada é adivinhado.
+  - O código (`definition`) é o comando de criação inteiro. Onde o banco guarda só o corpo, o Prism monta o comando pelo catálogo, e
+    `definitionNote` é `assembled`.
+  - `routine`, só no PostgreSQL, é a função que o gatilho chama: `schema`, `name`, `identifier`, `signature`, `definition` e
+    `definitionMissing`. É nela que está o que o gatilho faz.
+  - Ficam de fora os que o banco cria para uma chave estrangeira ou outra coisa dele, e os que não são de uma tabela: os de DDL, os
+    do banco inteiro e os de conexão.
+  - A lista de um esquema é `…/objects?kind=triggers`, com `name`, `table` e `enabled` em cada um.
+  - Na conexão somente leitura vale igual: só lê.
+- **RN-GATILHO-002.** A Estrutura ganha a seção "Gatilhos", antes do DDL, na tabela e na visão, só nos bancos que os têm.
+  - Em cima, a lista: nome, momento ("Antes", "Depois", "No lugar"), eventos ("INSERT, UPDATE de preco, total"), nível ("Por
+    linha", "Por comando") e situação ("Ligado", "Desligado"). O desligado aparece apagado. A coluna que o banco não informa em
+    nenhum não aparece.
+  - Embaixo, o escolhido: a condição e a descrição, quando há, e o código, num editor só de leitura como o da rotina
+    (RN-ROTINA-006), com "Copiar código" e "Abrir numa aba de consulta" (RN-ROTINA-007). No PostgreSQL, abaixo dele vem "Chama
+    loja.audita_pedido()", com o código da função e "Abrir a função", que abre a aba dela.
+  - Com um gatilho só, ele já vem escolhido. As setas mudam a escolha. Sem nenhum: "Esta tabela não tem gatilhos.".
+  - A seção carrega quando é aberta, com o carregando, o erro com "Tentar de novo" e o "Atualizar" das outras.
+- **RN-GATILHO-003.** No navegador, o grupo "Gatilhos" fica no esquema, depois de "Rotinas", e na tabela, depois das chaves, só nos
+  bancos que os têm. A linha mostra, em texto apagado, a tabela (no do esquema) e "desligado" quando é o caso. O duplo clique, o
+  Enter e "Ver código" abrem a Estrutura da tabela, na seção "Gatilhos", com ele escolhido. A aba do esquema ganha a lista
+  "Gatilhos", com a tabela de cada um e o mesmo clique.
+
+### 49.4. A saída do servidor
+
+- **RN-SAIDA-001.** O que o banco manda fora do resultado volta com a resposta do comando, em `messages`: em `queries`, em
+  `queries/next` e no erro `SQL_EXECUTION_FAILED` dele, com o que chegou antes de falhar.
+  - Cada mensagem: `level` (`output`, o que o programa escreveu; `info`; `warning`), `text`, e, quando o banco os dá, `code`,
+    `detail` e `hint`. O texto é o do banco, como veio. Sem mensagens, o campo é nulo.
+  - PostgreSQL: o `RAISE` e os avisos do servidor (`WARNING` é `warning`, os outros `info`). SQL Server: `PRINT` (`output`) e as
+    mensagens com número até o nível 10 (`info`), menos as de troca de banco e de idioma. Oracle e Db2: o `DBMS_OUTPUT`
+    (`output`), que o Prism liga ao abrir a sessão e lê depois de cada comando, e os avisos do driver (`warning`). MySQL e
+    MariaDB: o `SHOW WARNINGS` do comando (`Note` é `info`, o resto `warning`). Informix: os avisos do driver. Nos outros não há.
+  - No Db2 o Prism só lê o `DBMS_OUTPUT` depois do comando que pode ter escrito nele: o que não é uma leitura. No Db2 e no Oracle, se
+    a conta não pode usá-lo, a sessão segue sem ele, e nada aparece.
+  - Os valores dos parâmetros de saída (RN-ROTINA-010) vêm aqui, como `output`, depois das outras.
+  - Até 1.000 mensagens e 256 KiB de texto por comando. O que passa é descartado, e a última diz quantas: "Mais 412 mensagens não
+    foram mostradas.". A mensagem com mais de 32 KiB é cortada, com reticências.
+  - Só entram as do comando da pessoa. O que o próprio Prism executa (o catálogo, a contagem, a abertura da sessão) não aparece. O
+    texto das mensagens não vai para o log (RN-LOG-001).
+- **RN-SAIDA-002.** A aba "Saída" fica na área do resultado da aba de consulta, depois de "Variáveis", com script e sem ele, e na aba
+  de execução. Ela aparece com a primeira mensagem, ou por Ctrl+Shift+O (Cmd+Shift+O no macOS), que a mostra e volta ao resultado.
+  - Cada mensagem numa linha, na ordem de chegada, com a hora, o ícone do nível e o texto, em fonte do editor e com as quebras de
+    linha dele; abaixo, em texto apagado, o detalhe, a dica e o código. Um separador diz de que comando vieram: a hora e o começo do
+    texto dele, com o número no script.
+  - Um campo filtra pelo texto, sem diferenciar maiúsculas nem acentos ("12 de 340"). "Só avisos" mostra só os `warning`. "Copiar"
+    leva as que estão à vista. "Limpar" esvazia a lista.
+  - Guarda as mensagens das execuções da aba, até 5.000: as mais antigas saem primeiro, e a lista diz que saíram. Ficam na memória
+    enquanto a aba está aberta, vão com ela para outra janela e não são gravadas (RN-ABAS-006).
+  - Sem mensagem: "O banco não mandou nenhuma mensagem." No banco que não as tem, "O <banco> não manda mensagens fora do
+    resultado.".
+- **RN-SAIDA-003.** Abrir sozinha. Quando chegam mensagens de um comando que não devolveu linhas, ou que falhou, a aba "Saída" vem à
+  frente, sem tirar o foco do editor; no que falhou, o erro continua à vista, em cima da lista. Quando o comando devolveu linhas, a
+  grade fica, e a aba "Saída" mostra quantas mensagens novas há ("Saída (3)"), até ser aberta. No script, as abas não mudam
+  sozinhas: só a conta aparece. Na atualização automática (RN-GRADE-014) também não.
+
+### 49.5. Gerar SQL pela árvore
+
+- **RN-GERAR-002.** O menu da tabela e da visão, no navegador, troca "Gerar SELECT" pelo submenu "Gerar SQL": "SELECT", "SELECT com
+  as colunas", "INSERT", "UPDATE", "DELETE" e "MERGE". A Estrutura tem o mesmo no botão "Gerar SQL". Cada um abre uma aba de consulta
+  com o texto, sem executar.
+  - "SELECT" é o de hoje (`SELECT *`). "SELECT com as colunas" lista todas, uma por linha, na ordem da tabela. Na visão só os dois
+    ficam habilitados; os outros dizem "Só em tabelas.".
+  - "INSERT" leva todas as colunas, menos as que o banco gera. "UPDATE" muda as que não são da chave nem geradas sempre, com a chave
+    no `WHERE`. "DELETE" tem a chave no `WHERE`.
+  - "MERGE" grava a linha nova ou atualiza a que já existe, pela chave: `MERGE` no PostgreSQL, no Db2, no Informix, no SQL Server, no
+    Oracle e no Firebird; `INSERT … ON DUPLICATE KEY UPDATE` no MySQL e no MariaDB; `INSERT … ON CONFLICT … DO UPDATE` no SQLite e no
+    DuckDB. O ClickHouse não tem, e o item diz isso.
+  - Sem chave primária, "UPDATE" e "DELETE" saem com `WHERE 1 = 0` e o comentário "a tabela não tem chave primária: escreva a
+    condição", para que executados como estão não mudem nada. "MERGE" fica com o aviso "A tabela não tem chave primária.". Quando
+    todas as colunas são da chave, "UPDATE" avisa "Todas as colunas são da chave: não há o que atualizar.", e o "MERGE" só insere.
+  - A coluna binária fica fora do comando, e um comentário no fim diz qual: uma variável não guarda binário.
+  - O texto é escrito com as colunas do catálogo, lidas ao escolher o item. Se a leitura falha, o aviso traz o erro do banco, e
+    nenhuma aba abre.
+  - Os casos ficam em `src/test-fixtures/generate-sql/templates.json`, escritos à mão.
+
+### 49.6. O que muda nas regras existentes
+
+- **RN-MENU-001**: o menu da rotina ganha "Gerar chamada" e "Executar…"; o da tabela, o submenu "Gerar SQL"; e o gatilho tem o
+  dele, com "Ver código" e "Copiar nome".
+- **RN-VAR-004**: os tipos e os nomes dos outros bancos (RN-GERAR-001).
+- **RN-VAR-017 e 032**: o `?` de um `CALL` ou de um `EXEC` é um parâmetro de saída (RN-ROTINA-010).
+- **RN-VAR-024**: a área do resultado sem script também ganha abas quando há mensagens.
+- **RN-TABELA-009**: a seção "Gatilhos", antes do DDL, depois de "Permissões" e de "Replicates".
+- **RN-SQL-009**: o erro do comando traz as mensagens que chegaram antes dele.
+- **Seção 47.2**: executar a rotina e gerar a chamada deixam de estar de fora.
+
+### 49.7. Fica para depois
+
+- Criar, alterar e recompilar rotinas e gatilhos, e ligar e desligar um gatilho (`nav-062`, `nav-063` e `nav-178`).
+- As mensagens enquanto o comando ainda roda, e as que chegam no "Salvar" da grade, no `COMMIT` e na importação.
+- O cursor de saída do Oracle, o valor de volta do `inout` no Db2, no Informix, no SQL Server e no Oracle, e chamar uma rotina de
+  dentro de um package.
+- Os gatilhos de DDL, do banco e de conexão.
