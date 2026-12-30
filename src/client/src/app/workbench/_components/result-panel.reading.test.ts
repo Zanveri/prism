@@ -58,7 +58,7 @@ function editingOf({ find: finding, view: columns, record = false, calc = false,
 const panel = (over: Over = {}, props: Partial<Parameters<typeof ResultPanel>[0]> = {}) => {
   const tree = rt.render(() => ResultPanel({ state: rows, connected: true, onLoadMore: noop, onCount: noop, onRerun: noop, autoLoadMore: true, editing: editingOf(over), ...props } as Parameters<typeof ResultPanel>[0]));
   const all = elementsOf(tree);
-  return { all, section: all[0], of: (type: unknown) => all.find((element) => element.type === type), labeled: (label: string) => all.find((element) => element.props.children === label && typeof element.props.onClick === "function") };
+  return { all, section: all[0], of: (type: unknown) => all.find((element) => element.type === type), toggle: (label: string) => all.find((element) => element.props.label === label), labeled: (label: string) => all.find((element) => element.props.children === label && typeof element.props.onClick === "function") };
 };
 
 /** Uma tecla na área do resultado, com o foco na grade; devolve se a área a tratou. */
@@ -119,15 +119,15 @@ describe("as peças da leitura na área do resultado (seção 48)", () => {
     const shown = panel({ record: true });
     expect(shown.of(ResultGrid)).toBeUndefined();
     expect(shown.of(RecordView)!.props.rows).toBe(rows.rows);
-    expect(shown.labeled(recordViewCopy.button)!.props.pressed).toBe(true);
+    expect(shown.toggle(recordViewCopy.button)!.props).toMatchObject({ pressed: true, compact: false });
   });
 
   it("a barra de localizar só com ela aberta; o cálculo ao lado da grade, com o \"Carregar todas\"", () => {
     expect(panel().of(GridFindBar)).toBeUndefined();
     expect(panel({ find: { open: true } }).of(GridFindBar)).toBeDefined();
-    const { of, labeled } = panel({ calc: true });
+    const { of, toggle } = panel({ calc: true });
     expect(of(GridCalcPanel)!.props).toMatchObject({ hasMore: true, onLoadAll: calls.onLoadAll });
-    expect(labeled(gridCalcCopy.button)!.props.pressed).toBe(true);
+    expect(toggle(gridCalcCopy.button)!.props.pressed).toBe(true);
   });
 
   it("com linhas ocultas a página seguinte não vem sozinha ao rolar (RN-CONFIG-005)", () => {
@@ -145,6 +145,14 @@ describe("as peças da leitura na área do resultado (seção 48)", () => {
     const button = panel({ view: { shown: [0], hidden: new Set([1]) } }).labeled("1 coluna oculta")!;
     (button.props.onClick as () => void)();
     expect(calls.onChooseColumns).toHaveBeenCalledTimes(1);
+  });
+
+  it("com as abas do script na barra, os botões são só o ícone, com o nome para o leitor de tela: as abas precisam do espaço", () => {
+    const tabs = { items: [], selected: "1", onSelect: noop } as unknown as Parameters<typeof ResultPanel>[0]["tabs"];
+    const { all, toggle } = panel({ view: { shown: [0], hidden: new Set([1]) } }, { tabs });
+    expect(toggle(recordViewCopy.button)!.props.compact).toBe(true);
+    expect(toggle(gridCalcCopy.button)!.props.compact).toBe(true);
+    expect(all.find((element) => element.props["aria-label"] === "1 coluna oculta")!.props.children).not.toBe("1 coluna oculta");
   });
 
   it("\"Carregar todas\" ao lado do \"Carregar mais\", nos dois rodapés; carregando, desabilitado; sem o que carregar, some", () => {

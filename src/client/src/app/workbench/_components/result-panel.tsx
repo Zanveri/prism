@@ -4,7 +4,7 @@ import { locale } from "@/lib/i18n";
 import { InstallDriverLink } from "@/app/drivers/_components/install-driver-link";
 import { appliedTheme, subscribeSystemScheme, systemPrefersLight } from "@/app/settings/_lib/theme";
 import { usePreferences } from "@/app/settings/_lib/use-preferences";
-import { Button, DownloadIcon, RefreshIcon, StopIcon, UndoIcon, UploadIcon } from "@/components/ui";
+import { Button, DownloadIcon, EyeOffIcon, RecordIcon, RefreshIcon, StopIcon, SumIcon, UndoIcon, UploadIcon } from "@/components/ui";
 import type { Engine } from "@/components/ui/engine-tag";
 import { isElement } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
@@ -52,11 +52,23 @@ function PanelButton({ children, ...props }: { children: ReactNode; onClick: () 
   );
 }
 
-/** Um botão da barra que fica apertado enquanto o que ele abre está à vista: a visão de registro (RN-GRADE-031) e o painel de cálculo (RN-GRADE-032). */
-function PanelToggle({ children, pressed, title, size, onClick }: { children: ReactNode; pressed: boolean; title: string; size: ControlSize; onClick: () => void }) {
+/**
+ * Um botão da barra que fica apertado enquanto o que ele abre está à vista: a visão de registro (RN-GRADE-031) e o painel de cálculo (RN-GRADE-032).
+ * `compact`: só o ícone, com o nome para o leitor de tela. É assim com as abas do script na barra, que precisam do espaço.
+ */
+function PanelToggle({ label, icon, compact, pressed, title, size, onClick }: { label: string; icon: ReactNode; compact: boolean; pressed: boolean; title: string; size: ControlSize; onClick: () => void }) {
   return (
-    <Button type="button" variant="secondary" size="compact" aria-pressed={pressed} title={title} onClick={onClick} className={cn("px-2 text-xs", controlHeight[size], pressed && "bg-selected")}>
-      {children}
+    <Button
+      type="button"
+      variant="secondary"
+      size="compact"
+      aria-pressed={pressed}
+      aria-label={compact ? label : undefined}
+      title={title}
+      onClick={onClick}
+      className={cn("text-xs", compact ? cn(iconControlSize[size], "px-0") : cn("px-2", controlHeight[size]), pressed && "bg-selected")}
+    >
+      {compact ? icon : label}
     </Button>
   );
 }
@@ -583,20 +595,25 @@ export function ResultPanel({ state, connected, onLoadMore, onCount, onRerun, co
               focusGrid();
               editing?.onChooseColumns?.();
             }}
-            className={cn("px-2 text-xs", controlHeight[barSize])}
+            title={gridViewCopy.hiddenColumns(hiddenColumns)}
+            aria-label={gridViewCopy.hiddenColumns(hiddenColumns)}
+            className={cn("gap-1 px-2 text-xs", controlHeight[barSize])}
           >
-            {gridViewCopy.hiddenColumns(hiddenColumns)}
+            {tabs === undefined ? (
+              gridViewCopy.hiddenColumns(hiddenColumns)
+            ) : (
+              <>
+                <EyeOffIcon className="size-3.5" />
+                {hiddenColumns.toLocaleString(locale)}
+              </>
+            )}
           </Button>
         ) : null}
         {rows === null || collapsed || editing?.recordView === undefined ? null : (
-          <PanelToggle pressed={asRecord} title={recordViewCopy.buttonTitle} size={barSize} onClick={() => toggleRecordView?.()}>
-            {recordViewCopy.button}
-          </PanelToggle>
+          <PanelToggle label={recordViewCopy.button} icon={<RecordIcon className="size-3.5" />} compact={tabs !== undefined} pressed={asRecord} title={recordViewCopy.buttonTitle} size={barSize} onClick={() => toggleRecordView?.()} />
         )}
         {rows === null || collapsed || editing?.calc === undefined ? null : (
-          <PanelToggle pressed={editing.calc.open} title={gridCalcCopy.buttonTitle} size={barSize} onClick={editing.calc.onToggle}>
-            {gridCalcCopy.button}
-          </PanelToggle>
+          <PanelToggle label={gridCalcCopy.button} icon={<SumIcon className="size-3.5" />} compact={tabs !== undefined} pressed={editing.calc.open} title={gridCalcCopy.buttonTitle} size={barSize} onClick={editing.calc.onToggle} />
         )}
         {rows !== null && !collapsed ? <GridZoomControls zoom={zoom} onZoom={zoomTo} size={barSize} /> : null}
         {records || collapsed || pinControl === undefined ? null : pinControl}

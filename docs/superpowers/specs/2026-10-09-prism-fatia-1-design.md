@@ -14053,6 +14053,8 @@ script, também nas guardadas e nas fixadas.
     "Desmarcar todas" agem nas que a lista mostra. "Aplicar" mostra as marcadas e oculta as outras, e fica desabilitado sem
     nenhuma marcada.
   - Com colunas ocultas, a barra do resultado tem o botão "3 colunas ocultas", que abre o diálogo.
+    Com as abas de resultado do script na barra, este botão, o "Registro" e o "Cálculo" são só o ícone (este, com a conta), com o
+    nome na dica e para o leitor de tela: as abas precisam do espaço.
   - Arrastar o nome de uma coluna (a ordem das colunas) muda só o lugar das que estão à vista: a oculta volta para perto de
     onde estava. "Restaurar ordem das colunas" não mostra as ocultas.
   - Vale enquanto as colunas do resultado forem as mesmas, como a largura (RN-GRADE-009): executar de novo, filtrar, ordenar
