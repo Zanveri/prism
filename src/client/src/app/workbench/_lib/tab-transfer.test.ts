@@ -61,6 +61,11 @@ describe("serializeTab e readTransfer: a aba passa para outra janela como estava
     expect(adopted?.memory).toEqual({ layout: { mode: "maximized", resultPercent: 70 }, grid: { key: "[]", widths: { 0: 120 } } });
   });
 
+  it("RN-GRADE-025, 026 e 031: a ordem e as colunas ocultas da grade e a visão de registro vão com a aba", () => {
+    const memory = { gridColumns: [{ key: "[id]", order: [1, 0], hidden: [0], emptied: [1] }], recordView: true };
+    expect(roundTrip(serializeTab(snapshot({ memory })))?.memory).toEqual(memory);
+  });
+
   it("RN-ABAS-016: a aba leva o lugar do resultado (a aba do resultado vai junto); a que não o tem chega sem ele, no painel", () => {
     for (const resultPlace of ["panel", "tab", "window"] as const) expect(roundTrip(serializeTab(snapshot({ tab: { ...tab, resultPlace } })))?.tab.resultPlace).toBe(resultPlace);
     expect(roundTrip(serializeTab(snapshot()))?.tab).not.toHaveProperty("resultPlace");

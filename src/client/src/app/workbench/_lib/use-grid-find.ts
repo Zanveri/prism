@@ -16,6 +16,8 @@ type Params = {
   scope: string | null;
   /** As linhas lidas; nulas sem linhas na tela. */
   rows: readonly QueryRow[] | null;
+  /** A linha do resultado de cada linha da grade, depois de um "Salvar" que tirou ou acrescentou linhas (`RowsState.sourceRows`). */
+  sourceRows: readonly (number | null)[] | undefined;
   hasMore: boolean;
   /** As colunas como a grade as formata, por posição no resultado. */
   columns: readonly QueryColumn[] | null;
@@ -31,48 +33,72 @@ type Params = {
   selection: GridSelection;
   /** Mais de uma célula escolhida agora. */
   several: boolean;
+  /** A seleção de agora foi posta por esta busca (`jump`), e não por um gesto da pessoa. */
+  jumped: boolean;
   dataFormat: DataFormatPreferences;
   /** Leva a célula ativa à que `pick` devolve, a partir da de agora; com `within`, a escolha dele continua à mostra. Identidade estável. */
   jump: (pick: (from: GridCell | null) => GridCell | null, within: GridSelection | null) => void;
 };
 
+/** Aonde a célula ativa vai quando o que se procura muda: quem chama anda depois que as linhas à vista do resultado novo estão na tela. */
+export type FindLanding = { pick: (from: GridCell | null) => GridCell | null; within: GridSelection | null };
+
 /** Um resultado da busca, com o que ele procurou. `kept`: as linhas lidas à vista com "Só as linhas que casam". */
 type Result = {
-  scope: string | null;
+  /** De que linhas ele é (`place`, abaixo). */
+  place: number;
   asked: object;
   changes: object;
   order: readonly number[];
   columns: readonly QueryColumn[];
   dataFormat: DataFormatPreferences;
-  first: QueryRow | undefined;
-  last: QueryRow | undefined;
   upTo: number;
   found: FoundCells;
   kept: readonly number[];
+  landing: FindLanding | null;
 };
 
 /** Quanto a busca espera depois da última tecla. */
 const typingPauseMs = 150;
 
-/** As linhas ainda são as que a busca leu (o "Carregar mais" só acrescenta no fim); um "Salvar" que tirou linhas as trocou. */
-const sameRows = (result: Result, rows: readonly QueryRow[]) => result.upTo <= rows.length && (result.upTo === 0 || (result.first === rows[0] && result.last === rows[result.upTo - 1]));
+type SourceRows = readonly (number | null)[] | undefined;
+
+/** As primeiras `count` linhas continuam onde estavam? O "Carregar mais" e a linha nova entram no fim; a linha que um "Salvar" tirou sobe as de baixo. */
+function samePlaces(before: SourceRows, now: SourceRows, count: number): boolean {
+  if (before === now) return true;
+  for (let row = 0; row < count; row += 1) {
+    if ((before === undefined ? row : before[row]) !== (now === undefined ? row : now[row])) return false;
+  }
+  return true;
+}
 
 /**
  * Localizar na grade e mostrar só as linhas que casam (RN-GRADE-028 e 029): o texto, as opções e o andamento da busca. A busca corre fora da renderização, em
  * partes (`findCells`); a de antes fica à mostra até a nova terminar. As linhas à vista (`shownRows`) são postas quando a busca muda, e não a cada edição:
  * `kept` só ganha as linhas que chegaram depois.
  */
-export function useGridFind({ tabId, scope, rows, hasMore, columns, valueAt, changes, order, added, failedRow, selection, several, dataFormat, jump }: Params) {
+export function useGridFind({ tabId, scope, rows, sourceRows, hasMore, columns, valueAt, changes, order, added, failedRow, selection, several, jumped, dataFormat, jump }: Params) {
   const [bar, setBar] = useState(() => ({ open: false, focusSeq: 0, onlyMatching: false, ...(recall(tabId, "find") ?? { query: "", options: defaultFindOptions }) }));
   const { open, query, options } = bar;
   useEffect(() => remember(tabId, "find", { query, options }), [tabId, query, options]);
 
-  // "Só na seleção": a escolha de quando foi ligada. A busca digitada antes disso já levou a seleção à célula achada: vale a última com mais de uma célula.
-  const [within, setWithin] = useState<{ scope: string | null; selection: GridSelection } | null>(null);
-  const [lastSeveral, setSeveral] = useState<{ scope: string | null; selection: GridSelection } | null>(null);
-  if (open && several && (lastSeveral === null || lastSeveral.selection !== selection || lastSeveral.scope !== scope)) setSeveral({ scope, selection });
-  const candidate = several ? selection : open && lastSeveral?.scope === scope ? lastSeveral.selection : null;
-  const scoped = within !== null && within.scope === scope ? within.selection : null;
+  // `place` só muda quando uma linha da busca pode ter mudado de lugar: outra execução, ou um "Salvar" que tirou linhas. Alterar uma linha não a tira do lugar.
+  const read = rows?.length ?? 0;
+  const [lines, setLines] = useState({ scope, sourceRows, read, place: 0 });
+  if (lines.scope !== scope || lines.sourceRows !== sourceRows || lines.read !== read) {
+    const kept = lines.scope === scope && lines.read <= read && samePlaces(lines.sourceRows, sourceRows, lines.read);
+    setLines({ scope, sourceRows, read, place: kept ? lines.place : lines.place + 1 });
+  }
+  const { place } = lines;
+
+  // "Só na seleção": a escolha de quando foi ligada. A busca digitada antes disso já levou a seleção à célula achada: vale a última com mais de uma célula, até
+  // a pessoa escolher uma célula só.
+  const [within, setWithin] = useState<{ place: number; selection: GridSelection } | null>(null);
+  const [lastSeveral, setSeveral] = useState<{ place: number; selection: GridSelection } | null>(null);
+  if (open && several && (lastSeveral === null || lastSeveral.selection !== selection || lastSeveral.place !== place)) setSeveral({ place, selection });
+  if (!several && !jumped && lastSeveral !== null) setSeveral(null);
+  const candidate = several ? selection : open && lastSeveral?.place === place ? lastSeveral.selection : null;
+  const scoped = within !== null && within.place === place ? within.selection : null;
 
   const matches = useMemo(() => (query === "" ? null : textMatcher(query, options)), [query, options]);
   const invalidRegex = query !== "" && matches === null;
@@ -85,7 +111,6 @@ export function useGridFind({ tabId, scope, rows, hasMore, columns, valueAt, cha
   const [result, setResult] = useState<Result | null>(null);
   const last = useRef<Result | null>(null);
   const jumpedTo = useRef<object | null>(null);
-  const read = rows?.length ?? 0;
   const newRows = added.length;
   const searchable = open && matches !== null && rows !== null && columns !== null;
 
@@ -93,7 +118,7 @@ export function useGridFind({ tabId, scope, rows, hasMore, columns, valueAt, cha
     if (!searchable) return;
     const controller = new AbortController();
     const before = last.current;
-    const held = before !== null && before.scope === scope && sameRows(before, rows) ? before : null;
+    const held = before !== null && before.place === place && before.upTo <= read ? before : null;
     const same = held !== null && held.asked === asked;
     // Só chegaram linhas: procura nelas, e junta às achadas.
     const grows = same && held.changes === changes && newRows === 0 && held.order === order && held.columns === columns && held.dataFormat === dataFormat;
@@ -108,23 +133,22 @@ export function useGridFind({ tabId, scope, rows, hasMore, columns, valueAt, cha
       };
       const found = await findCells({ from: grows ? held.upTo : 0, to: read + newRows, columns: order, textOf, matches, within: inScope }, { signal: controller.signal, base: grows ? held.found : nothingFound });
       if (found === null || controller.signal.aborted) return;
-      const kept = same ? [...held.kept, ...found.order.filter((row) => row >= held.upTo && row < read)] : found.order.filter((row) => row < read);
-      const next: Result = { scope, asked, changes, order, columns, dataFormat, first: rows[0], last: rows[read - 1], upTo: read, found, kept };
+      const kept = same ? [...held.kept, ...arrivals(found, held.upTo, read, sourceRows)] : found.order.filter((row) => row < read);
+      const landing: FindLanding | null = jumpedTo.current === wanted ? null : { pick: (from) => stepInFound(found, from, 1, order, true), within: scoped };
+      jumpedTo.current = wanted;
+      const next: Result = { place, asked, changes, order, columns, dataFormat, upTo: read, found, kept, landing };
       last.current = next;
       setResult(next);
-      if (jumpedTo.current === wanted) return;
-      jumpedTo.current = wanted;
-      jump((from) => stepInFound(found, from, 1, order, true), scoped);
     };
     const timer = setTimeout(() => void run(), same || before === null ? 0 : typingPauseMs);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [searchable, scope, rows, read, columns, valueAt, changes, order, added, newRows, dataFormat, matches, scoped, wanted, asked, jump]);
+  }, [searchable, place, rows, sourceRows, read, columns, valueAt, changes, order, added, newRows, dataFormat, matches, scoped, wanted, asked]);
 
   // O resultado vale enquanto as linhas são as que ele leu; o do texto de antes fica à mostra até o novo.
-  const current = searchable && result !== null && result.scope === scope && sameRows(result, rows) ? result : null;
+  const current = searchable && result !== null && result.place === place && result.upTo <= read ? result : null;
   const filtering = current !== null && bar.onlyMatching;
   const shownRows = useMemo<readonly number[] | undefined>(() => {
     if (!filtering || current === null) return undefined;
@@ -137,6 +161,28 @@ export function useGridFind({ tabId, scope, rows, hasMore, columns, valueAt, cha
     const visible = new Set(shownRows);
     return foundIn(current.found, (row) => visible.has(row));
   }, [current, shownRows]);
+
+  // Quem lê as linhas à vista logo depois de uma execução (o "Exportar CSV", que espera a atualização automática) espera a busca refazê-las.
+  const settling = searchable && bar.onlyMatching && current === null;
+  const waiting = useRef<(() => void)[]>([]);
+  const [, drawAgain] = useState(0);
+  useEffect(() => {
+    if (!settling) for (const done of waiting.current.splice(0)) done();
+  });
+  useEffect(() => {
+    const held = waiting;
+    return () => {
+      for (const done of held.current.splice(0)) done();
+    };
+  }, []);
+  const settled = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        waiting.current.push(resolve);
+        drawAgain((count) => count + 1);
+      }),
+    [],
+  );
 
   const close = useCallback(() => {
     setBar((held) => ({ ...held, open: false, onlyMatching: false }));
@@ -180,12 +226,19 @@ export function useGridFind({ tabId, scope, rows, hasMore, columns, valueAt, cha
     rows: shownRows === undefined ? null : { shown: shownRows.length, of: read + newRows },
     loadedOnly: hasMore ? read : null,
     ...actions,
-    onInSelection: (on) => setWithin(on && candidate !== null ? { scope, selection: candidate } : null),
+    onInSelection: (on) => setWithin(on && candidate !== null ? { place, selection: candidate } : null),
     onNext: () => jump((from) => stepInFound(found, from, 1, order), scoped),
     onPrevious: () => jump((from) => stepInFound(found, from, -1, order), scoped),
   });
 
-  return { barFor, openBar: actions.onOpen, open, shownRows, found: found.total === 0 ? undefined : found.rows };
+  return { barFor, openBar: actions.onOpen, open, shownRows, found: found.total === 0 ? undefined : found.rows, landing: current?.landing ?? null, settled };
+}
+
+/** Das linhas que chegaram (de `from` até antes de `to`), as que ficam à vista: as que casam e a linha nova que acabou de ser salva, que já estava à vista. */
+function arrivals(found: FoundCells, from: number, to: number, sourceRows: SourceRows): number[] {
+  const rows: number[] = [];
+  for (let row = from; row < to; row += 1) if (found.rows.has(row) || sourceRows?.[row] === null) rows.push(row);
+  return rows;
 }
 
 /** A célula está nesta escolha? As linhas ocultas agora também contam: a escolha é a de quando o "Só na seleção" foi ligado. */

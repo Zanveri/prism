@@ -74,8 +74,12 @@ export type FindPlan = {
   within?: (row: number, column: number) => boolean;
 };
 
-/** De quantas em quantas células a busca olha o relógio, e por quanto tempo ela segura a tela de cada vez. */
-const cellsPerLook = 512;
+/**
+ * De quantos em quantos caracteres lidos a busca olha o relógio (cada célula conta também um fixo, `cellCost`), e por quanto tempo ela segura a tela de cada
+ * vez. É pelo texto, e não pela quantidade de células: uma expressão regular leva dezenas de milissegundos numa célula de 10.000 caracteres.
+ */
+const charsPerLook = 8_192;
+const cellCost = 16;
 const turnMs = 10;
 
 /**
@@ -86,21 +90,27 @@ export async function findCells(plan: FindPlan, { signal, base = nothingFound, p
   const entries: [number, readonly number[]][] = [];
   let since = now();
   let looked = 0;
+  /** Cede a vez à tela quando é hora; devolve falso quando a busca foi interrompida. */
+  const turn = async () => {
+    looked = 0;
+    if (now() - since < turnMs) return true;
+    await pause();
+    since = now();
+    return signal?.aborted !== true;
+  };
   for (let row = plan.from; row < plan.to; row += 1) {
     let columns: number[] | null = null;
     for (const column of plan.columns) {
       if (plan.within?.(row, column) === false) continue;
       const text = plan.textOf(row, column);
       if (text !== null && plan.matches(text)) (columns ??= []).push(column);
+      looked += cellCost + (text?.length ?? 0);
+      if (looked >= charsPerLook && !(await turn())) return null;
     }
     if (columns !== null) entries.push([row, columns]);
-    looked += plan.columns.length;
-    if (looked < cellsPerLook) continue;
-    looked = 0;
-    if (now() - since < turnMs) continue;
-    await pause();
-    if (signal?.aborted === true) return null;
-    since = now();
+    // A linha fora da escolha ("Só na seleção") também custa.
+    looked += 1;
+    if (looked >= charsPerLook && !(await turn())) return null;
   }
   if (signal?.aborted === true) return null;
   if (base.total === 0) return foundOf(entries);

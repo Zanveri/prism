@@ -153,6 +153,14 @@ const memorySchema = z.object({
   records: z.object({ draft: z.string().max(1_000_000), query: z.object({ where: z.string().max(1_000_000), sort: z.object({ column: name, direction: z.enum(["asc", "desc"]) }).nullable() }) }).optional(),
   structure: z.enum(["columns", "foreignKeys", "indexes", "permissions", "replicates", "ddl"]).optional(),
   grid: z.object({ key: z.string().max(1_000_000), widths: z.record(z.string().regex(/^\d{1,6}$/), z.number().positive().max(100_000)) }).optional(),
+  /** RN-GRADE-025 e 026: a ordem e as colunas ocultas dos últimos resultados da aba. */
+  gridColumns: z
+    .array(z.object({ key: z.string().max(1_000_000), order: z.array(count).readonly(), hidden: z.array(count).readonly(), emptied: z.array(count).readonly() }))
+    .max(100)
+    .readonly()
+    .optional(),
+  /** RN-GRADE-031: a visão de registro no lugar da grade. */
+  recordView: z.boolean().optional(),
 });
 
 /** Uma aba como ela estava, para outra janela (RN-ABAS-002 e 003): o texto, o cursor do editor, o resultado e a sessão com o banco. */

@@ -118,6 +118,16 @@ describe("findCells (RN-GRADE-028)", () => {
       expect(pause).not.toHaveBeenCalled();
     });
 
+    it("com textos longos, olha o relógio a cada célula, e não só a cada centenas delas", async () => {
+      let clock = 0;
+      const text = "a".repeat(10_000);
+      const plan = planOf([], { to: 50, columns: [0, 1], textOf: () => text, matches: () => ((clock += 20), false) });
+      const turns: number[] = [];
+      await findCells(plan, { now: () => clock, pause: async () => void turns.push(clock) });
+
+      expect(turns).toHaveLength(100);
+    });
+
     it("interrompida numa pausa, devolve nulo e não lê mais nenhuma célula", async () => {
       const controller = new AbortController();
       const { plan, now } = slow(1);

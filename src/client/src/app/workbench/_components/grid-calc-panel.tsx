@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { formatCellValue, isDecimalColumnType, type DataFormatPreferences } from "@/app/settings/_lib/data-format";
+import { formatCellValue, isIntegerColumnType, type DataFormatPreferences } from "@/app/settings/_lib/data-format";
 import { Button, CloseIcon, useHost, useToast } from "@/components/ui";
 import { hostClipboard } from "@/lib/host/host";
 import { cn } from "@/lib/utils/cn";
@@ -32,12 +32,12 @@ const hintLimit = 1_000;
 const shortened = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
 
 /**
- * O valor como a grade o mostra, com a formatação de dados da coluna. A média e a mediana de uma coluna de inteiros têm casas que nenhuma célula dela tem: a
+ * O valor como a grade o mostra, com a formatação de dados da coluna. Numa coluna de inteiros, só a média e a mediana têm casas, que nenhuma célula dela tem: a
  * quantidade de casas escolhida para os decimais não as corta.
  */
 function displayed({ text, column: at }: CalcValue, columns: readonly QueryColumn[], format: DataFormatPreferences): string {
   const column = columns[at];
-  return formatCellValue(text, column, column.kind === "number" && !isDecimalColumnType(column.type) ? { ...format, decimalPlaces: null } : format);
+  return formatCellValue(text, column, isIntegerColumnType(column.type) ? { ...format, decimalPlaces: null } : format);
 }
 
 type CopyValue = (text: string) => void;

@@ -239,6 +239,21 @@ function allRowsOf(layout: GridLayout): RowSet {
   return { read: layout.read > 0 ? [[0, layout.read - 1]] : [], added: [...layout.added] };
 }
 
+/**
+ * As linhas deste conjunto que estão à vista. Quem acrescenta ou tira uma linha da escolha parte delas: a oculta, que só voltaria à escolha se nada mais fosse
+ * escolhido, deixa de estar nela (RN-GRADE-024).
+ */
+function rowSetInView(layout: GridLayout, rows: RowSet): RowSet {
+  if (layout.shown === undefined) return rows;
+  return rowSetOfPositions(
+    layout,
+    layout.shown.filter((row) => {
+      const ref = refAt(layout, row);
+      return ref !== null && hasRow(rows, ref);
+    }),
+  );
+}
+
 /** As linhas da seleção pela identidade (as que têm uma célula escolhida); só a célula ativa, a linha dela; com colunas inteiras, todas as da grade agora. */
 function rowSetOfSelection(selection: GridSelection, layout: GridLayout): RowSet {
   if (selection.shape.kind === "columns") return allRowsOf(layout);
@@ -342,7 +357,7 @@ export function toggleRow(selection: GridSelection, row: number, layout: GridLay
   const ref = shownRefAt(layout, row);
   if (ref === null) return selection;
   const active: CellRef = { row: ref, column: columnOf(selection, layout) };
-  const rows = toggled(selection.shape.rows, ref);
+  const rows = toggled(rowSetInView(layout, selection.shape.rows), ref);
   return { active, anchor: active, shape: isEmpty(rows) ? { kind: "cell" } : { kind: "rows", rows } };
 }
 
@@ -356,7 +371,7 @@ export function dragRows(base: GridSelection, start: number, row: number, layout
   if (from === null || to === null || shownColumns(layout).length === 0) return base;
   const column = columnOf(base, layout);
   const range = rowsBetween(layout, start, row);
-  return { active: { row: to, column }, anchor: { row: from, column }, shape: { kind: "rows", rows: adding && base.shape.kind === "rows" ? union(base.shape.rows, range) : range } };
+  return { active: { row: to, column }, anchor: { row: from, column }, shape: { kind: "rows", rows: adding && base.shape.kind === "rows" ? union(rowSetInView(layout, base.shape.rows), range) : range } };
 }
 
 /**
@@ -476,7 +491,7 @@ export function extendColumns(selection: GridSelection, column: number, layout: 
 export function toggleColumn(selection: GridSelection, column: number, layout: GridLayout): GridSelection {
   if (selection.shape.kind !== "columns") return selectColumn(selection, column, layout);
   if (!validColumn(layout, column)) return selection;
-  const chosen = selection.shape.columns;
+  const chosen = selection.shape.columns.filter((at) => columnShown(layout, at));
   const columns = chosen.includes(column) ? chosen.filter((at) => at !== column) : sortedColumns([...chosen, column]);
   const active = activeInColumn(selection, layout, column);
   return { active, anchor: active, shape: columns.length === 0 ? { kind: "cell" } : { kind: "columns", columns } };
@@ -489,7 +504,7 @@ export function toggleColumn(selection: GridSelection, column: number, layout: G
 export function dragColumns(base: GridSelection, start: number, column: number, layout: GridLayout, adding: boolean): GridSelection {
   if (!validColumn(layout, start) || !validColumn(layout, column)) return base;
   const range = columnsBetween(layout, start, column);
-  const columns = sortedColumns(adding && base.shape.kind === "columns" ? [...base.shape.columns, ...range] : range);
+  const columns = sortedColumns(adding && base.shape.kind === "columns" ? [...base.shape.columns.filter((at) => columnShown(layout, at)), ...range] : range);
   return { active: activeInColumn(base, layout, column), anchor: activeInColumn(base, layout, start), shape: { kind: "columns", columns } };
 }
 
@@ -661,10 +676,10 @@ export function selectionSize(selection: GridSelection, layout: GridLayout): { r
 
 /**
  * Mais de uma célula escolhida: a contagem aparece, a atualização automática espera (RN-GRADE-014), e "Colar" não vale. As colunas inteiras contam sempre como
- * várias, também num resultado de uma linha só (RN-GRADE-022): a escolha é de todas as linhas do resultado.
+ * várias, também num resultado de uma linha só (RN-GRADE-022): a escolha é de todas as linhas do resultado. Ocultas todas elas, não há nada escolhido.
  */
 export function hasSeveralCells(selection: GridSelection, layout: GridLayout): boolean {
-  return selection.shape.kind === "columns" || selectionSize(selection, layout).cells > 1;
+  return selection.shape.kind === "columns" ? selection.shape.columns.some((column) => columnShown(layout, column)) : selectionSize(selection, layout).cells > 1;
 }
 
 /**

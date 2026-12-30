@@ -624,4 +624,31 @@ describe("o que a grade oculta fica fora da seleção (RN-GRADE-024)", () => {
     expect(shownColumnOr(hidden, 1)).toBe(3);
     expect(shownColumns({ read: 0, added: [], columns: 2 })).toEqual([0, 1]);
   });
+
+  it("Ctrl+clique que tira a última linha à vista não deixa as ocultas escolhidas para depois", () => {
+    const whole: GridLayout = { ...hidden, shown: undefined };
+    const three = extendRows(selectRow(emptySelection, 1, whole), 3, whole);
+    const left = toggleRow(three, 1, hidden);
+
+    expect(left.shape).toEqual({ kind: "cell" });
+    expect(selectedRows(left, whole)).toEqual([1]);
+  });
+
+  it("o que se acrescenta com Ctrl parte do que está à vista: as linhas e as colunas ocultas saem da escolha", () => {
+    const whole: GridLayout = { read: 6, added: [7], columns: 4 };
+    const three = extendRows(selectRow(emptySelection, 1, whole), 3, whole);
+    expect(selectedRows(toggleRow(three, 4, hidden), whole)).toEqual([1, 4]);
+    expect(selectedRows(dragRows(three, 4, 6, hidden, true), whole)).toEqual([1, 4, 6]);
+
+    const columns = extendColumns(selectColumn(emptySelection, 0, whole), 1, whole);
+    expect(toggleColumn(columns, 2, hidden).shape).toEqual({ kind: "columns", columns: [0, 2] });
+    expect(dragColumns(columns, 2, 2, hidden, true).shape).toEqual({ kind: "columns", columns: [0, 2] });
+  });
+
+  it("a coluna inteira ocultada não conta como escolha de várias células", () => {
+    const whole: GridLayout = { read: 6, added: [], columns: 4 };
+    const column = selectColumn(emptySelection, 1, whole);
+    expect(hasSeveralCells(column, whole)).toBe(true);
+    expect(hasSeveralCells(column, { ...whole, order: [3, 0, 2] })).toBe(false);
+  });
 });

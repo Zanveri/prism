@@ -14087,7 +14087,8 @@ script, também nas guardadas e nas fixadas.
     expressão regular (Alt+R). A expressão inválida diz isso e não acha nada. Sem "diferenciar maiúsculas", os acentos
     continuam contando.
   - "Só na seleção" procura só nas células escolhidas na hora em que foi ligada, e fica desabilitada com uma célula só. A
-    escolha continua à mostra enquanto se anda pelas achadas. Uma nova execução a desliga.
+    escolha continua à mostra enquanto se anda pelas achadas. Uma nova execução a desliga, e também o "Salvar" que tira linhas
+    da grade.
   - Digitar já procura: as células achadas ficam marcadas na grade, a primeira a partir da célula ativa passa a ser a ativa,
     e a barra diz "3 de 27". Enter e F3 vão à próxima, Shift+Enter e Shift+F3 à anterior, linha a linha, da esquerda para a
     direita como a grade mostra, e a volta do fim ao começo é direta. Com a barra aberta, F3 e Shift+F3 valem também com o

@@ -251,7 +251,7 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
    * Com a execução da atualização automática em andamento, espera por ela e exporta o resultado novo (RN-GRADE-014): o de antes já não está na API, e o
    * valor completo das células cortadas dele não viria.
    */
-  const { completeValues, inView } = edits;
+  const { completeValues, inView, viewSettled } = edits;
   const exportNow = useCallback(() => {
     const current = runner.getState();
     if (current.status !== "rows") return;
@@ -272,9 +272,10 @@ export function RecordsView({ tabId, runner, engine, connectionId, database, sch
     });
   }, [runner, schema, name, toast, completeValues, inView]);
   const exportCsv = useCallback(() => {
-    if (isAutoRun(runner.getState())) void runner.autoRunSettled().then(exportNow);
+    // Com "Só as linhas que casam", as linhas à vista do resultado novo só se sabem depois de a busca passar por ele.
+    if (isAutoRun(runner.getState())) void runner.autoRunSettled().then(viewSettled).then(exportNow);
     else exportNow();
-  }, [runner, exportNow]);
+  }, [runner, exportNow, viewSettled]);
 
   /**
    * "Exportar…" (RN-EXPORT-001): todas as linhas pelo assistente, com a origem do comando que a grade mostra (o filtro e a ordem aplicados, e não o texto só

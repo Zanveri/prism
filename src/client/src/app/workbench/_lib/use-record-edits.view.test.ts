@@ -131,6 +131,8 @@ const searched = async (view: ReturnType<typeof mount>) => {
   view.show();
   await new Promise((resolve) => setTimeout(resolve, 200));
   await settle();
+  // A primeira volta leva a célula ativa à achada, num efeito; a segunda é o redesenho que o React faria.
+  view.show();
   return view.show().editing!;
 };
 const menuItem = (view: ReturnType<typeof mount>, id: string) =>
@@ -210,6 +212,32 @@ describe("as colunas ocultas (RN-GRADE-024 a 027)", () => {
     view.show().editing!.onCopy();
     await settle();
     expect(clipboard.writeText).toHaveBeenCalledWith("Ana\t1\nBruno\t2\nMariana\t3\nCaio\t4");
+  });
+
+  it("o Aplicar do Escolher colunas que tira a da célula ativa leva a ativa à seguinte à vista", () => {
+    const view = mount(fakeRunner(people()));
+    view.show().editing!.onActivate({ row: 2, column: 1 });
+    view.show().editing!.onChooseColumns!();
+    const dialog = view.show().columnsDialog!;
+    dialog.view.showOnly([0, 2]);
+    dialog.onClose();
+
+    const { editing } = view.show();
+    expect(editing!.columnsView!.shown).toEqual([0, 2]);
+    expect(editing!.active).toEqual({ row: 2, column: 2 });
+  });
+
+  it("ocultar a coluna da célula ativa com linhas inteiras escolhidas mantém as linhas escolhidas", async () => {
+    const view = mount(fakeRunner(people()));
+    view.show().editing!.onActivate({ row: 0, column: 1 });
+    view.show().editing!.onSelection((held, grid) => selectRow(held, 1, grid));
+    await openMenuAt(view, 1, 1);
+    view.show().menu!.onChoose("columns:hide");
+
+    const { editing } = view.show();
+    expect(editing!.columnsView!.shown).toEqual([0, 2]);
+    expect(editing!.selection.shape).toEqual({ kind: "rows", rows: { read: [[1, 1]], added: [] } });
+    expect(editing!.active).toEqual({ row: 1, column: 2 });
   });
 
   it("ir para uma coluna oculta a mostra, e leva a célula ativa a ela na linha em que estava", () => {
@@ -358,6 +386,58 @@ describe("localizar e as linhas que casam (RN-GRADE-028 e 029)", () => {
 
     runner.state = { ...(people() as RowsState), id: 2, resultId: "r2" };
     expect((await searched(view)).find).toMatchObject({ inSelection: false, total: 2 });
+  });
+
+  it("só as linhas que casam: trocar o texto leva a célula ativa à primeira achada do texto novo", async () => {
+    const view = mount(fakeRunner(people()));
+    await find(view, "ana");
+    view.show().editing!.find!.onOnlyMatching(true);
+    expect(view.show().editing!.layout.shown).toEqual([0, 2]);
+
+    const editing = await find(view, "bruno");
+    expect(editing.layout.shown).toEqual([1]);
+    expect(editing.active).toEqual({ row: 1, column: 1 });
+    // O fechar mostra todas, e a célula ativa fica na achada.
+    editing.find!.onClose();
+    expect(view.show().editing!.active).toEqual({ row: 1, column: 1 });
+  });
+
+  it("salvar uma alteração na primeira ou na última linha não mostra as outras nem por um instante", async () => {
+    const runner = fakeRunner(people());
+    const view = mount(runner);
+    await find(view, "ana");
+    view.show().editing!.find!.onOnlyMatching(true);
+    const now = runner.state as RowsState;
+    runner.state = { ...now, rows: now.rows.map((row, index) => (index === 0 || index === now.rows.length - 1 ? [...row.slice(0, 1), "Outra", ...row.slice(2)] : row)) };
+
+    expect(view.show().editing!.layout.shown).toEqual([0, 2]);
+    expect((await searched(view)).layout.shown).toEqual([0, 2]);
+  });
+
+  it("salvar uma exclusão refaz a busca nas linhas que ficaram e desliga o Só na seleção", async () => {
+    const runner = fakeRunner(people());
+    const view = mount(runner);
+    view.show().editing!.onSelection((held, grid) => selectRow(held, 2, grid));
+    view.show().editing!.find!.onOpen();
+    view.show().editing!.find!.onInSelection(true);
+    expect((await find(view, "ana")).find).toMatchObject({ inSelection: true, total: 1 });
+    const now = runner.state as RowsState;
+    runner.state = { ...now, rows: now.rows.slice(1), sourceRows: [1, 2, 3] };
+
+    const editing = await searched(view);
+    expect(editing.find).toMatchObject({ inSelection: false, total: 1 });
+    expect([...editing.found!.keys()]).toEqual([1]);
+  });
+
+  it("escolher uma célula só, depois de várias, tira o Só na seleção; a busca que anda sozinha não tira", async () => {
+    const view = mount(fakeRunner(people()));
+    view.show().editing!.onSelection((held, grid) => selectRow(held, 2, grid));
+    expect((await find(view, "ana")).find!.selectionAvailable).toBe(true);
+    view.show().editing!.find!.onNext();
+    expect(view.show().editing!.find!.selectionAvailable).toBe(true);
+
+    view.show().editing!.onActivate({ row: 1, column: 0 });
+    expect(view.show().editing!.find!.selectionAvailable).toBe(false);
   });
 
   it("a linha nova fica à vista com as que casam", async () => {

@@ -205,6 +205,14 @@ describe("GridCalcPanel (RN-GRADE-032)", () => {
     expect(rt.toast.warning).toHaveBeenCalledWith("Não foi possível copiar.");
   });
 
+  it("o mínimo, o máximo e a moda têm as casas escolhidas também num tipo decimal com nome próprio do banco", async () => {
+    const dataFormat: DataFormatPreferences = { ...defaultDataFormat, decimal: "br", decimalPlaces: 1 };
+    const own = [columns[0], columns[1], { name: "preco", type: "Float64", kind: "number" as const }];
+    const [group] = (await ready(mount(editingOf(selectColumn(emptySelection, 2, layout)), { dataFormat, columns: own }))).groups();
+
+    expect(group.lines).toMatchObject({ Mínimo: "0,5", Máximo: "1.234,5" });
+  });
+
   it("o valor do banco entra como texto, e o texto vazio que se repete aparece e é copiado vazio", async () => {
     const repeated = (values: string) => editingOf(selectColumn(emptySelection, 1, layout), { valueAt: () => values });
     const html = await ready(mount(repeated("<img src=x>")));

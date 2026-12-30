@@ -1122,7 +1122,8 @@ describe("RecordsView: a atualização automática (RN-GRADE-014)", () => {
     let finish!: () => void;
     const runner = fakeRunner({ status: "running", cancelling: false, previous: rowsState(), auto: true });
     runner.autoDone = new Promise<void>((resolve) => (finish = resolve));
-    const { records } = mount(runner).show();
+    const { show } = mount(runner);
+    const { records } = show();
 
     records.onExport();
     await settle();
@@ -1131,7 +1132,39 @@ describe("RecordsView: a atualização automática (RN-GRADE-014)", () => {
     runner.state = rowsState({ rows: [["11", "5"]] });
     finish();
     await settle();
+    show();
+    await settle();
     expect(rt.saveText.mock.calls).toEqual([["loja.pedidos.csv", `${csvBom}id;cliente_id\r\n11;5\r\n`, "text/csv;charset=utf-8"]]);
+  });
+
+  it("\"Exportar CSV\" durante a execução automática, com só as linhas que casam, espera a busca do resultado novo", async () => {
+    const before = rowsState({ rows: [["10", "4"], ["20", "5"]] });
+    const runner = fakeRunner(before);
+    const { show } = mount(runner);
+    const find = show().panel.editing!.find!;
+    find.onOpen();
+    find.onQuery("10");
+    find.onOnlyMatching(true);
+    show();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await settle();
+    expect(show().panel.editing!.layout.shown).toEqual([0]);
+
+    let finish!: () => void;
+    runner.state = { status: "running", cancelling: false, previous: before, auto: true };
+    runner.autoDone = new Promise<void>((resolve) => (finish = resolve));
+    show().records.onExport();
+    runner.state = rowsState({ id: 2, rows: [["20", "5"], ["30", "6"], ["10", "7"]] });
+    finish();
+    await settle();
+    show();
+    await settle();
+    expect(rt.saveText).not.toHaveBeenCalled();
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    show();
+    await settle();
+    expect(rt.saveText.mock.calls).toEqual([["loja.pedidos.csv", `${csvBom}id;cliente_id\r\n10;7\r\n`, "text/csv;charset=utf-8"]]);
   });
 
   it("ligada, a grade não busca a página seguinte sozinha ao rolar até o fim (RN-CONFIG-005): cada execução volta à primeira página", () => {

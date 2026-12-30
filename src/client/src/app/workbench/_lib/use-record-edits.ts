@@ -625,7 +625,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   // aba de resultado do script começam sem ela. A chave é a execução (`id`, que o "carregar mais" mantém) e o resultado da API; trocada, a seleção de antes é
   // esquecida na mesma renderização, e voltar à aba de antes não a traz de volta.
   const scope = shown === null ? null : `${shown.id}:${shown.resultId ?? ""}`;
-  const [selectionState, setSelectionState] = useState<{ scope: string | null; selection: GridSelection }>({ scope, selection: emptySelection });
+  const [selectionState, setSelectionState] = useState<{ scope: string | null; selection: GridSelection; jumped?: boolean }>({ scope, selection: emptySelection });
   // A seleção está mudando (o arraste, a tecla presa): a contagem da barra espera ela parar, e fica a de antes (RN-GRADE-001).
   const [settled, setSettled] = useState<string | null | undefined>(undefined);
   if (selectionState.scope !== scope) {
@@ -653,6 +653,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     tabId,
     scope,
     rows: shown?.rows ?? null,
+    sourceRows: shown?.sourceRows,
     hasMore: shown?.hasMore ?? false,
     columns: shown === null ? null : (displayColumns ?? shown.columns),
     valueAt: gridValueAt,
@@ -662,6 +663,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     failedRow: banner.failedRow,
     selection: chosenSelection,
     several: hasSeveralCells(chosenSelection, whole),
+    jumped: selectionState.jumped === true,
     dataFormat,
     jump,
   });
@@ -784,14 +786,14 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   }, []);
   /**
    * RN-GRADE-001: muda a seleção pela função pura (`grid-selection.ts`) que recebe a de agora e a grade de agora. O que as ações leem depois de um `await`
-   * (`latest`) já a tem, antes da renderização seguinte.
+   * (`latest`) já a tem, antes da renderização seguinte. `jumped`: foi a busca que a mudou (RN-GRADE-028).
    */
-  const updateSelection = useCallback((change: (current: GridSelection, grid: GridLayout) => GridSelection) => {
+  const updateSelection = useCallback((change: (current: GridSelection, grid: GridLayout) => GridSelection, jumped = false) => {
     const { scope: now, layout: grid, chosenSelection: current } = latest.current;
     const next = change(current, grid);
     if (next === current) return;
     latest.current = { ...latest.current, chosenSelection: next, selection: selectionInView(next, grid), active: activeCell(next, grid) };
-    setSelectionState({ scope: now, selection: next });
+    setSelectionState({ scope: now, selection: next, jumped });
   }, []);
   /** O clique numa célula (e as setas, o Tab do campo, a linha nova): ela é a ativa e a seleção. */
   const setActive = useCallback((cell: GridCell) => updateSelection((current, grid) => select(current, cell, grid)), [updateSelection]);
@@ -2269,22 +2271,52 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     if (chosen.shape.kind === "rows") return at === null ? [] : [at.column];
     return selectedColumns(chosen, grid);
   }, []);
+  /**
+   * Vão ficar à vista só estas colunas: a célula ativa que está em outra passa à seguinte, ou à anterior, na mesma linha. As linhas inteiras, e as colunas da
+   * escolha que ficam, continuam escolhidas; sem nada mais escolhido, a escolha é a célula ativa.
+   */
+  const leaveColumns = useCallback(
+    (left: readonly number[]) => {
+      const { layout: grid, active: at, chosenSelection: chosen } = latest.current;
+      if (at === null || left.length === 0 || left.includes(at.column)) return;
+      const order = shownColumns(grid);
+      const held = chosen.shape.kind === "rows" ? left : selectedColumns(chosen, grid).filter((column) => left.includes(column));
+      const among = held.length === 0 ? left : held;
+      const near = order.filter((other) => among.includes(other));
+      const column = near.find((other) => order.indexOf(other) > order.indexOf(at.column)) ?? near[near.length - 1] ?? among[0];
+      // A grade de agora já é a de depois: a coluna que o "Aplicar" mostra ainda não está à vista na renderização de antes.
+      latest.current = { ...latest.current, layout: { ...grid, order: left } };
+      if (held.length === 0) return setActive({ row: at.row, column });
+      updateSelection((now) => {
+        const moved = now.active === null ? null : { ...now.active, column };
+        return { active: moved, anchor: now.anchor === null || !left.includes(now.anchor.column) ? moved : now.anchor, shape: now.shape };
+      });
+    },
+    [setActive, updateSelection],
+  );
   /** RN-GRADE-025 e 026: oculta estas colunas (`empty`: as vazias), e a célula ativa passa à coluna à vista seguinte, ou à anterior, na mesma linha. */
   const hideColumns = useCallback(
     (asked: readonly number[], empty = false) => {
-      const { layout: grid, active: at } = latest.current;
+      const { layout: grid } = latest.current;
       const order = shownColumns(grid);
       // Ao menos uma fica à vista: com todas vazias, a primeira.
       const gone = empty && order.every((column) => asked.includes(column)) ? asked.filter((column) => column !== order[0]) : asked;
       const left = order.filter((column) => !gone.includes(column));
       if (gone.length === 0 || left.length === 0) return;
+      leaveColumns(left);
       if (empty) columnsView.hideEmpty();
       else columnsView.hide(gone);
-      if (at === null || !gone.includes(at.column)) return;
-      const next = order.slice(order.indexOf(at.column)).find((column) => left.includes(column)) ?? left[left.length - 1];
-      setActive({ row: at.row, column: next });
     },
-    [columnsView, setActive],
+    [columnsView, leaveColumns],
+  );
+  /** O "Aplicar" do "Escolher colunas…": como o "Ocultar", a célula ativa sai da coluna que some. */
+  const showOnlyColumns = useCallback(
+    (columns: Iterable<number>) => {
+      const asked = new Set(columns);
+      leaveColumns(columnsView.all.filter((column) => asked.has(column)));
+      columnsView.showOnly(asked);
+    },
+    [columnsView, leaveColumns],
   );
   /** O que o submenu "Colunas" oferece agora. */
   const columnsMenu = useCallback(() => {
@@ -2560,10 +2592,17 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
   // RN-GRADE-028: andar pelas achadas move a célula ativa, como um clique; com "Só na seleção", a escolha dela continua à mostra.
   useEffect(() => {
     jumpRef.current = (pick, within) => {
-      const cell = pick(latest.current.active);
-      if (cell !== null) updateSelection((held, grid) => (within === null ? select(held, cell, grid) : contextCell(within, cell, grid)));
+      // A célula ativa que o filtro ocultou ainda diz de onde a busca parte.
+      const { active: at, chosenSelection: chosen, layout: grid } = latest.current;
+      const cell = pick(at ?? activeCell(chosen, { ...grid, shown: undefined }));
+      if (cell !== null) updateSelection((held, now) => (within === null ? select(held, cell, now) : contextCell(within, cell, now)), true);
     };
   }, [updateSelection]);
+  // Depois dos efeitos de cima, com as linhas à vista do resultado novo já em `latest`: antes disso a achada podia estar oculta pelo texto anterior.
+  const { landing } = finder;
+  useEffect(() => {
+    if (landing !== null) jumpRef.current(landing.pick, landing.within);
+  }, [landing]);
 
   /** RN-GRADE-027: a coluna passa a ser a da célula ativa, na linha em que ela estava (na primeira à vista, sem ativa); oculta, é mostrada antes. */
   const goToColumn = useCallback(
@@ -2881,7 +2920,7 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     columnsDialog:
       columnsDialog === null || shown === null
         ? null
-        : { kind: columnsDialog, columns: displayColumns ?? shown.columns, view: columnsView, active: active?.column ?? null, onGo: goToColumn, onClose: () => setColumnsDialog(null) },
+        : { kind: columnsDialog, columns: displayColumns ?? shown.columns, view: { ...columnsView, showOnly: showOnlyColumns }, active: active?.column ?? null, onGo: goToColumn, onClose: () => setColumnsDialog(null) },
     /** RN-GRADE-030: a pergunta do "Carregar todas" num resultado grande. */
     loadQuestion,
     virtualKeyDialog: (() => {
@@ -2947,6 +2986,8 @@ export function useRecordEdits({ tabId, runner, state, connectionId, database, s
     selectionContext,
     checkedColumns,
     inView,
+    /** Termina quando as linhas à vista já são as do resultado que está na tela: na hora, menos com "Só as linhas que casam" ainda procurando. */
+    viewSettled: finder.settled,
     /**
      * RN-TABELA-007: o alvo `purpose: "sql"` do resultado à frente (`sqlTarget`, sem faixa e sem aviso), para os links de chave estrangeira do resultado da
      * consulta e do script perguntarem em silêncio. Guardado por resultado e por comando e colunas, como para o "Gerar SQL" e o "Copiar como".
